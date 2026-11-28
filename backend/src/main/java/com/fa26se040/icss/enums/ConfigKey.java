@@ -116,7 +116,10 @@ public enum ConfigKey {
     LOGIN_IP_RATE_PER_MINUTE("LOGIN_IP_RATE_PER_MINUTE", "20"),
     // V143_1 (Checklist 6.1): khung nhận ca / kết thúc ca bảo vệ (±5 phút mặc định)
     GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES("GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES", "5"),
-    GUARD_SHIFT_CHECK_OUT_WINDOW_MINUTES("GUARD_SHIFT_CHECK_OUT_WINDOW_MINUTES", "5");
+    GUARD_SHIFT_CHECK_OUT_WINDOW_MINUTES("GUARD_SHIFT_CHECK_OUT_WINDOW_MINUTES", "5"),
+    // V154: chu kỳ job tự đánh vắng mặt (1–5 phút) và số sự cố CLAIMED tối đa một bảo vệ giữ cùng lúc (G5)
+    GUARD_SHIFT_ABSENT_SCAN_MINUTES("GUARD_SHIFT_ABSENT_SCAN_MINUTES", "1"),
+    INCIDENT_CLAIM_MAX_CONCURRENT("INCIDENT_CLAIM_MAX_CONCURRENT", "1");
 
     private final String key;
     private final String defaultValue;
