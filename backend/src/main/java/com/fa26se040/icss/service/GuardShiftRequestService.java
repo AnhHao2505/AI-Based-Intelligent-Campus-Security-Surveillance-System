@@ -13,6 +13,7 @@ import com.fa26se040.icss.entity.GuardShiftRequest;
 import com.fa26se040.icss.entity.Notification;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.*;
+import com.fa26se040.icss.exception.ConcurrentReviewException;
 import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.GuardShiftRequestRepository;
 import com.fa26se040.icss.repository.NotificationRepository;
@@ -177,15 +178,13 @@ public class GuardShiftRequestService {
         List<User> allCandidates = new ArrayList<>(teamMembers);
         allCandidates.addAll(unassignedGuards);
 
-        LocalDate today = LocalDate.now();
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = now.toLocalDate();
         // Limit swap scope strictly to the same week of shift Sa (Monday to Sunday)
         LocalDate weekStart = sa.getShiftDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate weekEnd = sa.getShiftDate().with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
         LocalDate windowStart = today.isAfter(weekStart) ? today : weekStart;
         LocalDate windowEnd = weekEnd;
-
-        LocalDate dateA = sa.getShiftDate();
-        ShiftType typeA = sa.getShiftType();
 
         List<AvailableSwapShiftDto> result = new ArrayList<>();
 
@@ -200,120 +199,9 @@ public class GuardShiftRequestService {
             );
 
             for (GuardShift sb : bShifts) {
-                if (sb.getStatus() != ShiftStatus.SCHEDULED) {
+                // Luật đổi ca dùng chung với tạo đơn và duyệt đơn
+                if (swapRuleViolation(sa, sb, now) != null) {
                     continue;
-                }
-                if (sb.getId().equals(sa.getId())) {
-                    continue;
-                }
-
-                // Check lead time: Sb must not have passed
-                LocalDateTime sbStart = LocalDateTime.of(sb.getShiftDate(), sb.getStartTime());
-                if (LocalDateTime.now().isAfter(sbStart)) {
-                    continue;
-                }
-
-                LocalDate dateB = sb.getShiftDate();
-                ShiftType typeB = sb.getShiftType();
-
-                // Validation 1: Same day swap
-                if (dateA.equals(dateB)) {
-                    // Cannot swap identical shift type on the same day
-                    if (typeA == typeB) {
-                        continue;
-                    }
-                    // Circadian check for A taking Sb (typeB) on dateA
-                    if (typeB == ShiftType.SHIFT_MORNING) {
-                        List<GuardShift> aYest = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardA.getId(), dateA.minusDays(1), ShiftStatus.CANCELLED
-                        );
-                        if (aYest.stream().anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_NIGHT)) {
-                            continue;
-                        }
-                    }
-                    if (typeB == ShiftType.SHIFT_NIGHT) {
-                        List<GuardShift> aTomo = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardA.getId(), dateA.plusDays(1), ShiftStatus.CANCELLED
-                        );
-                        if (aTomo.stream().anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_MORNING)) {
-                            continue;
-                        }
-                    }
-
-                    // Circadian check for B taking Sa (typeA) on dateA
-                    if (typeA == ShiftType.SHIFT_MORNING) {
-                        List<GuardShift> bYest = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardB.getId(), dateA.minusDays(1), ShiftStatus.CANCELLED
-                        );
-                        if (bYest.stream().anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_NIGHT)) {
-                            continue;
-                        }
-                    }
-                    if (typeA == ShiftType.SHIFT_NIGHT) {
-                        List<GuardShift> bTomo = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardB.getId(), dateA.plusDays(1), ShiftStatus.CANCELLED
-                        );
-                        if (bTomo.stream().anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_MORNING)) {
-                            continue;
-                        }
-                    }
-                } else {
-                    // Validation 2: Different days swap (dateA != dateB)
-                    // Guard A must be OFF on dateB (no active shifts on dateB)
-                    List<GuardShift> aShiftsOnDateB = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                            guardA.getId(), dateB, ShiftStatus.CANCELLED
-                    );
-                    if (!aShiftsOnDateB.isEmpty()) {
-                        continue;
-                    }
-
-                    // Guard B must be OFF on dateA (no active shifts on dateA)
-                    List<GuardShift> bShiftsOnDateA = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                            guardB.getId(), dateA, ShiftStatus.CANCELLED
-                    );
-                    if (!bShiftsOnDateA.isEmpty()) {
-                        continue;
-                    }
-
-                    // Circadian check for A taking Sb (dateB, typeB)
-                    if (typeB == ShiftType.SHIFT_MORNING) {
-                        List<GuardShift> aYest = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardA.getId(), dateB.minusDays(1), ShiftStatus.CANCELLED
-                        );
-                        boolean workedNight = aYest.stream()
-                                .filter(s -> !s.getId().equals(sa.getId())) // exclude Sa if Sa was moved
-                                .anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_NIGHT);
-                        if (workedNight) continue;
-                    }
-                    if (typeB == ShiftType.SHIFT_NIGHT) {
-                        List<GuardShift> aTomo = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardA.getId(), dateB.plusDays(1), ShiftStatus.CANCELLED
-                        );
-                        boolean hasMorning = aTomo.stream()
-                                .filter(s -> !s.getId().equals(sa.getId()))
-                                .anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_MORNING);
-                        if (hasMorning) continue;
-                    }
-
-                    // Circadian check for B taking Sa (dateA, typeA)
-                    if (typeA == ShiftType.SHIFT_MORNING) {
-                        List<GuardShift> bYest = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardB.getId(), dateA.minusDays(1), ShiftStatus.CANCELLED
-                        );
-                        boolean workedNight = bYest.stream()
-                                .filter(s -> !s.getId().equals(sb.getId())) // exclude Sb if Sb was moved
-                                .anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_NIGHT);
-                        if (workedNight) continue;
-                    }
-                    if (typeA == ShiftType.SHIFT_NIGHT) {
-                        List<GuardShift> bTomo = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
-                                guardB.getId(), dateA.plusDays(1), ShiftStatus.CANCELLED
-                        );
-                        boolean hasMorning = bTomo.stream()
-                                .filter(s -> !s.getId().equals(sb.getId()))
-                                .anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_MORNING);
-                        if (hasMorning) continue;
-                    }
                 }
 
                 // Add valid swap option
@@ -341,6 +229,107 @@ public class GuardShiftRequestService {
                 .thenComparing(AvailableSwapShiftDto::getFullName));
 
         return result;
+    }
+
+    /**
+     * Luật đổi ca A ↔ B dùng chung cho gợi ý ca đổi ({@link #getAvailableSwapShifts}), tạo đơn và duyệt đơn.
+     * A = chủ ca {@code sa}, B = chủ ca {@code sb}:
+     * <ul>
+     *   <li>A thuộc một đội; B là GUARD đang hoạt động, chưa bị xoá, cùng đội với A hoặc chưa có đội;</li>
+     *   <li>Sa và Sb đều SCHEDULED và chưa bắt đầu; Sb cùng tuần (Thứ 2 – Chủ nhật) với Sa, từ hôm nay trở đi;</li>
+     *   <li>cùng ngày: hai ca khác loại; khác ngày: A không có ca nào (khác CANCELLED) vào ngày của Sb và ngược lại;</li>
+     *   <li>nghỉ sau ca đêm cho cả hai chiều: không nhận ca sáng ngay sau ca đêm, không nhận ca đêm khi hôm sau có ca sáng
+     *   (ca mỗi người nhường đi trong lần đổi không tính).</li>
+     * </ul>
+     *
+     * @return null nếu hợp lệ, ngược lại câu báo lỗi tiếng Việt
+     */
+    private String swapRuleViolation(GuardShift sa, GuardShift sb, LocalDateTime now) {
+        User guardA = sa.getGuard();
+        User guardB = sb.getGuard();
+        if (guardA == null || guardA.getTeam() == null) {
+            return "Bảo vệ chưa thuộc đội nào nên không thể đổi ca";
+        }
+        if (guardB == null) {
+            return "Ca trực đối ứng chưa có người đảm nhiệm";
+        }
+        if (guardB.getId().equals(guardA.getId()) || sb.getId().equals(sa.getId())) {
+            return "Không thể chọn ca trực của chính mình để đổi";
+        }
+        if (guardB.getRole() != Role.GUARD || !Boolean.TRUE.equals(guardB.getIsActive()) || guardB.getDeletedAt() != null) {
+            return "Đồng nghiệp " + guardB.getFullName() + " không còn là bảo vệ đang hoạt động";
+        }
+        if (guardB.getTeam() != null && !guardB.getTeam().getId().equals(guardA.getTeam().getId())) {
+            return "Chỉ được đổi ca với đồng nghiệp cùng đội hoặc bảo vệ chưa phân đội";
+        }
+        if (sa.getStatus() != ShiftStatus.SCHEDULED || now.isAfter(LocalDateTime.of(sa.getShiftDate(), sa.getStartTime()))) {
+            return "Ca trực cần đổi phải ở trạng thái ĐÃ LÊN LỊCH và chưa bắt đầu";
+        }
+        if (sb.getStatus() != ShiftStatus.SCHEDULED) {
+            return "Ca trực đối ứng phải ở trạng thái ĐÃ LÊN LỊCH";
+        }
+        if (now.isAfter(LocalDateTime.of(sb.getShiftDate(), sb.getStartTime()))) {
+            return "Ca trực đối ứng đã diễn ra, không thể đổi";
+        }
+
+        LocalDate today = now.toLocalDate();
+        LocalDate weekStart = sa.getShiftDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate weekEnd = sa.getShiftDate().with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
+        LocalDate windowStart = today.isAfter(weekStart) ? today : weekStart;
+        if (sb.getShiftDate().isBefore(windowStart) || sb.getShiftDate().isAfter(weekEnd)) {
+            return "Chỉ được đổi ca trong cùng tuần (Thứ 2 – Chủ nhật) với ca cần đổi";
+        }
+
+        LocalDate dateA = sa.getShiftDate();
+        LocalDate dateB = sb.getShiftDate();
+        if (dateA.equals(dateB)) {
+            if (sa.getShiftType() == sb.getShiftType()) {
+                return "Không thể đổi hai ca cùng loại trong cùng một ngày";
+            }
+        } else {
+            if (!shiftRepository.findByGuardIdAndShiftDateAndStatusNot(guardA.getId(), dateB, ShiftStatus.CANCELLED).isEmpty()) {
+                return guardA.getFullName() + " đã có ca trực khác vào ngày " + formatDate(dateB);
+            }
+            if (!shiftRepository.findByGuardIdAndShiftDateAndStatusNot(guardB.getId(), dateA, ShiftStatus.CANCELLED).isEmpty()) {
+                return guardB.getFullName() + " đã có ca trực khác vào ngày " + formatDate(dateA);
+            }
+        }
+        // A nhận Sb (bỏ ca Sa), B nhận Sa (bỏ ca Sb)
+        String restA = restAfterNightViolation(guardA, dateB, sb.getShiftType(), sa.getId());
+        if (restA != null) {
+            return restA;
+        }
+        return restAfterNightViolation(guardB, dateA, sa.getShiftType(), sb.getId());
+    }
+
+    /**
+     * Nghỉ sau ca đêm khi {@code guard} nhận ca loại {@code type} vào ngày {@code date}: ca sáng không ngay sau ca đêm hôm
+     * trước, ca đêm không khi hôm sau có ca sáng. Ca {@code givenUpShiftId} (ca bảo vệ nhường đi) không tính.
+     */
+    private String restAfterNightViolation(User guard, LocalDate date, ShiftType type, UUID givenUpShiftId) {
+        if (type == ShiftType.SHIFT_MORNING
+                && hasActiveShiftOfType(guard.getId(), date.minusDays(1), ShiftType.SHIFT_NIGHT, givenUpShiftId)) {
+            return guard.getFullName() + " vừa trực ca đêm hôm trước, không thể nhận ca sáng ngày " + formatDate(date);
+        }
+        if (type == ShiftType.SHIFT_NIGHT
+                && hasActiveShiftOfType(guard.getId(), date.plusDays(1), ShiftType.SHIFT_MORNING, givenUpShiftId)) {
+            return guard.getFullName() + " có ca sáng ngày hôm sau, không thể nhận ca đêm ngày " + formatDate(date);
+        }
+        return null;
+    }
+
+    private boolean hasActiveShiftOfType(UUID guardId, LocalDate date, ShiftType type, UUID excludedShiftId) {
+        return shiftRepository.findByGuardIdAndShiftDateAndStatusNot(guardId, date, ShiftStatus.CANCELLED).stream()
+                .filter(s -> excludedShiftId == null || !excludedShiftId.equals(s.getId()))
+                .anyMatch(s -> s.getShiftType() == type);
+    }
+
+    private static boolean sameUser(User a, User b) {
+        return a != null && b != null && a.getId() != null && a.getId().equals(b.getId());
+    }
+
+    private static String formatDate(LocalDate date) {
+        return date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
     }
 
     private String getShiftTypeName(ShiftType type) {
@@ -380,7 +369,8 @@ public class GuardShiftRequestService {
             throw new IllegalStateException("Yêu cầu đổi ca phải được gửi trước giờ bắt đầu ca ít nhất 2 giờ để kịp thời xác nhận");
         }
 
-        if (requestRepository.existsByShiftIdAndStatus(shift.getId(), GuardShiftRequestStatus.PENDING)) {
+        // Ca đã nằm trong một đơn chờ duyệt (là ca cần đổi / nghỉ hoặc là ca đối ứng của đơn khác)
+        if (requestRepository.existsPendingRequestInvolvingShifts(List.of(shift.getId()))) {
             throw new IllegalStateException("Ca trực này đã có một đơn đang chờ phê duyệt. Vui lòng chờ phản hồi trước khi gửi đơn mới.");
         }
 
@@ -396,22 +386,12 @@ public class GuardShiftRequestService {
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ca trực đối ứng của đồng nghiệp"));
 
             substituteGuard = targetShift.getGuard();
-            if (substituteGuard == null) {
-                throw new IllegalArgumentException("Ca trực đối ứng chưa có người đảm nhiệm");
+            String violation = swapRuleViolation(shift, targetShift, now);
+            if (violation != null) {
+                throw new IllegalStateException(violation);
             }
-
-            if (substituteGuard.getId().equals(requester.getId())) {
-                throw new IllegalArgumentException("Không thể chọn ca trực của chính mình để đổi");
-            }
-
-            if (targetShift.getStatus() != ShiftStatus.SCHEDULED) {
-                throw new IllegalStateException("Ca trực đối ứng phải ở trạng thái ĐÃ LÊN LỊCH");
-            }
-
-            // Lead time check for target shift
-            LocalDateTime targetStart = LocalDateTime.of(targetShift.getShiftDate(), targetShift.getStartTime());
-            if (now.isAfter(targetStart)) {
-                throw new IllegalStateException("Ca trực đối ứng đã diễn ra, không thể đổi");
+            if (requestRepository.existsPendingRequestInvolvingShifts(List.of(targetShift.getId()))) {
+                throw new IllegalStateException("Ca trực đối ứng đang nằm trong một đơn khác chờ phê duyệt, vui lòng chọn ca khác.");
             }
         }
 
@@ -502,13 +482,29 @@ public class GuardShiftRequestService {
         GuardShiftRequestAuditSnapshot oldRequestSnap = GuardShiftRequestAuditSnapshot.from(request);
         AuditActor reviewerActor = AuditActor.user(reviewer);
         GuardShift shift = request.getShift();
+        LocalDateTime now = LocalDateTime.now();
+
+        // Kiểm lại toàn bộ tại thời điểm duyệt, trước mọi thay đổi: sai điều nào -> 409, đơn giữ PENDING
+        if (shift == null) {
+            throw new ConcurrentReviewException("Ca trực đã bị xoá, vui lòng từ chối đơn");
+        }
 
         if (request.getRequestType() == GuardShiftRequestType.SWAP_SHIFT) {
             User substitute = request.getSubstituteGuard();
             GuardShift target = request.getTargetShift();
 
+            if (target == null) {
+                throw new ConcurrentReviewException("Ca trực đã bị xoá, vui lòng từ chối đơn");
+            }
             if (substitute == null) {
-                throw new IllegalStateException("Đơn đổi ca thiếu thông tin người trực thay");
+                throw new ConcurrentReviewException("Đơn đổi ca thiếu thông tin người trực thay, vui lòng từ chối đơn");
+            }
+            if (!sameUser(target.getGuard(), substitute) || !sameUser(shift.getGuard(), request.getRequester())) {
+                throw new ConcurrentReviewException("Ca trực đã được chuyển cho người khác sau khi gửi đơn, vui lòng từ chối đơn");
+            }
+            String violation = swapRuleViolation(shift, target, now);
+            if (violation != null) {
+                throw new ConcurrentReviewException("Đơn đổi ca không còn hợp lệ: " + violation + ". Vui lòng từ chối đơn");
             }
 
             // 1. Transfer shift Sa to substitute B
@@ -520,37 +516,47 @@ public class GuardShiftRequestService {
             recordShiftAudit(AuditAction.UPDATE, effectiveShift, oldShiftSnap, "Chấp thuận đổi ca trực", reviewerActor);
 
             // 2. Transfer target shift Sb to requester A (2-way mutual swap)
-            if (target != null) {
-                GuardShiftAuditSnapshot oldTargetSnap = GuardShiftAuditSnapshot.from(target);
-                target.setGuard(request.getRequester());
-                target.setNotes(buildNotes(target.getNotes(), "Đổi ca: Chuyển từ " + substitute.getFullName() + " sang " + request.getRequester().getFullName()));
-                GuardShift savedTarget = shiftRepository.save(target);
-                GuardShift effectiveTarget = savedTarget != null ? savedTarget : target;
-                recordShiftAudit(AuditAction.UPDATE, effectiveTarget, oldTargetSnap, "Chấp thuận đổi ca trực", reviewerActor);
+            GuardShiftAuditSnapshot oldTargetSnap = GuardShiftAuditSnapshot.from(target);
+            target.setGuard(request.getRequester());
+            target.setNotes(buildNotes(target.getNotes(), "Đổi ca: Chuyển từ " + substitute.getFullName() + " sang " + request.getRequester().getFullName()));
+            GuardShift savedTarget = shiftRepository.save(target);
+            GuardShift effectiveTarget = savedTarget != null ? savedTarget : target;
+            recordShiftAudit(AuditAction.UPDATE, effectiveTarget, oldTargetSnap, "Chấp thuận đổi ca trực", reviewerActor);
 
-                notifyUser(request.getRequester(), "Đổi ca trực thành công",
-                        String.format("Yêu cầu đổi ca đã được duyệt. Bạn tiếp nhận %s ngày %s của %s.",
-                                formatShiftType(target.getShiftType()), target.getShiftDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), substitute.getFullName()),
-                        request.getId());
-            }
+            notifyUser(request.getRequester(), "Đổi ca trực thành công",
+                    String.format("Yêu cầu đổi ca đã được duyệt. Bạn tiếp nhận %s ngày %s của %s.",
+                            formatShiftType(target.getShiftType()), formatDate(target.getShiftDate()), substitute.getFullName()),
+                    request.getId());
 
             notifyUser(substitute, "Hoán đổi ca trực",
                     String.format("Đơn đổi ca đã được phê duyệt. Bạn tiếp nhận %s ngày %s của %s.",
-                            formatShiftType(shift.getShiftType()), shift.getShiftDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")), request.getRequester().getFullName()),
+                            formatShiftType(shift.getShiftType()), formatDate(shift.getShiftDate()), request.getRequester().getFullName()),
                     request.getId());
 
         } else if (request.getRequestType() == GuardShiftRequestType.LEAVE_REQUEST) {
+            if (shift.getStatus() != ShiftStatus.SCHEDULED
+                    || now.isAfter(LocalDateTime.of(shift.getShiftDate(), shift.getStartTime()))) {
+                throw new ConcurrentReviewException("Ca trực không còn ở trạng thái ĐÃ LÊN LỊCH hoặc đã bắt đầu, vui lòng từ chối đơn");
+            }
+            if (!sameUser(shift.getGuard(), request.getRequester())) {
+                throw new ConcurrentReviewException("Ca trực đã được chuyển cho người khác sau khi gửi đơn, vui lòng từ chối đơn");
+            }
+
             // FM optionally provided substitute during approval
             if (reviewDto != null && reviewDto.getSubstituteGuardId() != null) {
                 User substitute = userRepository.findById(reviewDto.getSubstituteGuardId())
                         .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin người trực thay được chỉ định"));
 
+                if (substitute.getRole() != Role.GUARD || !Boolean.TRUE.equals(substitute.getIsActive())
+                        || substitute.getDeletedAt() != null) {
+                    throw new ConcurrentReviewException("Người trực thay không phải bảo vệ đang hoạt động");
+                }
                 // Validate substitute is not working today
                 List<GuardShift> subToday = shiftRepository.findByGuardIdAndShiftDateAndStatusNot(
                         substitute.getId(), shift.getShiftDate(), ShiftStatus.CANCELLED
                 );
                 if (!subToday.isEmpty()) {
-                    throw new IllegalArgumentException("Người trực thay đã có ca trực trong ngày này");
+                    throw new ConcurrentReviewException("Người trực thay đã có ca trực trong ngày này");
                 }
                 // Backward Circadian Check
                 if (shift.getShiftType() == ShiftType.SHIFT_MORNING) {
@@ -558,7 +564,7 @@ public class GuardShiftRequestService {
                             substitute.getId(), shift.getShiftDate().minusDays(1), ShiftStatus.CANCELLED
                     );
                     if (yest.stream().anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_NIGHT)) {
-                        throw new IllegalArgumentException("Người trực thay vừa trực ca đêm hôm trước, không thể nhận ca sáng");
+                        throw new ConcurrentReviewException("Người trực thay vừa trực ca đêm hôm trước, không thể nhận ca sáng");
                     }
                 }
                 // Forward Circadian Check
@@ -567,7 +573,7 @@ public class GuardShiftRequestService {
                             substitute.getId(), shift.getShiftDate().plusDays(1), ShiftStatus.CANCELLED
                     );
                     if (tomo.stream().anyMatch(s -> s.getShiftType() == ShiftType.SHIFT_MORNING)) {
-                        throw new IllegalArgumentException("Người trực thay có ca sáng vào ngày hôm sau, không thể nhận ca đêm");
+                        throw new ConcurrentReviewException("Người trực thay có ca sáng vào ngày hôm sau, không thể nhận ca đêm");
                     }
                 }
 
@@ -581,7 +587,7 @@ public class GuardShiftRequestService {
 
                 notifyUser(substitute, "Phân công trực thay ca trực",
                         String.format("Bạn được Quản lý phân công trực thay cho %s vào %s ngày %s.",
-                                request.getRequester().getFullName(), formatShiftType(shift.getShiftType()), shift.getShiftDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))),
+                                request.getRequester().getFullName(), formatShiftType(shift.getShiftType()), formatDate(shift.getShiftDate())),
                         request.getId());
             } else {
                 // No substitute assigned -> Cancel shift
@@ -595,7 +601,7 @@ public class GuardShiftRequestService {
 
             notifyUser(request.getRequester(), "Đơn xin nghỉ đã được duyệt",
                     String.format("Đơn xin nghỉ %s ngày %s của bạn đã được Quản lý phê duyệt.",
-                            formatShiftType(shift.getShiftType()), shift.getShiftDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))),
+                            formatShiftType(shift.getShiftType()), formatDate(shift.getShiftDate())),
                     request.getId());
         }
 
@@ -663,13 +669,28 @@ public class GuardShiftRequestService {
         }
         log.info("Request [{}] rejected by [{}]", requestId, reviewer.getFullName());
 
+        // Ca đã bị xoá (shift = null) -> lấy loại ca / ngày ca từ cột snapshot của đơn
+        GuardShift rejectedShift = request.getShift();
+        ShiftType rejectedType = rejectedShift != null ? rejectedShift.getShiftType() : shiftTypeOfSnapshot(request);
+        LocalDate rejectedDate = rejectedShift != null ? rejectedShift.getShiftDate() : request.getShiftDateSnapshot();
         notifyUser(request.getRequester(), "Yêu cầu ca trực bị từ chối",
                 String.format("Đơn %s cho %s ngày %s của bạn đã bị từ chối.",
                         request.getRequestType() == GuardShiftRequestType.SWAP_SHIFT ? "đổi ca" : "xin nghỉ",
-                        formatShiftType(request.getShift().getShiftType()), request.getShift().getShiftDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))),
+                        formatShiftType(rejectedType), rejectedDate != null ? formatDate(rejectedDate) : "không rõ"),
                 request.getId());
 
         return mapToDto(effectiveUpdated);
+    }
+
+    private static ShiftType shiftTypeOfSnapshot(GuardShiftRequest request) {
+        if (request.getShiftTypeSnapshot() == null) {
+            return null;
+        }
+        try {
+            return ShiftType.valueOf(request.getShiftTypeSnapshot());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private void recordShiftAudit(AuditAction action, GuardShift shift, GuardShiftAuditSnapshot oldSnap,
