@@ -6,6 +6,7 @@ import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
 import com.fa26se040.icss.dto.incident.IncidentEventDto;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.enums.IncidentStatus;
+import com.fa26se040.icss.exception.IncidentClaimNotAllowedException;
 import com.fa26se040.icss.exception.IncidentNotOfferedException;
 import com.fa26se040.icss.exception.IncidentOfferNotPendingException;
 import com.fa26se040.icss.service.SecurityIncidentService;
@@ -75,6 +76,10 @@ public class SecurityIncidentController {
             // V93 (BR-DSP-06): sự cố đang ở bước 1, bảo vệ này không có lời mời còn chờ. Mã lỗi ở field errorCode
             log.warn("Guard [{}] claimed incident [{}] without a pending offer: {}", guardEmail, id, e.getMessage());
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(HttpStatus.FORBIDDEN.value(), IncidentNotOfferedException.ERROR_CODE, e.getMessage()));
+        } catch (IncidentClaimNotAllowedException e) {
+            // G3–G5 (V154): không trong ca / là người bị nhận diện / đang giữ đủ số sự cố tối đa. Mã lỗi ở field errorCode
+            log.warn("Guard [{}] not allowed to claim incident [{}] ({}): {}", guardEmail, id, e.getErrorCode(), e.getMessage());
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(HttpStatus.FORBIDDEN.value(), e.getErrorCode(), e.getMessage()));
         } catch (IllegalStateException e) {
             log.warn("Conflict claiming incident [{}]: {}", id, e.getMessage());
             return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(HttpStatus.CONFLICT.value(), "INCIDENT_ALREADY_CLAIMED", e.getMessage()));

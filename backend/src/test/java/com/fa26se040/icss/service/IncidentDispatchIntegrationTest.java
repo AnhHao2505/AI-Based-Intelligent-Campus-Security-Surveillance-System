@@ -33,6 +33,7 @@ import com.fa26se040.icss.repository.FloorRepository;
 import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.IncidentDispatchOfferRepository;
 import com.fa26se040.icss.repository.IncidentDispatchPolicyRepository;
+import com.fa26se040.icss.repository.IncidentDispatchQueryRepository;
 import com.fa26se040.icss.repository.IncidentEscalationRepository;
 import com.fa26se040.icss.repository.SecurityIncidentRepository;
 import com.fa26se040.icss.repository.UserRepository;
@@ -107,6 +108,7 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
     @Autowired private IncidentEscalationRepository escalationRepository;
     @Autowired private IncidentDispatchOfferRepository offerRepository;
     @Autowired private IncidentDispatchPolicyRepository policyRepository;
+    @Autowired private IncidentDispatchQueryRepository dispatchQueryRepository;
     @Autowired private GuardShiftRepository guardShiftRepository;
     @Autowired private CameraRepository cameraRepository;
     @Autowired private AreaRepository areaRepository;
@@ -676,5 +678,48 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
         Set<UUID> invited = invitedGuardIds(response.getId());
         assertEquals(Math.min(step1Size, 2), invited.size());
         assertTrue(Set.of(gate1.getId(), gate2.getId()).containsAll(invited));
+    }
+
+    // ===== l–m. Điều kiện nhận sự cố (G3, G5 – V154) =====
+
+    @Test
+    @DisplayName("l. G3: claim ở BROADCAST, bảo vệ không có ca -> 403 INCIDENT_CLAIM_NOT_ON_SHIFT, sự cố vẫn NEW; bảo vệ đang trong ca -> 200")
+    void l_claimBroadcast_requiresGuardOnShift() throws Exception {
+        setDispatchEnabled("false");
+        User offShift = saveUser("GLOFF", Role.GUARD);
+        User onShift = patrolGuard("GLON");
+        IncidentDetailResponse response = ingestHigh();
+        assertEquals(IncidentDispatchStage.BROADCAST, reload(response.getId()).getDispatchStage());
+
+        MvcResult forbidden = postAs(offShift, "/api/incidents/" + response.getId() + "/claim");
+        assertEquals(403, forbidden.getResponse().getStatus(), forbidden.getResponse().getContentAsString());
+        assertEquals("INCIDENT_CLAIM_NOT_ON_SHIFT", json(forbidden).path("errorCode").asText());
+        assertEquals(IncidentStatus.NEW, reload(response.getId()).getStatus());
+
+        MvcResult ok = postAs(onShift, "/api/incidents/" + response.getId() + "/claim");
+        assertEquals(200, ok.getResponse().getStatus(), ok.getResponse().getContentAsString());
+        assertEquals(IncidentStatus.CLAIMED, reload(response.getId()).getStatus());
+    }
+
+    @Test
+    @DisplayName("m. G5: giữ 1 sự cố CLAIMED -> có trong findGuardIdsHoldingAtLeast(1), không có trong (2); "
+            + "INCIDENT_CLAIM_MAX_CONCURRENT = 1 (V154) -> claim sự cố thứ hai 403 INCIDENT_CLAIM_LIMIT_REACHED")
+    void m_claimLimitReached() throws Exception {
+        setDispatchEnabled("false");
+        assertEquals(1, systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT));
+        User guard = patrolGuard("GLIM");
+        IncidentDetailResponse first = ingestHigh();
+        IncidentDetailResponse second = ingestHigh();
+
+        MvcResult ok = postAs(guard, "/api/incidents/" + first.getId() + "/claim");
+        assertEquals(200, ok.getResponse().getStatus(), ok.getResponse().getContentAsString());
+        assertEquals(1L, dispatchQueryRepository.countClaimedByGuard(guard.getId()));
+        assertTrue(dispatchQueryRepository.findGuardIdsHoldingAtLeast(1).contains(guard.getId()));
+        assertFalse(dispatchQueryRepository.findGuardIdsHoldingAtLeast(2).contains(guard.getId()));
+
+        MvcResult limited = postAs(guard, "/api/incidents/" + second.getId() + "/claim");
+        assertEquals(403, limited.getResponse().getStatus(), limited.getResponse().getContentAsString());
+        assertEquals("INCIDENT_CLAIM_LIMIT_REACHED", json(limited).path("errorCode").asText());
+        assertEquals(IncidentStatus.NEW, reload(second.getId()).getStatus());
     }
 }

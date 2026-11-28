@@ -495,6 +495,7 @@ class SecurityIncidentServiceTest {
     void testClaimIncident_Success() {
         when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
         when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
         when(incidentRepository.saveAndFlush(any())).thenReturn(incident);
 
         IncidentClaimResponse result = incidentService.claimIncident(incident.getId(), guardUser.getEmail());
@@ -518,6 +519,41 @@ class SecurityIncidentServiceTest {
                 () -> incidentService.claimIncident(incident.getId(), guardUser.getEmail()));
 
         assertTrue(ex.getMessage().contains("Lê Văn Nhất"));
+        verify(incidentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("G3: claim ở BROADCAST khi bảo vệ không trong ca (C1) -> INCIDENT_CLAIM_NOT_ON_SHIFT, không ghi")
+    void claim_guardNotOnShift_rejected() {
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(false);
+
+        com.fa26se040.icss.exception.IncidentClaimNotAllowedException ex = assertThrows(
+                com.fa26se040.icss.exception.IncidentClaimNotAllowedException.class,
+                () -> incidentService.claimIncident(incident.getId(), guardUser.getEmail()));
+
+        assertEquals("INCIDENT_CLAIM_NOT_ON_SHIFT", ex.getErrorCode());
+        assertEquals("Bạn không trong ca trực nên không thể nhận sự cố này", ex.getMessage());
+        assertFalse(IllegalStateException.class.isAssignableFrom(ex.getClass()), "Không được rơi vào nhánh 409");
+        verify(incidentRepository, never()).saveAndFlush(any());
+        assertEquals(IncidentStatus.NEW, incident.getStatus());
+    }
+
+    @Test
+    @DisplayName("G4: bảo vệ là người bị nhận diện trong sự cố (so trim, không phân biệt hoa thường) -> INCIDENT_CLAIM_SUBJECT_CONFLICT")
+    void claim_guardIsSubject_rejected() {
+        guardUser.setUserCode("BV001");
+        incident.setSubjectUserCode(" bv001 ");
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
+
+        com.fa26se040.icss.exception.IncidentClaimNotAllowedException ex = assertThrows(
+                com.fa26se040.icss.exception.IncidentClaimNotAllowedException.class,
+                () -> incidentService.claimIncident(incident.getId(), guardUser.getEmail()));
+
+        assertEquals("INCIDENT_CLAIM_SUBJECT_CONFLICT", ex.getErrorCode());
         verify(incidentRepository, never()).saveAndFlush(any());
     }
 
@@ -582,6 +618,7 @@ class SecurityIncidentServiceTest {
 
         lenient().when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
         lenient().when(userRepository.findByEmail(guard2.getEmail())).thenReturn(Optional.of(guard2));
+        lenient().when(incidentRecipientResolver.isGuardOnShift(any(), any())).thenReturn(true);
 
         when(incidentRepository.findById(incident.getId()))
                 .thenReturn(Optional.of(incident));
@@ -638,6 +675,7 @@ class SecurityIncidentServiceTest {
     @DisplayName("OptimisticLockingFailureException khi 2 transaction ghi đè đồng thời -> Báo lỗi người tiếp nhận trước")
     void testClaimIncident_OptimisticLockingConflict() {
         when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
 
         User firstWinner = User.builder().id(UUID.randomUUID()).fullName("Bảo vệ Đi Trước").build();
         SecurityIncident freshInDb = SecurityIncident.builder()

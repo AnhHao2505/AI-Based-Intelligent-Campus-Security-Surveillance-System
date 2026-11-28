@@ -15,12 +15,14 @@ import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.IncidentDispatchStage;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentResolutionCategory;
 import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.enums.Role;
+import com.fa26se040.icss.exception.IncidentClaimNotAllowedException;
 import com.fa26se040.icss.exception.IncidentNotOfferedException;
 import com.fa26se040.icss.exception.IncidentOfferNotPendingException;
 import com.fa26se040.icss.repository.CameraRepository;
@@ -96,6 +98,8 @@ class SecurityIncidentServiceDispatchTest {
         when(incidentRepository.save(any())).thenReturn(saved);
         when(incidentSeverityResolver.resolve(any(), any(), any())).thenReturn(IncidentSeverity.HIGH);
         when(incidentRecipientResolver.findOnDutyGuards(any())).thenReturn(List.of(onDutyGuard));
+        // G3 (V154): claim chỉ được khi đang trong ca; mặc định bảo vệ của test đang trong ca
+        when(incidentRecipientResolver.isGuardOnShift(any(), any())).thenReturn(true);
     }
 
     private static IncidentEventDto event() {
@@ -225,6 +229,57 @@ class SecurityIncidentServiceDispatchTest {
 
         verify(incidentDispatchService, never()).hasActiveOffer(any(), any(), any());
         assertEquals(IncidentStatus.CLAIMED, saved.getStatus());
+    }
+
+    private void givenClaimLimit(int max) {
+        SystemConfigService config = mock(SystemConfigService.class);
+        when(config.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT)).thenReturn(max);
+        ReflectionTestUtils.setField(service, "systemConfigService", config);
+    }
+
+    @Test
+    @DisplayName("G5: đang giữ 1 sự cố CLAIMED, INCIDENT_CLAIM_MAX_CONCURRENT = 1 -> INCIDENT_CLAIM_LIMIT_REACHED, không ghi")
+    void claim_limitReached_rejected() {
+        givenClaimLimit(1);
+        when(incidentRepository.findById(saved.getId())).thenReturn(Optional.of(saved));
+        when(userRepository.findByEmail("g@fpt.edu.vn")).thenReturn(Optional.of(onDutyGuard));
+        when(incidentDispatchQueryRepository.countClaimedByGuard(onDutyGuard.getId())).thenReturn(1L);
+
+        IncidentClaimNotAllowedException ex = assertThrows(IncidentClaimNotAllowedException.class,
+                () -> service.claimIncident(saved.getId(), "g@fpt.edu.vn"));
+
+        assertEquals(IncidentClaimNotAllowedException.LIMIT_REACHED, ex.getErrorCode());
+        verify(incidentRepository, never()).saveAndFlush(any());
+        verify(incidentDispatchService, never()).onClaimed(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("G5: đang giữ 1 sự cố CLAIMED, INCIDENT_CLAIM_MAX_CONCURRENT = 2 -> nhận được")
+    void claim_belowLimit_succeeds() {
+        givenClaimLimit(2);
+        when(incidentRepository.findById(saved.getId())).thenReturn(Optional.of(saved));
+        when(userRepository.findByEmail("g@fpt.edu.vn")).thenReturn(Optional.of(onDutyGuard));
+        when(incidentDispatchQueryRepository.countClaimedByGuard(onDutyGuard.getId())).thenReturn(1L);
+        when(incidentRepository.saveAndFlush(saved)).thenReturn(saved);
+
+        service.claimIncident(saved.getId(), "g@fpt.edu.vn");
+
+        assertEquals(IncidentStatus.CLAIMED, saved.getStatus());
+        assertSame(onDutyGuard, saved.getClaimedBy());
+        verify(incidentDispatchService).onClaimed(eq(saved.getId()), eq(onDutyGuard.getId()), any());
+    }
+
+    @Test
+    @DisplayName("Thứ tự kiểm: lúc STEP1 không có lời mời -> INCIDENT_NOT_OFFERED, chưa xét ca trực (G3)")
+    void claimStep1_withoutOffer_checkedBeforeShift() {
+        saved.setDispatchStage(IncidentDispatchStage.STEP1);
+        when(incidentRepository.findById(saved.getId())).thenReturn(Optional.of(saved));
+        when(userRepository.findByEmail("g@fpt.edu.vn")).thenReturn(Optional.of(onDutyGuard));
+        when(incidentDispatchService.hasActiveOffer(eq(saved.getId()), eq(onDutyGuard.getId()), any())).thenReturn(false);
+        when(incidentRecipientResolver.isGuardOnShift(any(), any())).thenReturn(false);
+
+        assertThrows(IncidentNotOfferedException.class, () -> service.claimIncident(saved.getId(), "g@fpt.edu.vn"));
+        verify(incidentRecipientResolver, never()).isGuardOnShift(any(), any());
     }
 
     @Test

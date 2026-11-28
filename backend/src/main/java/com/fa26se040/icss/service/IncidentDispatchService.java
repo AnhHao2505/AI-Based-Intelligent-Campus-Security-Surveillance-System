@@ -146,7 +146,9 @@ public class IncidentDispatchService {
             log.info("[DISPATCH] incident={}: khu vực không gắn toà, bỏ qua bước 1", incident.getId());
             return List.of();
         }
-        Set<UUID> excluded = new HashSet<>(dispatchQueryRepository.findGuardIdsHoldingClaimed());
+        // G5 (V154): chỉ loại người đang giữ đủ INCIDENT_CLAIM_MAX_CONCURRENT sự cố CLAIMED
+        int maxClaims = systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT);
+        Set<UUID> excluded = new HashSet<>(dispatchQueryRepository.findGuardIdsHoldingAtLeast(maxClaims));
         excluded.addAll(offerRepository.findGuardIdsWithPendingOffer());
         Set<String> dispatchablePosts = dutyPostTypeRepository.findByIsActiveTrueOrderBySortOrderAscCodeAsc().stream()
                 .filter(p -> Boolean.TRUE.equals(p.getDispatchable()))

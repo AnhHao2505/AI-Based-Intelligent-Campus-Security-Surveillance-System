@@ -27,6 +27,7 @@ import com.fa26se040.icss.enums.IncidentResolutionCategory;
 import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.enums.Role;
+import com.fa26se040.icss.exception.IncidentClaimNotAllowedException;
 import com.fa26se040.icss.exception.IncidentNotOfferedException;
 import com.fa26se040.icss.exception.IncidentOfferNotPendingException;
 import com.fa26se040.icss.repository.CameraRepository;
@@ -886,6 +887,9 @@ public class SecurityIncidentService {
             throw new IncidentNotOfferedException("Sự cố đang được mời bảo vệ khác xử lý");
         }
 
+        // G3–G5 (V154): áp cho mọi dispatchStage, sau hai kiểm trên -> 403 kèm mã lỗi riêng
+        ensureGuardMayClaim(incident, guard, OffsetDateTime.now());
+
         try {
             SecurityIncidentAuditSnapshot oldSnap = SecurityIncidentAuditSnapshot.from(incident);
             incident.setStatus(IncidentStatus.CLAIMED);
@@ -941,6 +945,46 @@ public class SecurityIncidentService {
             }
             throw new IllegalStateException("Sự việc vừa được tiếp nhận bởi " + claimantName);
         }
+    }
+
+    /**
+     * Điều kiện nhận sự cố, theo thứ tự (G3–G5):
+     * <ol>
+     *   <li>G3: đang trong ca theo C1 (tài khoản bị khoá cũng rơi vào đây) -> {@code INCIDENT_CLAIM_NOT_ON_SHIFT};</li>
+     *   <li>G4: không phải người bị camera nhận diện ({@code subjectUserCode}, trim, không phân biệt hoa thường)
+     *   -> {@code INCIDENT_CLAIM_SUBJECT_CONFLICT};</li>
+     *   <li>G5: số sự cố CLAIMED đang giữ &lt; INCIDENT_CLAIM_MAX_CONCURRENT -> {@code INCIDENT_CLAIM_LIMIT_REACHED}.
+     *   Repository chưa inject (test dựng thủ công) thì bỏ qua bước này như các luồng dispatch khác.</li>
+     * </ol>
+     */
+    private void ensureGuardMayClaim(SecurityIncident incident, User guard, OffsetDateTime now) {
+        if (!incidentRecipientResolver.isGuardOnShift(guard, now)) {
+            throw new IncidentClaimNotAllowedException(IncidentClaimNotAllowedException.NOT_ON_SHIFT,
+                    "Bạn không trong ca trực nên không thể nhận sự cố này");
+        }
+        String subject = incident.getSubjectUserCode();
+        if (subject != null && !subject.isBlank() && guard.getUserCode() != null
+                && subject.trim().equalsIgnoreCase(guard.getUserCode().trim())) {
+            throw new IncidentClaimNotAllowedException(IncidentClaimNotAllowedException.SUBJECT_CONFLICT,
+                    "Bạn là người bị camera nhận diện trong sự cố này nên không thể tự nhận xử lý");
+        }
+        if (incidentDispatchQueryRepository != null) {
+            int max = claimMaxConcurrent();
+            long holding = incidentDispatchQueryRepository.countClaimedByGuard(guard.getId());
+            if (holding >= max) {
+                throw new IncidentClaimNotAllowedException(IncidentClaimNotAllowedException.LIMIT_REACHED,
+                        String.format("Bạn đang xử lý %d sự cố (tối đa %d cùng lúc). Hãy hoàn tất sự cố đang giữ trước khi nhận thêm",
+                                holding, max));
+            }
+        }
+    }
+
+    /** G5: INCIDENT_CLAIM_MAX_CONCURRENT; service chưa inject cấu hình (test dựng thủ công) -> mặc định. */
+    private int claimMaxConcurrent() {
+        if (systemConfigService == null) {
+            return Integer.parseInt(com.fa26se040.icss.enums.ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT.getDefaultValue());
+        }
+        return systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT);
     }
 
     @Transactional

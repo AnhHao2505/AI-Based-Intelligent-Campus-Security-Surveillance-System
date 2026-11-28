@@ -126,7 +126,8 @@ class IncidentDispatchServiceTest {
         User c = guard("C");
         UUID holdingClaimed = UUID.randomUUID();
         UUID hasPendingOffer = UUID.randomUUID();
-        when(dispatchQueryRepository.findGuardIdsHoldingClaimed()).thenReturn(List.of(holdingClaimed));
+        when(systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT)).thenReturn(1);
+        when(dispatchQueryRepository.findGuardIdsHoldingAtLeast(1L)).thenReturn(List.of(holdingClaimed));
         when(offerRepository.findGuardIdsWithPendingOffer()).thenReturn(List.of(hasPendingOffer));
         when(dutyPostTypeRepository.findByIsActiveTrueOrderBySortOrderAscCodeAsc()).thenReturn(List.of(
                 DutyPostType.builder().code("PATROL").dispatchable(true).build(),
@@ -141,6 +142,24 @@ class IncidentDispatchServiceTest {
         List<User> invited = service.selectStep1Guards(incident, policy(2, 30, false), NOW);
 
         assertEquals(2, invited.size());
+    }
+
+    @Test
+    @DisplayName("G5: INCIDENT_CLAIM_MAX_CONCURRENT = 2 -> không loại người đang giữ 1 sự cố, chỉ loại người đủ 2 và người có lời mời chờ")
+    void selectStep1Guards_claimLimitTwo_keepsGuardHoldingOne() {
+        UUID buildingId = UUID.randomUUID();
+        SecurityIncident incident = incidentInBuilding(buildingId);
+        User holdingOne = guard("Đang giữ 1 vụ");
+        UUID holdingTwo = UUID.randomUUID();
+        when(systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT)).thenReturn(2);
+        when(dispatchQueryRepository.findGuardIdsHoldingAtLeast(2L)).thenReturn(List.of(holdingTwo));
+        when(offerRepository.findGuardIdsWithPendingOffer()).thenReturn(List.of());
+        when(dutyPostTypeRepository.findByIsActiveTrueOrderBySortOrderAscCodeAsc()).thenReturn(List.of());
+        when(incidentRecipientResolver.findDispatchCandidates(eq(NOW), eq(buildingId), eq("NV001"),
+                eq(Set.of(holdingTwo)), any(), eq(Set.of())))
+                .thenReturn(List.of(holdingOne));
+
+        assertEquals(List.of(holdingOne), service.selectStep1Guards(incident, policy(2, 30, false), NOW));
     }
 
     @Test
