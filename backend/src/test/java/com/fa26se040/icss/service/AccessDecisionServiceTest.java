@@ -26,7 +26,7 @@ import com.fa26se040.icss.repository.AreaAssignedPersonnelRepository;
 import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.CameraRepository;
 import com.fa26se040.icss.repository.GuardIncidentAccessRepository;
-import com.fa26se040.icss.repository.GuardShiftRepository;
+import com.fa26se040.icss.repository.OnDutyGuardQueryRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -1581,14 +1581,16 @@ class AccessDecisionServiceTest {
         verify(cameraAccessLogService, never()).recordAccessLog(any(), any());
     }
 
-    @Test
-    @DisplayName("Phase 3 (CORRIDOR): ban đêm cho phép Bảo vệ đang trong ca trực đi tuần hành lang, từ chối Bảo vệ hết ca và Sinh viên")
-    void phase3_corridorCamera_nightRuleExemptsOnShiftGuardOnly() {
-        GuardShiftRepository guardShiftRepository = mock(GuardShiftRepository.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(accessDecisionService, "guardShiftRepository", guardShiftRepository);
+    // ===== L2 (C1): bảo vệ qua camera hành lang dùng chung định nghĩa "đang trong ca" của IncidentRecipientResolver =====
+
+    /** Resolver thật trên query ca giả lập, N = 5 phút; trả về query để test khai báo ca. */
+    private OnDutyGuardQueryRepository useRealShiftResolver() {
+        OnDutyGuardQueryRepository shiftQuery = mock(OnDutyGuardQueryRepository.class);
+        lenient().when(systemConfigService.getIntWithinBounds(ConfigKey.GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES)).thenReturn(5);
+        org.springframework.test.util.ReflectionTestUtils.setField(accessDecisionService, "incidentRecipientResolver",
+                new IncidentRecipientResolver(shiftQuery, systemConfigService));
         lenient().when(systemConfigService.getString(ConfigKey.AI_AFTER_HOUR_START)).thenReturn("22:00");
         lenient().when(systemConfigService.getString(ConfigKey.AI_AFTER_HOUR_END)).thenReturn("06:00");
-
         Camera corridorCam = Camera.builder()
                 .cameraCode("CAM-CORR-01")
                 .name("Hành lang Cánh Đông Tầng 1")
@@ -1597,31 +1599,40 @@ class AccessDecisionServiceTest {
                 .area(null)
                 .build();
         when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-CORR-01")).thenReturn(Optional.of(corridorCam));
+        return shiftQuery;
+    }
+
+    private static GuardShift nightShiftOf(User guard, OffsetDateTime at, ShiftStatus status) {
+        return GuardShift.builder()
+                .guard(guard)
+                .shiftDate(at.atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate())
+                .startTime(java.time.LocalTime.of(22, 0))
+                .endTime(java.time.LocalTime.of(6, 0))
+                .status(status)
+                .build();
+    }
+
+    @Test
+    @DisplayName("Phase 3 (CORRIDOR): ban đêm cho phép Bảo vệ đang trong ca trực đi tuần hành lang, từ chối Bảo vệ hết ca và Sinh viên")
+    void phase3_corridorCamera_nightRuleExemptsOnShiftGuardOnly() {
+        OnDutyGuardQueryRepository shiftQuery = useRealShiftResolver();
 
         User onDutyGuard = guard("BV001", "Bảo Vệ Ca Đêm");
         when(userRepository.findByUserCodeAndDeletedAtIsNull("BV001")).thenReturn(Optional.of(onDutyGuard));
         OffsetDateTime nightAt = at(23);
-        GuardShift nightShift = GuardShift.builder()
-                .guard(onDutyGuard)
-                .shiftDate(nightAt.atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate())
-                .startTime(java.time.LocalTime.of(22, 0))
-                .endTime(java.time.LocalTime.of(6, 0))
-                .status(ShiftStatus.CHECKED_IN)
-                .build();
-        when(guardShiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
-                eq(onDutyGuard.getId()), any(), any()))
-                .thenReturn(List.of(nightShift));
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(onDutyGuard.getId()), any(), any(), any()))
+                .thenReturn(List.of(nightShiftOf(onDutyGuard, nightAt, ShiftStatus.CHECKED_IN)));
 
         var guardAllowed = accessDecisionService.checkCameraEntry("CAM-CORR-01", "BV001", nightAt);
         assertTrue(guardAllowed.isAllowed());
         assertEquals("Hành lang Cánh Đông Tầng 1", guardAllowed.getAreaName());
         assertNull(guardAllowed.getAreaId());
+        assertTrue(guardAllowed.getReason().contains("đang trong ca trực"));
 
         // Bảo vệ KHÔNG có ca trực -> từ chối
         User offDutyGuard = guard("BV002", "Bảo Vệ Nghỉ Ca");
         when(userRepository.findByUserCodeAndDeletedAtIsNull("BV002")).thenReturn(Optional.of(offDutyGuard));
-        when(guardShiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
-                eq(offDutyGuard.getId()), any(), any()))
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(offDutyGuard.getId()), any(), any(), any()))
                 .thenReturn(List.of());
         var offDutyDenied = accessDecisionService.checkCameraEntry("CAM-CORR-01", "BV002", nightAt);
         assertFalse(offDutyDenied.isAllowed());
@@ -1632,5 +1643,61 @@ class AccessDecisionServiceTest {
         var studentDenied = accessDecisionService.checkCameraEntry("CAM-CORR-01", student.getUserCode(), nightAt);
         assertFalse(studentDenied.isAllowed());
         assertTrue(studentDenied.getReason().contains("ngoài giờ"));
+    }
+
+    @Test
+    @DisplayName("L2 (C1): ca SCHEDULED đã quá start + N, chưa nhận ca, đi qua camera hành lang -> từ chối, lý do không có ca trực")
+    void corridor_scheduledOverdueGuard_notOnShift() {
+        OnDutyGuardQueryRepository shiftQuery = useRealShiftResolver();
+        User lateGuard = guard("BV003", "Bảo Vệ Chưa Nhận Ca");
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("BV003")).thenReturn(Optional.of(lateGuard));
+        OffsetDateTime at2210 = DAY.withHour(22).withMinute(10);
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(lateGuard.getId()), any(), any(), any()))
+                .thenReturn(List.of(nightShiftOf(lateGuard, at2210, ShiftStatus.SCHEDULED)));
+
+        var denied = accessDecisionService.checkCameraEntry("CAM-CORR-01", "BV003", at2210);
+
+        assertFalse(denied.isAllowed());
+        assertEquals(AccessSource.NONE, denied.getSource());
+        assertTrue(denied.getReason().contains("không có ca trực"), denied.getReason());
+    }
+
+    @Test
+    @DisplayName("L2 (C1): CHECKED_IN trong khung ca -> cho đi, lý do đang trong ca trực; SCHEDULED còn trong khung nhận ca cũng tính")
+    void corridor_checkedInOrScheduledWithinWindow_onShift() {
+        OnDutyGuardQueryRepository shiftQuery = useRealShiftResolver();
+        User checkedIn = guard("BV004", "Bảo Vệ Đang Trực");
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("BV004")).thenReturn(Optional.of(checkedIn));
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(checkedIn.getId()), any(), any(), any()))
+                .thenReturn(List.of(nightShiftOf(checkedIn, at(23), ShiftStatus.CHECKED_IN)));
+        User arriving = guard("BV005", "Bảo Vệ Sắp Nhận Ca");
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("BV005")).thenReturn(Optional.of(arriving));
+        OffsetDateTime at2157 = DAY.withHour(21).withMinute(57);
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(arriving.getId()), any(), any(), any()))
+                .thenReturn(List.of(nightShiftOf(arriving, at2157, ShiftStatus.SCHEDULED)));
+
+        var allowed = accessDecisionService.checkCameraEntry("CAM-CORR-01", "BV004", at(23));
+        var arrivingAllowed = accessDecisionService.checkCameraEntry("CAM-CORR-01", "BV005", at2157);
+
+        assertTrue(allowed.isAllowed());
+        assertTrue(allowed.getReason().contains("đang trong ca trực"), allowed.getReason());
+        assertTrue(arrivingAllowed.isAllowed());
+        assertTrue(arrivingAllowed.getReason().contains("đang trong ca trực"), arrivingAllowed.getReason());
+    }
+
+    @Test
+    @DisplayName("L2: CHECKED_IN nhưng tài khoản bị khoá -> từ chối ở bước tài khoản (Tài khoản đã bị vô hiệu hoá), không xét ca")
+    void corridor_checkedInButLockedGuard_denied() {
+        OnDutyGuardQueryRepository shiftQuery = useRealShiftResolver();
+        User locked = guard("BV006", "Bảo Vệ Bị Khoá");
+        locked.setIsActive(false);
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("BV006")).thenReturn(Optional.of(locked));
+
+        var denied = accessDecisionService.checkCameraEntry("CAM-CORR-01", "BV006", at(23));
+
+        assertFalse(denied.isAllowed());
+        assertFalse(denied.getReason().contains("đang trong ca trực"), denied.getReason());
+        assertTrue(denied.getReason().contains("vô hiệu hoá"), denied.getReason());
+        verify(shiftQuery, never()).findByGuardIdAndStatusInAndShiftDateBetween(any(), any(), any(), any());
     }
 }
