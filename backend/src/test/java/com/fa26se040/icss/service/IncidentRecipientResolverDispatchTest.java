@@ -3,10 +3,12 @@ package com.fa26se040.icss.service;
 import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
 import com.fa26se040.icss.repository.OnDutyGuardQueryRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,8 +44,16 @@ class IncidentRecipientResolverDispatchTest {
     @Mock
     private OnDutyGuardQueryRepository onDutyGuardQueryRepository;
 
+    @Mock
+    private SystemConfigService systemConfigService;
+
     @InjectMocks
     private IncidentRecipientResolver resolver;
+
+    @BeforeEach
+    void stubCheckInWindow() {
+        lenient().when(systemConfigService.getIntWithinBounds(ConfigKey.GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES)).thenReturn(5);
+    }
 
     private static User guard(String code) {
         return User.builder().id(UUID.randomUUID()).userCode(code).fullName("Bảo vệ " + code).role(Role.GUARD).build();
@@ -64,7 +74,8 @@ class IncidentRecipientResolverDispatchTest {
     }
 
     private void given(GuardShift... shifts) {
-        when(onDutyGuardQueryRepository.findByStatusAndShiftDateBetween(eq(ShiftStatus.CHECKED_IN), any(), any()))
+        when(onDutyGuardQueryRepository.findByStatusInAndShiftDateBetween(
+                eq(IncidentRecipientResolver.ACTIVE_ASSIGNED_STATUSES), any(), any()))
                 .thenReturn(List.of(shifts));
     }
 

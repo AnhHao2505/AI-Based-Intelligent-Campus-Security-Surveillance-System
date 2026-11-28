@@ -231,12 +231,12 @@ class SecurityIncidentServiceTest {
         User offShift = guard("Bảo vệ hết ca");
         LocalDateTime nowVn = LocalDateTime.now(VN_ZONE);
         OnDutyGuardQueryRepository shiftQuery = mock(OnDutyGuardQueryRepository.class);
-        when(shiftQuery.findByStatusAndShiftDateBetween(eq(ShiftStatus.CHECKED_IN), any(), any())).thenReturn(List.of(
+        when(shiftQuery.findByStatusInAndShiftDateBetween(any(), any(), any())).thenReturn(List.of(
                 checkedInShift(onDuty, nowVn.minusHours(1), nowVn.plusHours(1)),
                 checkedInShift(offShift, nowVn.minusHours(3), nowVn.minusHours(1))));
         SecurityIncidentService service = new SecurityIncidentService(incidentRepository, cameraRepository, userRepository,
                 messagingTemplate, cameraAccessLogService, guardShiftRepository,
-                new IncidentRecipientResolver(shiftQuery), incidentEscalationRepository, mock(IncidentSeverityResolver.class), null);
+                new IncidentRecipientResolver(shiftQuery, mock(SystemConfigService.class)), incidentEscalationRepository, mock(IncidentSeverityResolver.class), null);
 
         IncidentDetailResponse result = service.ingestIncident(alertEvent());
 

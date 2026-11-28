@@ -3,6 +3,7 @@ package com.fa26se040.icss.service;
 import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.repository.OnDutyGuardQueryRepository;
 import com.fa26se040.icss.util.StringNormalizer;
@@ -40,24 +41,84 @@ public class IncidentRecipientResolver {
             Set.of(ShiftStatus.SCHEDULED, ShiftStatus.CHECKED_IN, ShiftStatus.COMPLETED);
 
     private final OnDutyGuardQueryRepository onDutyGuardQueryRepository;
+    private final SystemConfigService systemConfigService;
 
     /**
-     * BR-IE-02: bảo vệ đang trực = có ca CHECKED_IN mà {@code now} (giờ Việt Nam) nằm trong [start, end).
-     * Ca qua đêm (end &lt; start) kết thúc vào ngày hôm sau, nên chỉ cần xét ca của hôm nay và hôm qua.
-     * Ca CHECKED_IN đã quá giờ kết thúc (quên trả ca) bị loại. Tài khoản bị vô hiệu hoá hoặc đã xoá mềm bị loại
-     * dù còn ca CHECKED_IN. Nhiều ca khớp -> mỗi bảo vệ một lần, giữ thứ tự ca.
+     * C1: true nếu bảo vệ đang trong ca tại thời điểm {@code at} (giờ Việt Nam). Định nghĩa dùng chung cho nhận cảnh báo,
+     * nhận sự cố, miễn cảnh báo xâm nhập ban đêm và module ra vào.
+     *
+     * <p>Đang trong ca = tài khoản đang hoạt động ({@code isActive = true}, {@code deletedAt IS NULL}) và có ít nhất một
+     * ca của hôm qua hoặc hôm nay thoả {@link #isOnShift}. Ca qua đêm (end &lt; start) kết thúc vào ngày hôm sau.</p>
+     */
+    public boolean isGuardOnShift(User guard, OffsetDateTime at) {
+        if (guard == null || guard.getId() == null || at == null || !isActiveAccount(guard)) {
+            return false;
+        }
+        LocalDateTime nowLocal = at.atZoneSameInstant(VN_ZONE).toLocalDateTime();
+        LocalDate today = nowLocal.toLocalDate();
+        int window = checkInWindowMinutes();
+        List<GuardShift> shifts = onDutyGuardQueryRepository.findByGuardIdAndStatusInAndShiftDateBetween(
+                guard.getId(), ACTIVE_ASSIGNED_STATUSES, today.minusDays(1), today);
+        if (shifts == null) {
+            return false;
+        }
+        for (GuardShift shift : shifts) {
+            if (isOnShift(shift, nowLocal, window)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * C1 cho một ca, N = {@code checkInWindowMinutes} (GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES):
+     * <ul>
+     *   <li>CHECKED_IN: start − N ≤ now &lt; end;</li>
+     *   <li>SCHEDULED: start − N ≤ now ≤ start + N (còn trong khung nhận ca);</li>
+     *   <li>trạng thái khác: không.</li>
+     * </ul>
+     * Ca qua đêm (end &lt; start): end thuộc ngày hôm sau.
+     */
+    static boolean isOnShift(GuardShift shift, LocalDateTime nowLocal, int checkInWindowMinutes) {
+        if (shift == null || nowLocal == null || shift.getStatus() == null || shift.getShiftDate() == null
+                || shift.getStartTime() == null || shift.getEndTime() == null) {
+            return false;
+        }
+        LocalDateTime start = shift.getShiftDate().atTime(shift.getStartTime());
+        LocalDateTime earliest = start.minusMinutes(checkInWindowMinutes);
+        if (nowLocal.isBefore(earliest)) {
+            return false;
+        }
+        return switch (shift.getStatus()) {
+            case CHECKED_IN -> nowLocal.isBefore(shiftEnd(shift));
+            case SCHEDULED -> !nowLocal.isAfter(start.plusMinutes(checkInWindowMinutes));
+            default -> false;
+        };
+    }
+
+    /** N của C1, đọc mỗi lần gọi để sửa trên màn Cấu hình có hiệu lực ngay. */
+    private int checkInWindowMinutes() {
+        return systemConfigService.getIntWithinBounds(ConfigKey.GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES);
+    }
+
+    /**
+     * BR-IE-02 (C1): bảo vệ đang trực = có ca SCHEDULED hoặc CHECKED_IN của hôm nay / hôm qua thoả {@link #isOnShift}
+     * tại {@code now} (giờ Việt Nam). Ca CHECKED_IN đã quá giờ kết thúc (quên trả ca) và ca SCHEDULED đã quá khung nhận
+     * ca bị loại. Tài khoản bị vô hiệu hoá hoặc đã xoá mềm bị loại dù còn ca. Nhiều ca khớp -> mỗi bảo vệ một lần, giữ
+     * thứ tự ca.
      */
     public List<User> findOnDutyGuards(OffsetDateTime now) {
         LocalDateTime nowLocal = now.atZoneSameInstant(VN_ZONE).toLocalDateTime();
         LocalDate today = nowLocal.toLocalDate();
+        int window = checkInWindowMinutes();
 
-        List<GuardShift> shifts = onDutyGuardQueryRepository.findByStatusAndShiftDateBetween(
-                ShiftStatus.CHECKED_IN, today.minusDays(1), today);
+        List<GuardShift> shifts = onDutyGuardQueryRepository.findByStatusInAndShiftDateBetween(
+                ACTIVE_ASSIGNED_STATUSES, today.minusDays(1), today);
 
         Map<UUID, User> guards = new LinkedHashMap<>();
         for (GuardShift shift : shifts) {
             User guard = shift.getGuard();
-            if (guard == null || guard.getId() == null || !isActiveAccount(guard) || !isWithinShift(shift, nowLocal)) {
+            if (guard == null || guard.getId() == null || !isActiveAccount(guard) || !isOnShift(shift, nowLocal, window)) {
                 continue;
             }
             guards.putIfAbsent(guard.getId(), guard);
@@ -66,23 +127,24 @@ public class IncidentRecipientResolver {
     }
 
     /**
-     * V151: tìm bảo vệ đang trực (CHECKED_IN, trong khung giờ, tài khoản hoạt động) thuộc toà nhà của camera.
+     * V151: tìm bảo vệ đang trực (C1, tài khoản hoạt động) thuộc toà nhà của camera.
      * Nếu camera chưa gắn toà nhà hoặc toà nhà đó hiện không có ca trực nào khớp, fallback trả về toàn bộ
-     * bảo vệ đang CHECKED_IN toàn khuôn viên để không bỏ sót cảnh báo mất góc nhìn camera.
+     * bảo vệ đang trực toàn khuôn viên để không bỏ sót cảnh báo mất góc nhìn camera.
      */
     public List<User> findOnDutyGuardsForCameraBuilding(OffsetDateTime now, UUID buildingId, String buildingName) {
         LocalDateTime nowLocal = now.atZoneSameInstant(VN_ZONE).toLocalDateTime();
         LocalDate today = nowLocal.toLocalDate();
         boolean hasBuildingName = buildingName != null && !buildingName.isBlank();
+        int window = checkInWindowMinutes();
 
-        List<GuardShift> shifts = onDutyGuardQueryRepository.findByStatusAndShiftDateBetween(
-                ShiftStatus.CHECKED_IN, today.minusDays(1), today);
+        List<GuardShift> shifts = onDutyGuardQueryRepository.findByStatusInAndShiftDateBetween(
+                ACTIVE_ASSIGNED_STATUSES, today.minusDays(1), today);
 
         Map<UUID, User> allOnDuty = new LinkedHashMap<>();
         Map<UUID, User> matchedBuilding = new LinkedHashMap<>();
         for (GuardShift shift : shifts) {
             User guard = shift.getGuard();
-            if (guard == null || guard.getId() == null || !isActiveAccount(guard) || !isWithinShift(shift, nowLocal)) {
+            if (guard == null || guard.getId() == null || !isActiveAccount(guard) || !isOnShift(shift, nowLocal, window)) {
                 continue;
             }
             allOnDuty.putIfAbsent(guard.getId(), guard);
@@ -103,7 +165,7 @@ public class IncidentRecipientResolver {
     /**
      * V93 (BR-DSP-02, BR-DSP-13, BR-GB-07): ứng viên bước 1 của một sự cố. Không đổi {@link #findOnDutyGuards}.
      *
-     * <p>Bắt đầu từ cùng tập ca như {@link #findOnDutyGuards} (CHECKED_IN, trong khung giờ, tài khoản hoạt động), rồi giữ
+     * <p>Bắt đầu từ cùng tập ca như {@link #findOnDutyGuards} (C1, tài khoản hoạt động), rồi giữ
      * bảo vệ: ca có toà và toà của ca = {@code incidentBuildingId} (ca không có toà -> không vào bước 1) · có phiên STOMP
      * từ mobile · không nằm trong {@code excludedGuardIds} (đang giữ sự cố CLAIMED, đang có lời mời chờ) · khác người bị
      * nhận diện trong sự cố ({@code subjectUserCode}, so không phân biệt hoa thường).</p>
@@ -124,15 +186,16 @@ public class IncidentRecipientResolver {
         LocalDate today = nowLocal.toLocalDate();
         String subject = subjectUserCode == null || subjectUserCode.isBlank()
                 ? null : subjectUserCode.trim().toUpperCase(Locale.ROOT);
+        int window = checkInWindowMinutes();
 
-        List<GuardShift> shifts = onDutyGuardQueryRepository.findByStatusAndShiftDateBetween(
-                ShiftStatus.CHECKED_IN, today.minusDays(1), today);
+        List<GuardShift> shifts = onDutyGuardQueryRepository.findByStatusInAndShiftDateBetween(
+                ACTIVE_ASSIGNED_STATUSES, today.minusDays(1), today);
 
         Map<UUID, User> eligible = new LinkedHashMap<>();
         Map<UUID, User> atDispatchablePost = new LinkedHashMap<>();
         for (GuardShift shift : shifts) {
             User guard = shift.getGuard();
-            if (guard == null || guard.getId() == null || !isActiveAccount(guard) || !isWithinShift(shift, nowLocal)) {
+            if (guard == null || guard.getId() == null || !isActiveAccount(guard) || !isOnShift(shift, nowLocal, window)) {
                 continue;
             }
             if (shift.getBuilding() == null || !incidentBuildingId.equals(shift.getBuilding().getId())) {
@@ -260,10 +323,14 @@ public class IncidentRecipientResolver {
             return false;
         }
         LocalDateTime start = shift.getShiftDate().atTime(shift.getStartTime());
+        return !nowLocal.isBefore(start) && nowLocal.isBefore(shiftEnd(shift));
+    }
+
+    /** Giờ kết thúc ca (giờ Việt Nam); end &lt; start -> end thuộc ngày hôm sau. */
+    static LocalDateTime shiftEnd(GuardShift shift) {
         LocalDate endDate = shift.getEndTime().isBefore(shift.getStartTime())
                 ? shift.getShiftDate().plusDays(1)
                 : shift.getShiftDate();
-        LocalDateTime end = endDate.atTime(shift.getEndTime());
-        return !nowLocal.isBefore(start) && nowLocal.isBefore(end);
+        return endDate.atTime(shift.getEndTime());
     }
 }

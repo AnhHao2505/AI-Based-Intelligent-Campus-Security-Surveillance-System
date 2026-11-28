@@ -76,7 +76,7 @@ class CameraHealthAlertServiceTest {
 
     @BeforeEach
     void setUp() {
-        incidentRecipientResolver = new IncidentRecipientResolver(onDutyGuardQueryRepository);
+        incidentRecipientResolver = new IncidentRecipientResolver(onDutyGuardQueryRepository, systemConfigService);
         alertService = new CameraHealthAlertService(
                 inAppNotificationService,
                 userRepository,
@@ -137,7 +137,7 @@ class CameraHealthAlertServiceTest {
     @Test
     @DisplayName("V151: Đạt ngưỡng cấu hình động (45s) -> gửi đúng 1 thông báo kèm Tòa · Tầng, chỉ đẩy mobile cho bảo vệ toà Alpha, và tự gỡ khi ONLINE lại")
     void offlineReachesConfiguredThreshold_sendsOnceWithFloorAndRecoversCleanly() {
-        when(onDutyGuardQueryRepository.findByStatusAndShiftDateBetween(eq(ShiftStatus.CHECKED_IN), any(), any()))
+        when(onDutyGuardQueryRepository.findByStatusInAndShiftDateBetween(any(), any(), any()))
                 .thenReturn(List.of(activeShift(guardAlpha, alphaBuilding), activeShift(guardBeta, betaBuilding)));
 
         // Nhịp 0s: bắt đầu rớt ONLINE -> OFFLINE (chưa đủ 45s)
@@ -209,7 +209,7 @@ class CameraHealthAlertServiceTest {
     void dynamicConfigThresholdAndCampusWideGuardFallback() {
         when(systemConfigService.getInt(ConfigKey.NOTIFICATION_CAMERA_OFFLINE_SECONDS)).thenReturn(90);
         // Chỉ có guardBeta trực ở Tòa Beta, Tòa Alpha không có ai trực -> fallback gửi cho guardBeta
-        when(onDutyGuardQueryRepository.findByStatusAndShiftDateBetween(eq(ShiftStatus.CHECKED_IN), any(), any()))
+        when(onDutyGuardQueryRepository.findByStatusInAndShiftDateBetween(any(), any(), any()))
                 .thenReturn(List.of(activeShift(guardBeta, betaBuilding)));
 
         alertService.recordStatus(alphaCamera, OperationalStatus.ONLINE, OperationalStatus.OFFLINE, T0);
