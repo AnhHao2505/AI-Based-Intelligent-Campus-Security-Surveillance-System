@@ -136,6 +136,8 @@ icss:
     # Nhịp 1 phút của NotificationScanScheduler (V113). Chu kỳ từng job thông báo đọc từ NOTIFICATION_STARTING_SOON_SCAN_MINUTES /
     # NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES (system_configurations), không đặt ở đây
     notification-scan-tick-cron: ${NOTIFICATION_SCAN_TICK_CRON:0 * * * * *}
+    # Nhịp job tự đánh vắng mặt ca trực (GuardShiftAbsentScanJob, V154); chu kỳ quét thật là GUARD_SHIFT_ABSENT_SCAN_MINUTES
+    guard-shift-absent-scan-tick-cron: ${GUARD_SHIFT_ABSENT_SCAN_TICK_CRON:0 * * * * *}
     event-mode-tick-cron: ${EVENT_MODE_TICK_CRON:0 */1 * * * *}
     guest-visit-tick-cron: ${GUEST_VISIT_TICK_CRON:0 */1 * * * *}
     # Dọn nhật ký ra vào tại camera (số ngày giữ: ENTRY_LOG_RETENTION_DAYS trong system_configurations)

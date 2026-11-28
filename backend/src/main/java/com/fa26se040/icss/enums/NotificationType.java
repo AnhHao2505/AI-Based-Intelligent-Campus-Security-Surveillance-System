@@ -40,5 +40,7 @@ public enum NotificationType {
     // PR-AU (V111): ADMIN nhận khi một tài khoản có thật bị khoá đăng nhập tạm thời do sai mật khẩu nhiều lần
     ACCOUNT_LOCKED,
     // V151: camera đang ONLINE bị mất kết nối đột ngột quá NOTIFICATION_CAMERA_OFFLINE_SECONDS giây
-    CAMERA_OFFLINE
+    CAMERA_OFFLINE,
+    // V154: bảo vệ nhận khi FM xác nhận có mặt, chuyển ca VẮNG MẶT sang ĐANG TRỰC
+    SHIFT_PRESENCE_CONFIRMED
 }

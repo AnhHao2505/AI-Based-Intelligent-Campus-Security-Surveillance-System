@@ -1,5 +1,6 @@
 package com.fa26se040.icss.entity;
 
+import com.fa26se040.icss.enums.AttendanceAdjustReason;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
 import jakarta.persistence.Column;
@@ -101,6 +102,21 @@ public class GuardShift {
     @Column(name = "duty_post_code", nullable = false, length = 30)
     @Builder.Default
     private String dutyPostCode = DutyPostType.DEFAULT_CODE;
+
+    // V154: lần FM chuyển ca ABSENT -> CHECKED_IN (người, thời điểm, lý do, ghi chú xác minh)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "attendance_adjusted_by")
+    private User attendanceAdjustedBy;
+
+    @Column(name = "attendance_adjusted_at")
+    private OffsetDateTime attendanceAdjustedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "attendance_adjust_reason", length = 30)
+    private AttendanceAdjustReason attendanceAdjustReason;
+
+    @Column(name = "attendance_adjust_note", columnDefinition = "TEXT")
+    private String attendanceAdjustNote;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;

@@ -4,6 +4,9 @@ import com.fa26se040.icss.dto.accesscontrol.snapshot.GuardShiftAuditSnapshot;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.GuardShiftBatchAuditSnapshot;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.GuardTeamAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
+import com.fa26se040.icss.dto.guard.AttendanceAdjustmentDto;
+import com.fa26se040.icss.dto.guard.ConfirmPresenceRequest;
+import com.fa26se040.icss.dto.guard.GuardShiftAbsenceDto;
 import com.fa26se040.icss.dto.guard.BuildingRotationReportResponse;
 import com.fa26se040.icss.dto.guard.GuardShiftCreateRequest;
 import com.fa26se040.icss.dto.guard.GuardShiftDto;
@@ -11,10 +14,12 @@ import com.fa26se040.icss.dto.guard.GuardShiftUpdateRequest;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.GuardShift;
+import com.fa26se040.icss.entity.Notification;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.ConfigKey;
+import com.fa26se040.icss.enums.NotificationType;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
@@ -22,17 +27,22 @@ import com.fa26se040.icss.entity.DutyPostType;
 import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.BuildingRepository;
 import com.fa26se040.icss.repository.DutyPostTypeRepository;
+import com.fa26se040.icss.exception.ConcurrentReviewException;
 import com.fa26se040.icss.repository.GuardShiftRepository;
+import com.fa26se040.icss.repository.NotificationRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -72,6 +82,16 @@ public class GuardScheduleService {
     private final BuildingRepository buildingRepository;
     private final SystemConfigService systemConfigService;
     private final AuditService auditService;
+    private final NotificationRepository notificationRepository;
+
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DD_MM_YYYY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    /** V154: blockReason của ca VẮNG MẶT FM không điều chỉnh được. */
+    public static final String BLOCK_SHIFT_ENDED = "SHIFT_ENDED";
+    public static final String BLOCK_ACCOUNT_INACTIVE = "ACCOUNT_INACTIVE";
+    public static final String REF_TYPE_GUARD_SHIFT = "GUARD_SHIFT";
+    private static final int MIN_ADJUST_NOTE_LENGTH = 10;
 
 
 
@@ -1191,14 +1211,39 @@ public class GuardScheduleService {
     }
 
     private void autoMarkAbsentIfOverdue(List<GuardShift> shifts) {
-        if (shifts == null || shifts.isEmpty()) return;
+        markAbsentIfOverdue(shifts, LocalDateTime.now(), AuditActor.system("GUARD_SHIFT_AUTO_ABSENT"),
+                "Tự động đánh vắng mặt do quá giờ nhận ca");
+    }
+
+    /**
+     * L4 (V154): job nền ({@code GuardShiftAbsentScanJob}). Ca SCHEDULED của hôm qua / hôm nay (giờ Việt Nam) có
+     * now &gt; giờ bắt đầu + GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES -> ABSENT, audit MARK_ABSENT bởi SYSTEM.
+     *
+     * @return số ca vừa chuyển sang ABSENT
+     */
+    @Transactional
+    public int markOverdueShiftsAbsent(OffsetDateTime now) {
+        LocalDateTime nowLocal = now.atZoneSameInstant(VN_ZONE).toLocalDateTime();
+        LocalDate today = nowLocal.toLocalDate();
+        List<GuardShift> scheduled = shiftRepository.findByStatusAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
+                ShiftStatus.SCHEDULED, today.minusDays(1), today);
+        return markAbsentIfOverdue(scheduled, nowLocal, AuditActor.system("GUARD_SHIFT_ABSENT_SCAN_JOB"),
+                "Job tự động ghi nhận vắng mặt do quá giờ nhận ca");
+    }
+
+    /**
+     * Lõi dùng chung cho job và các chỗ gọi cũ ({@link #autoMarkAbsentIfOverdue}): ca SCHEDULED có
+     * {@code nowLocal} &gt; giờ bắt đầu + N -> ABSENT, ghi audit MARK_ABSENT với {@code actor}.
+     */
+    private int markAbsentIfOverdue(List<GuardShift> shifts, LocalDateTime nowLocal, AuditActor actor, String reason) {
+        if (shifts == null || shifts.isEmpty()) return 0;
         int checkInWindowMinutes = getCheckInWindowMinutes();
-        LocalDateTime now = LocalDateTime.now();
+        int marked = 0;
         for (GuardShift shift : shifts) {
             if (shift.getStatus() == ShiftStatus.SCHEDULED) {
                 LocalDateTime shiftStart = LocalDateTime.of(shift.getShiftDate(), shift.getStartTime());
                 LocalDateTime latestCheckIn = shiftStart.plusMinutes(checkInWindowMinutes);
-                if (now.isAfter(latestCheckIn)) {
+                if (nowLocal.isAfter(latestCheckIn)) {
                     GuardShiftAuditSnapshot oldSnap = GuardShiftAuditSnapshot.from(shift);
                     shift.setStatus(ShiftStatus.ABSENT);
                     GuardShift saved = shiftRepository.save(shift);
@@ -1212,13 +1257,246 @@ public class GuardScheduleService {
                                 effective.getGuard(),
                                 oldSnap,
                                 GuardShiftAuditSnapshot.from(effective),
-                                "Tự động đánh vắng mặt do quá giờ nhận ca",
-                                AuditActor.system("GUARD_SHIFT_AUTO_ABSENT")
+                                reason,
+                                actor
                         );
                     }
+                    marked++;
                 }
             }
         }
+        return marked;
+    }
+
+    // ==========================================
+    // 5. XỬ LÝ VẮNG MẶT (V154, L4): FM xác nhận bảo vệ có mặt
+    // ==========================================
+
+    /**
+     * Ca VẮNG MẶT của ngày {@code date} (mặc định hôm nay), lọc theo đội và toà của ca (toà của ca -> toà của đội).
+     * {@code canConfirm} = ca chưa kết thúc (A-1) và tài khoản bảo vệ còn hoạt động.
+     */
+    @Transactional(readOnly = true)
+    public List<GuardShiftAbsenceDto> getAbsences(LocalDate date, UUID teamId, UUID buildingId) {
+        LocalDate effectiveDate = date != null ? date : LocalDate.now(VN_ZONE);
+        LocalDateTime nowLocal = LocalDateTime.now(VN_ZONE);
+        int window = getCheckInWindowMinutes();
+        return shiftRepository.findWithGuardByShiftDateAndStatus(effectiveDate, ShiftStatus.ABSENT).stream()
+                .filter(s -> teamId == null || (s.getGuard().getTeam() != null && teamId.equals(s.getGuard().getTeam().getId())))
+                .filter(s -> {
+                    Building b = attendanceBuildingOf(s);
+                    return buildingId == null || (b != null && buildingId.equals(b.getId()));
+                })
+                .map(s -> toAbsenceDto(s, nowLocal, window))
+                .collect(Collectors.toList());
+    }
+
+    /** Lịch sử điều chỉnh vắng mặt (4 cột attendance_adjust_*) của ca trong [from, to]; thiếu ngày thì lấy hôm nay. */
+    @Transactional(readOnly = true)
+    public List<AttendanceAdjustmentDto> getAttendanceAdjustments(LocalDate from, LocalDate to, UUID teamId) {
+        LocalDate effectiveTo = to != null ? to : (from != null ? from : LocalDate.now(VN_ZONE));
+        LocalDate effectiveFrom = from != null ? from : effectiveTo;
+        if (effectiveFrom.isAfter(effectiveTo)) {
+            throw new IllegalArgumentException("Ngày bắt đầu không được sau ngày kết thúc");
+        }
+        return shiftRepository.findAttendanceAdjustments(effectiveFrom, effectiveTo).stream()
+                .filter(s -> teamId == null || (s.getGuard().getTeam() != null && teamId.equals(s.getGuard().getTeam().getId())))
+                .map(this::toAdjustmentDto)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * L4: FM chuyển ca ABSENT -> CHECKED_IN khi đã xác minh bảo vệ có mặt. Khoá dòng ca (PESSIMISTIC_WRITE) để chặn bấm
+     * hai lần. Xung đột trạng thái -> 409; dữ liệu nhập sai -> 400. Thành công: giờ nhận ca = {@code arrivalAt}
+     * (giờ Việt Nam), lưu người / thời điểm / lý do / ghi chú điều chỉnh, audit CONFIRM_PRESENCE, thông báo
+     * SHIFT_PRESENCE_CONFIRMED cho bảo vệ. Sau đó bảo vệ trả ca như bình thường.
+     */
+    @Transactional
+    public GuardShiftDto confirmPresence(UUID shiftId, ConfirmPresenceRequest request, String managerEmail) {
+        User manager = userRepository.findByEmail(managerEmail)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin tài khoản"));
+        GuardShift shift = shiftRepository.findByIdForUpdate(shiftId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ca trực"));
+
+        LocalDateTime nowLocal = LocalDateTime.now(VN_ZONE);
+        LocalDateTime start = LocalDateTime.of(shift.getShiftDate(), shift.getStartTime());
+        LocalDateTime end = IncidentRecipientResolver.shiftEnd(shift);
+        User guard = shift.getGuard();
+
+        if (shift.getStatus() != ShiftStatus.ABSENT) {
+            throw new ConcurrentReviewException("Ca trực không ở trạng thái VẮNG MẶT nên không cần xác nhận có mặt");
+        }
+        if (!nowLocal.isBefore(end)) {
+            throw new ConcurrentReviewException(String.format(
+                    "Ca trực đã kết thúc lúc %s ngày %s, không thể chuyển sang ĐANG TRỰC",
+                    end.format(HH_MM), end.format(DD_MM_YYYY)));
+        }
+        if (guard == null || !IncidentRecipientResolver.isActiveAccount(guard)) {
+            throw new ConcurrentReviewException("Tài khoản bảo vệ đã bị vô hiệu hoá hoặc đã xoá. Mở lại tài khoản trước khi điều chỉnh");
+        }
+        if (hasOtherRunningCheckedInShift(guard, shift, nowLocal)) {
+            throw new ConcurrentReviewException("Bảo vệ đang có ca khác ở trạng thái ĐANG TRỰC, không thể nhận thêm ca này");
+        }
+
+        if (request == null) {
+            throw new IllegalArgumentException("Thiếu thông tin xác nhận có mặt");
+        }
+        LocalDateTime arrivalAt = request.getArrivalAt();
+        if (arrivalAt == null || arrivalAt.isBefore(start) || arrivalAt.isAfter(nowLocal)) {
+            throw new IllegalArgumentException(String.format(
+                    "Giờ có mặt phải từ giờ bắt đầu ca (%s) đến hiện tại (%s)", start.format(HH_MM), nowLocal.format(HH_MM)));
+        }
+        if (request.getReason() == null) {
+            throw new IllegalArgumentException("Vui lòng chọn lý do điều chỉnh");
+        }
+        String note = request.getNote() != null ? request.getNote().trim() : "";
+        if (note.length() < MIN_ADJUST_NOTE_LENGTH) {
+            throw new IllegalArgumentException("Ghi chú xác minh phải có ít nhất " + MIN_ADJUST_NOTE_LENGTH + " ký tự");
+        }
+        if (!Boolean.TRUE.equals(request.getVerified())) {
+            throw new IllegalArgumentException("Cần xác nhận đã xác minh bảo vệ đang có mặt tại tòa được phân công");
+        }
+
+        GuardShiftAuditSnapshot oldSnap = GuardShiftAuditSnapshot.from(shift);
+        shift.setStatus(ShiftStatus.CHECKED_IN);
+        shift.setCheckInAt(arrivalAt.atZone(VN_ZONE).toOffsetDateTime());
+        shift.setAttendanceAdjustedBy(manager);
+        shift.setAttendanceAdjustedAt(OffsetDateTime.now());
+        shift.setAttendanceAdjustReason(request.getReason());
+        shift.setAttendanceAdjustNote(note);
+        GuardShift saved = shiftRepository.save(shift);
+        GuardShift effective = saved != null ? saved : shift;
+
+        long lateMinutes = Math.max(0, Duration.between(start, arrivalAt).toMinutes());
+        if (auditService != null) {
+            auditService.record(
+                    AuditTargetType.GUARD_SHIFT,
+                    AuditAction.CONFIRM_PRESENCE,
+                    effective.getId() != null ? effective.getId().toString() : shiftId.toString(),
+                    effective.getArea(),
+                    guard,
+                    oldSnap,
+                    GuardShiftAuditSnapshot.from(effective),
+                    truncateReason(String.format("Xác nhận có mặt lúc %s (muộn %d phút). Lý do: %s. Ghi chú: %s",
+                            arrivalAt.format(HH_MM), lateMinutes, request.getReason().label(), note)),
+                    AuditActor.user(manager)
+            );
+        }
+        notificationRepository.save(Notification.builder()
+                .recipient(guard)
+                .type(NotificationType.SHIFT_PRESENCE_CONFIRMED)
+                .title("Quản lý xác nhận bạn có mặt")
+                .message(String.format("%s ngày %s đã được chuyển từ Vắng mặt sang Đang trực, giờ nhận ca %s. Lý do: %s.",
+                        shiftTypeLabel(effective.getShiftType()), effective.getShiftDate().format(DD_MM_YYYY),
+                        arrivalAt.format(HH_MM), request.getReason().label()))
+                .referenceId(effective.getId())
+                .referenceType(REF_TYPE_GUARD_SHIFT)
+                .isRead(false)
+                .build());
+        log.info("FM [{}] confirmed presence for shift [{}] of guard [{}] at {}", manager.getEmail(), effective.getId(),
+                guard.getFullName(), arrivalAt);
+        return mapShiftToDto(effective);
+    }
+
+    /** Bảo vệ có ca khác CHECKED_IN chưa kết thúc (hôm qua tới ngày mai) — không cho hai ca cùng ĐANG TRỰC. */
+    private boolean hasOtherRunningCheckedInShift(User guard, GuardShift shift, LocalDateTime nowLocal) {
+        LocalDate today = nowLocal.toLocalDate();
+        return shiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
+                        guard.getId(), today.minusDays(1), today.plusDays(1)).stream()
+                .anyMatch(s -> !s.getId().equals(shift.getId())
+                        && s.getStatus() == ShiftStatus.CHECKED_IN
+                        && nowLocal.isBefore(IncidentRecipientResolver.shiftEnd(s)));
+    }
+
+    /** Toà của ca cho tab vắng mặt: toà của ca -> toà của đội. */
+    private static Building attendanceBuildingOf(GuardShift s) {
+        if (s.getBuilding() != null) {
+            return s.getBuilding();
+        }
+        return s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getBuilding() : null;
+    }
+
+    private static String attendanceBuildingNameOf(GuardShift s) {
+        Building b = attendanceBuildingOf(s);
+        if (b != null) {
+            return b.getName();
+        }
+        return s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getDescription() : null;
+    }
+
+    private GuardShiftAbsenceDto toAbsenceDto(GuardShift s, LocalDateTime nowLocal, int checkInWindowMinutes) {
+        User guard = s.getGuard();
+        GuardTeam team = guard != null ? guard.getTeam() : null;
+        Building building = attendanceBuildingOf(s);
+        LocalDateTime start = LocalDateTime.of(s.getShiftDate(), s.getStartTime());
+        LocalDateTime end = IncidentRecipientResolver.shiftEnd(s);
+        String blockReason = null;
+        if (!nowLocal.isBefore(end)) {
+            blockReason = BLOCK_SHIFT_ENDED;
+        } else if (guard == null || !IncidentRecipientResolver.isActiveAccount(guard)) {
+            blockReason = BLOCK_ACCOUNT_INACTIVE;
+        }
+        return GuardShiftAbsenceDto.builder()
+                .shiftId(s.getId())
+                .guardId(guard != null ? guard.getId() : null)
+                .guardName(guard != null ? guard.getFullName() : null)
+                .guardCode(guard != null ? guard.getUserCode() : null)
+                .teamId(team != null ? team.getId() : null)
+                .teamName(team != null ? team.getTeamName() : null)
+                .shiftDate(s.getShiftDate())
+                .shiftType(s.getShiftType())
+                .startTime(s.getStartTime())
+                .endTime(s.getEndTime())
+                .shiftEndAt(end)
+                .buildingId(building != null ? building.getId() : null)
+                .buildingName(attendanceBuildingNameOf(s))
+                .markedAbsentAt(start.plusMinutes(checkInWindowMinutes))
+                .status(s.getStatus())
+                .canConfirm(blockReason == null)
+                .blockReason(blockReason)
+                .build();
+    }
+
+    private AttendanceAdjustmentDto toAdjustmentDto(GuardShift s) {
+        User guard = s.getGuard();
+        GuardTeam team = guard != null ? guard.getTeam() : null;
+        User adjustedBy = s.getAttendanceAdjustedBy();
+        LocalDateTime start = LocalDateTime.of(s.getShiftDate(), s.getStartTime());
+        LocalDateTime arrival = s.getCheckInAt() != null
+                ? s.getCheckInAt().atZoneSameInstant(VN_ZONE).toLocalDateTime()
+                : null;
+        return AttendanceAdjustmentDto.builder()
+                .shiftId(s.getId())
+                .guardId(guard != null ? guard.getId() : null)
+                .guardName(guard != null ? guard.getFullName() : null)
+                .guardCode(guard != null ? guard.getUserCode() : null)
+                .teamId(team != null ? team.getId() : null)
+                .teamName(team != null ? team.getTeamName() : null)
+                .shiftDate(s.getShiftDate())
+                .shiftType(s.getShiftType())
+                .startTime(s.getStartTime())
+                .endTime(s.getEndTime())
+                .buildingId(attendanceBuildingOf(s) != null ? attendanceBuildingOf(s).getId() : null)
+                .buildingName(attendanceBuildingNameOf(s))
+                .arrivalAt(arrival)
+                .lateMinutes(arrival != null ? Math.max(0, Duration.between(start, arrival).toMinutes()) : null)
+                .reason(s.getAttendanceAdjustReason())
+                .reasonLabel(s.getAttendanceAdjustReason() != null ? s.getAttendanceAdjustReason().label() : null)
+                .note(s.getAttendanceAdjustNote())
+                .adjustedById(adjustedBy != null ? adjustedBy.getId() : null)
+                .adjustedByName(adjustedBy != null ? adjustedBy.getFullName() : null)
+                .adjustedAt(s.getAttendanceAdjustedAt())
+                .currentStatus(s.getStatus())
+                .build();
+    }
+
+    private static String shiftTypeLabel(ShiftType type) {
+        if (type == null) return "Ca trực";
+        return switch (type) {
+            case SHIFT_MORNING -> "Ca Sáng (06:00 - 14:00)";
+            case SHIFT_AFTERNOON -> "Ca Chiều (14:00 - 22:00)";
+            case SHIFT_NIGHT -> "Ca Đêm (22:00 - 06:00)";
+        };
     }
 
     int getCheckInWindowMinutes() {

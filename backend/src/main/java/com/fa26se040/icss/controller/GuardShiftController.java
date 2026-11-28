@@ -92,6 +92,46 @@ public class GuardShiftController {
         }
     }
 
+    // ==========================================
+    // XỬ LÝ VẮNG MẶT (V154, L4)
+    // ==========================================
+
+    @GetMapping("/absences")
+    @PreAuthorize("hasRole('FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<List<com.fa26se040.icss.dto.guard.GuardShiftAbsenceDto>>> getAbsences(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) UUID teamId,
+            @RequestParam(required = false) UUID buildingId
+    ) {
+        log.info("FM querying absent shifts on [{}], team [{}], building [{}]", date, teamId, buildingId);
+        return ResponseEntity.ok(ApiResponse.success(guardScheduleService.getAbsences(date, teamId, buildingId),
+                "Lấy danh sách ca vắng mặt thành công"));
+    }
+
+    @GetMapping("/attendance-adjustments")
+    @PreAuthorize("hasRole('FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<List<com.fa26se040.icss.dto.guard.AttendanceAdjustmentDto>>> getAttendanceAdjustments(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) UUID teamId
+    ) {
+        log.info("FM querying attendance adjustments from [{}] to [{}], team [{}]", from, to, teamId);
+        return ResponseEntity.ok(ApiResponse.success(guardScheduleService.getAttendanceAdjustments(from, to, teamId),
+                "Lấy lịch sử điều chỉnh vắng mặt thành công"));
+    }
+
+    @PostMapping("/{id}/confirm-presence")
+    @PreAuthorize("hasRole('FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<GuardShiftDto>> confirmPresence(
+            @PathVariable UUID id,
+            @RequestBody com.fa26se040.icss.dto.guard.ConfirmPresenceRequest request,
+            Authentication authentication
+    ) {
+        log.info("FM [{}] confirming presence for absent shift [{}]", authentication.getName(), id);
+        return ResponseEntity.ok(ApiResponse.success(guardScheduleService.confirmPresence(id, request, authentication.getName()),
+                "Đã xác nhận bảo vệ có mặt, ca chuyển sang Đang trực"));
+    }
+
     @PostMapping
     @PreAuthorize("hasRole('FACILITY_MANAGER')")
     public ResponseEntity<ApiResponse<GuardShiftDto>> createShift(@Valid @RequestBody GuardShiftCreateRequest request) {

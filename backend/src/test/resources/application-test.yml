@@ -26,6 +26,8 @@ icss:
     finish-elapsed-cron: "-"
     # Nhịp job thông báo (NotificationScanScheduler, V113): test gọi thẳng tick(now)
     notification-scan-tick-cron: "-"
+    # Job tự đánh vắng mặt ca trực (GuardShiftAbsentScanJob, V154): test gọi thẳng tick(now)
+    guard-shift-absent-scan-tick-cron: "-"
     rate-limiter-cleanup-cron: "-"
     # Job lượt khách (GuestVisitJobService)
     guest-visit-tick-cron: "-"

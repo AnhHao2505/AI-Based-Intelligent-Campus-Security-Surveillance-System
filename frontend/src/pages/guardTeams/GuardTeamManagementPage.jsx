@@ -35,6 +35,7 @@ import StaffingWizardModal from '../../components/guard/StaffingWizardModal';
 import ExportTimesheetModal from '../../components/guard/ExportTimesheetModal';
 import GuardTeamsTab from '../../components/guard/GuardTeamsTab';
 import ShiftRequestsTab from '../../components/guard/ShiftRequestsTab';
+import AbsenceAdjustmentTab from '../../components/guard/AbsenceAdjustmentTab';
 import BuildingRotationReportTab from '../../components/guard/BuildingRotationReportTab';
 import '../../styles/GuardSchedulePage.css';
 
@@ -114,6 +115,8 @@ export default function GuardTeamManagementPage() {
   const [bulkClearSelectedTeamId, setBulkClearSelectedTeamId] = useState('');
   const [clearingShifts, setClearingShifts] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  // V154: số ca VẮNG MẶT hôm nay FM còn chuyển được sang Đang trực (badge tab Xử Lý Vắng Mặt)
+  const [absenceActionableCount, setAbsenceActionableCount] = useState(0);
 
   // Calculate Monday to Sunday of the active week in local time
   const weekDays = useMemo(() => {
@@ -312,6 +315,19 @@ export default function GuardTeamManagementPage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  const refreshAbsenceCount = useCallback(async () => {
+    try {
+      const list = await guardScheduleApi.getAbsences({ date: formatLocalDate(new Date()) });
+      setAbsenceActionableCount(Array.isArray(list) ? list.filter((a) => a.canConfirm).length : 0);
+    } catch (e) {
+      console.warn('Lỗi tải số ca vắng mặt:', e);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshAbsenceCount();
+  }, [refreshAbsenceCount]);
 
   // Lỗi tải danh mục không chặn xếp ca: không gửi dutyPostCode thì backend dùng PATROL (tạo) / giữ nguyên (sửa)
   useEffect(() => {
@@ -1100,6 +1116,20 @@ export default function GuardTeamManagementPage() {
 
         <button
           type="button"
+          className={`schedule-tab-btn ${activeTab === 'ABSENCES' ? 'schedule-tab-btn--active' : ''}`}
+          onClick={() => setActiveTab('ABSENCES')}
+        >
+          <UserCheck size={17} />
+          <span>Xử Lý Vắng Mặt</span>
+          {absenceActionableCount > 0 && (
+            <span className="schedule-tab-badge !bg-rose-50 !text-rose-700 !border-rose-200">
+              {absenceActionableCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           className={`schedule-tab-btn ${activeTab === 'ROTATION_REPORT' ? 'schedule-tab-btn--active' : ''}`}
           onClick={() => setActiveTab('ROTATION_REPORT')}
         >
@@ -1420,6 +1450,18 @@ export default function GuardTeamManagementPage() {
       {/* 5. TAB 3: SHIFT REQUESTS (SWAP & LEAVE) */}
       {activeTab === 'REQUESTS' && (
         <ShiftRequestsTab onRequestsUpdated={fetchData} />
+      )}
+
+      {/* TAB: XỬ LÝ VẮNG MẶT (V154) */}
+      {activeTab === 'ABSENCES' && (
+        <AbsenceAdjustmentTab
+          teams={teams}
+          buildings={buildings}
+          onChanged={() => {
+            refreshAbsenceCount();
+            fetchData();
+          }}
+        />
       )}
 
       {/* 6. TAB 4: ROTATION REPORT (PR-1b) */}
