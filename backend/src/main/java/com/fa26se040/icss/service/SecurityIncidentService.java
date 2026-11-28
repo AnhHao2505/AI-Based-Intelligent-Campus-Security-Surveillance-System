@@ -10,7 +10,6 @@ import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.Floor;
-import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.IncidentDispatchOffer;
 import com.fa26se040.icss.entity.IncidentDispatchPolicy;
 import com.fa26se040.icss.entity.IncidentEscalation;
@@ -28,7 +27,6 @@ import com.fa26se040.icss.enums.IncidentResolutionCategory;
 import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.enums.Role;
-import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.exception.IncidentNotOfferedException;
 import com.fa26se040.icss.exception.IncidentOfferNotPendingException;
 import com.fa26se040.icss.repository.CameraRepository;
@@ -46,11 +44,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.HashMap;
@@ -1241,47 +1236,30 @@ public class SecurityIncidentService {
         return incident.getSeverity() != null ? incident.getSeverity().name() : null;
     }
 
+    /**
+     * Miễn cảnh báo xâm nhập ban đêm (PERSON_INTRUSION) cho bảo vệ:
+     * <ul>
+     *   <li>C1: bảo vệ phải đang trong ca ({@link IncidentRecipientResolver#isGuardOnShift}); tài khoản bị khoá / xoá mềm
+     *   hoặc ca SCHEDULED đã quá khung nhận ca thì không miễn;</li>
+     *   <li>G1: miễn trên toàn khuôn viên, không so khu vực hay toà của ca;</li>
+     *   <li>G2: {@code area} là khu vực của sự cố; khu có cấp truy cập cao hơn cấp của bảo vệ thì không miễn.</li>
+     * </ul>
+     */
     private boolean isGuardOnShift(UUID guardId, OffsetDateTime at, Area area) {
-        if (guardShiftRepository == null || guardId == null || at == null) {
+        if (guardId == null || at == null) {
             return false;
         }
-        LocalDate date = at.atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
-        LocalTime time = at.atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalTime();
-
-        List<GuardShift> candidateShifts = guardShiftRepository
-                .findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
-                        guardId, date.minusDays(1), date);
-
-        for (GuardShift shift : candidateShifts) {
-            if (shift.getStatus() == ShiftStatus.SCHEDULED || shift.getStatus() == ShiftStatus.CHECKED_IN) {
-                if (shift.getArea() != null && area != null && !shift.getArea().getId().equals(area.getId())) {
-                    boolean isPublic = area.getAreaLevel() == AreaLevel.PUBLIC
-                            || (area.getAreaAccessLevel() != null && area.getAreaAccessLevel() <= 1);
-                    if (!isPublic) {
-                        continue;
-                    }
-                }
-
-                LocalTime start = shift.getStartTime();
-                LocalTime end = shift.getEndTime();
-                LocalDate shiftDate = shift.getShiftDate();
-
-                if (start != null && end != null) {
-                    if (!start.isAfter(end)) {
-                        if (shiftDate.equals(date) && !time.isBefore(start) && !time.isAfter(end)) {
-                            return true;
-                        }
-                    } else {
-                        if (shiftDate.equals(date) && !time.isBefore(start)) {
-                            return true;
-                        } else if (shiftDate.equals(date.minusDays(1)) && !time.isAfter(end)) {
-                            return true;
-                        }
-                    }
-                }
+        User guard = userRepository.findById(guardId).orElse(null);
+        if (guard == null || !incidentRecipientResolver.isGuardOnShift(guard, at)) {
+            return false;
+        }
+        if (area != null && area.getAreaAccessLevel() != null) {
+            int guardLevel = guard.getAccessLevel() != null ? guard.getAccessLevel() : 0;
+            if (guardLevel < area.getAreaAccessLevel()) {
+                return false;
             }
         }
-        return false;
+        return true;
     }
 
 @lombok.AllArgsConstructor
