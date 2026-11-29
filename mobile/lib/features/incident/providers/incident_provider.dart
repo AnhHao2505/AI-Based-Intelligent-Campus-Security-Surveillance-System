@@ -72,6 +72,20 @@ class IncidentProvider extends ChangeNotifier {
   static const String claimConflictMessage = 'Đã có người nhận';
   static const String notOfferedMessage = 'Sự cố đang được mời bảo vệ khác';
 
+  // G3–G5 (V154): mã lỗi 403 khi bảo vệ không đủ điều kiện nhận sự cố; câu dự phòng khi backend không gửi message
+  static const String notOnShiftCode = 'INCIDENT_CLAIM_NOT_ON_SHIFT';
+  static const String subjectConflictCode = 'INCIDENT_CLAIM_SUBJECT_CONFLICT';
+  static const String claimLimitCode = 'INCIDENT_CLAIM_LIMIT_REACHED';
+  static const String notOnShiftMessage = 'Bạn không trong ca trực nên không thể nhận sự cố này';
+  static const String subjectConflictMessage =
+      'Bạn là người bị camera nhận diện trong sự cố này nên không thể tự nhận xử lý';
+  static const String claimLimitMessage =
+      'Bạn đang giữ đủ số sự cố tối đa, hãy hoàn tất sự cố đang xử lý trước khi nhận thêm';
+
+  /// Sự cố bị khoá nút nhận vì bảo vệ không trong ca / là người bị nhận diện → câu báo khi bấm nhận.
+  /// LIMIT_REACHED không khoá vĩnh viễn (xử lý xong sự cố đang giữ là nhận được).
+  final Map<String, String> _claimBlocked = {};
+
   /// Lời mời đang chờ trả lời của bảo vệ hiện tại, theo incidentId. Mỗi lời mời có timer tới deadline.
   final Map<String, IncidentOfferModel> _offers = {};
   final Map<String, Timer> _offerTimers = {};
@@ -87,7 +101,11 @@ class IncidentProvider extends ChangeNotifier {
   /// Khoá nút claim: sự cố đang mời bảo vệ khác (STEP1) và bảo vệ này không có lời mời.
   /// dispatchStage null (backend cũ) = BROADCAST → không khoá.
   bool isClaimLockedFor(IncidentModel incident) =>
-      incident.isNew && incident.isOfferPhase && !_offers.containsKey(incident.id);
+      _claimBlocked.containsKey(incident.id) ||
+      (incident.isNew && incident.isOfferPhase && !_offers.containsKey(incident.id));
+
+  /// Lý do khoá nút nhận của sự cố: không trong ca / là người bị nhận diện, còn lại là đang mời bảo vệ khác.
+  String claimLockMessageFor(IncidentModel incident) => _claimBlocked[incident.id] ?? notOfferedMessage;
 
   bool _isDeclineLoading = false;
   bool get isDeclineLoading => _isDeclineLoading;
@@ -139,6 +157,7 @@ class IncidentProvider extends ChangeNotifier {
     _debounceSortTimer?.cancel();
     _clearOffers();
     _alertQueue.clear();
+    _claimBlocked.clear();
     _activeIncident = null;
     _peerClaimNotice = null;
     _errorMessage = null;
@@ -505,6 +524,14 @@ class IncidentProvider extends ChangeNotifier {
           _alertQueue[idx] = _alertQueue[idx].copyWith(dispatchStage: 'STEP1');
         }
         _errorMessage = notOfferedMessage;
+      } else if (e.response?.statusCode == 403 && claimNotAllowedCode(e.response?.data) != null) {
+        // 403 G3–G5: hiện message backend; NOT_ON_SHIFT / SUBJECT_CONFLICT khoá nút nhận của sự cố này
+        final code = claimNotAllowedCode(e.response?.data)!;
+        final message = serverMessageOr(e.response?.data, claimNotAllowedFallback(code));
+        if (code != claimLimitCode) {
+          _claimBlocked[incidentId] = message;
+        }
+        _errorMessage = message;
       } else {
         _errorMessage = ApiClient.formatError(e);
       }
@@ -525,6 +552,37 @@ class IncidentProvider extends ChangeNotifier {
       if (message != null && message.isNotEmpty) return message;
     }
     return claimConflictMessage;
+  }
+
+  /// Mã lỗi G3–G5 trong body 403 (field errorCode hoặc code); không phải 3 mã này → null (xử lý như lỗi chung).
+  static String? claimNotAllowedCode(dynamic body) {
+    if (body is! Map) return null;
+    for (final key in const ['errorCode', 'code']) {
+      final value = body[key]?.toString();
+      if (value == notOnShiftCode || value == subjectConflictCode || value == claimLimitCode) return value;
+    }
+    return null;
+  }
+
+  /// Câu dự phòng tiếng Việt theo mã G3–G5.
+  static String claimNotAllowedFallback(String code) {
+    switch (code) {
+      case notOnShiftCode:
+        return notOnShiftMessage;
+      case subjectConflictCode:
+        return subjectConflictMessage;
+      default:
+        return claimLimitMessage;
+    }
+  }
+
+  /// message của backend nếu có, không có thì {@code fallback}.
+  static String serverMessageOr(dynamic body, String fallback) {
+    if (body is Map) {
+      final message = body['message']?.toString().trim();
+      if (message != null && message.isNotEmpty) return message;
+    }
+    return fallback;
   }
 
   /// Body lỗi của backend có mã INCIDENT_NOT_OFFERED (field errorCode hoặc code).

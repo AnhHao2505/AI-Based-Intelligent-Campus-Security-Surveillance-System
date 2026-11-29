@@ -375,9 +375,9 @@ class IncidentQueueSheet extends StatelessWidget {
                                       ScaffoldMessenger.of(
                                         context,
                                       ).showSnackBar(
-                                        const SnackBar(
+                                        SnackBar(
                                           content: Text(
-                                            IncidentProvider.notOfferedMessage,
+                                            provider.claimLockMessageFor(item),
                                           ),
                                         ),
                                       );
@@ -401,22 +401,22 @@ class IncidentQueueSheet extends StatelessWidget {
                               ),
                             ],
                           ),
-                          // K8: nhãn khoá khi sự cố đang mời bảo vệ khác
+                          // K8: nhãn khoá (đang mời bảo vệ khác; G3/G4: không trong ca / là người bị nhận diện)
                           if (isClaimLocked)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 8),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
                               child: Row(
                                 children: [
-                                  Icon(
+                                  const Icon(
                                     Icons.lock_clock_outlined,
                                     size: 14,
                                     color: Color(0xFF94A3B8),
                                   ),
-                                  SizedBox(width: 6),
+                                  const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      IncidentProvider.notOfferedMessage,
-                                      style: TextStyle(
+                                      provider.claimLockMessageFor(item),
+                                      style: const TextStyle(
                                         fontSize: 11.5,
                                         color: Color(0xFF94A3B8),
                                       ),

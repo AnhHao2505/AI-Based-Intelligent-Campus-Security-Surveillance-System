@@ -286,6 +286,62 @@ void main() {
       expect(provider.isClaimLockedFor(provider.alertQueue.single), isFalse);
     });
 
+    Future<IncidentModel> queued(String id) async {
+      provider.receiveIncidentForTest(IncidentModel(id: id, cameraCode: 'C', eventType: 'INTRUSION', status: 'NEW'));
+      await settle();
+      return provider.alertQueue.firstWhere((i) => i.id == id);
+    }
+
+    test('403 INCIDENT_CLAIM_NOT_ON_SHIFT có message: hiện message backend, khoá nút nhận sự cố đó', () async {
+      final incident = await queued('inc-1');
+      service.claimStatus = 403;
+      service.claimBody = {'message': 'Bạn không trong ca trực nên không thể nhận sự cố này (backend)', 'errorCode': 'INCIDENT_CLAIM_NOT_ON_SHIFT'};
+
+      final ok = await provider.claimIncident('inc-1');
+
+      expect(ok, isFalse);
+      expect(provider.errorMessage, equals('Bạn không trong ca trực nên không thể nhận sự cố này (backend)'));
+      expect(provider.isClaimLockedFor(incident), isTrue);
+      expect(provider.claimLockMessageFor(incident), equals('Bạn không trong ca trực nên không thể nhận sự cố này (backend)'));
+    });
+
+    test('403 INCIDENT_CLAIM_SUBJECT_CONFLICT không có message: câu dự phòng, khoá nút nhận sự cố đó', () async {
+      final incident = await queued('inc-1');
+      final other = await queued('inc-2');
+      service.claimStatus = 403;
+      service.claimBody = {'code': 'INCIDENT_CLAIM_SUBJECT_CONFLICT'};
+
+      await provider.claimIncident('inc-1');
+
+      expect(provider.errorMessage, equals(IncidentProvider.subjectConflictMessage));
+      expect(provider.isClaimLockedFor(incident), isTrue);
+      expect(provider.isClaimLockedFor(other), isFalse);
+    });
+
+    test('403 INCIDENT_CLAIM_LIMIT_REACHED: hiện câu báo, KHÔNG khoá vĩnh viễn', () async {
+      final incident = await queued('inc-1');
+      service.claimStatus = 403;
+      service.claimBody = {'message': '  ', 'errorCode': 'INCIDENT_CLAIM_LIMIT_REACHED'};
+
+      await provider.claimIncident('inc-1');
+
+      expect(provider.errorMessage, equals(IncidentProvider.claimLimitMessage));
+      expect(provider.isClaimLockedFor(incident), isFalse);
+    });
+
+    test('403 có mã không khớp 3 mã mới -> nhánh lỗi chung, không khoá', () async {
+      final incident = await queued('inc-1');
+      service.claimStatus = 403;
+      service.claimBody = {'message': 'Bị từ chối vì lý do khác', 'errorCode': 'SOMETHING_ELSE'};
+
+      await provider.claimIncident('inc-1');
+
+      expect(provider.errorMessage, equals('Bị từ chối vì lý do khác'));
+      expect(provider.isClaimLockedFor(incident), isFalse);
+      expect(IncidentProvider.claimNotAllowedCode({'errorCode': 'SOMETHING_ELSE'}), isNull);
+      expect(IncidentProvider.claimNotAllowedCode('INCIDENT_CLAIM_NOT_ON_SHIFT'), isNull);
+    });
+
     test('Nhận từ lời mời thành công: sự cố thành active (dữ liệu từ lời mời), gỡ lời mời và khỏi hàng đợi', () async {
       provider.handleOfferMessage(offerMessage('inc-1'));
 
