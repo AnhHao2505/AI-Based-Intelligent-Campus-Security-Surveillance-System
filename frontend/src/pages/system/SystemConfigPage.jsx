@@ -526,7 +526,7 @@ export default function SystemConfigPage() {
 									key={groupKey}
 									className="syscfg-group-section"
 								>
-									{/* V90: luật mức độ, chính sách phân phối, vị trí trực là bảng nhiều dòng -> màn riêng */}
+									{/* V90/V155: luật mức độ và chính sách phân phối là bảng nhiều dòng -> màn riêng */}
 									{groupKey === "SECURITY" && (
 										<div
 											className="syscfg-alert"
@@ -541,8 +541,8 @@ export default function SystemConfigPage() {
 												className="syscfg-alert__icon"
 											/>
 											<span className="syscfg-alert__text">
-												Luật mức độ sự cố, chính sách phân phối theo mức và danh
-												mục vị trí trực được quản lý ở{" "}
+												Luật mức độ sự cố và chính sách phân phối theo mức được
+												quản lý ở{" "}
 												<Link
 													to="/admin/incident-policies"
 													style={{
