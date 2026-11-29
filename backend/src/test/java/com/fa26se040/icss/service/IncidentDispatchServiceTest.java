@@ -4,7 +4,6 @@ import com.fa26se040.icss.config.WebSocketSessionRegistry;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
-import com.fa26se040.icss.entity.DutyPostType;
 import com.fa26se040.icss.entity.Floor;
 import com.fa26se040.icss.entity.IncidentDispatchOffer;
 import com.fa26se040.icss.entity.IncidentDispatchPolicy;
@@ -16,7 +15,6 @@ import com.fa26se040.icss.enums.DispatchOfferResponse;
 import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.enums.Role;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
 import com.fa26se040.icss.repository.IncidentDispatchOfferRepository;
 import com.fa26se040.icss.repository.IncidentDispatchPolicyRepository;
 import com.fa26se040.icss.repository.IncidentDispatchQueryRepository;
@@ -52,7 +50,6 @@ class IncidentDispatchServiceTest {
     @Mock private IncidentDispatchPolicyRepository policyRepository;
     @Mock private IncidentDispatchOfferRepository offerRepository;
     @Mock private IncidentDispatchQueryRepository dispatchQueryRepository;
-    @Mock private DutyPostTypeRepository dutyPostTypeRepository;
     @Mock private IncidentRecipientResolver incidentRecipientResolver;
     @Mock private WebSocketSessionRegistry sessionRegistry;
     @Mock private SimpMessagingTemplate messagingTemplate;
@@ -117,7 +114,7 @@ class IncidentDispatchServiceTest {
     }
 
     @Test
-    @DisplayName("BR-DSP-04: lấy tối đa step1_size người; truyền đúng toà, đối tượng, người bận, vị trí được mời")
+    @DisplayName("BR-DSP-04: lấy tối đa step1_size người; truyền đúng toà, đối tượng, người bận (V155: không lọc vị trí trực)")
     void selectStep1Guards_limitsToStep1Size() {
         UUID buildingId = UUID.randomUUID();
         SecurityIncident incident = incidentInBuilding(buildingId);
@@ -126,13 +123,11 @@ class IncidentDispatchServiceTest {
         User c = guard("C");
         UUID holdingClaimed = UUID.randomUUID();
         UUID hasPendingOffer = UUID.randomUUID();
-        when(dispatchQueryRepository.findGuardIdsHoldingClaimed()).thenReturn(List.of(holdingClaimed));
+        when(systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT)).thenReturn(1);
+        when(dispatchQueryRepository.findGuardIdsHoldingAtLeast(1L)).thenReturn(List.of(holdingClaimed));
         when(offerRepository.findGuardIdsWithPendingOffer()).thenReturn(List.of(hasPendingOffer));
-        when(dutyPostTypeRepository.findByIsActiveTrueOrderBySortOrderAscCodeAsc()).thenReturn(List.of(
-                DutyPostType.builder().code("PATROL").dispatchable(true).build(),
-                DutyPostType.builder().code("GATE").dispatchable(false).build()));
         when(incidentRecipientResolver.findDispatchCandidates(eq(NOW), eq(buildingId), eq("NV001"),
-                eq(Set.of(holdingClaimed, hasPendingOffer)), any(), eq(Set.of("PATROL"))))
+                eq(Set.of(holdingClaimed, hasPendingOffer)), any()))
                 .thenReturn(List.of(a, b, c));
         when(systemConfigService.getInt(ConfigKey.DISPATCH_LOAD_WINDOW_MINUTES)).thenReturn(60);
         when(dispatchQueryRepository.countClaimsSince(anyCollection(), any())).thenReturn(List.of());
@@ -141,6 +136,23 @@ class IncidentDispatchServiceTest {
         List<User> invited = service.selectStep1Guards(incident, policy(2, 30, false), NOW);
 
         assertEquals(2, invited.size());
+    }
+
+    @Test
+    @DisplayName("G5: INCIDENT_CLAIM_MAX_CONCURRENT = 2 -> không loại người đang giữ 1 sự cố, chỉ loại người đủ 2 và người có lời mời chờ")
+    void selectStep1Guards_claimLimitTwo_keepsGuardHoldingOne() {
+        UUID buildingId = UUID.randomUUID();
+        SecurityIncident incident = incidentInBuilding(buildingId);
+        User holdingOne = guard("Đang giữ 1 vụ");
+        UUID holdingTwo = UUID.randomUUID();
+        when(systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT)).thenReturn(2);
+        when(dispatchQueryRepository.findGuardIdsHoldingAtLeast(2L)).thenReturn(List.of(holdingTwo));
+        when(offerRepository.findGuardIdsWithPendingOffer()).thenReturn(List.of());
+        when(incidentRecipientResolver.findDispatchCandidates(eq(NOW), eq(buildingId), eq("NV001"),
+                eq(Set.of(holdingTwo)), any()))
+                .thenReturn(List.of(holdingOne));
+
+        assertEquals(List.of(holdingOne), service.selectStep1Guards(incident, policy(2, 30, false), NOW));
     }
 
     @Test
@@ -262,10 +274,8 @@ class IncidentDispatchServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "buildingRepository", buildingRepository);
         when(buildingRepository.findByNameIgnoreCase("Tòa Epsilon")).thenReturn(Optional.empty());
         when(buildingRepository.findByIsActiveTrueOrderByNameAsc()).thenReturn(List.of(eps));
-        when(dutyPostTypeRepository.findByIsActiveTrueOrderBySortOrderAscCodeAsc()).thenReturn(List.of(
-                DutyPostType.builder().code("PATROL").dispatchable(true).isActive(true).build()));
         when(incidentRecipientResolver.findDispatchCandidates(
-                eq(NOW), eq(buildingId), isNull(), anySet(), any(), anySet()))
+                eq(NOW), eq(buildingId), isNull(), anySet(), any()))
                 .thenReturn(List.of(g1));
 
         List<User> picked = service.selectStep1Guards(corridorInc, policy(1, 60, false), NOW);

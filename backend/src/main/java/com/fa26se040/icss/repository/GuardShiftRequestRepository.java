@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,7 +24,16 @@ public interface GuardShiftRequestRepository extends JpaRepository<GuardShiftReq
             "ORDER BY r.createdAt DESC")
     List<GuardShiftRequest> findMyRequests(@Param("guardId") UUID guardId);
 
-    boolean existsByShiftIdAndStatus(UUID shiftId, GuardShiftRequestStatus status);
+    /**
+     * Có đơn PENDING mà một trong {@code shiftIds} là ca cần đổi / nghỉ (shift_id) hoặc ca đối ứng (target_shift_id).
+     * LEFT JOIN để đơn nghỉ phép (target_shift_id NULL) và đơn có ca đã bị xoá vẫn được xét.
+     */
+    @Query("SELECT COUNT(r) > 0 FROM GuardShiftRequest r " +
+            "LEFT JOIN r.shift s " +
+            "LEFT JOIN r.targetShift ts " +
+            "WHERE r.status = com.fa26se040.icss.enums.GuardShiftRequestStatus.PENDING " +
+            "AND (s.id IN :shiftIds OR ts.id IN :shiftIds)")
+    boolean existsPendingRequestInvolvingShifts(@Param("shiftIds") Collection<UUID> shiftIds);
 
     boolean existsByShiftId(UUID shiftId);
 

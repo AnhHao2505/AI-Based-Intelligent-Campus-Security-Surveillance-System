@@ -165,6 +165,7 @@ export const getActionLabel = (targetType, action) => {
 	else if (action === "CHECK_IN") actionLabel = "Điểm danh nhận ca";
 	else if (action === "CHECK_OUT") actionLabel = "Điểm danh kết thúc ca";
 	else if (action === "MARK_ABSENT") actionLabel = "Đánh vắng mặt";
+	else if (action === "CONFIRM_PRESENCE") actionLabel = "Xác nhận có mặt";
 	else if (action === "CLAIM") actionLabel = "Tiếp nhận xử lý";
 	else if (action === "DECLINE") actionLabel = "Từ chối lời mời";
 	else if (action === "RESOLVE") actionLabel = "Xử lý & đóng sự cố";

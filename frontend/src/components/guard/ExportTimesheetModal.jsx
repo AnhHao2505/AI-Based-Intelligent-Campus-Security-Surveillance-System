@@ -77,7 +77,7 @@ export default function ExportTimesheetModal({ isOpen, onClose, teams = [], curr
                 Xuất Bảng Chấm Công
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tổng hợp công & lương (.xlsx)
+                Tổng hợp số ca trực (.xlsx)
               </p>
             </div>
           </div>
@@ -154,7 +154,7 @@ export default function ExportTimesheetModal({ isOpen, onClose, teams = [], curr
                   Sheet 1
                 </span>
                 <span className="leading-relaxed">
-                  Bảng công, phụ cấp đêm, OT, trực thay và tính lương.
+                  Tổng số ca trực của từng bảo vệ trong tháng, kèm bảng chi tiết từng ca.
                 </span>
               </div>
               <div className="flex items-start gap-2.5 p-2.5 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80">

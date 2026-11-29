@@ -197,7 +197,7 @@ class IncidentDispatchCandidateRulesIntegrationTest extends AbstractIntegrationT
         return user;
     }
 
-    /** Ca CHECKED_IN ở toà của test, vị trí PATROL, khung [start, end) theo giờ Việt Nam. */
+    /** Ca CHECKED_IN ở toà của test, khung [start, end) theo giờ Việt Nam. */
     private void checkedInShift(User guard, LocalDateTime start, LocalDateTime end) {
         guardShiftRepository.save(GuardShift.builder()
                 .guard(guard)
@@ -207,7 +207,6 @@ class IncidentDispatchCandidateRulesIntegrationTest extends AbstractIntegrationT
                 .endTime(end.toLocalTime())
                 .status(ShiftStatus.CHECKED_IN)
                 .building(building)
-                .dutyPostCode("PATROL")
                 .build());
     }
 

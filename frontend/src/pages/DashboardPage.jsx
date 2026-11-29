@@ -847,7 +847,7 @@ function GuardRosterPanel({ query, summary, canManageTeams }) {
 		body = (
 			<ul className="activity-list">
 				{summary.guards.slice(0, 8).map((g) => {
-					const details = [g.userCode, g.shiftName, g.buildingName, g.dutyPostCode].filter(Boolean).join(" · ");
+					const details = [g.userCode, g.shiftName, g.buildingName].filter(Boolean).join(" · ");
 					return (
 						<li key={g.id} className="activity-item">
 							<div className="activity-item__main">

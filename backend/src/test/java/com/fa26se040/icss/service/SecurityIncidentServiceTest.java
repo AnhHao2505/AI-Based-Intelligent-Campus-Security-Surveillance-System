@@ -231,12 +231,12 @@ class SecurityIncidentServiceTest {
         User offShift = guard("Bảo vệ hết ca");
         LocalDateTime nowVn = LocalDateTime.now(VN_ZONE);
         OnDutyGuardQueryRepository shiftQuery = mock(OnDutyGuardQueryRepository.class);
-        when(shiftQuery.findByStatusAndShiftDateBetween(eq(ShiftStatus.CHECKED_IN), any(), any())).thenReturn(List.of(
+        when(shiftQuery.findByStatusInAndShiftDateBetween(any(), any(), any())).thenReturn(List.of(
                 checkedInShift(onDuty, nowVn.minusHours(1), nowVn.plusHours(1)),
                 checkedInShift(offShift, nowVn.minusHours(3), nowVn.minusHours(1))));
         SecurityIncidentService service = new SecurityIncidentService(incidentRepository, cameraRepository, userRepository,
                 messagingTemplate, cameraAccessLogService, guardShiftRepository,
-                new IncidentRecipientResolver(shiftQuery), incidentEscalationRepository, mock(IncidentSeverityResolver.class), null);
+                new IncidentRecipientResolver(shiftQuery, mock(SystemConfigService.class)), incidentEscalationRepository, mock(IncidentSeverityResolver.class), null);
 
         IncidentDetailResponse result = service.ingestIncident(alertEvent());
 
@@ -245,6 +245,124 @@ class SecurityIncidentServiceTest {
         ArgumentCaptor<IncidentEscalation> captor = ArgumentCaptor.forClass(IncidentEscalation.class);
         verify(incidentEscalationRepository).save(captor.capture());
         assertEquals(1, captor.getValue().getGuardRecipientCount());
+    }
+
+    // ===== G1 / G2 (C1): miễn cảnh báo xâm nhập ban đêm cho bảo vệ đang trong ca =====
+
+    private static final int CHECK_IN_WINDOW = 5;
+
+    private IncidentEventDto intrusionEventOf(User guard) {
+        return IncidentEventDto.builder()
+                .eventId("AI-NIGHT-" + UUID.randomUUID())
+                .cameraCode("CAM-001")
+                .eventType("PERSON_INTRUSION")
+                .details("[PERSON_INTRUSION] Phát hiện: " + guard.getFullName() + " (" + guard.getUserCode() + ") ngoài giờ hoạt động")
+                .imageUrl("http://minio:9000/security-evidence/snap.jpg")
+                .build();
+    }
+
+    /** Service với resolver thật (C1) trên query ca giả lập; N = 5 phút. */
+    private SecurityIncidentService serviceWithRealResolver(OnDutyGuardQueryRepository shiftQuery) {
+        SystemConfigService config = mock(SystemConfigService.class);
+        when(config.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES))
+                .thenReturn(CHECK_IN_WINDOW);
+        return new SecurityIncidentService(incidentRepository, cameraRepository, userRepository,
+                messagingTemplate, cameraAccessLogService, guardShiftRepository,
+                new IncidentRecipientResolver(shiftQuery, config), incidentEscalationRepository,
+                mock(IncidentSeverityResolver.class), null);
+    }
+
+    private User nightGuard(int accessLevel) {
+        User g = User.builder().id(UUID.randomUUID()).fullName("Lê Văn Trực").userCode("BV900")
+                .email("bv900@fpt.edu.vn").role(Role.GUARD).accessLevel(accessLevel).build();
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("BV900")).thenReturn(Optional.of(g));
+        when(userRepository.findById(g.getId())).thenReturn(Optional.of(g));
+        return g;
+    }
+
+    private void stubIntrusionCamera(Area cameraArea) {
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-001"))
+                .thenReturn(Optional.of(Camera.builder().cameraCode("CAM-001").area(cameraArea).build()));
+    }
+
+    private static Area areaOf(String name, String building, com.fa26se040.icss.enums.AreaLevel level) {
+        return Area.builder().id(UUID.randomUUID()).name(name).building(building).areaLevel(level).build();
+    }
+
+    private static GuardShift shiftOf(User guard, LocalDateTime start, LocalDateTime end, ShiftStatus status,
+                                      com.fa26se040.icss.entity.Building building) {
+        GuardShift s = checkedInShift(guard, start, end);
+        s.setStatus(status);
+        s.setBuilding(building);
+        return s;
+    }
+
+    @Test
+    @DisplayName("C1: bảo vệ có ca SCHEDULED đã quá start + N, chưa nhận ca, vào khu ban đêm -> tạo sự cố")
+    void nightIntrusion_scheduledOverdueGuard_createsIncident() {
+        User g = nightGuard(3);
+        LocalDateTime nowVn = LocalDateTime.now(VN_ZONE);
+        OnDutyGuardQueryRepository shiftQuery = mock(OnDutyGuardQueryRepository.class);
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(g.getId()), any(), any(), any()))
+                .thenReturn(List.of(shiftOf(g, nowVn.minusMinutes(CHECK_IN_WINDOW + 1L), nowVn.plusHours(4),
+                        ShiftStatus.SCHEDULED, null)));
+        stubIntrusionCamera(areaOf("Kho Tòa Alpha", "TOA_ALPHA", com.fa26se040.icss.enums.AreaLevel.CONFIDENTIAL));
+        when(incidentRepository.save(any())).thenReturn(incident);
+
+        IncidentDetailResponse result = serviceWithRealResolver(shiftQuery).ingestIncident(intrusionEventOf(g));
+
+        assertNotNull(result);
+        verify(incidentRepository).save(argThat(i -> "PERSON_INTRUSION".equals(i.getEventType())
+                && "BV900".equals(i.getSubjectUserCode())));
+    }
+
+    @Test
+    @DisplayName("G1: bảo vệ CHECKED_IN trực Tòa Beta, vào khu thuộc Tòa Alpha ban đêm -> không tạo sự cố")
+    void nightIntrusion_checkedInGuardOtherBuilding_exemptCampusWide() {
+        User g = nightGuard(2);
+        LocalDateTime nowVn = LocalDateTime.now(VN_ZONE);
+        com.fa26se040.icss.entity.Building beta = com.fa26se040.icss.entity.Building.builder()
+                .id(UUID.randomUUID()).name("Tòa Beta").build();
+        OnDutyGuardQueryRepository shiftQuery = mock(OnDutyGuardQueryRepository.class);
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(g.getId()), any(), any(), any()))
+                .thenReturn(List.of(shiftOf(g, nowVn.minusHours(1), nowVn.plusHours(1), ShiftStatus.CHECKED_IN, beta)));
+        stubIntrusionCamera(areaOf("Sảnh Tòa Alpha", "TOA_ALPHA", com.fa26se040.icss.enums.AreaLevel.CONFIDENTIAL));
+
+        IncidentDetailResponse result = serviceWithRealResolver(shiftQuery).ingestIncident(intrusionEventOf(g));
+
+        assertNull(result);
+        verify(incidentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("G2: bảo vệ CHECKED_IN (cấp 2) vào khu Bảo mật cao (cấp 3) ban đêm -> tạo sự cố")
+    void nightIntrusion_checkedInGuardBelowAreaLevel_createsIncident() {
+        User g = nightGuard(2);
+        LocalDateTime nowVn = LocalDateTime.now(VN_ZONE);
+        OnDutyGuardQueryRepository shiftQuery = mock(OnDutyGuardQueryRepository.class);
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(g.getId()), any(), any(), any()))
+                .thenReturn(List.of(shiftOf(g, nowVn.minusHours(1), nowVn.plusHours(1), ShiftStatus.CHECKED_IN, null)));
+        stubIntrusionCamera(areaOf("Phòng máy chủ", "TOA_ALPHA", com.fa26se040.icss.enums.AreaLevel.HIGHLY_CONFIDENTIAL));
+        when(incidentRepository.save(any())).thenReturn(incident);
+
+        IncidentDetailResponse result = serviceWithRealResolver(shiftQuery).ingestIncident(intrusionEventOf(g));
+
+        assertNotNull(result);
+        verify(incidentRepository).save(argThat(i -> "PERSON_INTRUSION".equals(i.getEventType())));
+    }
+
+    @Test
+    @DisplayName("G2: bảo vệ CHECKED_IN cấp 3 vào khu Bảo mật cao ban đêm -> không tạo sự cố")
+    void nightIntrusion_checkedInGuardAtAreaLevel_exempt() {
+        User g = nightGuard(3);
+        LocalDateTime nowVn = LocalDateTime.now(VN_ZONE);
+        OnDutyGuardQueryRepository shiftQuery = mock(OnDutyGuardQueryRepository.class);
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(g.getId()), any(), any(), any()))
+                .thenReturn(List.of(shiftOf(g, nowVn.minusHours(1), nowVn.plusHours(1), ShiftStatus.CHECKED_IN, null)));
+        stubIntrusionCamera(areaOf("Phòng máy chủ", "TOA_ALPHA", com.fa26se040.icss.enums.AreaLevel.HIGHLY_CONFIDENTIAL));
+
+        assertNull(serviceWithRealResolver(shiftQuery).ingestIncident(intrusionEventOf(g)));
+        verify(incidentRepository, never()).save(any());
     }
 
     @Test
@@ -377,6 +495,7 @@ class SecurityIncidentServiceTest {
     void testClaimIncident_Success() {
         when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
         when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
         when(incidentRepository.saveAndFlush(any())).thenReturn(incident);
 
         IncidentClaimResponse result = incidentService.claimIncident(incident.getId(), guardUser.getEmail());
@@ -400,6 +519,41 @@ class SecurityIncidentServiceTest {
                 () -> incidentService.claimIncident(incident.getId(), guardUser.getEmail()));
 
         assertTrue(ex.getMessage().contains("Lê Văn Nhất"));
+        verify(incidentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("G3: claim ở BROADCAST khi bảo vệ không trong ca (C1) -> INCIDENT_CLAIM_NOT_ON_SHIFT, không ghi")
+    void claim_guardNotOnShift_rejected() {
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(false);
+
+        com.fa26se040.icss.exception.IncidentClaimNotAllowedException ex = assertThrows(
+                com.fa26se040.icss.exception.IncidentClaimNotAllowedException.class,
+                () -> incidentService.claimIncident(incident.getId(), guardUser.getEmail()));
+
+        assertEquals("INCIDENT_CLAIM_NOT_ON_SHIFT", ex.getErrorCode());
+        assertEquals("Bạn không trong ca trực nên không thể nhận sự cố này", ex.getMessage());
+        assertFalse(IllegalStateException.class.isAssignableFrom(ex.getClass()), "Không được rơi vào nhánh 409");
+        verify(incidentRepository, never()).saveAndFlush(any());
+        assertEquals(IncidentStatus.NEW, incident.getStatus());
+    }
+
+    @Test
+    @DisplayName("G4: bảo vệ là người bị nhận diện trong sự cố (so trim, không phân biệt hoa thường) -> INCIDENT_CLAIM_SUBJECT_CONFLICT")
+    void claim_guardIsSubject_rejected() {
+        guardUser.setUserCode("BV001");
+        incident.setSubjectUserCode(" bv001 ");
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
+
+        com.fa26se040.icss.exception.IncidentClaimNotAllowedException ex = assertThrows(
+                com.fa26se040.icss.exception.IncidentClaimNotAllowedException.class,
+                () -> incidentService.claimIncident(incident.getId(), guardUser.getEmail()));
+
+        assertEquals("INCIDENT_CLAIM_SUBJECT_CONFLICT", ex.getErrorCode());
         verify(incidentRepository, never()).saveAndFlush(any());
     }
 
@@ -464,6 +618,7 @@ class SecurityIncidentServiceTest {
 
         lenient().when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
         lenient().when(userRepository.findByEmail(guard2.getEmail())).thenReturn(Optional.of(guard2));
+        lenient().when(incidentRecipientResolver.isGuardOnShift(any(), any())).thenReturn(true);
 
         when(incidentRepository.findById(incident.getId()))
                 .thenReturn(Optional.of(incident));
@@ -520,6 +675,7 @@ class SecurityIncidentServiceTest {
     @DisplayName("OptimisticLockingFailureException khi 2 transaction ghi đè đồng thời -> Báo lỗi người tiếp nhận trước")
     void testClaimIncident_OptimisticLockingConflict() {
         when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
 
         User firstWinner = User.builder().id(UUID.randomUUID()).fullName("Bảo vệ Đi Trước").build();
         SecurityIncident freshInDb = SecurityIncident.builder()

@@ -68,6 +68,35 @@ class SecurityIncidentControllerTest {
                 .andExpect(jsonPath("$.message").value("Sự việc vừa được tiếp nhận bởi Bảo vệ Nguyễn Văn A"));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0} -> 403")
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "INCIDENT_CLAIM_NOT_ON_SHIFT", "INCIDENT_CLAIM_SUBJECT_CONFLICT", "INCIDENT_CLAIM_LIMIT_REACHED"})
+    @DisplayName("POST /api/incidents/{id}/claim - G3–G5: 403 kèm errorCode và message của service")
+    void claimIncident_notAllowed_forbiddenWithErrorCode(String errorCode) throws Exception {
+        UUID incidentId = UUID.randomUUID();
+        when(securityIncidentService.claimIncident(eq(incidentId), eq("guard@fpt.edu.vn")))
+                .thenThrow(new com.fa26se040.icss.exception.IncidentClaimNotAllowedException(errorCode, "Không đủ điều kiện nhận"));
+
+        mockMvc.perform(post("/api/incidents/" + incidentId + "/claim")
+                        .principal(mockGuardAuth))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value(errorCode))
+                .andExpect(jsonPath("$.message").value("Không đủ điều kiện nhận"));
+    }
+
+    @Test
+    @DisplayName("POST /api/incidents/{id}/claim - 403 INCIDENT_NOT_OFFERED giữ nguyên")
+    void claimIncident_notOffered_unchanged() throws Exception {
+        UUID incidentId = UUID.randomUUID();
+        when(securityIncidentService.claimIncident(eq(incidentId), eq("guard@fpt.edu.vn")))
+                .thenThrow(new com.fa26se040.icss.exception.IncidentNotOfferedException("Sự cố đang được mời bảo vệ khác xử lý"));
+
+        mockMvc.perform(post("/api/incidents/" + incidentId + "/claim")
+                        .principal(mockGuardAuth))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("INCIDENT_NOT_OFFERED"));
+    }
+
     @Test
     @DisplayName("POST /api/incidents/{id}/resolve - 409 Conflict khi sự cố đã được xử lý trước đó")
     void resolveIncident_ConflictAlreadyResolved() throws Exception {

@@ -33,6 +33,7 @@ import com.fa26se040.icss.repository.FloorRepository;
 import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.IncidentDispatchOfferRepository;
 import com.fa26se040.icss.repository.IncidentDispatchPolicyRepository;
+import com.fa26se040.icss.repository.IncidentDispatchQueryRepository;
 import com.fa26se040.icss.repository.IncidentEscalationRepository;
 import com.fa26se040.icss.repository.SecurityIncidentRepository;
 import com.fa26se040.icss.repository.UserRepository;
@@ -107,6 +108,7 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
     @Autowired private IncidentEscalationRepository escalationRepository;
     @Autowired private IncidentDispatchOfferRepository offerRepository;
     @Autowired private IncidentDispatchPolicyRepository policyRepository;
+    @Autowired private IncidentDispatchQueryRepository dispatchQueryRepository;
     @Autowired private GuardShiftRepository guardShiftRepository;
     @Autowired private CameraRepository cameraRepository;
     @Autowired private AreaRepository areaRepository;
@@ -232,7 +234,7 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
     }
 
     /** Bảo vệ có ca CHECKED_IN đang diễn ra (giờ Việt Nam) ở toà {@code shiftBuilding} (null = ca không có toà). */
-    private User onDutyGuard(String prefix, Building shiftBuilding, String dutyPostCode, boolean mobile) {
+    private User onDutyGuard(String prefix, Building shiftBuilding, boolean mobile) {
         User guard = saveUser(prefix, Role.GUARD);
         LocalDateTime nowVn = LocalDateTime.now(VN_ZONE).truncatedTo(ChronoUnit.MINUTES);
         LocalDateTime start = nowVn.minusHours(1);
@@ -245,7 +247,6 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
                 .endTime(end.toLocalTime())
                 .status(ShiftStatus.CHECKED_IN)
                 .building(shiftBuilding)
-                .dutyPostCode(dutyPostCode)
                 .build());
         if (mobile) {
             String sessionId = "dsp-" + suffix + "-" + prefix;
@@ -256,7 +257,7 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
     }
 
     private User patrolGuard(String prefix) {
-        return onDutyGuard(prefix, building, "PATROL", true);
+        return onDutyGuard(prefix, building, true);
     }
 
     private IncidentEventDto event(String eventType, String eventId) {
@@ -609,8 +610,8 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
     void i_onlyShiftsInIncidentBuildingInvited() {
         setDispatchEnabled("true");
         User sameBuilding = patrolGuard("GI1");
-        User otherBuildingGuard = onDutyGuard("GI2", otherBuilding, "PATROL", true);
-        User noBuilding = onDutyGuard("GI3", null, "PATROL", true);
+        User otherBuildingGuard = onDutyGuard("GI2", otherBuilding, true);
+        User noBuilding = onDutyGuard("GI3", null, true);
 
         IncidentDetailResponse response = ingestHigh();
 
@@ -644,37 +645,80 @@ class IncidentDispatchIntegrationTest extends AbstractIntegrationTest {
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM security_incidents WHERE event_id = ?", Integer.class, eventId));
     }
 
-    // ===== k. Phiên mobile và vị trí trực =====
+    // ===== k. Phiên mobile; V155 bỏ lọc vị trí trực =====
 
     @Test
-    @DisplayName("k1. Không có phiên mobile -> không được mời; trực GATE không được mời khi còn người PATROL")
-    void k1_mobileSessionAndDutyPostFilter() {
+    @DisplayName("k1. Không có phiên mobile -> không được mời; có phiên mobile ở cùng toà -> được mời")
+    void k1_mobileSessionFilter() {
         setDispatchEnabled("true");
-        User noMobile = onDutyGuard("GK1", building, "PATROL", false);
-        User gate = onDutyGuard("GK2", building, "GATE", true);
-        User patrol = patrolGuard("GK3");
+        User noMobile = onDutyGuard("GK1", building, false);
+        User withMobile = patrolGuard("GK3");
 
         IncidentDetailResponse response = ingestHigh();
 
         Set<UUID> invited = invitedGuardIds(response.getId());
-        assertEquals(Set.of(patrol.getId()), invited);
+        assertEquals(Set.of(withMobile.getId()), invited);
         assertFalse(invited.contains(noMobile.getId()));
-        assertFalse(invited.contains(gate.getId()));
     }
 
     @Test
-    @DisplayName("k2. E11: mọi ứng viên đều trực GATE -> vẫn được mời")
-    void k2_allAtGate_stillInvited() {
+    @DisplayName("k2. V155: bước 1 không còn lọc vị trí trực -> mời theo toà của ca và load score, đủ step1_size")
+    void k2_noDutyPostFilter_invitesByBuildingAndLoad() {
         setDispatchEnabled("true");
         int step1Size = policy(IncidentSeverity.HIGH).getStep1Size();
-        User gate1 = onDutyGuard("GK4", building, "GATE", true);
-        User gate2 = onDutyGuard("GK5", building, "GATE", true);
+        User g1 = patrolGuard("GK4");
+        User g2 = patrolGuard("GK5");
+        User otherBuildingGuard = onDutyGuard("GK6", otherBuilding, true);
 
         IncidentDetailResponse response = ingestHigh();
 
         assertEquals(IncidentDispatchStage.STEP1, reload(response.getId()).getDispatchStage());
         Set<UUID> invited = invitedGuardIds(response.getId());
         assertEquals(Math.min(step1Size, 2), invited.size());
-        assertTrue(Set.of(gate1.getId(), gate2.getId()).containsAll(invited));
+        assertTrue(Set.of(g1.getId(), g2.getId()).containsAll(invited));
+        assertFalse(invited.contains(otherBuildingGuard.getId()));
+    }
+
+    // ===== l–m. Điều kiện nhận sự cố (G3, G5 – V154) =====
+
+    @Test
+    @DisplayName("l. G3: claim ở BROADCAST, bảo vệ không có ca -> 403 INCIDENT_CLAIM_NOT_ON_SHIFT, sự cố vẫn NEW; bảo vệ đang trong ca -> 200")
+    void l_claimBroadcast_requiresGuardOnShift() throws Exception {
+        setDispatchEnabled("false");
+        User offShift = saveUser("GLOFF", Role.GUARD);
+        User onShift = patrolGuard("GLON");
+        IncidentDetailResponse response = ingestHigh();
+        assertEquals(IncidentDispatchStage.BROADCAST, reload(response.getId()).getDispatchStage());
+
+        MvcResult forbidden = postAs(offShift, "/api/incidents/" + response.getId() + "/claim");
+        assertEquals(403, forbidden.getResponse().getStatus(), forbidden.getResponse().getContentAsString());
+        assertEquals("INCIDENT_CLAIM_NOT_ON_SHIFT", json(forbidden).path("errorCode").asText());
+        assertEquals(IncidentStatus.NEW, reload(response.getId()).getStatus());
+
+        MvcResult ok = postAs(onShift, "/api/incidents/" + response.getId() + "/claim");
+        assertEquals(200, ok.getResponse().getStatus(), ok.getResponse().getContentAsString());
+        assertEquals(IncidentStatus.CLAIMED, reload(response.getId()).getStatus());
+    }
+
+    @Test
+    @DisplayName("m. G5: giữ 1 sự cố CLAIMED -> có trong findGuardIdsHoldingAtLeast(1), không có trong (2); "
+            + "INCIDENT_CLAIM_MAX_CONCURRENT = 1 (V154) -> claim sự cố thứ hai 403 INCIDENT_CLAIM_LIMIT_REACHED")
+    void m_claimLimitReached() throws Exception {
+        setDispatchEnabled("false");
+        assertEquals(1, systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT));
+        User guard = patrolGuard("GLIM");
+        IncidentDetailResponse first = ingestHigh();
+        IncidentDetailResponse second = ingestHigh();
+
+        MvcResult ok = postAs(guard, "/api/incidents/" + first.getId() + "/claim");
+        assertEquals(200, ok.getResponse().getStatus(), ok.getResponse().getContentAsString());
+        assertEquals(1L, dispatchQueryRepository.countClaimedByGuard(guard.getId()));
+        assertTrue(dispatchQueryRepository.findGuardIdsHoldingAtLeast(1).contains(guard.getId()));
+        assertFalse(dispatchQueryRepository.findGuardIdsHoldingAtLeast(2).contains(guard.getId()));
+
+        MvcResult limited = postAs(guard, "/api/incidents/" + second.getId() + "/claim");
+        assertEquals(403, limited.getResponse().getStatus(), limited.getResponse().getContentAsString());
+        assertEquals("INCIDENT_CLAIM_LIMIT_REACHED", json(limited).path("errorCode").asText());
+        assertEquals(IncidentStatus.NEW, reload(second.getId()).getStatus());
     }
 }

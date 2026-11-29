@@ -4,7 +4,6 @@ import com.fa26se040.icss.config.WebSocketSessionRegistry;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
-import com.fa26se040.icss.entity.DutyPostType;
 import com.fa26se040.icss.entity.IncidentDispatchOffer;
 import com.fa26se040.icss.entity.IncidentDispatchPolicy;
 import com.fa26se040.icss.entity.SecurityIncident;
@@ -14,7 +13,6 @@ import com.fa26se040.icss.enums.DispatchOfferCancelReason;
 import com.fa26se040.icss.enums.DispatchOfferResponse;
 import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentStatus;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
 import com.fa26se040.icss.repository.IncidentDispatchOfferRepository;
 import com.fa26se040.icss.repository.IncidentDispatchPolicyRepository;
 import com.fa26se040.icss.repository.IncidentDispatchQueryRepository;
@@ -62,7 +60,6 @@ public class IncidentDispatchService {
     private final IncidentDispatchPolicyRepository policyRepository;
     private final IncidentDispatchOfferRepository offerRepository;
     private final IncidentDispatchQueryRepository dispatchQueryRepository;
-    private final DutyPostTypeRepository dutyPostTypeRepository;
     private final IncidentRecipientResolver incidentRecipientResolver;
     private final WebSocketSessionRegistry sessionRegistry;
     private final SimpMessagingTemplate messagingTemplate;
@@ -146,16 +143,14 @@ public class IncidentDispatchService {
             log.info("[DISPATCH] incident={}: khu vực không gắn toà, bỏ qua bước 1", incident.getId());
             return List.of();
         }
-        Set<UUID> excluded = new HashSet<>(dispatchQueryRepository.findGuardIdsHoldingClaimed());
+        // G5 (V154): chỉ loại người đang giữ đủ INCIDENT_CLAIM_MAX_CONCURRENT sự cố CLAIMED
+        int maxClaims = systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_CLAIM_MAX_CONCURRENT);
+        Set<UUID> excluded = new HashSet<>(dispatchQueryRepository.findGuardIdsHoldingAtLeast(maxClaims));
         excluded.addAll(offerRepository.findGuardIdsWithPendingOffer());
-        Set<String> dispatchablePosts = dutyPostTypeRepository.findByIsActiveTrueOrderBySortOrderAscCodeAsc().stream()
-                .filter(p -> Boolean.TRUE.equals(p.getDispatchable()))
-                .map(DutyPostType::getCode)
-                .collect(Collectors.toSet());
 
+        // V155 (F1): không lọc vị trí trực; lọc toà và xếp theo load score giữ nguyên
         List<User> candidates = incidentRecipientResolver.findDispatchCandidates(
-                now, buildingId, incident.getSubjectUserCode(), excluded, sessionRegistry::hasMobileSession,
-                dispatchablePosts);
+                now, buildingId, incident.getSubjectUserCode(), excluded, sessionRegistry::hasMobileSession);
         List<User> ranked = rankByLoadScore(candidates, now);
         return ranked.size() <= size ? ranked : new ArrayList<>(ranked.subList(0, size));
     }

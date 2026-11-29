@@ -1,5 +1,6 @@
 package com.fa26se040.icss.entity;
 
+import com.fa26se040.icss.enums.AttendanceAdjustReason;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
 import jakarta.persistence.Column;
@@ -65,10 +66,6 @@ public class GuardShift {
     private LocalTime endTime;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "area_id")
-    private Area area;
-
-    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "building_id")
     private Building building;
 
@@ -97,10 +94,20 @@ public class GuardShift {
     @Builder.Default
     private Boolean isOvertime = false;
 
-    // V90 (BR-DSP-13): vị trí trực của ca, FK duty_post_types.code; ca sinh tự động và ca không chọn = PATROL
-    @Column(name = "duty_post_code", nullable = false, length = 30)
-    @Builder.Default
-    private String dutyPostCode = DutyPostType.DEFAULT_CODE;
+    // V154: lần FM chuyển ca ABSENT -> CHECKED_IN (người, thời điểm, lý do, ghi chú xác minh)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "attendance_adjusted_by")
+    private User attendanceAdjustedBy;
+
+    @Column(name = "attendance_adjusted_at")
+    private OffsetDateTime attendanceAdjustedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "attendance_adjust_reason", length = 30)
+    private AttendanceAdjustReason attendanceAdjustReason;
+
+    @Column(name = "attendance_adjust_note", columnDefinition = "TEXT")
+    private String attendanceAdjustNote;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
@@ -116,9 +123,6 @@ public class GuardShift {
         this.updatedAt = now;
         if (this.status == null) {
             this.status = ShiftStatus.SCHEDULED;
-        }
-        if (this.dutyPostCode == null || this.dutyPostCode.isBlank()) {
-            this.dutyPostCode = DutyPostType.DEFAULT_CODE;
         }
         if (this.isCrossBuilding == null) {
             this.isCrossBuilding = false;

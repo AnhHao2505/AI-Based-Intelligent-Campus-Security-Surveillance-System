@@ -99,17 +99,15 @@ public class GuardChatService {
 
             String shiftName = null;
             String buildingName = null;
-            String dutyPost = null;
             if (activeShift != null) {
                 shiftName = (activeShift.getShiftType() != null ? activeShift.getShiftType().name() : "Ca trực")
                         + " (" + (activeShift.getStartTime() != null ? activeShift.getStartTime() : "")
                         + " - " + (activeShift.getEndTime() != null ? activeShift.getEndTime() : "") + ")";
                 if (activeShift.getBuilding() != null) {
                     buildingName = activeShift.getBuilding().getName();
-                } else if (activeShift.getArea() != null) {
-                    buildingName = activeShift.getArea().getName();
+                } else if (g.getTeam() != null && g.getTeam().getBuilding() != null) {
+                    buildingName = g.getTeam().getBuilding().getName();
                 }
-                dutyPost = activeShift.getDutyPostCode();
             }
 
             String teamName = g.getTeam() != null ? g.getTeam().getTeamName() : null;
@@ -127,7 +125,6 @@ public class GuardChatService {
                     .onDuty(isOnDuty)
                     .shiftName(shiftName)
                     .buildingName(buildingName)
-                    .dutyPostCode(dutyPost)
                     .unreadCount(unread)
                     .lastMessage(formatLastMessagePreview(latestMsg))
                     .lastMessageAt(latestMsg != null ? latestMsg.getCreatedAt() : null)

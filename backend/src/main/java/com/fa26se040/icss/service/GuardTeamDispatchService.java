@@ -4,7 +4,6 @@ import com.fa26se040.icss.dto.accesscontrol.snapshot.GuardTeamDispatchAuditSnaps
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.guard.GuardTeamDispatchCreateRequest;
 import com.fa26se040.icss.dto.guard.GuardTeamDispatchDto;
-import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.GuardTeam;
 import com.fa26se040.icss.entity.GuardTeamDispatch;
@@ -36,7 +35,6 @@ public class GuardTeamDispatchService {
     private final GuardTeamRepository teamRepository;
     private final UserRepository userRepository;
     private final com.fa26se040.icss.repository.GuardShiftRepository shiftRepository;
-    private final com.fa26se040.icss.repository.AreaRepository areaRepository;
     private final AuditService auditService;
 
     @Transactional(readOnly = true)
@@ -139,6 +137,12 @@ public class GuardTeamDispatchService {
 
         GuardTeam toTeam = teamRepository.findById(request.getToTeamId())
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đội nhận tăng cường với ID: " + request.getToTeamId()));
+        // V155: toà của ca điều động = toà của đội nhận; đội chưa có toà thì không điều động được (không chọn đại khu vực)
+        Building dispatchBuilding = toTeam.getBuilding();
+        if (dispatchBuilding == null) {
+            throw new IllegalArgumentException("Đội nhận tăng cường " + toTeam.getTeamName()
+                    + " chưa được gán tòa nhà. Vui lòng gán tòa nhà cho đội trước khi điều động.");
+        }
 
         User creator = null;
         if (creatorEmail != null && !creatorEmail.isBlank()) {
@@ -229,19 +233,6 @@ public class GuardTeamDispatchService {
             createdList.add(effectiveDispatch);
 
             // Tự động sinh ca trực GuardShift tương ứng cho bảo vệ để hiển thị trên Lịch và Mobile App
-            String buildingCode = toTeam.getDescription();
-            com.fa26se040.icss.entity.Area targetArea = null;
-            if (buildingCode != null && !buildingCode.isBlank()) {
-                targetArea = areaRepository.findAll().stream()
-                        .filter(a -> a.getDeletedAt() == null && buildingCode.equalsIgnoreCase(a.getBuilding()))
-                        .findFirst().orElse(null);
-            }
-            if (targetArea == null) {
-                targetArea = areaRepository.findAll().stream()
-                        .filter(a -> a.getDeletedAt() == null)
-                        .findFirst().orElse(null);
-            }
-
             if (auditService != null) {
                 AuditActor actor = creator != null
                         ? AuditActor.user(creator)
@@ -253,7 +244,7 @@ public class GuardTeamDispatchService {
                         AuditTargetType.GUARD_TEAM_DISPATCH,
                         AuditAction.CREATE,
                         effectiveDispatch.getId() != null ? effectiveDispatch.getId().toString() : "UNKNOWN",
-                        targetArea,
+                        null,
                         guard,
                         null,
                         GuardTeamDispatchAuditSnapshot.from(effectiveDispatch),
@@ -273,10 +264,6 @@ public class GuardTeamDispatchService {
                     ? request.getReason().trim()
                     : "Sự kiện";
 
-            Building dispatchBuilding = toTeam.getBuilding();
-            if (dispatchBuilding == null && targetArea != null && targetArea.getFloorEntity() != null) {
-                dispatchBuilding = targetArea.getFloorEntity().getBuilding();
-            }
             GuardTeam fromTeam = guard.getTeam();
             boolean isCross = fromTeam != null && fromTeam.getBuilding() != null && dispatchBuilding != null
                     && !fromTeam.getBuilding().getId().equals(dispatchBuilding.getId());
@@ -318,7 +305,6 @@ public class GuardTeamDispatchService {
                                 .shiftType(st)
                                 .startTime(startTime)
                                 .endTime(endTime)
-                                .area(targetArea)
                                 .building(dispatchBuilding)
                                 .isCrossBuilding(isCross)
                                 .crossBuildingReason(crossReason)

@@ -21,6 +21,27 @@ export const guardScheduleApi = {
 
   bulkClearShifts: (data) => apiPost('/api/guard-shifts/bulk-clear', data),
 
+  // Xử Lý Vắng Mặt (V154): ca VẮNG MẶT của một ngày, lịch sử điều chỉnh, FM xác nhận bảo vệ có mặt
+  getAbsences: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.date) query.append('date', params.date);
+    if (params.teamId) query.append('teamId', params.teamId);
+    if (params.buildingId) query.append('buildingId', params.buildingId);
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return apiGet(`/api/guard-shifts/absences${queryString}`);
+  },
+
+  getAttendanceAdjustments: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.from) query.append('from', params.from);
+    if (params.to) query.append('to', params.to);
+    if (params.teamId) query.append('teamId', params.teamId);
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return apiGet(`/api/guard-shifts/attendance-adjustments${queryString}`);
+  },
+
+  confirmPresence: (id, data) => apiPost(`/api/guard-shifts/${id}/confirm-presence`, data),
+
   // Guard Self-Service
   getMyShifts: (params = {}) => {
     const query = new URLSearchParams();

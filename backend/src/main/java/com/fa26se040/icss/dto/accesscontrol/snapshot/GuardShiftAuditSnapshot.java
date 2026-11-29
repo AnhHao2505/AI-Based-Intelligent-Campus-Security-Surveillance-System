@@ -15,13 +15,11 @@ public record GuardShiftAuditSnapshot(
         ShiftType shiftType,
         LocalTime startTime,
         LocalTime endTime,
-        UUID areaId,
         UUID buildingId,
         Boolean isCrossBuilding,
         String crossBuildingReason,
         ShiftStatus status,
         Boolean isOvertime,
-        String dutyPostCode,
         String notes
 ) implements AuditSnapshot {
 
@@ -36,13 +34,11 @@ public record GuardShiftAuditSnapshot(
                 shift.getShiftType(),
                 shift.getStartTime(),
                 shift.getEndTime(),
-                shift.getArea() != null ? shift.getArea().getId() : null,
                 shift.getBuilding() != null ? shift.getBuilding().getId() : null,
                 shift.getIsCrossBuilding(),
                 shift.getCrossBuildingReason(),
                 shift.getStatus(),
                 shift.getIsOvertime(),
-                shift.getDutyPostCode(),
                 shift.getNotes()
         );
     }

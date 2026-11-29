@@ -1,11 +1,9 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentDispatchPolicyAuditSnapshot;
-import com.fa26se040.icss.dto.incidentpolicy.DutyPostTypeUpdateRequest;
 import com.fa26se040.icss.dto.incidentpolicy.IncidentDispatchPolicyResponse;
 import com.fa26se040.icss.dto.incidentpolicy.IncidentDispatchPolicyUpdateRequest;
 import com.fa26se040.icss.dto.incidentpolicy.IncidentSeverityRuleUpdateRequest;
-import com.fa26se040.icss.entity.DutyPostType;
 import com.fa26se040.icss.entity.IncidentDispatchPolicy;
 import com.fa26se040.icss.entity.IncidentSeverityRule;
 import com.fa26se040.icss.entity.User;
@@ -16,7 +14,6 @@ import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentTimeWindow;
 import com.fa26se040.icss.exception.IncidentPolicyErrorCode;
 import com.fa26se040.icss.exception.IncidentPolicyException;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
 import com.fa26se040.icss.repository.IncidentDispatchPolicyRepository;
 import com.fa26se040.icss.repository.IncidentSeverityRuleRepository;
 import com.fa26se040.icss.repository.UserRepository;
@@ -55,9 +52,6 @@ class IncidentPolicyServiceTest {
 
     @Mock
     private IncidentDispatchPolicyRepository dispatchPolicyRepository;
-
-    @Mock
-    private DutyPostTypeRepository dutyPostTypeRepository;
 
     @Mock
     private AuditService auditService;
@@ -272,33 +266,5 @@ class IncidentPolicyServiceTest {
         assertEquals(IncidentSeverity.CRITICAL, rule.getSeverity());
         verify(auditService).record(eq(AuditTargetType.INCIDENT_SEVERITY_RULE), eq(AuditAction.UPDATE), eq(id.toString()),
                 isNull(), isNull(), any(), any(), any(String.class), eq(admin));
-    }
-
-    // ------------------------------------------------------------------ vị trí trực
-
-    @Test
-    @DisplayName("Không được ngừng sử dụng vị trí mặc định PATROL -> ERR_INCPOL_008")
-    void dutyPost_cannotDeactivateDefault() {
-        DutyPostType patrol = DutyPostType.builder().code(DutyPostType.DEFAULT_CODE).label("Tuần tra").version(0L).build();
-        when(dutyPostTypeRepository.findById(DutyPostType.DEFAULT_CODE)).thenReturn(Optional.of(patrol));
-
-        IncidentPolicyException ex = assertThrows(IncidentPolicyException.class,
-                () -> service.updateDutyPostType(DutyPostType.DEFAULT_CODE,
-                        new DutyPostTypeUpdateRequest("Tuần tra", true, false, 1, 0L), admin.getEmail()));
-
-        assertEquals(IncidentPolicyErrorCode.ERR_INCPOL_008, ex.getErrorCode());
-        assertEquals("Không thể ngừng sử dụng vị trí trực mặc định PATROL", ex.getMessage());
-    }
-
-    @Test
-    @DisplayName("Vị trí trực không tồn tại -> 404 ERR_INCPOL_003 nêu mã")
-    void dutyPost_notFound() {
-        when(dutyPostTypeRepository.findById("NOPE")).thenReturn(Optional.empty());
-
-        IncidentPolicyException ex = assertThrows(IncidentPolicyException.class,
-                () -> service.updateDutyPostType("NOPE", new DutyPostTypeUpdateRequest("X", true, true, 1, 0L), admin.getEmail()));
-
-        assertEquals(IncidentPolicyErrorCode.ERR_INCPOL_003, ex.getErrorCode());
-        assertEquals("Không tìm thấy vị trí trực NOPE", ex.getMessage());
     }
 }

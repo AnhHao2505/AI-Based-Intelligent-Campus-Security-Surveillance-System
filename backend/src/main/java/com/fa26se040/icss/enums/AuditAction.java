@@ -46,6 +46,8 @@ public enum AuditAction {
     CHECK_IN,
     CHECK_OUT,
     MARK_ABSENT,
+    // V154: FM xác nhận bảo vệ có mặt, chuyển ca VẮNG MẶT sang ĐANG TRỰC
+    CONFIRM_PRESENCE,
     // V149: thao tác sự cố an ninh
     CLAIM,
     DECLINE,

@@ -62,9 +62,6 @@ class GuardScheduleServiceTest {
     private com.fa26se040.icss.repository.GuardTeamDispatchRepository dispatchRepository;
 
     @Mock
-    private com.fa26se040.icss.repository.DutyPostTypeRepository dutyPostTypeRepository;
-
-    @Mock
     private com.fa26se040.icss.repository.BuildingRepository buildingRepository;
 
     @Mock

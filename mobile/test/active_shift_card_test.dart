@@ -40,7 +40,7 @@ void main() {
   }
 
   testWidgets(
-    'Có dutyPostLabel: hiện "Vị trí trực: {nhãn}"; khu vực ở dòng riêng, không ghép toà; dòng Địa điểm giữ nguyên',
+    'V155: thẻ ca không còn dòng "Khu vực" / "Vị trí trực" (kể cả khi backend cũ còn gửi), vẫn hiện "Địa điểm"',
     (tester) async {
       await pumpCard(tester, {
         'areaName': 'Sảnh A',
@@ -48,20 +48,9 @@ void main() {
         'dutyPostLabel': 'Cổng chính',
       });
 
-      expect(find.text('Vị trí trực: Cổng chính'), findsOneWidget);
-      expect(find.text('Khu vực: Sảnh A'), findsOneWidget);
-      expect(find.text('Địa điểm: Tòa Alpha'), findsOneWidget);
-      expect(find.textContaining('Sảnh A · Tòa Alpha'), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'Không có dutyPostLabel (backend chưa có): không hiện dòng "Vị trí trực"',
-    (tester) async {
-      await pumpCard(tester, {'areaName': 'Sảnh A', 'building': 'Tòa Alpha'});
-
+      expect(find.textContaining('Khu vực'), findsNothing);
       expect(find.textContaining('Vị trí trực'), findsNothing);
-      expect(find.text('Khu vực: Sảnh A'), findsOneWidget);
+      expect(find.textContaining('Sảnh A'), findsNothing);
       expect(find.text('Địa điểm: Tòa Alpha'), findsOneWidget);
     },
   );
@@ -73,12 +62,10 @@ void main() {
         'building': 'Tòa Alpha',
         'buildingName': 'Tòa Beta',
         'crossBuilding': true,
-        'dutyPostLabel': 'Tuần tra',
       });
 
       expect(find.text('Luân chuyển: Tòa Beta'), findsOneWidget);
       expect(find.text('Địa điểm: Tòa Alpha'), findsOneWidget);
-      expect(find.text('Vị trí trực: Tuần tra'), findsOneWidget);
     },
   );
 
@@ -97,12 +84,10 @@ void main() {
     },
   );
 
-  testWidgets('Không có khu vực: không hiện dòng "Khu vực"', (tester) async {
-    await pumpCard(tester, {
-      'building': 'Tòa Alpha',
-      'dutyPostLabel': 'Trực cổng',
-    });
+  testWidgets('Ca chỉ có toà: hiện "Địa điểm", không có dòng khu vực / vị trí trực', (tester) async {
+    await pumpCard(tester, {'building': 'Tòa Alpha'});
+    expect(find.text('Địa điểm: Tòa Alpha'), findsOneWidget);
     expect(find.textContaining('Khu vực'), findsNothing);
-    expect(find.text('Vị trí trực: Trực cổng'), findsOneWidget);
+    expect(find.textContaining('Vị trí trực'), findsNothing);
   });
 }

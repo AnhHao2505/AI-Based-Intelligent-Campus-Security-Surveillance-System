@@ -35,10 +35,19 @@ public interface IncidentDispatchQueryRepository extends Repository<SecurityInci
            "GROUP BY i.claimedBy.id")
     List<Object[]> findLastClaimTimes(@Param("guardIds") Collection<UUID> guardIds);
 
-    /** BR-DSP-02: bảo vệ đang giữ sự cố CLAIMED (chưa xử lý xong). */
-    @Query("SELECT DISTINCT i.claimedBy.id FROM SecurityIncident i " +
-           "WHERE i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.claimedBy IS NOT NULL")
-    List<UUID> findGuardIdsHoldingClaimed();
+    /**
+     * BR-DSP-02 / G5 (V154): bảo vệ đang giữ từ {@code max} sự cố CLAIMED (chưa xử lý xong) trở lên, tức đã đủ
+     * INCIDENT_CLAIM_MAX_CONCURRENT nên không được mời ở bước 1.
+     */
+    @Query("SELECT i.claimedBy.id FROM SecurityIncident i " +
+           "WHERE i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.claimedBy IS NOT NULL " +
+           "GROUP BY i.claimedBy.id HAVING COUNT(i) >= :max")
+    List<UUID> findGuardIdsHoldingAtLeast(@Param("max") long max);
+
+    /** G5 (V154): số sự cố CLAIMED (chưa xử lý xong) bảo vệ {@code guardId} đang giữ. */
+    @Query("SELECT COUNT(i) FROM SecurityIncident i " +
+           "WHERE i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.claimedBy.id = :guardId")
+    long countClaimedByGuard(@Param("guardId") UUID guardId);
 
     /** K4 bước 4: sự cố còn NEW đang ở bước 1, cũ nhất trước. */
     @Query("SELECT i.id FROM SecurityIncident i " +

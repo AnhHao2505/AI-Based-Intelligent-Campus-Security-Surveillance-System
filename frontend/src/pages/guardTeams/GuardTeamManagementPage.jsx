@@ -28,13 +28,13 @@ import { guardScheduleApi } from '../../api/guardScheduleApi';
 import { getUsers } from '../../services/userService';
 import { getAreas } from '../../services/areaService';
 import { getBuildings } from '../../services/buildingService';
-import { getActiveDutyPostTypes } from '../../services/incidentPolicyService';
 import { ROLES } from '../../constants/roles';
 import { ErrorState, LoadingState, Select } from '../../components/ui';
 import StaffingWizardModal from '../../components/guard/StaffingWizardModal';
 import ExportTimesheetModal from '../../components/guard/ExportTimesheetModal';
 import GuardTeamsTab from '../../components/guard/GuardTeamsTab';
 import ShiftRequestsTab from '../../components/guard/ShiftRequestsTab';
+import AbsenceAdjustmentTab from '../../components/guard/AbsenceAdjustmentTab';
 import BuildingRotationReportTab from '../../components/guard/BuildingRotationReportTab';
 import '../../styles/GuardSchedulePage.css';
 
@@ -100,20 +100,19 @@ export default function GuardTeamManagementPage() {
   const [showShiftModal, setShowShiftModal] = useState(false);
   const [showWizardModal, setShowWizardModal] = useState(false);
   const [editingShift, setEditingShift] = useState(null);
-  // Shift modal state for building & cross-building & area (PR-1b)
+  // Shift modal state for building & cross-building (PR-1b); V155: ca không còn khu vực / vị trí trực
   const [shiftModalGuardId, setShiftModalGuardId] = useState('');
   const [shiftModalCrossBuilding, setShiftModalCrossBuilding] = useState(false);
   const [shiftModalBuildingId, setShiftModalBuildingId] = useState('');
   const [shiftModalCrossBuildingReason, setShiftModalCrossBuildingReason] = useState('');
-  const [shiftModalAreaId, setShiftModalAreaId] = useState('');
-  // V90 (BR-DSP-13): danh mục vị trí trực đang dùng cho dropdown trong form ca
-  const [dutyPosts, setDutyPosts] = useState([]);
   const [isCreateTeamModalOpen, setIsCreateTeamModalOpen] = useState(false);
   const [showBulkClearModal, setShowBulkClearModal] = useState(false);
   const [bulkClearScope, setBulkClearScope] = useState('ALL');
   const [bulkClearSelectedTeamId, setBulkClearSelectedTeamId] = useState('');
   const [clearingShifts, setClearingShifts] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  // V154: số ca VẮNG MẶT hôm nay FM còn chuyển được sang Đang trực (badge tab Xử Lý Vắng Mặt)
+  const [absenceActionableCount, setAbsenceActionableCount] = useState(0);
 
   // Calculate Monday to Sunday of the active week in local time
   const weekDays = useMemo(() => {
@@ -313,12 +312,18 @@ export default function GuardTeamManagementPage() {
     fetchData();
   }, [fetchData]);
 
-  // Lỗi tải danh mục không chặn xếp ca: không gửi dutyPostCode thì backend dùng PATROL (tạo) / giữ nguyên (sửa)
-  useEffect(() => {
-    getActiveDutyPostTypes()
-      .then((list) => setDutyPosts(list || []))
-      .catch((err) => console.error('Không tải được danh mục vị trí trực:', err));
+  const refreshAbsenceCount = useCallback(async () => {
+    try {
+      const list = await guardScheduleApi.getAbsences({ date: formatLocalDate(new Date()) });
+      setAbsenceActionableCount(Array.isArray(list) ? list.filter((a) => a.canConfirm).length : 0);
+    } catch (e) {
+      console.warn('Lỗi tải số ca vắng mặt:', e);
+    }
   }, []);
+
+  useEffect(() => {
+    refreshAbsenceCount();
+  }, [refreshAbsenceCount]);
 
   // Week navigation handlers
   const handlePrevWeek = () => {
@@ -364,7 +369,6 @@ export default function GuardTeamManagementPage() {
   const getShiftBuilding = useCallback((shift) => {
     if (shift.buildingName) return shift.buildingName;
     if (shift.building) return shift.building;
-    if (shift.area?.building) return shift.area.building;
     // Fallback: lookup guard's team building
     const guard = guards.find((g) => g.id === (shift.guardId || shift.guard?.id));
     const guardTeamId = guard?.team?.id || guard?.teamId;
@@ -417,8 +421,8 @@ export default function GuardTeamManagementPage() {
     }
     const guardShifts = displayShifts.filter((s) => s.guardId === guard.id || s.guard?.id === guard.id);
     if (guardShifts.length > 0) {
-      const sWithBld = guardShifts.find((s) => s.building || s.area?.building);
-      if (sWithBld) return sWithBld.building || sWithBld.area?.building;
+      const sWithBld = guardShifts.find((s) => s.building);
+      if (sWithBld) return sWithBld.building;
     }
     return null;
   }, [teams, displayShifts]);
@@ -443,13 +447,11 @@ export default function GuardTeamManagementPage() {
       setShiftModalCrossBuilding(isCross);
       setShiftModalBuildingId(editingShift?.buildingId || '');
       setShiftModalCrossBuildingReason(editingShift?.crossBuildingReason || '');
-      setShiftModalAreaId(editingShift?.areaId || editingShift?.area?.id || '');
     } else {
       setShiftModalGuardId('');
       setShiftModalCrossBuilding(false);
       setShiftModalBuildingId('');
       setShiftModalCrossBuildingReason('');
-      setShiftModalAreaId('');
     }
   }, [showShiftModal, editingShift]);
 
@@ -484,28 +486,6 @@ export default function GuardTeamManagementPage() {
   const guardHomeBuildingName = useMemo(() => {
     return guardHomeBuilding?.name || guardHomeTeam?.buildingName || (guardHomeTeam?.description !== 'CO_SO_HCM' ? guardHomeTeam?.description : null) || 'Chưa gán toà';
   }, [guardHomeBuilding, guardHomeTeam]);
-
-  const effectiveShiftBuildingName = useMemo(() => {
-    if (shiftModalCrossBuilding) {
-      return buildings.find((b) => b.id === shiftModalBuildingId)?.name || '';
-    }
-    return guardHomeBuildingName;
-  }, [shiftModalCrossBuilding, buildings, shiftModalBuildingId, guardHomeBuildingName]);
-
-  const modalFilteredAreas = useMemo(() => {
-    if (!effectiveShiftBuildingName || effectiveShiftBuildingName === 'Chưa gán toà') {
-      return areas;
-    }
-    const filtered = areas.filter((a) => {
-      if (!a.building) return true;
-      return a.building.toLowerCase().trim() === effectiveShiftBuildingName.toLowerCase().trim();
-    });
-    if (shiftModalAreaId && !filtered.some((a) => a.id === shiftModalAreaId)) {
-      const currentArea = areas.find((a) => a.id === shiftModalAreaId);
-      if (currentArea) return [currentArea, ...filtered];
-    }
-    return filtered;
-  }, [areas, effectiveShiftBuildingName, shiftModalAreaId]);
 
   const pendingRequestsCount = useMemo(() => {
     return shiftRequests.filter((r) => r.status === 'PENDING').length;
@@ -1100,6 +1080,20 @@ export default function GuardTeamManagementPage() {
 
         <button
           type="button"
+          className={`schedule-tab-btn ${activeTab === 'ABSENCES' ? 'schedule-tab-btn--active' : ''}`}
+          onClick={() => setActiveTab('ABSENCES')}
+        >
+          <UserCheck size={17} />
+          <span>Xử Lý Vắng Mặt</span>
+          {absenceActionableCount > 0 && (
+            <span className="schedule-tab-badge !bg-rose-50 !text-rose-700 !border-rose-200">
+              {absenceActionableCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           className={`schedule-tab-btn ${activeTab === 'ROTATION_REPORT' ? 'schedule-tab-btn--active' : ''}`}
           onClick={() => setActiveTab('ROTATION_REPORT')}
         >
@@ -1422,6 +1416,18 @@ export default function GuardTeamManagementPage() {
         <ShiftRequestsTab onRequestsUpdated={fetchData} />
       )}
 
+      {/* TAB: XỬ LÝ VẮNG MẶT (V154) */}
+      {activeTab === 'ABSENCES' && (
+        <AbsenceAdjustmentTab
+          teams={teams}
+          buildings={buildings}
+          onChanged={() => {
+            refreshAbsenceCount();
+            fetchData();
+          }}
+        />
+      )}
+
       {/* 6. TAB 4: ROTATION REPORT (PR-1b) */}
       {activeTab === 'ROTATION_REPORT' && (
         <BuildingRotationReportTab
@@ -1454,7 +1460,7 @@ export default function GuardTeamManagementPage() {
                     {editingShift && editingShift.id ? 'Chỉnh Sửa Ca Trực' : 'Thêm Ca Trực'}
                   </h3>
                   <p className="schedule-modal__subtitle">
-                    Chọn nhân viên, khung giờ và khu vực trực
+                    Chọn nhân viên, khung giờ và tòa trực
                   </p>
                 </div>
               </div>
@@ -1501,14 +1507,12 @@ export default function GuardTeamManagementPage() {
                   shiftType: shiftType,
                   startTime: startTime,
                   endTime: endTime,
-                  areaId: shiftModalAreaId || null,
                   buildingId: finalBuildingId,
                   crossBuilding: shiftModalCrossBuilding,
                   crossBuildingReason: shiftModalCrossBuilding ? (shiftModalCrossBuildingReason || null) : null,
                   notes: form.notes ? form.notes.value : '',
                   status: form.status ? form.status.value : (editingShift?.status || 'SCHEDULED'),
-                  isOvertime: form.isOvertime ? form.isOvertime.checked : (editingShift?.isOvertime || false),
-                  dutyPostCode: form.dutyPostCode?.value || undefined
+                  isOvertime: form.isOvertime ? form.isOvertime.checked : (editingShift?.isOvertime || false)
                 };
 
                 try {
@@ -1579,10 +1583,7 @@ export default function GuardTeamManagementPage() {
                         </label>
                         <Select
                           value={shiftModalBuildingId}
-                          onChange={(e) => {
-                            setShiftModalBuildingId(e.target.value);
-                            setShiftModalAreaId('');
-                          }}
+                          onChange={(e) => setShiftModalBuildingId(e.target.value)}
                           options={[
                             { value: '', label: 'Chọn tòa nhà' },
                             ...buildings.map((b) => ({ value: b.id, label: b.name })),
@@ -1644,49 +1645,6 @@ export default function GuardTeamManagementPage() {
                       ]}
                     />
                   </div>
-                </div>
-
-                {dutyPosts.length > 0 && (
-                  <div className="schedule-form-group">
-                    <label className="schedule-form-label">
-                      <span>Vị Trí Trực</span>
-                    </label>
-                    <Select
-                      name="dutyPostCode"
-                      defaultValue={editingShift?.dutyPostCode || 'PATROL'}
-                      options={[
-                        ...dutyPosts.map((p) => ({ value: p.code, label: p.label })),
-                        // Ca đang ở vị trí đã ngừng dùng: vẫn hiện để không tự đổi khi sửa ca
-                        ...(editingShift?.dutyPostCode && !dutyPosts.some((p) => p.code === editingShift.dutyPostCode)
-                          ? [{ value: editingShift.dutyPostCode, label: `${editingShift.dutyPostCode} (ngừng dùng)` }]
-                          : []),
-                      ]}
-                    />
-                  </div>
-                )}
-
-                {/* Khu vực phân công (không bắt buộc) - Lọc theo toà đang hiển thị (PR-1b) */}
-                <div className="schedule-form-group">
-                  <label className="schedule-form-label">
-                    <span>Khu Vực Phân Công (không bắt buộc)</span>
-                  </label>
-                  <Select
-                    name="areaId"
-                    value={shiftModalAreaId}
-                    onChange={(e) => setShiftModalAreaId(e.target.value)}
-                    options={[
-                      { value: '', label: 'Không chỉ định khu vực' },
-                      ...modalFilteredAreas.map((a) => ({
-                        value: a.id,
-                        label: `${a.name}${a.floor ? ` (${a.floor})` : ''}${a.building ? ` - ${a.building}` : ''}`
-                      }))
-                    ]}
-                  />
-                  {effectiveShiftBuildingName && effectiveShiftBuildingName !== 'Chưa gán toà' && (
-                    <span className="text-[11px] text-slate-500">
-                      Khu vực thuộc {effectiveShiftBuildingName}
-                    </span>
-                  )}
                 </div>
 
                 {editingShift && editingShift.id && (

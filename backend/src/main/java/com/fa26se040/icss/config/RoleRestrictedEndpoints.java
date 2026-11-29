@@ -47,10 +47,9 @@ public final class RoleRestrictedEndpoints {
             rule(HttpMethod.GET, "/api/areas/{id}/type-change-preview", ADMIN),
             rule(HttpMethod.PUT, "/api/areas/{id}", ADMIN),
             rule(HttpMethod.PATCH, "/api/areas/{id}/access-rules", ADMIN),
-            // IncidentDispatchPolicyController, IncidentSeverityRuleController, DutyPostTypeController
+            // IncidentDispatchPolicyController, IncidentSeverityRuleController
             rule(HttpMethod.PUT, "/api/incident-dispatch-policies/{severity}", ADMIN),
             rule(HttpMethod.PUT, "/api/incident-severity-rules/{id}", ADMIN),
-            rule(HttpMethod.PUT, "/api/duty-post-types/{code}", ADMIN),
             // ReasonCatalogController
             rule(HttpMethod.GET, "/api/reason-catalogs/active", FM, ADMIN),
             rule(HttpMethod.POST, "/api/reason-catalogs", ADMIN),

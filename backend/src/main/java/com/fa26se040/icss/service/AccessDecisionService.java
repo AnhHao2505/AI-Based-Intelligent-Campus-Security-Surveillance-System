@@ -7,7 +7,6 @@ import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.AreaAssignedPersonnel;
 import com.fa26se040.icss.entity.AreaEventSchedule;
 import com.fa26se040.icss.entity.Camera;
-import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AccessSource;
@@ -20,13 +19,11 @@ import com.fa26se040.icss.enums.GuestVisitStatus;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.enums.RequestStatus;
 import com.fa26se040.icss.enums.Role;
-import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.repository.AccessRequestRepository;
 import com.fa26se040.icss.repository.AreaAssignedPersonnelRepository;
 import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.CameraRepository;
 import com.fa26se040.icss.repository.GuardIncidentAccessRepository;
-import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import com.fa26se040.icss.dto.guest.GuestAccessDecision;
@@ -76,8 +73,9 @@ public class AccessDecisionService {
     private final GuardIncidentAccessRepository guardIncidentAccessRepository;
     private final SystemConfigService systemConfigService;
 
+    /** L2 (C1): định nghĩa "bảo vệ đang trong ca" dùng chung với module sự cố. Field injection để giữ constructor. */
     @Autowired(required = false)
-    private GuardShiftRepository guardShiftRepository;
+    private IncidentRecipientResolver incidentRecipientResolver;
 
     /**
      * Việc 9: bước 4c cho vào theo lịch SCHEDULED mà chưa có phiên -> kích hoạt lịch bằng AreaService.activateScheduleInTx
@@ -807,7 +805,7 @@ public class AccessDecisionService {
             }
 
             if (user.getRole() == Role.GUARD) {
-                boolean onShift = guardShiftRepository == null || isGuardOnShift(user.getId(), at);
+                boolean onShift = incidentRecipientResolver == null || isGuardOnShift(user.getId(), at);
                 String guardReason = onShift
                         ? "Bảo vệ đang trong ca trực tuần tra hành lang"
                         : "Bảo vệ không có ca trực trong khung giờ này";
@@ -866,39 +864,14 @@ public class AccessDecisionService {
         return new CameraEntryEvaluation(denied, true);
     }
 
+    /** L2: C1 của {@link IncidentRecipientResolver#isGuardOnShift}; không tìm thấy user -> false. */
     private boolean isGuardOnShift(UUID guardId, OffsetDateTime at) {
-        if (guardShiftRepository == null || guardId == null || at == null) {
+        if (incidentRecipientResolver == null || guardId == null || at == null) {
             return false;
         }
-        LocalDate date = at.atZoneSameInstant(VN_ZONE).toLocalDate();
-        LocalTime time = at.atZoneSameInstant(VN_ZONE).toLocalTime();
-        List<GuardShift> shifts = guardShiftRepository
-                .findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(guardId, date.minusDays(1), date);
-        if (shifts == null) {
-            return false;
-        }
-        for (GuardShift shift : shifts) {
-            if (shift.getStatus() != ShiftStatus.SCHEDULED && shift.getStatus() != ShiftStatus.CHECKED_IN) {
-                continue;
-            }
-            LocalTime start = shift.getStartTime();
-            LocalTime end = shift.getEndTime();
-            LocalDate shiftDate = shift.getShiftDate();
-            if (start != null && end != null && shiftDate != null) {
-                if (!start.isAfter(end)) {
-                    if (shiftDate.equals(date) && !time.isBefore(start) && !time.isAfter(end)) {
-                        return true;
-                    }
-                } else {
-                    if (shiftDate.equals(date) && !time.isBefore(start)) {
-                        return true;
-                    } else if (shiftDate.equals(date.minusDays(1)) && !time.isAfter(end)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+        return userRepository.findById(guardId)
+                .map(guard -> incidentRecipientResolver.isGuardOnShift(guard, at))
+                .orElse(false);
     }
 
     private boolean isAfterHoursForCorridor(OffsetDateTime at) {

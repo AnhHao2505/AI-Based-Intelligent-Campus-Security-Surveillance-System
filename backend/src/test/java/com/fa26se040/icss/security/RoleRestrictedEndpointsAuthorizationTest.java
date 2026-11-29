@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
 
-    /** 22 endpoint của BE-01 (B3-rbac-ma-tran.md, cột "Lệch" 400≠403). */
+    /** Endpoint của BE-01 (B3-rbac-ma-tran.md, cột "Lệch" 400≠403): 22 dòng, V155 bỏ PUT /api/duty-post-types/{code} còn 21. */
     private static final Set<String> BE01_ENDPOINTS = Set.of(
             "POST /api/access-requests/individual",
             "POST /api/access-requests/group",
@@ -55,7 +55,6 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "PATCH /api/areas/{id}/access-rules",
             "PUT /api/incident-dispatch-policies/{severity}",
             "PUT /api/incident-severity-rules/{id}",
-            "PUT /api/duty-post-types/{code}",
             "GET /api/reason-catalogs/active",
             "POST /api/reason-catalogs",
             "PUT /api/reason-catalogs/{id}",
@@ -166,14 +165,14 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Danh sách chặn ở SecurityConfig phủ đủ 22 endpoint BE-01 + 4 endpoint multipart BE-02 + token video BE-03")
+    @DisplayName("Danh sách chặn ở SecurityConfig phủ đủ 21 endpoint BE-01 (V155 bỏ vị trí trực) + 4 endpoint multipart BE-02 + token video BE-03")
     void ruleList_coversReportedEndpoints() {
         Set<String> actual = RoleRestrictedEndpoints.RULES.stream()
                 .map(RoleRestrictedEndpointsAuthorizationTest::key)
                 .collect(Collectors.toSet());
         Set<String> expected = Stream.of(BE01_ENDPOINTS, BE02_MULTIPART_ENDPOINTS, BE03_ENDPOINTS, CAMERA_MUTATION_ENDPOINTS)
                 .flatMap(Set::stream).collect(Collectors.toSet());
-        assertEquals(22, BE01_ENDPOINTS.size());
+        assertEquals(21, BE01_ENDPOINTS.size());
         assertEquals(expected, actual);
         assertEquals(RoleRestrictedEndpoints.RULES.size(), actual.size(), "Trùng dòng trong RoleRestrictedEndpoints");
     }

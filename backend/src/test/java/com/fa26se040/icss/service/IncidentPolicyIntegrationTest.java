@@ -1,7 +1,6 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
-import com.fa26se040.icss.entity.DutyPostType;
 import com.fa26se040.icss.entity.IncidentDispatchPolicy;
 import com.fa26se040.icss.entity.IncidentSeverityRule;
 import com.fa26se040.icss.entity.User;
@@ -9,7 +8,6 @@ import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentTimeWindow;
 import com.fa26se040.icss.enums.Role;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
 import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.IncidentDispatchPolicyRepository;
 import com.fa26se040.icss.repository.IncidentSeverityRuleRepository;
@@ -48,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * V90 PR-1 trên DB thật: seed (K1, K2, K7, K10-a, audit), resolver với bảng luật thật, API admin chính sách sự cố
- * (quyền, version, mã lỗi ERR_INCPOL_*, audit) và API xếp ca nhận / trả dutyPostCode.
+ * (quyền, version, mã lỗi ERR_INCPOL_*, audit). V155: vị trí trực đã bỏ, xếp ca không còn nhận / trả dutyPostCode.
  * Dòng seed bị sửa trong test được trả lại giá trị cũ ở @AfterAll; ca trực test tạo bị xoá.
  */
 class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
@@ -67,9 +65,6 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     private IncidentDispatchPolicyRepository dispatchPolicyRepository;
-
-    @Autowired
-    private DutyPostTypeRepository dutyPostTypeRepository;
 
     @Autowired
     private GuardShiftRepository guardShiftRepository;
@@ -162,7 +157,7 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V90 seed: chính sách K2, vị trí trực K10-a, 4 khoá K7 (SECURITY 59–62), audit_event_types, cột duty_post_code")
+    @DisplayName("V90 seed: chính sách K2, 4 khoá K7 (SECURITY 59–62), audit_event_types (giữ DUTY_POST_TYPE); V155 bỏ duty_post_types, duty_post_code")
     void seed_policiesPostsConfigAudit() {
         Map<IncidentSeverity, String> policies = new java.util.EnumMap<>(IncidentSeverity.class);
         dispatchPolicyRepository.findAll().forEach(p -> policies.put(p.getSeverity(),
@@ -170,13 +165,6 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
         assertThat(policies).containsEntry(IncidentSeverity.HIGH, "2/30/5/false")
                 .containsEntry(IncidentSeverity.CRITICAL, "0/10/2/true")
                 .containsKey(IncidentSeverity.MEDIUM);
-
-        assertThat(dutyPostTypeRepository.findAllByOrderBySortOrderAscCodeAsc())
-                .extracting(DutyPostType::getCode, DutyPostType::getDispatchable)
-                .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("PATROL", true),
-                        org.assertj.core.groups.Tuple.tuple("GATE", false),
-                        org.assertj.core.groups.Tuple.tuple("CAMERA_ROOM", false));
 
         List<Map<String, Object>> configs = jdbcTemplate.queryForList(
                 "SELECT config_key, config_value, data_type, config_group, display_order FROM system_configurations "
@@ -194,10 +182,15 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
                         + "AND target_type IN ('INCIDENT_SEVERITY_RULE','INCIDENT_DISPATCH_POLICY','DUTY_POST_TYPE')", Integer.class);
         assertThat(auditTypes).isEqualTo(3);
 
-        String columnDefault = jdbcTemplate.queryForObject(
-                "SELECT column_default FROM information_schema.columns WHERE table_name = 'guard_shifts' AND column_name = 'duty_post_code'",
-                String.class);
-        assertThat(columnDefault).contains("PATROL");
+        // V155: bảng danh mục và cột vị trí trực / khu vực của ca đã bỏ; dòng audit_event_types DUTY_POST_TYPE vẫn giữ (đếm ở trên)
+        Integer droppedColumns = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() "
+                        + "AND table_name = 'guard_shifts' AND column_name IN ('duty_post_code', 'area_id')", Integer.class);
+        assertThat(droppedColumns).isZero();
+        Integer dutyPostTable = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'duty_post_types'",
+                Integer.class);
+        assertThat(dutyPostTable).isZero();
     }
 
     @Test
@@ -323,57 +316,22 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
                 + ",\"notifyFmImmediately\":false,\"version\":" + version + "}";
     }
 
-    // ================================================================== API vị trí trực
-
-    @Test
-    @DisplayName("Vị trí trực: ngừng PATROL -> 400 ERR_INCPOL_008; FM đọc được danh sách đang dùng, không sửa được")
-    void dutyPosts() throws Exception {
-        long version = dutyPostTypeRepository.findById("PATROL").orElseThrow().getVersion();
-
-        mockMvc.perform(put("/api/duty-post-types/PATROL").header("Authorization", bearer(admin))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"label\":\"Tuần tra\",\"dispatchable\":true,\"isActive\":false,\"sortOrder\":1,\"version\":" + version + "}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errorCode").value("ERR_INCPOL_008"));
-
-        mockMvc.perform(get("/api/duty-post-types/active").header("Authorization", bearer(fm)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].code").value("PATROL"));
-        mockMvc.perform(get("/api/duty-post-types").header("Authorization", bearer(fm)))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(put("/api/duty-post-types/GATE").header("Authorization", bearer(fm))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"label\":\"Trực cổng\",\"dispatchable\":false,\"isActive\":true,\"sortOrder\":2,\"version\":0}"))
-                .andExpect(status().isForbidden());
-    }
-
     // ================================================================== API xếp ca
 
     @Test
-    @DisplayName("Xếp ca: không gửi dutyPostCode -> PATROL; gửi GATE -> GATE; mã không tồn tại -> 400; sửa không gửi -> giữ nguyên")
-    void shift_dutyPostCode() throws Exception {
-        MvcResult noPost = createShift("08:00", null);
-        assertThat(noPost.getResponse().getStatus()).isEqualTo(201);
-        assertThat(data(noPost).path("dutyPostCode").asText()).isEqualTo("PATROL");
-
-        MvcResult gate = createShift("09:00", "GATE");
-        assertThat(gate.getResponse().getStatus()).isEqualTo(201);
-        assertThat(data(gate).path("dutyPostCode").asText()).isEqualTo("GATE");
-
-        MvcResult unknown = createShift("10:00", "NOT_A_POST");
-        assertThat(unknown.getResponse().getStatus()).isEqualTo(400);
-
-        String gateId = data(gate).path("id").asText();
-        mockMvc.perform(put("/api/guard-shifts/" + gateId).header("Authorization", bearer(fm))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"guardId\":\"" + guard.getId() + "\",\"shiftDate\":\"2031-05-20\",\"shiftType\":\"SHIFT_MORNING\","
-                                + "\"startTime\":\"09:00\",\"endTime\":\"13:00\",\"notes\":\"sửa\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.dutyPostCode").value("GATE"));
+    @DisplayName("V155: xếp ca không còn vị trí trực / khu vực: không trả dutyPostCode, areaId; client cũ còn gửi hai trường này vẫn tạo được ca")
+    void shift_withoutDutyPostOrArea() throws Exception {
+        MvcResult created = createShift("08:00", ",\"dutyPostCode\":\"GATE\",\"areaId\":\"" + UUID.randomUUID() + "\"");
+        assertThat(created.getResponse().getStatus()).isEqualTo(201);
+        JsonNode body = data(created);
+        assertThat(body.has("dutyPostCode")).isFalse();
+        assertThat(body.has("dutyPostLabel")).isFalse();
+        assertThat(body.has("areaId")).isFalse();
+        assertThat(body.has("areaName")).isFalse();
     }
 
-    private MvcResult createShift(String start, String dutyPostCode) throws Exception {
-        String post = dutyPostCode != null ? ",\"dutyPostCode\":\"" + dutyPostCode + "\"" : "";
+    private MvcResult createShift(String start, String extraJson) throws Exception {
+        String post = extraJson != null ? extraJson : "";
         MvcResult r = mockMvc.perform(post("/api/guard-shifts").header("Authorization", bearer(fm))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"guardId\":\"" + guard.getId() + "\",\"shiftDate\":\"2031-05-20\",\"shiftType\":\"SHIFT_MORNING\","

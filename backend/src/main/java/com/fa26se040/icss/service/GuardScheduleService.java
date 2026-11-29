@@ -4,35 +4,41 @@ import com.fa26se040.icss.dto.accesscontrol.snapshot.GuardShiftAuditSnapshot;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.GuardShiftBatchAuditSnapshot;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.GuardTeamAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
+import com.fa26se040.icss.dto.guard.AttendanceAdjustmentDto;
+import com.fa26se040.icss.dto.guard.ConfirmPresenceRequest;
+import com.fa26se040.icss.dto.guard.GuardShiftAbsenceDto;
 import com.fa26se040.icss.dto.guard.BuildingRotationReportResponse;
 import com.fa26se040.icss.dto.guard.GuardShiftCreateRequest;
 import com.fa26se040.icss.dto.guard.GuardShiftDto;
 import com.fa26se040.icss.dto.guard.GuardShiftUpdateRequest;
-import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.GuardShift;
+import com.fa26se040.icss.entity.Notification;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.ConfigKey;
+import com.fa26se040.icss.enums.NotificationType;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
-import com.fa26se040.icss.entity.DutyPostType;
-import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.BuildingRepository;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
+import com.fa26se040.icss.exception.ConcurrentReviewException;
 import com.fa26se040.icss.repository.GuardShiftRepository;
+import com.fa26se040.icss.repository.NotificationRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -64,14 +70,22 @@ public class GuardScheduleService {
 
     private final GuardShiftRepository shiftRepository;
     private final UserRepository userRepository;
-    private final AreaRepository areaRepository;
     private final GuardTeamRepository teamRepository;
     private final GuardShiftRequestRepository shiftRequestRepository;
     private final GuardTeamDispatchRepository dispatchRepository;
-    private final DutyPostTypeRepository dutyPostTypeRepository;
     private final BuildingRepository buildingRepository;
     private final SystemConfigService systemConfigService;
     private final AuditService auditService;
+    private final NotificationRepository notificationRepository;
+
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DD_MM_YYYY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    /** V154: blockReason của ca VẮNG MẶT FM không điều chỉnh được. */
+    public static final String BLOCK_SHIFT_ENDED = "SHIFT_ENDED";
+    public static final String BLOCK_ACCOUNT_INACTIVE = "ACCOUNT_INACTIVE";
+    public static final String REF_TYPE_GUARD_SHIFT = "GUARD_SHIFT";
+    private static final int MIN_ADJUST_NOTE_LENGTH = 10;
 
 
 
@@ -300,21 +314,6 @@ public class GuardScheduleService {
             shiftRepository.deleteAll(existingScheduledShifts);
             log.info("Cleared {} existing SCHEDULED shifts for team [{}] from {} to {}",
                     existingScheduledShifts.size(), team != null ? team.getTeamName() : "CUSTOM", request.getStartDate(), effectiveEndDate);
-        }
-
-        // Tìm khu vực mặc định của tòa nhà nếu có truyền building
-        Area targetArea = null;
-        if (request.getBuilding() != null && !request.getBuilding().isBlank() && !"ALL".equalsIgnoreCase(request.getBuilding().trim())) {
-            List<Area> buildingAreas = areaRepository.findByBuildingIgnoreCaseAndFloorIgnoreCaseAndDeletedAtIsNull(request.getBuilding().trim(), "G");
-            if (buildingAreas.isEmpty()) {
-                buildingAreas = areaRepository.findByBuildingIgnoreCaseAndFloorIgnoreCaseAndDeletedAtIsNull(request.getBuilding().trim(), "1");
-            }
-            if (buildingAreas.isEmpty()) {
-                buildingAreas = areaRepository.findByBuildingIgnoreCaseAndDeletedAtIsNull(request.getBuilding().trim());
-            }
-            if (!buildingAreas.isEmpty()) {
-                targetArea = buildingAreas.get(0);
-            }
         }
 
         // Khởi tạo bộ theo dõi tải làm việc cho từng bảo vệ (Fair Load Balancing & Ergonomic Rotation)
@@ -576,7 +575,6 @@ public class GuardScheduleService {
                             .shiftType(shiftType)
                             .startTime(startTime)
                             .endTime(endTime)
-                            .area(targetArea)
                             .building(wizardBuilding)
                             .isCrossBuilding(isWizardCross)
                             .crossBuildingReason(wizardCrossReason)
@@ -608,7 +606,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CREATE,
                     batchTargetId,
-                    targetArea,
+                    null,
                     null,
                     null,
                     new GuardShiftBatchAuditSnapshot(
@@ -660,21 +658,13 @@ public class GuardScheduleService {
             throw new IllegalArgumentException("Bảo vệ này đã có ca trực vào ngày và giờ này");
         }
 
-        Area area = null;
-        if (request.getAreaId() != null) {
-            area = areaRepository.findById(request.getAreaId())
-                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khu vực được chỉ định"));
-        }
-
-        // P1b (4.2): Xác định tòa nhà của ca và kiểm tra luân chuyển
+        // P1b (4.2), V155: toà của ca = toà gửi lên, không gửi thì toà của đội; kiểm tra luân chuyển
         Building shiftBuilding = null;
         if (request.getBuildingId() != null) {
             shiftBuilding = buildingRepository.findById(request.getBuildingId())
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tòa nhà"));
         } else if (guard.getTeam() != null && guard.getTeam().getBuilding() != null) {
             shiftBuilding = guard.getTeam().getBuilding();
-        } else if (area != null && area.getFloorEntity() != null && area.getFloorEntity().getBuilding() != null) {
-            shiftBuilding = area.getFloorEntity().getBuilding();
         }
 
         boolean isCross = false;
@@ -691,32 +681,18 @@ public class GuardScheduleService {
             }
         }
 
-        // BR-GB-04: Khu vực khi gán phải thuộc tòa nhà của ca trực
-        if (area != null && shiftBuilding != null) {
-            Building areaBuilding = (area.getFloorEntity() != null) ? area.getFloorEntity().getBuilding() : null;
-            if (areaBuilding != null && !areaBuilding.getId().equals(shiftBuilding.getId())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + areaBuilding.getName()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            } else if (areaBuilding == null && area.getBuilding() != null && !area.getBuilding().equalsIgnoreCase(shiftBuilding.getName())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + area.getBuilding()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            }
-        }
-
         GuardShift shift = GuardShift.builder()
                 .guard(guard)
                 .shiftDate(request.getShiftDate())
                 .shiftType(request.getShiftType())
                 .startTime(request.getStartTime())
                 .endTime(request.getEndTime())
-                .area(area)
                 .building(shiftBuilding)
                 .isCrossBuilding(isCross)
                 .crossBuildingReason(crossReason)
                 .status(ShiftStatus.SCHEDULED)
                 .notes(request.getNotes())
                 .isOvertime(Boolean.TRUE.equals(request.getIsOvertime()))
-                .dutyPostCode(resolveDutyPostCode(request.getDutyPostCode(), null))
                 .build();
 
         GuardShift saved = shiftRepository.save(shift);
@@ -726,7 +702,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CREATE,
                     effective.getId() != null ? effective.getId().toString() : "UNKNOWN",
-                    effective.getArea(),
+                    null,
                     effective.getGuard(),
                     null,
                     GuardShiftAuditSnapshot.from(effective),
@@ -745,12 +721,6 @@ public class GuardScheduleService {
 
         User guard = userRepository.findById(request.getGuardId())
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nhân viên bảo vệ"));
-
-        Area area = null;
-        if (request.getAreaId() != null) {
-            area = areaRepository.findById(request.getAreaId())
-                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khu vực được chỉ định"));
-        }
 
         // P1b (4.2): Sửa ca không gửi buildingId (hoặc gửi đúng toà hiện tại) thì giữ toà hiện tại
         Building shiftBuilding = shift.getBuilding();
@@ -782,27 +752,11 @@ public class GuardScheduleService {
             crossReason = request.getCrossBuildingReason().isBlank() ? null : request.getCrossBuildingReason().trim();
         }
 
-        // BR-GB-04: Khu vực khi gán phải thuộc tòa nhà của ca trực
-        // Chỉ kiểm khi đổi khu vực hoặc đổi toà, để sửa ca cũ (vd. ca điều chuyển lấy khu vực dự phòng) không bị chặn
-        UUID currentAreaId = shift.getArea() != null ? shift.getArea().getId() : null;
-        boolean areaChanged = area != null && !area.getId().equals(currentAreaId);
-        if (area != null && shiftBuilding != null && (areaChanged || buildingChanged)) {
-            Building areaBuilding = (area.getFloorEntity() != null) ? area.getFloorEntity().getBuilding() : null;
-            if (areaBuilding != null && !areaBuilding.getId().equals(shiftBuilding.getId())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + areaBuilding.getName()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            } else if (areaBuilding == null && area.getBuilding() != null && !area.getBuilding().equalsIgnoreCase(shiftBuilding.getName())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + area.getBuilding()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            }
-        }
-
         shift.setGuard(guard);
         shift.setShiftDate(request.getShiftDate());
         shift.setShiftType(request.getShiftType());
         shift.setStartTime(request.getStartTime());
         shift.setEndTime(request.getEndTime());
-        shift.setArea(area);
         shift.setBuilding(shiftBuilding);
         shift.setIsCrossBuilding(isCross);
         shift.setCrossBuildingReason(crossReason);
@@ -813,9 +767,6 @@ public class GuardScheduleService {
             shift.setIsOvertime(request.getIsOvertime());
         }
         shift.setNotes(request.getNotes());
-        if (request.getDutyPostCode() != null && !request.getDutyPostCode().isBlank()) {
-            shift.setDutyPostCode(resolveDutyPostCode(request.getDutyPostCode(), shift.getDutyPostCode()));
-        }
 
         GuardShift saved = shiftRepository.save(shift);
         GuardShift effective = saved != null ? saved : shift;
@@ -824,7 +775,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.UPDATE,
                     effective.getId() != null ? effective.getId().toString() : id.toString(),
-                    effective.getArea(),
+                    null,
                     effective.getGuard(),
                     oldSnap,
                     GuardShiftAuditSnapshot.from(effective),
@@ -833,26 +784,6 @@ public class GuardScheduleService {
             );
         }
         return mapShiftToDto(effective);
-    }
-
-    /**
-     * V90 (BR-DSP-13): mã vị trí trực của ca. Không gửi -> PATROL. Gửi mã khác mã hiện tại của ca thì phải là
-     * vị trí đang sử dụng; giữ nguyên mã hiện tại thì không kiểm (vị trí đã bị ngừng sau khi xếp ca vẫn giữ được).
-     */
-    private String resolveDutyPostCode(String requested, String current) {
-        if (requested == null || requested.isBlank()) {
-            return DutyPostType.DEFAULT_CODE;
-        }
-        String code = requested.trim().toUpperCase();
-        if (code.equals(current)) {
-            return code;
-        }
-        DutyPostType post = dutyPostTypeRepository.findById(code)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy vị trí trực: " + code));
-        if (!Boolean.TRUE.equals(post.getIsActive())) {
-            throw new IllegalArgumentException("Vị trí trực " + post.getLabel() + " đã ngừng sử dụng");
-        }
-        return code;
     }
 
     @Transactional
@@ -864,7 +795,6 @@ public class GuardScheduleService {
             throw new IllegalStateException("Không thể xóa ca trực đang diễn ra hoặc đã hoàn thành");
         }
         GuardShiftAuditSnapshot oldSnap = GuardShiftAuditSnapshot.from(shift);
-        Area shiftArea = shift.getArea();
         User shiftGuard = shift.getGuard();
 
         // Nullify foreign key references in shiftRequestRepository before deletion to preserve audit history
@@ -893,7 +823,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.DELETE,
                     id.toString(),
-                    shiftArea,
+                    null,
                     shiftGuard,
                     oldSnap,
                     null,
@@ -1092,7 +1022,7 @@ public class GuardScheduleService {
                         AuditTargetType.GUARD_SHIFT,
                         AuditAction.MARK_ABSENT,
                         effectiveAbsent.getId() != null ? effectiveAbsent.getId().toString() : shiftId.toString(),
-                        effectiveAbsent.getArea(),
+                        null,
                         guard,
                         oldSnap,
                         GuardShiftAuditSnapshot.from(effectiveAbsent),
@@ -1115,7 +1045,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CHECK_IN,
                     effective.getId() != null ? effective.getId().toString() : shiftId.toString(),
-                    effective.getArea(),
+                    null,
                     guard,
                     oldSnap,
                     GuardShiftAuditSnapshot.from(effective),
@@ -1178,7 +1108,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CHECK_OUT,
                     effective.getId() != null ? effective.getId().toString() : shiftId.toString(),
-                    effective.getArea(),
+                    null,
                     guard,
                     oldSnap,
                     GuardShiftAuditSnapshot.from(effective),
@@ -1191,14 +1121,39 @@ public class GuardScheduleService {
     }
 
     private void autoMarkAbsentIfOverdue(List<GuardShift> shifts) {
-        if (shifts == null || shifts.isEmpty()) return;
+        markAbsentIfOverdue(shifts, LocalDateTime.now(), AuditActor.system("GUARD_SHIFT_AUTO_ABSENT"),
+                "Tự động đánh vắng mặt do quá giờ nhận ca");
+    }
+
+    /**
+     * L4 (V154): job nền ({@code GuardShiftAbsentScanJob}). Ca SCHEDULED của hôm qua / hôm nay (giờ Việt Nam) có
+     * now &gt; giờ bắt đầu + GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES -> ABSENT, audit MARK_ABSENT bởi SYSTEM.
+     *
+     * @return số ca vừa chuyển sang ABSENT
+     */
+    @Transactional
+    public int markOverdueShiftsAbsent(OffsetDateTime now) {
+        LocalDateTime nowLocal = now.atZoneSameInstant(VN_ZONE).toLocalDateTime();
+        LocalDate today = nowLocal.toLocalDate();
+        List<GuardShift> scheduled = shiftRepository.findByStatusAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
+                ShiftStatus.SCHEDULED, today.minusDays(1), today);
+        return markAbsentIfOverdue(scheduled, nowLocal, AuditActor.system("GUARD_SHIFT_ABSENT_SCAN_JOB"),
+                "Job tự động ghi nhận vắng mặt do quá giờ nhận ca");
+    }
+
+    /**
+     * Lõi dùng chung cho job và các chỗ gọi cũ ({@link #autoMarkAbsentIfOverdue}): ca SCHEDULED có
+     * {@code nowLocal} &gt; giờ bắt đầu + N -> ABSENT, ghi audit MARK_ABSENT với {@code actor}.
+     */
+    private int markAbsentIfOverdue(List<GuardShift> shifts, LocalDateTime nowLocal, AuditActor actor, String reason) {
+        if (shifts == null || shifts.isEmpty()) return 0;
         int checkInWindowMinutes = getCheckInWindowMinutes();
-        LocalDateTime now = LocalDateTime.now();
+        int marked = 0;
         for (GuardShift shift : shifts) {
             if (shift.getStatus() == ShiftStatus.SCHEDULED) {
                 LocalDateTime shiftStart = LocalDateTime.of(shift.getShiftDate(), shift.getStartTime());
                 LocalDateTime latestCheckIn = shiftStart.plusMinutes(checkInWindowMinutes);
-                if (now.isAfter(latestCheckIn)) {
+                if (nowLocal.isAfter(latestCheckIn)) {
                     GuardShiftAuditSnapshot oldSnap = GuardShiftAuditSnapshot.from(shift);
                     shift.setStatus(ShiftStatus.ABSENT);
                     GuardShift saved = shiftRepository.save(shift);
@@ -1208,17 +1163,250 @@ public class GuardScheduleService {
                                 AuditTargetType.GUARD_SHIFT,
                                 AuditAction.MARK_ABSENT,
                                 effective.getId() != null ? effective.getId().toString() : "UNKNOWN",
-                                effective.getArea(),
+                                null,
                                 effective.getGuard(),
                                 oldSnap,
                                 GuardShiftAuditSnapshot.from(effective),
-                                "Tự động đánh vắng mặt do quá giờ nhận ca",
-                                AuditActor.system("GUARD_SHIFT_AUTO_ABSENT")
+                                reason,
+                                actor
                         );
                     }
+                    marked++;
                 }
             }
         }
+        return marked;
+    }
+
+    // ==========================================
+    // 5. XỬ LÝ VẮNG MẶT (V154, L4): FM xác nhận bảo vệ có mặt
+    // ==========================================
+
+    /**
+     * Ca VẮNG MẶT của ngày {@code date} (mặc định hôm nay), lọc theo đội và toà của ca (toà của ca -> toà của đội).
+     * {@code canConfirm} = ca chưa kết thúc (A-1) và tài khoản bảo vệ còn hoạt động.
+     */
+    @Transactional(readOnly = true)
+    public List<GuardShiftAbsenceDto> getAbsences(LocalDate date, UUID teamId, UUID buildingId) {
+        LocalDate effectiveDate = date != null ? date : LocalDate.now(VN_ZONE);
+        LocalDateTime nowLocal = LocalDateTime.now(VN_ZONE);
+        int window = getCheckInWindowMinutes();
+        return shiftRepository.findWithGuardByShiftDateAndStatus(effectiveDate, ShiftStatus.ABSENT).stream()
+                .filter(s -> teamId == null || (s.getGuard().getTeam() != null && teamId.equals(s.getGuard().getTeam().getId())))
+                .filter(s -> {
+                    Building b = shiftBuildingOf(s);
+                    return buildingId == null || (b != null && buildingId.equals(b.getId()));
+                })
+                .map(s -> toAbsenceDto(s, nowLocal, window))
+                .collect(Collectors.toList());
+    }
+
+    /** Lịch sử điều chỉnh vắng mặt (4 cột attendance_adjust_*) của ca trong [from, to]; thiếu ngày thì lấy hôm nay. */
+    @Transactional(readOnly = true)
+    public List<AttendanceAdjustmentDto> getAttendanceAdjustments(LocalDate from, LocalDate to, UUID teamId) {
+        LocalDate effectiveTo = to != null ? to : (from != null ? from : LocalDate.now(VN_ZONE));
+        LocalDate effectiveFrom = from != null ? from : effectiveTo;
+        if (effectiveFrom.isAfter(effectiveTo)) {
+            throw new IllegalArgumentException("Ngày bắt đầu không được sau ngày kết thúc");
+        }
+        return shiftRepository.findAttendanceAdjustments(effectiveFrom, effectiveTo).stream()
+                .filter(s -> teamId == null || (s.getGuard().getTeam() != null && teamId.equals(s.getGuard().getTeam().getId())))
+                .map(this::toAdjustmentDto)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * L4: FM chuyển ca ABSENT -> CHECKED_IN khi đã xác minh bảo vệ có mặt. Khoá dòng ca (PESSIMISTIC_WRITE) để chặn bấm
+     * hai lần. Xung đột trạng thái -> 409; dữ liệu nhập sai -> 400. Thành công: giờ nhận ca = {@code arrivalAt}
+     * (giờ Việt Nam), lưu người / thời điểm / lý do / ghi chú điều chỉnh, audit CONFIRM_PRESENCE, thông báo
+     * SHIFT_PRESENCE_CONFIRMED cho bảo vệ. Sau đó bảo vệ trả ca như bình thường.
+     */
+    @Transactional
+    public GuardShiftDto confirmPresence(UUID shiftId, ConfirmPresenceRequest request, String managerEmail) {
+        User manager = userRepository.findByEmail(managerEmail)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin tài khoản"));
+        GuardShift shift = shiftRepository.findByIdForUpdate(shiftId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ca trực"));
+
+        LocalDateTime nowLocal = LocalDateTime.now(VN_ZONE);
+        LocalDateTime start = LocalDateTime.of(shift.getShiftDate(), shift.getStartTime());
+        LocalDateTime end = IncidentRecipientResolver.shiftEnd(shift);
+        User guard = shift.getGuard();
+
+        if (shift.getStatus() != ShiftStatus.ABSENT) {
+            throw new ConcurrentReviewException("Ca trực không ở trạng thái VẮNG MẶT nên không cần xác nhận có mặt");
+        }
+        if (!nowLocal.isBefore(end)) {
+            throw new ConcurrentReviewException(String.format(
+                    "Ca trực đã kết thúc lúc %s ngày %s, không thể chuyển sang ĐANG TRỰC",
+                    end.format(HH_MM), end.format(DD_MM_YYYY)));
+        }
+        if (guard == null || !IncidentRecipientResolver.isActiveAccount(guard)) {
+            throw new ConcurrentReviewException("Tài khoản bảo vệ đã bị vô hiệu hoá hoặc đã xoá. Mở lại tài khoản trước khi điều chỉnh");
+        }
+        if (hasOtherRunningCheckedInShift(guard, shift, nowLocal)) {
+            throw new ConcurrentReviewException("Bảo vệ đang có ca khác ở trạng thái ĐANG TRỰC, không thể nhận thêm ca này");
+        }
+
+        if (request == null) {
+            throw new IllegalArgumentException("Thiếu thông tin xác nhận có mặt");
+        }
+        LocalDateTime arrivalAt = request.getArrivalAt();
+        if (arrivalAt == null || arrivalAt.isBefore(start) || arrivalAt.isAfter(nowLocal)) {
+            throw new IllegalArgumentException(String.format(
+                    "Giờ có mặt phải từ giờ bắt đầu ca (%s) đến hiện tại (%s)", start.format(HH_MM), nowLocal.format(HH_MM)));
+        }
+        if (request.getReason() == null) {
+            throw new IllegalArgumentException("Vui lòng chọn lý do điều chỉnh");
+        }
+        String note = request.getNote() != null ? request.getNote().trim() : "";
+        if (note.length() < MIN_ADJUST_NOTE_LENGTH) {
+            throw new IllegalArgumentException("Ghi chú xác minh phải có ít nhất " + MIN_ADJUST_NOTE_LENGTH + " ký tự");
+        }
+        if (!Boolean.TRUE.equals(request.getVerified())) {
+            throw new IllegalArgumentException("Cần xác nhận đã xác minh bảo vệ đang có mặt tại tòa được phân công");
+        }
+
+        GuardShiftAuditSnapshot oldSnap = GuardShiftAuditSnapshot.from(shift);
+        shift.setStatus(ShiftStatus.CHECKED_IN);
+        shift.setCheckInAt(arrivalAt.atZone(VN_ZONE).toOffsetDateTime());
+        shift.setAttendanceAdjustedBy(manager);
+        shift.setAttendanceAdjustedAt(OffsetDateTime.now());
+        shift.setAttendanceAdjustReason(request.getReason());
+        shift.setAttendanceAdjustNote(note);
+        GuardShift saved = shiftRepository.save(shift);
+        GuardShift effective = saved != null ? saved : shift;
+
+        long lateMinutes = Math.max(0, Duration.between(start, arrivalAt).toMinutes());
+        if (auditService != null) {
+            auditService.record(
+                    AuditTargetType.GUARD_SHIFT,
+                    AuditAction.CONFIRM_PRESENCE,
+                    effective.getId() != null ? effective.getId().toString() : shiftId.toString(),
+                    null,
+                    guard,
+                    oldSnap,
+                    GuardShiftAuditSnapshot.from(effective),
+                    truncateReason(String.format("Xác nhận có mặt lúc %s (muộn %d phút). Lý do: %s. Ghi chú: %s",
+                            arrivalAt.format(HH_MM), lateMinutes, request.getReason().label(), note)),
+                    AuditActor.user(manager)
+            );
+        }
+        notificationRepository.save(Notification.builder()
+                .recipient(guard)
+                .type(NotificationType.SHIFT_PRESENCE_CONFIRMED)
+                .title("Quản lý xác nhận bạn có mặt")
+                .message(String.format("%s ngày %s đã được chuyển từ Vắng mặt sang Đang trực, giờ nhận ca %s. Lý do: %s.",
+                        shiftTypeLabel(effective.getShiftType()), effective.getShiftDate().format(DD_MM_YYYY),
+                        arrivalAt.format(HH_MM), request.getReason().label()))
+                .referenceId(effective.getId())
+                .referenceType(REF_TYPE_GUARD_SHIFT)
+                .isRead(false)
+                .build());
+        log.info("FM [{}] confirmed presence for shift [{}] of guard [{}] at {}", manager.getEmail(), effective.getId(),
+                guard.getFullName(), arrivalAt);
+        return mapShiftToDto(effective);
+    }
+
+    /** Bảo vệ có ca khác CHECKED_IN chưa kết thúc (hôm qua tới ngày mai) — không cho hai ca cùng ĐANG TRỰC. */
+    private boolean hasOtherRunningCheckedInShift(User guard, GuardShift shift, LocalDateTime nowLocal) {
+        LocalDate today = nowLocal.toLocalDate();
+        return shiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
+                        guard.getId(), today.minusDays(1), today.plusDays(1)).stream()
+                .anyMatch(s -> !s.getId().equals(shift.getId())
+                        && s.getStatus() == ShiftStatus.CHECKED_IN
+                        && nowLocal.isBefore(IncidentRecipientResolver.shiftEnd(s)));
+    }
+
+    /** V155: toà của ca = building_id của ca, không có thì toà của đội; không xác định được thì null. */
+    private static Building shiftBuildingOf(GuardShift s) {
+        if (s.getBuilding() != null) {
+            return s.getBuilding();
+        }
+        return s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getBuilding() : null;
+    }
+
+    private static String shiftBuildingNameOf(GuardShift s) {
+        Building b = shiftBuildingOf(s);
+        if (b != null) {
+            return b.getName();
+        }
+        return s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getDescription() : null;
+    }
+
+    private GuardShiftAbsenceDto toAbsenceDto(GuardShift s, LocalDateTime nowLocal, int checkInWindowMinutes) {
+        User guard = s.getGuard();
+        GuardTeam team = guard != null ? guard.getTeam() : null;
+        Building building = shiftBuildingOf(s);
+        LocalDateTime start = LocalDateTime.of(s.getShiftDate(), s.getStartTime());
+        LocalDateTime end = IncidentRecipientResolver.shiftEnd(s);
+        String blockReason = null;
+        if (!nowLocal.isBefore(end)) {
+            blockReason = BLOCK_SHIFT_ENDED;
+        } else if (guard == null || !IncidentRecipientResolver.isActiveAccount(guard)) {
+            blockReason = BLOCK_ACCOUNT_INACTIVE;
+        }
+        return GuardShiftAbsenceDto.builder()
+                .shiftId(s.getId())
+                .guardId(guard != null ? guard.getId() : null)
+                .guardName(guard != null ? guard.getFullName() : null)
+                .guardCode(guard != null ? guard.getUserCode() : null)
+                .teamId(team != null ? team.getId() : null)
+                .teamName(team != null ? team.getTeamName() : null)
+                .shiftDate(s.getShiftDate())
+                .shiftType(s.getShiftType())
+                .startTime(s.getStartTime())
+                .endTime(s.getEndTime())
+                .shiftEndAt(end)
+                .buildingId(building != null ? building.getId() : null)
+                .buildingName(shiftBuildingNameOf(s))
+                .markedAbsentAt(start.plusMinutes(checkInWindowMinutes))
+                .status(s.getStatus())
+                .canConfirm(blockReason == null)
+                .blockReason(blockReason)
+                .build();
+    }
+
+    private AttendanceAdjustmentDto toAdjustmentDto(GuardShift s) {
+        User guard = s.getGuard();
+        GuardTeam team = guard != null ? guard.getTeam() : null;
+        User adjustedBy = s.getAttendanceAdjustedBy();
+        LocalDateTime start = LocalDateTime.of(s.getShiftDate(), s.getStartTime());
+        LocalDateTime arrival = s.getCheckInAt() != null
+                ? s.getCheckInAt().atZoneSameInstant(VN_ZONE).toLocalDateTime()
+                : null;
+        return AttendanceAdjustmentDto.builder()
+                .shiftId(s.getId())
+                .guardId(guard != null ? guard.getId() : null)
+                .guardName(guard != null ? guard.getFullName() : null)
+                .guardCode(guard != null ? guard.getUserCode() : null)
+                .teamId(team != null ? team.getId() : null)
+                .teamName(team != null ? team.getTeamName() : null)
+                .shiftDate(s.getShiftDate())
+                .shiftType(s.getShiftType())
+                .startTime(s.getStartTime())
+                .endTime(s.getEndTime())
+                .buildingId(shiftBuildingOf(s) != null ? shiftBuildingOf(s).getId() : null)
+                .buildingName(shiftBuildingNameOf(s))
+                .arrivalAt(arrival)
+                .lateMinutes(arrival != null ? Math.max(0, Duration.between(start, arrival).toMinutes()) : null)
+                .reason(s.getAttendanceAdjustReason())
+                .reasonLabel(s.getAttendanceAdjustReason() != null ? s.getAttendanceAdjustReason().label() : null)
+                .note(s.getAttendanceAdjustNote())
+                .adjustedById(adjustedBy != null ? adjustedBy.getId() : null)
+                .adjustedByName(adjustedBy != null ? adjustedBy.getFullName() : null)
+                .adjustedAt(s.getAttendanceAdjustedAt())
+                .currentStatus(s.getStatus())
+                .build();
+    }
+
+    private static String shiftTypeLabel(ShiftType type) {
+        if (type == null) return "Ca trực";
+        return switch (type) {
+            case SHIFT_MORNING -> "Ca Sáng (06:00 - 14:00)";
+            case SHIFT_AFTERNOON -> "Ca Chiều (14:00 - 22:00)";
+            case SHIFT_NIGHT -> "Ca Đêm (22:00 - 06:00)";
+        };
     }
 
     int getCheckInWindowMinutes() {
@@ -1284,9 +1472,8 @@ public class GuardScheduleService {
             int unknownBuildingShifts = 0;
 
             for (GuardShift s : guardShifts) {
-                // Toà của ca theo FK (toà của ca -> toà của khu vực qua tầng); không suy từ đội vì đang so với toà đội
-                Building shiftB = s.getBuilding() != null ? s.getBuilding()
-                        : (s.getArea() != null && s.getArea().getFloorEntity() != null ? s.getArea().getFloorEntity().getBuilding() : null);
+                // Toà của ca theo FK building_id; không suy từ đội vì đang so với toà đội
+                Building shiftB = s.getBuilding();
                 String bName = shiftB != null ? shiftB.getName() : "Chưa xác định";
                 shiftsByBuildingName.put(bName, shiftsByBuildingName.getOrDefault(bName, 0) + 1);
 
@@ -1328,54 +1515,15 @@ public class GuardScheduleService {
         );
     }
 
-    /** Toà của ca theo FK: toà của ca -> toà của khu vực qua tầng -> toà của đội; không xác định được thì null. */
-    private Building resolveShiftBuilding(GuardShift s) {
-        if (s.getBuilding() != null) {
-            return s.getBuilding();
-        }
-        if (s.getArea() != null && s.getArea().getFloorEntity() != null && s.getArea().getFloorEntity().getBuilding() != null) {
-            return s.getArea().getFloorEntity().getBuilding();
-        }
-        if (s.getGuard() != null && s.getGuard().getTeam() != null) {
-            return s.getGuard().getTeam().getBuilding();
-        }
-        return null;
+    private List<GuardShiftDto> mapShiftsToDto(List<GuardShift> shifts) {
+        return shifts.stream().map(this::mapShiftToDto).collect(Collectors.toList());
     }
 
     private GuardShiftDto mapShiftToDto(GuardShift s) {
-        return mapShiftToDto(s, loadDutyPostLabels());
-    }
-
-    // P1b (4.4): nạp danh mục vị trí trực một lần cho cả danh sách ca
-    private List<GuardShiftDto> mapShiftsToDto(List<GuardShift> shifts) {
-        Map<String, String> dutyPostLabels = loadDutyPostLabels();
-        return shifts.stream().map(s -> mapShiftToDto(s, dutyPostLabels)).collect(Collectors.toList());
-    }
-
-    private Map<String, String> loadDutyPostLabels() {
-        Map<String, String> labels = new HashMap<>();
-        for (DutyPostType post : dutyPostTypeRepository.findAll()) {
-            labels.put(post.getCode(), post.getLabel());
-        }
-        return labels;
-    }
-
-    private GuardShiftDto mapShiftToDto(GuardShift s, Map<String, String> dutyPostLabels) {
-        String shiftBuilding = (s.getArea() != null && s.getArea().getBuilding() != null && !s.getArea().getBuilding().isBlank())
-                ? s.getArea().getBuilding()
-                : (s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getDescription() : null);
-
-        // P1b (4.4): buildingId/buildingName lấy theo thứ tự toà của ca -> toà của khu vực (qua tầng)
-        // -> toà của đội -> team.description. Field building giữ cách tính cũ ở trên.
-        Building resolvedBuilding = resolveShiftBuilding(s);
+        // V155: toà của ca -> toà của đội -> team.description; building (chuỗi) và buildingName cùng cách tính
+        Building resolvedBuilding = shiftBuildingOf(s);
         UUID shiftBuildingId = resolvedBuilding != null ? resolvedBuilding.getId() : null;
-        String shiftBuildingName = resolvedBuilding != null
-                ? resolvedBuilding.getName()
-                : (s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getDescription() : null);
-
-        String dutyPostLabel = s.getDutyPostCode() != null
-                ? dutyPostLabels.getOrDefault(s.getDutyPostCode(), s.getDutyPostCode())
-                : null;
+        String shiftBuildingName = shiftBuildingNameOf(s);
 
         return GuardShiftDto.builder()
                 .id(s.getId())
@@ -1386,11 +1534,9 @@ public class GuardScheduleService {
                 .shiftType(s.getShiftType())
                 .startTime(s.getStartTime())
                 .endTime(s.getEndTime())
-                .areaId(s.getArea() != null ? s.getArea().getId() : null)
-                .areaName(s.getArea() != null ? s.getArea().getName() : null)
                 .buildingId(shiftBuildingId)
                 .buildingName(shiftBuildingName)
-                .building(shiftBuilding)
+                .building(shiftBuildingName)
                 .crossBuilding(Boolean.TRUE.equals(s.getIsCrossBuilding()))
                 .crossBuildingReason(s.getCrossBuildingReason())
                 .status(s.getStatus())
@@ -1398,8 +1544,6 @@ public class GuardScheduleService {
                 .checkOutAt(s.getCheckOutAt())
                 .notes(s.getNotes())
                 .isOvertime(s.getIsOvertime())
-                .dutyPostCode(s.getDutyPostCode())
-                .dutyPostLabel(dutyPostLabel)
                 .build();
     }
 }
