@@ -1,16 +1,12 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.entity.GuardShift;
-import com.fa26se040.icss.entity.GuardShiftRequest;
 import com.fa26se040.icss.entity.GuardTeam;
 import com.fa26se040.icss.entity.User;
-import com.fa26se040.icss.enums.GuardShiftRequestStatus;
-import com.fa26se040.icss.enums.GuardShiftRequestType;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
 import com.fa26se040.icss.repository.GuardShiftRepository;
-import com.fa26se040.icss.repository.GuardShiftRequestRepository;
 import com.fa26se040.icss.repository.GuardTeamRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -38,7 +33,6 @@ import java.util.stream.Collectors;
 public class GuardShiftExportService {
 
     private final GuardShiftRepository guardShiftRepository;
-    private final GuardShiftRequestRepository guardShiftRequestRepository;
     private final UserRepository userRepository;
     private final GuardTeamRepository guardTeamRepository;
 
@@ -48,7 +42,7 @@ public class GuardShiftExportService {
 
     @Transactional(readOnly = true)
     public byte[] exportMonthlyTimesheet(int year, int month, UUID teamId) throws IOException {
-        log.info("Generating guard payroll timesheet Excel export for year={}, month={}, teamId={}", year, month, teamId);
+        log.info("Generating guard shift-count timesheet Excel export for year={}, month={}, teamId={}", year, month, teamId);
 
         YearMonth ym = YearMonth.of(year, month);
         LocalDate startDate = ym.atDay(1);
@@ -80,17 +74,6 @@ public class GuardShiftExportService {
                 .filter(s -> s.getGuard() != null)
                 .collect(Collectors.groupingBy(s -> s.getGuard().getId()));
 
-        // 3. Fetch approved leave requests in month
-        List<GuardShiftRequest> leaveRequests = guardShiftRequestRepository.findRequests(
-                GuardShiftRequestStatus.APPROVED,
-                teamId,
-                startDate,
-                endDate
-        );
-        Map<UUID, Long> leavesByGuard = leaveRequests.stream()
-                .filter(r -> r.getRequestType() == GuardShiftRequestType.LEAVE_REQUEST && r.getRequester() != null)
-                .collect(Collectors.groupingBy(r -> r.getRequester().getId(), Collectors.counting()));
-
         // 4. Build Excel Workbook
         try (XSSFWorkbook workbook = new XSSFWorkbook()) {
             CreationHelper createHelper = workbook.getCreationHelper();
@@ -98,8 +81,8 @@ public class GuardShiftExportService {
             // Setup Styles
             Styles styles = createStyles(workbook, createHelper);
 
-            // Sheet 1: Summary & Payroll
-            buildSummarySheet(workbook, styles, year, month, teamName, guards, shiftsByGuard, leavesByGuard);
+            // Sheet 1: tổng số ca trực từng bảo vệ (F2)
+            buildSummarySheet(workbook, styles, year, month, teamName, guards, shiftsByGuard);
 
             // Sheet 2: Shift Details Logs
             buildDetailSheet(workbook, styles, year, month, teamName, allShifts);
@@ -111,6 +94,10 @@ public class GuardShiftExportService {
         }
     }
 
+    /**
+     * F2 / A-3 (V155): sheet 1 chỉ còn tổng số ca trực của từng bảo vệ, không còn tham số, cột hay công thức tiền.
+     * Chỉ đếm ca COMPLETED và CHECKED_IN; ca SCHEDULED (chưa diễn ra), ABSENT, CANCELLED không tính.
+     */
     private void buildSummarySheet(
             XSSFWorkbook workbook,
             Styles styles,
@@ -118,21 +105,22 @@ public class GuardShiftExportService {
             int month,
             String teamName,
             List<User> guards,
-            Map<UUID, List<GuardShift>> shiftsByGuard,
-            Map<UUID, Long> leavesByGuard
+            Map<UUID, List<GuardShift>> shiftsByGuard
     ) {
-        Sheet sheet = workbook.createSheet("Tổng Hợp Chấm Công & Lương");
+        Sheet sheet = workbook.createSheet("Tổng Hợp Ca Trực");
         sheet.setDisplayGridlines(true);
 
+        String[] headers = {"STT", "Mã NV", "Họ và Tên", "Đội Bảo Vệ", "Tổng Số Ca Trực"};
+        int lastCol = headers.length - 1;
         int rowIdx = 0;
 
         // Title
         Row titleRow = sheet.createRow(rowIdx++);
         titleRow.setHeightInPoints(30);
         Cell titleCell = titleRow.createCell(0);
-        titleCell.setCellValue(String.format("BẢNG TỔNG HỢP CHẤM CÔNG VÀ DỰ TÍNH LƯƠNG BẢO VỆ - THÁNG %02d/%d", month, year));
+        titleCell.setCellValue(String.format("BẢNG TỔNG HỢP SỐ CA TRỰC BẢO VỆ - THÁNG %02d/%d", month, year));
         titleCell.setCellStyle(styles.titleStyle);
-        sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, 15));
+        sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, lastCol));
 
         // Subtitle Info
         Row infoRow1 = sheet.createRow(rowIdx++);
@@ -141,56 +129,13 @@ public class GuardShiftExportService {
                 teamName, month, year, YearMonth.of(year, month).lengthOfMonth(), month, year,
                 LocalDate.now().format(DATE_FORMATTER)));
         infoCell1.setCellStyle(styles.subInfoStyle);
-        sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, 15));
+        sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, lastCol));
 
         rowIdx++; // Blank line
 
-        // Parameter Box (Header + Values)
-        Row pHeaderRow = sheet.createRow(rowIdx++);
-        pHeaderRow.setHeightInPoints(20);
-        Cell pHeader = pHeaderRow.createCell(1);
-        pHeader.setCellValue("BẢNG THAM SỐ TÍNH LƯƠNG (Có thể chỉnh sửa để bảng tự nhảy số):");
-        pHeader.setCellStyle(styles.paramHeaderStyle);
-        sheet.addMergedRegion(new CellRangeAddress(rowIdx - 1, rowIdx - 1, 1, 3));
-
-        // Row 5 (index 4): Unit price
-        Row pRow1 = sheet.createRow(rowIdx++);
-        Cell lbl1 = pRow1.createCell(1);
-        lbl1.setCellValue("Đơn giá ca chuẩn (VNĐ):");
-        lbl1.setCellStyle(styles.paramLabelStyle);
-        Cell val1 = pRow1.createCell(2);
-        val1.setCellValue(300000.0);
-        val1.setCellStyle(styles.paramCurrencyStyle);
-
-        // Row 6 (index 5): Night shift multiplier
-        Row pRow2 = sheet.createRow(rowIdx++);
-        Cell lbl2 = pRow2.createCell(1);
-        lbl2.setCellValue("Hệ số ca đêm (22:00 - 06:00):");
-        lbl2.setCellStyle(styles.paramLabelStyle);
-        Cell val2 = pRow2.createCell(2);
-        val2.setCellValue(1.30);
-        val2.setCellStyle(styles.paramDecimalStyle);
-
-        // Row 7 (index 6): OT multiplier
-        Row pRow3 = sheet.createRow(rowIdx++);
-        Cell lbl3 = pRow3.createCell(1);
-        lbl3.setCellValue("Hệ số ca OT / Tăng cường sự kiện:");
-        lbl3.setCellStyle(styles.paramLabelStyle);
-        Cell val3 = pRow3.createCell(2);
-        val3.setCellValue(1.50);
-        val3.setCellStyle(styles.paramDecimalStyle);
-
-        rowIdx++; // Blank line
-
-        // Table Headers (Row index 8)
+        // Table Headers (Row index 3)
         Row headerRow = sheet.createRow(rowIdx++);
         headerRow.setHeightInPoints(26);
-        String[] headers = {
-                "STT", "Mã NV", "Họ và Tên", "Email", "Đội Bảo Vệ",
-                "Ca Sáng", "Ca Chiều", "Ca Đêm", "Ca OT / Tăng Cường", "Trực Thay",
-                "Nghỉ Phép", "Vắng Mặt", "Tổng Giờ Làm (giờ)",
-                "Tổng Công Quy Đổi", "Lương Dự Tính (VNĐ)", "Ghi Chú"
-        };
         for (int i = 0; i < headers.length; i++) {
             Cell c = headerRow.createCell(i);
             c.setCellValue(headers[i]);
@@ -205,175 +150,52 @@ public class GuardShiftExportService {
             Row r = sheet.createRow(rowIdx++);
             r.setHeightInPoints(20);
 
-            List<GuardShift> guardShifts = shiftsByGuard.getOrDefault(guard.getId(), Collections.emptyList());
+            long workedShifts = shiftsByGuard.getOrDefault(guard.getId(), Collections.emptyList()).stream()
+                    .filter(GuardShiftExportService::countsAsWorkedShift)
+                    .count();
 
-            int morningCount = 0;
-            int afternoonCount = 0;
-            int nightCount = 0;
-            int otCount = 0;
-            int substituteCount = 0;
-            int absentCount = 0;
-            double totalHours = 0.0;
-
-            for (GuardShift s : guardShifts) {
-                if (s.getStatus() == ShiftStatus.CANCELLED) {
-                    continue;
-                }
-                if (s.getStatus() == ShiftStatus.ABSENT) {
-                    absentCount++;
-                    continue;
-                }
-
-                // Calculate duration
-                double shiftHours = 8.0;
-                if (s.getCheckInAt() != null && s.getCheckOutAt() != null) {
-                    long minutes = Duration.between(s.getCheckInAt(), s.getCheckOutAt()).toMinutes();
-                    if (minutes > 0) {
-                        shiftHours = Math.round((minutes / 60.0) * 10.0) / 10.0;
-                    }
-                }
-                totalHours += shiftHours;
-
-                // Shift categorization
-                boolean isOt = Boolean.TRUE.equals(s.getIsOvertime()) || (s.getNotes() != null && s.getNotes().contains("⚡"));
-                boolean isSub = s.getNotes() != null && (s.getNotes().contains("Trực thay do ") || s.getNotes().contains("Trực thay"));
-
-                if (isOt) {
-                    otCount++;
-                } else if (isSub) {
-                    substituteCount++;
-                } else if (s.getShiftType() == ShiftType.SHIFT_NIGHT) {
-                    nightCount++;
-                } else if (s.getShiftType() == ShiftType.SHIFT_MORNING) {
-                    morningCount++;
-                } else if (s.getShiftType() == ShiftType.SHIFT_AFTERNOON) {
-                    afternoonCount++;
-                }
-            }
-
-            long leaveCount = leavesByGuard.getOrDefault(guard.getId(), 0L);
-
-            // Columns
-            // 0: STT
             Cell c0 = r.createCell(0);
             c0.setCellValue(stt++);
             c0.setCellStyle(styles.centerDataStyle);
 
-            // 1: Mã NV
             Cell c1 = r.createCell(1);
             c1.setCellValue(guard.getUserCode() != null ? guard.getUserCode() : "");
             c1.setCellStyle(styles.centerDataStyle);
 
-            // 2: Họ và tên
             Cell c2 = r.createCell(2);
             c2.setCellValue(guard.getFullName() != null ? guard.getFullName() : "");
             c2.setCellStyle(styles.leftDataStyle);
 
-            // 3: Email
             Cell c3 = r.createCell(3);
-            c3.setCellValue(guard.getEmail() != null ? guard.getEmail() : "");
+            c3.setCellValue(guard.getTeam() != null ? guard.getTeam().getTeamName() : "Chưa phân đội");
             c3.setCellStyle(styles.leftDataStyle);
 
-            // 4: Đội
             Cell c4 = r.createCell(4);
-            c4.setCellValue(guard.getTeam() != null ? guard.getTeam().getTeamName() : "Chưa phân đội");
-            c4.setCellStyle(styles.leftDataStyle);
-
-            // 5: Ca Sáng (Col F)
-            Cell c5 = r.createCell(5);
-            c5.setCellValue(morningCount);
-            c5.setCellStyle(styles.numberDataStyle);
-
-            // 6: Ca Chiều (Col G)
-            Cell c6 = r.createCell(6);
-            c6.setCellValue(afternoonCount);
-            c6.setCellStyle(styles.numberDataStyle);
-
-            // 7: Ca Đêm (Col H)
-            Cell c7 = r.createCell(7);
-            c7.setCellValue(nightCount);
-            c7.setCellStyle(styles.numberDataStyle);
-
-            // 8: Ca OT (Col I)
-            Cell c8 = r.createCell(8);
-            c8.setCellValue(otCount);
-            c8.setCellStyle(styles.numberDataStyle);
-
-            // 9: Trực thay (Col J)
-            Cell c9 = r.createCell(9);
-            c9.setCellValue(substituteCount);
-            c9.setCellStyle(styles.numberDataStyle);
-
-            // 10: Nghỉ phép (Col K)
-            Cell c10 = r.createCell(10);
-            c10.setCellValue(leaveCount);
-            c10.setCellStyle(styles.numberDataStyle);
-
-            // 11: Vắng mặt (Col L)
-            Cell c11 = r.createCell(11);
-            c11.setCellValue(absentCount);
-            c11.setCellStyle(styles.numberDataStyle);
-
-            // 12: Tổng giờ làm (Col M)
-            Cell c12 = r.createCell(12);
-            c12.setCellValue(totalHours);
-            c12.setCellStyle(styles.decimalDataStyle);
-
-            // 13: Tổng công quy đổi (Col N) -> Formula: =(F{row}+G{row}+J{row}) + (H{row}*$C$6) + (I{row}*$C$7)
-            int excelRowNum = rowIdx; // 1-based index
-            Cell c13 = r.createCell(13);
-            String convFormula = String.format("(F%d+G%d+J%d)+(H%d*$C$6)+(I%d*$C$7)",
-                    excelRowNum, excelRowNum, excelRowNum, excelRowNum, excelRowNum);
-            c13.setCellFormula(convFormula);
-            c13.setCellStyle(styles.formulaDecimalStyle);
-
-            // 14: Lương dự tính (Col O) -> Formula: =N{row}*$C$5
-            Cell c14 = r.createCell(14);
-            String salaryFormula = String.format("N%d*$C$5", excelRowNum);
-            c14.setCellFormula(salaryFormula);
-            c14.setCellStyle(styles.formulaCurrencyStyle);
-
-            // 15: Ghi chú
-            Cell c15 = r.createCell(15);
-            c15.setCellValue("");
-            c15.setCellStyle(styles.leftDataStyle);
+            c4.setCellValue(workedShifts);
+            c4.setCellStyle(styles.numberDataStyle);
         }
 
         int dataEndRow = rowIdx; // 1-based index of last data row
 
-        // Total Row
+        // Total Row = tổng cột "Tổng Số Ca Trực"
         Row totalRow = sheet.createRow(rowIdx++);
         totalRow.setHeightInPoints(24);
         Cell totLabel = totalRow.createCell(0);
         totLabel.setCellValue("TỔNG CỘNG:");
         totLabel.setCellStyle(styles.totalLabelStyle);
-        sheet.addMergedRegion(new CellRangeAddress(rowIdx - 1, rowIdx - 1, 0, 4));
-
-        for (int col = 1; col <= 4; col++) {
+        sheet.addMergedRegion(new CellRangeAddress(rowIdx - 1, rowIdx - 1, 0, lastCol - 1));
+        for (int col = 1; col < lastCol; col++) {
             Cell emptyC = totalRow.createCell(col);
             emptyC.setCellStyle(styles.totalLabelStyle);
         }
-
-        // Sum formulas for numerical columns (Cols F to O)
-        for (int col = 5; col <= 14; col++) {
-            Cell tc = totalRow.createCell(col);
-            String colLetter = getColumnLetter(col);
-            if (dataStartRow <= dataEndRow) {
-                tc.setCellFormula(String.format("SUM(%s%d:%s%d)", colLetter, dataStartRow, colLetter, dataEndRow));
-            } else {
-                tc.setCellValue(0);
-            }
-            if (col == 14) {
-                tc.setCellStyle(styles.totalCurrencyStyle);
-            } else if (col == 12 || col == 13) {
-                tc.setCellStyle(styles.totalDecimalStyle);
-            } else {
-                tc.setCellStyle(styles.totalNumberStyle);
-            }
+        Cell totalCell = totalRow.createCell(lastCol);
+        String colLetter = getColumnLetter(lastCol);
+        if (dataStartRow <= dataEndRow) {
+            totalCell.setCellFormula(String.format("SUM(%s%d:%s%d)", colLetter, dataStartRow, colLetter, dataEndRow));
+        } else {
+            totalCell.setCellValue(0);
         }
-        Cell totNote = totalRow.createCell(15);
-        totNote.setCellValue("");
-        totNote.setCellStyle(styles.totalLabelStyle);
+        totalCell.setCellStyle(styles.totalNumberStyle);
 
         // Signatures area
         rowIdx += 2;
@@ -382,11 +204,11 @@ public class GuardShiftExportService {
         sig1.setCellValue("Người Lập Bảng");
         sig1.setCellStyle(styles.signatureHeaderStyle);
 
-        Cell sig2 = sigTitleRow.createCell(6);
+        Cell sig2 = sigTitleRow.createCell(3);
         sig2.setCellValue("Đội Trưởng Bảo Vệ");
         sig2.setCellStyle(styles.signatureHeaderStyle);
 
-        Cell sig3 = sigTitleRow.createCell(12);
+        Cell sig3 = sigTitleRow.createCell(4);
         sig3.setCellValue("Trưởng Phòng QLVH / Kế Toán");
         sig3.setCellStyle(styles.signatureHeaderStyle);
 
@@ -395,11 +217,11 @@ public class GuardShiftExportService {
         sn1.setCellValue("(Ký và ghi rõ họ tên)");
         sn1.setCellStyle(styles.signatureNoteStyle);
 
-        Cell sn2 = sigNoteRow.createCell(6);
+        Cell sn2 = sigNoteRow.createCell(3);
         sn2.setCellValue("(Ký và ghi rõ họ tên)");
         sn2.setCellStyle(styles.signatureNoteStyle);
 
-        Cell sn3 = sigNoteRow.createCell(12);
+        Cell sn3 = sigNoteRow.createCell(4);
         sn3.setCellValue("(Ký và ghi rõ họ tên)");
         sn3.setCellStyle(styles.signatureNoteStyle);
 
@@ -411,9 +233,13 @@ public class GuardShiftExportService {
         }
         sheet.setColumnWidth(0, 2000);  // STT
         sheet.setColumnWidth(2, 6000);  // Họ và tên
-        sheet.setColumnWidth(4, 4500);  // Đội bảo vệ
-        sheet.setColumnWidth(13, 4500); // Tổng công
-        sheet.setColumnWidth(14, 5200); // Lương dự tính
+        sheet.setColumnWidth(3, 4500);  // Đội bảo vệ
+        sheet.setColumnWidth(4, 7000);  // Tổng số ca trực / chữ ký kế toán
+    }
+
+    /** A-3: ca được tính vào tổng số ca trực = đã hoàn thành hoặc đang trực. */
+    static boolean countsAsWorkedShift(GuardShift s) {
+        return s.getStatus() == ShiftStatus.COMPLETED || s.getStatus() == ShiftStatus.CHECKED_IN;
     }
 
     private void buildDetailSheet(
@@ -559,7 +385,6 @@ public class GuardShiftExportService {
         // Palette
         byte[] navyBlue = new byte[]{(byte) 30, (byte) 58, (byte) 138};
         byte[] slateBlue = new byte[]{(byte) 51, (byte) 65, (byte) 85};
-        byte[] lightYellow = new byte[]{(byte) 254, (byte) 243, (byte) 199};
 
         // Title Style
         XSSFFont titleFont = workbook.createFont();
@@ -583,44 +408,6 @@ public class GuardShiftExportService {
         s.subInfoStyle = workbook.createCellStyle();
         s.subInfoStyle.setFont(subFont);
         s.subInfoStyle.setAlignment(HorizontalAlignment.CENTER);
-
-        // Parameter Box Styles
-        XSSFFont paramHFont = workbook.createFont();
-        paramHFont.setFontName("Segoe UI");
-        paramHFont.setFontHeightInPoints((short) 10);
-        paramHFont.setBold(true);
-        paramHFont.setColor(new XSSFColor(new byte[]{(byte) 146, (byte) 64, (byte) 14}, null));
-
-        s.paramHeaderStyle = workbook.createCellStyle();
-        s.paramHeaderStyle.setFont(paramHFont);
-        s.paramHeaderStyle.setFillForegroundColor(new XSSFColor(lightYellow, null));
-        s.paramHeaderStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        s.paramHeaderStyle.setBorderTop(BorderStyle.THIN);
-        s.paramHeaderStyle.setBorderLeft(BorderStyle.THIN);
-        s.paramHeaderStyle.setBorderRight(BorderStyle.THIN);
-
-        XSSFFont paramFont = workbook.createFont();
-        paramFont.setFontName("Segoe UI");
-        paramFont.setFontHeightInPoints((short) 10);
-
-        s.paramLabelStyle = workbook.createCellStyle();
-        s.paramLabelStyle.setFont(paramFont);
-        s.paramLabelStyle.setBorderLeft(BorderStyle.THIN);
-        s.paramLabelStyle.setBorderBottom(BorderStyle.THIN);
-
-        s.paramCurrencyStyle = workbook.createCellStyle();
-        s.paramCurrencyStyle.setFont(paramFont);
-        s.paramCurrencyStyle.setDataFormat(createHelper.createDataFormat().getFormat("#,##0 \"VNĐ\""));
-        s.paramCurrencyStyle.setBorderRight(BorderStyle.THIN);
-        s.paramCurrencyStyle.setBorderBottom(BorderStyle.THIN);
-        s.paramCurrencyStyle.setAlignment(HorizontalAlignment.RIGHT);
-
-        s.paramDecimalStyle = workbook.createCellStyle();
-        s.paramDecimalStyle.setFont(paramFont);
-        s.paramDecimalStyle.setDataFormat(createHelper.createDataFormat().getFormat("0.00"));
-        s.paramDecimalStyle.setBorderRight(BorderStyle.THIN);
-        s.paramDecimalStyle.setBorderBottom(BorderStyle.THIN);
-        s.paramDecimalStyle.setAlignment(HorizontalAlignment.RIGHT);
 
         // Header Style (Sheet 1)
         XSSFFont headerFont = workbook.createFont();
@@ -671,33 +458,6 @@ public class GuardShiftExportService {
         s.numberDataStyle.setVerticalAlignment(VerticalAlignment.CENTER);
         setBorders(s.numberDataStyle, BorderStyle.THIN);
 
-        s.decimalDataStyle = workbook.createCellStyle();
-        s.decimalDataStyle.setFont(dataFont);
-        s.decimalDataStyle.setDataFormat(createHelper.createDataFormat().getFormat("#,##0.0"));
-        s.decimalDataStyle.setAlignment(HorizontalAlignment.RIGHT);
-        s.decimalDataStyle.setVerticalAlignment(VerticalAlignment.CENTER);
-        setBorders(s.decimalDataStyle, BorderStyle.THIN);
-
-        // Formula Result Styles
-        XSSFFont formulaFont = workbook.createFont();
-        formulaFont.setFontName("Segoe UI");
-        formulaFont.setFontHeightInPoints((short) 10);
-        formulaFont.setBold(true);
-
-        s.formulaDecimalStyle = workbook.createCellStyle();
-        s.formulaDecimalStyle.setFont(formulaFont);
-        s.formulaDecimalStyle.setDataFormat(createHelper.createDataFormat().getFormat("#,##0.00"));
-        s.formulaDecimalStyle.setAlignment(HorizontalAlignment.RIGHT);
-        s.formulaDecimalStyle.setVerticalAlignment(VerticalAlignment.CENTER);
-        setBorders(s.formulaDecimalStyle, BorderStyle.THIN);
-
-        s.formulaCurrencyStyle = workbook.createCellStyle();
-        s.formulaCurrencyStyle.setFont(formulaFont);
-        s.formulaCurrencyStyle.setDataFormat(createHelper.createDataFormat().getFormat("#,##0 \"VNĐ\""));
-        s.formulaCurrencyStyle.setAlignment(HorizontalAlignment.RIGHT);
-        s.formulaCurrencyStyle.setVerticalAlignment(VerticalAlignment.CENTER);
-        setBorders(s.formulaCurrencyStyle, BorderStyle.THIN);
-
         // Total Row Styles
         XSSFFont totalFont = workbook.createFont();
         totalFont.setFontName("Segoe UI");
@@ -720,24 +480,6 @@ public class GuardShiftExportService {
         s.totalNumberStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
         s.totalNumberStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
         setBorders(s.totalNumberStyle, BorderStyle.MEDIUM);
-
-        s.totalDecimalStyle = workbook.createCellStyle();
-        s.totalDecimalStyle.setFont(totalFont);
-        s.totalDecimalStyle.setDataFormat(createHelper.createDataFormat().getFormat("#,##0.00"));
-        s.totalDecimalStyle.setAlignment(HorizontalAlignment.RIGHT);
-        s.totalDecimalStyle.setVerticalAlignment(VerticalAlignment.CENTER);
-        s.totalDecimalStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-        s.totalDecimalStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        setBorders(s.totalDecimalStyle, BorderStyle.MEDIUM);
-
-        s.totalCurrencyStyle = workbook.createCellStyle();
-        s.totalCurrencyStyle.setFont(totalFont);
-        s.totalCurrencyStyle.setDataFormat(createHelper.createDataFormat().getFormat("#,##0 \"VNĐ\""));
-        s.totalCurrencyStyle.setAlignment(HorizontalAlignment.RIGHT);
-        s.totalCurrencyStyle.setVerticalAlignment(VerticalAlignment.CENTER);
-        s.totalCurrencyStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-        s.totalCurrencyStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        setBorders(s.totalCurrencyStyle, BorderStyle.MEDIUM);
 
         // Signatures
         s.signatureHeaderStyle = workbook.createCellStyle();
@@ -824,22 +566,13 @@ public class GuardShiftExportService {
     private static class Styles {
         CellStyle titleStyle;
         CellStyle subInfoStyle;
-        CellStyle paramHeaderStyle;
-        CellStyle paramLabelStyle;
-        CellStyle paramCurrencyStyle;
-        CellStyle paramDecimalStyle;
         CellStyle headerStyle;
         CellStyle detailHeaderStyle;
         CellStyle centerDataStyle;
         CellStyle leftDataStyle;
         CellStyle numberDataStyle;
-        CellStyle decimalDataStyle;
-        CellStyle formulaDecimalStyle;
-        CellStyle formulaCurrencyStyle;
         CellStyle totalLabelStyle;
         CellStyle totalNumberStyle;
-        CellStyle totalDecimalStyle;
-        CellStyle totalCurrencyStyle;
         CellStyle signatureHeaderStyle;
         CellStyle signatureNoteStyle;
     }
