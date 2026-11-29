@@ -18,9 +18,11 @@ import java.util.UUID;
 @Repository
 public interface GuardShiftRepository extends JpaRepository<GuardShift, UUID> {
 
-    @Query("SELECT s FROM GuardShift s LEFT JOIN s.area a LEFT JOIN s.guard g LEFT JOIN g.team t WHERE s.shiftDate BETWEEN :startDate AND :endDate " +
+    // V155: lọc toà theo toà của ca, không có thì toà của đội, rồi mô tả đội
+    @Query("SELECT s FROM GuardShift s LEFT JOIN s.building sb LEFT JOIN s.guard g LEFT JOIN g.team t LEFT JOIN t.building tb " +
+            "WHERE s.shiftDate BETWEEN :startDate AND :endDate " +
             "AND (:guardId IS NULL OR g.id = :guardId) " +
-            "AND (CAST(:building AS string) IS NULL OR LOWER(COALESCE(a.building, t.description)) = LOWER(CAST(:building AS string))) " +
+            "AND (CAST(:building AS string) IS NULL OR LOWER(COALESCE(sb.name, tb.name, t.description)) = LOWER(CAST(:building AS string))) " +
             "AND (:status IS NULL OR s.status = :status) " +
             "ORDER BY s.shiftDate ASC, s.startTime ASC")
     List<GuardShift> findShifts(
@@ -43,8 +45,9 @@ public interface GuardShiftRepository extends JpaRepository<GuardShift, UUID> {
             UUID guardId, LocalDate shiftDate, LocalTime startTime
     );
 
-    @Query("SELECT s FROM GuardShift s LEFT JOIN s.area a LEFT JOIN s.guard g LEFT JOIN g.team t WHERE s.shiftDate = :date " +
-            "AND LOWER(COALESCE(a.building, t.description)) = LOWER(:building) " +
+    @Query("SELECT s FROM GuardShift s LEFT JOIN s.building sb LEFT JOIN s.guard g LEFT JOIN g.team t LEFT JOIN t.building tb " +
+            "WHERE s.shiftDate = :date " +
+            "AND LOWER(COALESCE(sb.name, tb.name, t.description)) = LOWER(:building) " +
             "AND s.status IN ('SCHEDULED', 'CHECKED_IN')")
     List<GuardShift> findActiveShiftsInBuilding(
             @Param("date") LocalDate date,
@@ -100,12 +103,13 @@ public interface GuardShiftRepository extends JpaRepository<GuardShift, UUID> {
 
     @Query("SELECT s FROM GuardShift s " +
             "JOIN s.guard g " +
-            "LEFT JOIN s.area a " +
-            "LEFT JOIN a.floorEntity f " +
-            "WHERE g.team.id = :teamId " +
+            "JOIN g.team t " +
+            "LEFT JOIN s.building sb " +
+            "LEFT JOIN t.building tb " +
+            "WHERE t.id = :teamId " +
             "AND s.shiftDate >= :today " +
             "AND s.status = com.fa26se040.icss.enums.ShiftStatus.SCHEDULED " +
-            "AND (s.building.id = :currentBuildingId OR (s.building IS NULL AND f.building.id = :currentBuildingId)) " +
+            "AND COALESCE(sb.id, tb.id) = :currentBuildingId " +
             "ORDER BY s.shiftDate ASC, s.startTime ASC")
     List<GuardShift> findFutureScheduledShiftsInBuilding(
             @Param("teamId") UUID teamId,
@@ -118,7 +122,6 @@ public interface GuardShiftRepository extends JpaRepository<GuardShift, UUID> {
             "LEFT JOIN FETCH g.team t " +
             "LEFT JOIN FETCH t.building tb " +
             "LEFT JOIN FETCH s.building sb " +
-            "LEFT JOIN FETCH s.area a " +
             "WHERE s.shiftDate BETWEEN :startDate AND :endDate " +
             "AND s.status <> com.fa26se040.icss.enums.ShiftStatus.CANCELLED " +
             "AND (:teamId IS NULL OR (t IS NOT NULL AND t.id = :teamId)) " +

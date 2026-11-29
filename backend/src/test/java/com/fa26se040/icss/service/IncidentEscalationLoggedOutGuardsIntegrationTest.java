@@ -200,7 +200,6 @@ class IncidentEscalationLoggedOutGuardsIntegrationTest extends AbstractIntegrati
                 .endTime(end.toLocalTime())
                 .status(ShiftStatus.CHECKED_IN)
                 .building(building)
-                .dutyPostCode("PATROL")
                 .build());
         return guard;
     }

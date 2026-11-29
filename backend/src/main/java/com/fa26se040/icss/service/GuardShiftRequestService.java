@@ -217,8 +217,7 @@ public class GuardShiftRequestService {
                         .shiftTypeName(getShiftTypeName(sb.getShiftType()))
                         .startTime(sb.getStartTime())
                         .endTime(sb.getEndTime())
-                        .areaName(sb.getArea() != null ? sb.getArea().getName() : null)
-                        .building(sb.getArea() != null ? sb.getArea().getBuilding() : null)
+                        .building(shiftBuildingName(sb))
                         .build());
             }
         }
@@ -328,6 +327,19 @@ public class GuardShiftRequestService {
         return a != null && b != null && a.getId() != null && a.getId().equals(b.getId());
     }
 
+    /** V155: toà của ca -> toà của đội của bảo vệ -> mô tả đội. */
+    private static String shiftBuildingName(GuardShift s) {
+        if (s.getBuilding() != null) {
+            return s.getBuilding().getName();
+        }
+        if (s.getGuard() != null && s.getGuard().getTeam() != null) {
+            return s.getGuard().getTeam().getBuilding() != null
+                    ? s.getGuard().getTeam().getBuilding().getName()
+                    : s.getGuard().getTeam().getDescription();
+        }
+        return null;
+    }
+
     private static String formatDate(LocalDate date) {
         return date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
     }
@@ -427,7 +439,7 @@ public class GuardShiftRequestService {
                     AuditTargetType.GUARD_SHIFT_REQUEST,
                     AuditAction.CREATE,
                     effective.getId() != null ? effective.getId().toString() : "UNKNOWN",
-                    shift.getArea(),
+                    null,
                     requester,
                     null,
                     GuardShiftRequestAuditSnapshot.from(effective),
@@ -619,7 +631,7 @@ public class GuardShiftRequestService {
                     AuditTargetType.GUARD_SHIFT_REQUEST,
                     AuditAction.APPROVE,
                     effectiveUpdated.getId() != null ? effectiveUpdated.getId().toString() : requestId.toString(),
-                    shift != null ? shift.getArea() : null,
+                    null,
                     request.getRequester(),
                     oldRequestSnap,
                     GuardShiftRequestAuditSnapshot.from(effectiveUpdated),
@@ -659,7 +671,7 @@ public class GuardShiftRequestService {
                     AuditTargetType.GUARD_SHIFT_REQUEST,
                     AuditAction.REJECT,
                     effectiveUpdated.getId() != null ? effectiveUpdated.getId().toString() : requestId.toString(),
-                    request.getShift() != null ? request.getShift().getArea() : null,
+                    null,
                     request.getRequester(),
                     oldRequestSnap,
                     GuardShiftRequestAuditSnapshot.from(effectiveUpdated),
@@ -702,7 +714,7 @@ public class GuardShiftRequestService {
                 AuditTargetType.GUARD_SHIFT,
                 action,
                 shift.getId() != null ? shift.getId().toString() : "UNKNOWN",
-                shift.getArea(),
+                null,
                 shift.getGuard(),
                 oldSnap,
                 GuardShiftAuditSnapshot.from(shift),
@@ -768,7 +780,6 @@ public class GuardShiftRequestService {
         ShiftType shiftType = s != null ? s.getShiftType() : (request.getShiftTypeSnapshot() != null ? ShiftType.valueOf(request.getShiftTypeSnapshot()) : null);
         LocalTime startTime = s != null ? s.getStartTime() : request.getStartTimeSnapshot();
         LocalTime endTime = s != null ? s.getEndTime() : request.getEndTimeSnapshot();
-        String areaName = s != null && s.getArea() != null ? s.getArea().getName() : null;
 
         // Calculate isEmergency: true if submitted < 24h before shift start
         boolean isEmergency = false;
@@ -789,7 +800,6 @@ public class GuardShiftRequestService {
                 .shiftType(shiftType)
                 .startTime(startTime)
                 .endTime(endTime)
-                .areaName(areaName)
                 .requestType(request.getRequestType())
                 .isEmergency(isEmergency)
                 .substituteGuardId(sub != null ? sub.getId() : null)
@@ -800,7 +810,6 @@ public class GuardShiftRequestService {
                 .targetShiftType(ts != null ? ts.getShiftType() : null)
                 .targetStartTime(ts != null ? ts.getStartTime() : null)
                 .targetEndTime(ts != null ? ts.getEndTime() : null)
-                .targetAreaName(ts != null && ts.getArea() != null ? ts.getArea().getName() : null)
                 .reason(request.getReason())
                 .status(request.getStatus())
                 .reviewedById(rev != null ? rev.getId() : null)

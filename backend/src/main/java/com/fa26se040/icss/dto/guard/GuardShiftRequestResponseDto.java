@@ -30,7 +30,6 @@ public class GuardShiftRequestResponseDto {
     private ShiftType shiftType;
     private LocalTime startTime;
     private LocalTime endTime;
-    private String areaName;
 
     // Request details
     private GuardShiftRequestType requestType;
@@ -45,7 +44,6 @@ public class GuardShiftRequestResponseDto {
     private ShiftType targetShiftType;
     private LocalTime targetStartTime;
     private LocalTime targetEndTime;
-    private String targetAreaName;
 
     private String reason;
     private GuardShiftRequestStatus status;

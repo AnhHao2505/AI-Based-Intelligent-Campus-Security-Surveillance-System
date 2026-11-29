@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Edit2, CheckCircle2, AlertCircle, ShieldAlert, Send, MapPin } from "lucide-react";
+import { Edit2, CheckCircle2, AlertCircle, ShieldAlert, Send } from "lucide-react";
 import {
 	getSeverityRules,
 	updateSeverityRule,
 	getDispatchPolicies,
 	updateDispatchPolicy,
-	getDutyPostTypes,
-	updateDutyPostType,
 } from "../../services/incidentPolicyService";
 import {
 	Button,
@@ -112,12 +110,11 @@ function SectionTitle({ icon: Icon, title, description }) {
 export default function IncidentPolicyPage() {
 	const [rules, setRules] = useState([]);
 	const [policies, setPolicies] = useState([]);
-	const [posts, setPosts] = useState([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState(null);
 	const [successMsg, setSuccessMsg] = useState(null);
 
-	// Một modal sửa dùng chung: kind = "rule" | "policy" | "post"
+	// Một modal sửa dùng chung: kind = "rule" | "policy"
 	const [editing, setEditing] = useState(null);
 	const [form, setForm] = useState({});
 	const [saving, setSaving] = useState(false);
@@ -127,10 +124,9 @@ export default function IncidentPolicyPage() {
 		setLoading(true);
 		setLoadError(null);
 		try {
-			const [r, p, d] = await Promise.all([getSeverityRules(), getDispatchPolicies(), getDutyPostTypes()]);
+			const [r, p] = await Promise.all([getSeverityRules(), getDispatchPolicies()]);
 			setRules(r || []);
 			setPolicies(p || []);
-			setPosts(d || []);
 		} catch (err) {
 			console.error("Lỗi khi tải chính sách sự cố:", err);
 			setLoadError(err.message || "Không thể tải chính sách sự cố.");
@@ -146,19 +142,12 @@ export default function IncidentPolicyPage() {
 	const openEdit = (kind, item) => {
 		if (kind === "rule") {
 			setForm({ severity: item.severity });
-		} else if (kind === "policy") {
+		} else {
 			setForm({
 				step1Size: item.step1Size,
 				step1TimeoutSeconds: item.step1TimeoutSeconds,
 				escalateFmMinutes: item.escalateFmMinutes,
 				notifyFmImmediately: String(item.notifyFmImmediately),
-			});
-		} else {
-			setForm({
-				label: item.label,
-				dispatchable: String(item.dispatchable),
-				isActive: String(item.isActive),
-				sortOrder: item.sortOrder ?? 0,
 			});
 		}
 		setSubmitError(null);
@@ -179,7 +168,7 @@ export default function IncidentPolicyPage() {
 			if (kind === "rule") {
 				await updateSeverityRule(item.id, { severity: form.severity, version: item.version });
 				setSuccessMsg("Đã cập nhật luật mức độ sự cố.");
-			} else if (kind === "policy") {
+			} else {
 				// Ràng buộc chéo (ERR_INCPOL_009): kiểm trước khi gửi; backend vẫn kiểm và câu lỗi backend vẫn hiện ở catch
 				const crossError = escalationAfterStep1Error(form);
 				if (crossError) {
@@ -195,20 +184,6 @@ export default function IncidentPolicyPage() {
 					version: item.version,
 				});
 				setSuccessMsg(`Đã cập nhật chính sách mức ${SEVERITY_META[item.severity]?.label || item.severity}.`);
-			} else {
-				if (!form.label?.trim()) {
-					setSubmitError("Tên vị trí trực không được để trống.");
-					setSaving(false);
-					return;
-				}
-				await updateDutyPostType(item.code, {
-					label: form.label.trim(),
-					dispatchable: form.dispatchable === "true",
-					isActive: form.isActive === "true",
-					sortOrder: Number(form.sortOrder) || 0,
-					version: item.version,
-				});
-				setSuccessMsg(`Đã cập nhật vị trí trực [${item.code}].`);
 			}
 			setEditing(null);
 			fetchAll();
@@ -237,30 +212,19 @@ export default function IncidentPolicyPage() {
 		{ key: "notify", label: "Báo Quản lý CSVC ngay" },
 		{ key: "actions", label: "", style: { width: "70px" } },
 	];
-	const postColumns = [
-		{ key: "code", label: "Mã" },
-		{ key: "label", label: "Tên vị trí" },
-		{ key: "dispatchable", label: "Được mời ở đợt 1" },
-		{ key: "sortOrder", label: "Thứ tự", style: { width: "90px" } },
-		{ key: "status", label: "Trạng thái", style: { width: "120px" } },
-		{ key: "actions", label: "", style: { width: "70px" } },
-	];
-
 	const editButton = (kind, item, title) => (
 		<Button variant="ghost" size="sm" icon={Edit2} onClick={() => openEdit(kind, item)} title={title} aria-label={title} />
 	);
 
 	const modalTitle = editing?.kind === "rule"
 		? "Sửa mức độ sự cố"
-		: editing?.kind === "policy"
-			? `Chính sách mức ${SEVERITY_META[editing.item.severity]?.label || editing.item.severity}`
-			: "Sửa vị trí trực";
+		: `Chính sách mức ${SEVERITY_META[editing?.item?.severity]?.label || editing?.item?.severity}`;
 
 	return (
 		<div className="syscfg-container">
 			<PageHeader
 				title="Chính sách sự cố"
-				description="Luật xác định mức độ sự cố, chính sách mời bảo vệ theo mức và danh mục vị trí trực. Thay đổi áp dụng ngay cho sự cố mới, không đổi sự cố đã có, và được ghi vết kiểm toán."
+				description="Luật xác định mức độ sự cố và chính sách mời bảo vệ theo mức. Thay đổi áp dụng ngay cho sự cố mới, không đổi sự cố đã có, và được ghi vết kiểm toán."
 			/>
 
 			{successMsg && (
@@ -321,35 +285,6 @@ export default function IncidentPolicyPage() {
 							{p.notifyFmImmediately ? <Badge variant="warning">Có</Badge> : <Badge variant="neutral">Không</Badge>}
 						</td>
 						<td style={{ ...TD_STYLE, textAlign: "right" }}>{editButton("policy", p, "Sửa chính sách")}</td>
-					</tr>
-				)}
-			/>
-
-			<SectionTitle
-				icon={MapPin}
-				title="Danh mục vị trí trực"
-				description="Quản lý CSVC chọn vị trí trực khi xếp ca (mặc định Tuần tra). Bảo vệ ở vị trí không được mời chỉ được mời khi không còn ai khác."
-			/>
-			<PolicyTable
-				columns={postColumns}
-				loading={loading}
-				error={loadError}
-				onRetry={fetchAll}
-				rows={posts}
-				emptyTitle="Chưa có vị trí trực nào"
-				minWidth="640px"
-				renderRow={(d) => (
-					<tr key={d.code} style={{ borderBottom: "1px solid var(--theme-border)" }}>
-						<td style={{ ...TD_STYLE, fontFamily: "monospace", fontWeight: 600 }}>{d.code}</td>
-						<td style={TD_STYLE}>{d.label}</td>
-						<td style={TD_STYLE}>
-							{d.dispatchable ? <Badge variant="success">Có</Badge> : <Badge variant="neutral">Không</Badge>}
-						</td>
-						<td style={TD_STYLE}>{d.sortOrder}</td>
-						<td style={TD_STYLE}>
-							{d.isActive ? <Badge variant="success">Đang dùng</Badge> : <Badge variant="neutral">Ngừng dùng</Badge>}
-						</td>
-						<td style={{ ...TD_STYLE, textAlign: "right" }}>{editButton("post", d, "Sửa vị trí trực")}</td>
 					</tr>
 				)}
 			/>
@@ -416,45 +351,6 @@ export default function IncidentPolicyPage() {
 									value={form.notifyFmImmediately}
 									onChange={(e) => setForm({ ...form, notifyFmImmediately: e.target.value })}
 									options={YES_NO_OPTIONS}
-								/>
-							</>
-						)}
-
-						{editing.kind === "post" && (
-							<>
-								<Input id="ipol-post-code" label="Mã vị trí" value={editing.item.code} disabled />
-								<Input
-									id="ipol-post-label"
-									label="Tên vị trí"
-									value={form.label}
-									onChange={(e) => setForm({ ...form, label: e.target.value })}
-									required
-								/>
-								<Select
-									id="ipol-post-dispatchable"
-									label="Được mời ở đợt 1"
-									value={form.dispatchable}
-									onChange={(e) => setForm({ ...form, dispatchable: e.target.value })}
-									options={YES_NO_OPTIONS}
-								/>
-								<Select
-									id="ipol-post-active"
-									label="Trạng thái"
-									value={form.isActive}
-									onChange={(e) => setForm({ ...form, isActive: e.target.value })}
-									options={[
-										{ value: "true", label: "Đang dùng" },
-										{ value: "false", label: "Ngừng dùng" },
-									]}
-									disabled={editing.item.code === "PATROL"}
-									hint={editing.item.code === "PATROL" ? "Vị trí mặc định của ca, không thể ngừng dùng." : undefined}
-								/>
-								<Input
-									id="ipol-post-sort-order"
-									label="Thứ tự sắp xếp"
-									type="number"
-									value={form.sortOrder}
-									onChange={(e) => setForm({ ...form, sortOrder: parseInt(e.target.value, 10) || 0 })}
 								/>
 							</>
 						)}

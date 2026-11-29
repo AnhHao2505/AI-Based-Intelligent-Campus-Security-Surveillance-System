@@ -11,8 +11,6 @@ class GuardShiftModel {
   shiftType; // "SHIFT_MORNING", "SHIFT_AFTERNOON", "SHIFT_NIGHT", "SHIFT_OFF"
   final String startTime; // "HH:mm:ss" or "HH:mm"
   final String endTime; // "HH:mm:ss" or "HH:mm"
-  final String? areaId;
-  final String? areaName;
   final String? building;
   final String
   status; // "SCHEDULED", "CHECKED_IN", "COMPLETED", "ABSENT", "CANCELLED"
@@ -20,9 +18,6 @@ class GuardShiftModel {
   final String? checkOutAt;
   final String? notes;
   final bool isOvertime;
-
-  /// Nhãn vị trí trực (duty post: PATROL / GATE / CAMERA_ROOM) do backend trả; null khi backend chưa có.
-  final String? dutyPostLabel;
 
   /// Tên toà của ca theo FK (P1b 4.4); field building giữ cách tính cũ.
   final String? buildingName;
@@ -39,15 +34,12 @@ class GuardShiftModel {
     required this.shiftType,
     required this.startTime,
     required this.endTime,
-    this.areaId,
-    this.areaName,
     this.building,
     required this.status,
     this.checkInAt,
     this.checkOutAt,
     this.notes,
     this.isOvertime = false,
-    this.dutyPostLabel,
     this.buildingName,
     this.crossBuilding = false,
   });
@@ -62,15 +54,12 @@ class GuardShiftModel {
       shiftType: json['shiftType']?.toString() ?? 'SHIFT_MORNING',
       startTime: json['startTime']?.toString() ?? '06:00',
       endTime: json['endTime']?.toString() ?? '14:00',
-      areaId: json['areaId']?.toString(),
-      areaName: json['areaName']?.toString(),
       building: json['building']?.toString(),
       status: json['status']?.toString() ?? 'SCHEDULED',
       checkInAt: json['checkInAt']?.toString(),
       checkOutAt: json['checkOutAt']?.toString(),
       notes: json['notes']?.toString(),
       isOvertime: json['isOvertime'] == true,
-      dutyPostLabel: json['dutyPostLabel']?.toString(),
       buildingName: json['buildingName']?.toString(),
       crossBuilding: json['crossBuilding'] == true,
     );
@@ -86,14 +75,11 @@ class GuardShiftModel {
       'shiftType': shiftType,
       'startTime': startTime,
       'endTime': endTime,
-      'areaId': areaId,
-      'areaName': areaName,
       'building': building,
       'status': status,
       'checkInAt': checkInAt,
       'checkOutAt': checkOutAt,
       'notes': notes,
-      'dutyPostLabel': dutyPostLabel,
       'buildingName': buildingName,
       'crossBuilding': crossBuilding,
     };

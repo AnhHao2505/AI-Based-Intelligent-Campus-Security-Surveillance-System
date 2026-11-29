@@ -25,8 +25,6 @@ public class GuardShiftDto {
     private ShiftType shiftType;
     private LocalTime startTime;
     private LocalTime endTime;
-    private UUID areaId;
-    private String areaName;
     private UUID buildingId;
     private String buildingName;
     private String building;
@@ -37,8 +35,4 @@ public class GuardShiftDto {
     private OffsetDateTime checkOutAt;
     private String notes;
     private Boolean isOvertime;
-    // V90 (BR-DSP-13): mã vị trí trực của ca
-    private String dutyPostCode;
-    // P1b (4.4): nhãn hiển thị của vị trí trực
-    private String dutyPostLabel;
 }

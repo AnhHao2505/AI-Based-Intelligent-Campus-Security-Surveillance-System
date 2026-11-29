@@ -36,7 +36,6 @@ void main() {
         'shiftType': 'SHIFT_MORNING',
         'startTime': '06:00:00',
         'endTime': '14:00:00',
-        'areaName': 'Phòng Giám Sát Camera',
         'building': 'Tòa Alpha',
         'status': 'SCHEDULED',
         'notes': 'Trực camera an ninh 24/7',
@@ -50,7 +49,7 @@ void main() {
       expect(shift.shortEndTime, '14:00');
       expect(shift.shiftTimeRange, '06:00 - 14:00');
       expect(shift.shiftTypeLabel, contains('Ca Sáng (06:00 - 14:00)'));
-      expect(shift.areaName, 'Phòng Giám Sát Camera');
+      expect(shift.building, 'Tòa Alpha');
       expect(shift.statusLabel, 'CHƯA NHẬN CA');
       expect(shift.isScheduled, isTrue);
       expect(shift.isCheckedIn, isFalse);
@@ -83,13 +82,14 @@ void main() {
       expect(doneShift.statusLabel, 'HOÀN THÀNH');
     });
 
-    test('dutyPostLabel đọc từ GuardShiftDto; backend chưa có thì null', () {
-      final base = {'id': 's', 'shiftDate': '2026-09-16', 'status': 'CHECKED_IN'};
-      final withPost = GuardShiftModel.fromJson({...base, 'dutyPostLabel': 'Tuần tra', 'areaName': 'Sảnh A'});
-      expect(withPost.dutyPostLabel, 'Tuần tra');
-      expect(withPost.areaName, 'Sảnh A');
-      expect(withPost.toJson()['dutyPostLabel'], 'Tuần tra');
-      expect(GuardShiftModel.fromJson(base).dutyPostLabel, isNull);
+    test('V155: ca không còn khu vực / vị trí trực; JSON cũ có hai trường này vẫn đọc được, toJson không ghi lại', () {
+      final base = {'id': 's', 'shiftDate': '2026-09-16', 'status': 'CHECKED_IN', 'building': 'Tòa Alpha'};
+      final legacy = GuardShiftModel.fromJson({...base, 'dutyPostLabel': 'Tuần tra', 'areaName': 'Sảnh A', 'areaId': 'a-1'});
+      final json = legacy.toJson();
+      expect(json.containsKey('dutyPostLabel'), isFalse);
+      expect(json.containsKey('areaName'), isFalse);
+      expect(json.containsKey('areaId'), isFalse);
+      expect(legacy.building, 'Tòa Alpha');
     });
   });
 }

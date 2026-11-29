@@ -5,6 +5,7 @@ import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.guard.AvailableSubstituteDto;
 import com.fa26se040.icss.dto.guard.GuardTeamDispatchCreateRequest;
 import com.fa26se040.icss.dto.guard.GuardTeamDispatchDto;
+import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.GuardTeam;
 import com.fa26se040.icss.entity.GuardTeamDispatch;
@@ -15,7 +16,6 @@ import com.fa26se040.icss.enums.GuardDispatchStatus;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
-import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.GuardTeamDispatchRepository;
 import com.fa26se040.icss.repository.GuardTeamRepository;
@@ -54,9 +54,6 @@ class GuardTeamDispatchServiceTest {
     private GuardShiftRepository shiftRepository;
 
     @Mock
-    private AreaRepository areaRepository;
-
-    @Mock
     private AuditService auditService;
 
     @InjectMocks
@@ -73,6 +70,7 @@ class GuardTeamDispatchServiceTest {
         teamAlpha = GuardTeam.builder()
                 .id(UUID.randomUUID())
                 .teamName("Đội Alpha")
+                .building(Building.builder().id(UUID.randomUUID()).name("Tòa Alpha").build())
                 .build();
 
         teamBeta = GuardTeam.builder()
@@ -281,7 +279,6 @@ class GuardTeamDispatchServiceTest {
         when(dispatchRepository.findOverlappingDispatches(any(), any(), any(), any())).thenReturn(Collections.emptyList());
         when(shiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(eq(guard1.getId()), any(), any()))
                 .thenReturn(Collections.emptyList());
-        when(areaRepository.findAll()).thenReturn(Collections.emptyList());
         when(dispatchRepository.save(any(GuardTeamDispatch.class))).thenAnswer(inv -> {
             GuardTeamDispatch d = inv.getArgument(0);
             if (d.getId() == null) d.setId(dispatchId);
@@ -362,5 +359,51 @@ class GuardTeamDispatchServiceTest {
                 anyString(),
                 argThat((AuditActor actor) -> actor != null && "SYSTEM".equals(actor.getActorType()) && "GUARD_DISPATCH_EXPIRE_JOB".equals(actor.getActorSource()))
         );
+    }
+
+    // ===== V155: ca điều động lấy toà của đội nhận, không còn khu vực =====
+
+    private GuardTeamDispatchCreateRequest morningDispatchTo(GuardTeam toTeam) {
+        return GuardTeamDispatchCreateRequest.builder()
+                .toTeamId(toTeam.getId())
+                .guardIds(List.of(guard1.getId()))
+                .startDate(LocalDate.of(2026, 9, 24))
+                .endDate(LocalDate.of(2026, 9, 24))
+                .shiftType(ShiftType.SHIFT_MORNING)
+                .reason("Tăng cường sự kiện")
+                .build();
+    }
+
+    @Test
+    @DisplayName("V155: Điều động sang đội chưa có toà -> lỗi rõ ràng, không tạo điều động hay ca nào")
+    void createDispatches_toTeamWithoutBuilding_rejected() {
+        when(teamRepository.findById(teamBeta.getId())).thenReturn(Optional.of(teamBeta));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> dispatchService.createDispatches(morningDispatchTo(teamBeta), "manager@icss.com"));
+
+        assertTrue(ex.getMessage().contains("chưa được gán tòa nhà"), ex.getMessage());
+        verify(dispatchRepository, never()).save(any());
+        verify(shiftRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("V155: Ca sinh từ điều động ở toà của đội nhận, cờ luân chuyển khi khác toà đội gốc")
+    void createDispatches_shiftTakesReceivingTeamBuilding() {
+        teamBeta.setBuilding(Building.builder().id(UUID.randomUUID()).name("Tòa Beta").build());
+        when(teamRepository.findById(teamAlpha.getId())).thenReturn(Optional.of(teamAlpha));
+        when(userRepository.findById(guard1.getId())).thenReturn(Optional.of(guard1));
+        when(dispatchRepository.findOverlappingDispatches(any(), any(), any(), any())).thenReturn(Collections.emptyList());
+        when(shiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(eq(guard1.getId()), any(), any()))
+                .thenReturn(Collections.emptyList());
+        when(dispatchRepository.save(any(GuardTeamDispatch.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        dispatchService.createDispatches(morningDispatchTo(teamAlpha), "manager@icss.com");
+
+        org.mockito.ArgumentCaptor<GuardShift> captor = org.mockito.ArgumentCaptor.forClass(GuardShift.class);
+        verify(shiftRepository).save(captor.capture());
+        GuardShift shift = captor.getValue();
+        assertSame(teamAlpha.getBuilding(), shift.getBuilding());
+        assertTrue(shift.getIsCrossBuilding());
     }
 }

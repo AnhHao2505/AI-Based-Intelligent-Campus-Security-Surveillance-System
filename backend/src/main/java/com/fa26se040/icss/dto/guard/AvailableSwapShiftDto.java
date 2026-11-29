@@ -24,6 +24,5 @@ public class AvailableSwapShiftDto {
     private String shiftTypeName;
     private LocalTime startTime;
     private LocalTime endTime;
-    private String areaName;
     private String building;
 }

@@ -19,6 +19,7 @@ public enum AuditTargetType {
     // Phân phối sự cố (V90): luật severity, chính sách dispatch theo mức, danh mục vị trí trực
     INCIDENT_SEVERITY_RULE,
     INCIDENT_DISPATCH_POLICY,
+    // V155: danh mục vị trí trực đã bỏ; chỉ giữ giá trị để đọc nhật ký cũ (audit_event_types vẫn còn dòng này)
     DUTY_POST_TYPE,
     // PR-AUDIT (V112): tài khoản, lô import, đăng ký khuôn mặt, đăng nhập / đặt lại mật khẩu, cấu hình hệ thống
     USER_ACCOUNT,

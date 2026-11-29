@@ -1,15 +1,11 @@
 package com.fa26se040.icss.service;
 
-import com.fa26se040.icss.dto.accesscontrol.snapshot.DutyPostTypeAuditSnapshot;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentDispatchPolicyAuditSnapshot;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentSeverityRuleAuditSnapshot;
-import com.fa26se040.icss.dto.incidentpolicy.DutyPostTypeResponse;
-import com.fa26se040.icss.dto.incidentpolicy.DutyPostTypeUpdateRequest;
 import com.fa26se040.icss.dto.incidentpolicy.IncidentDispatchPolicyResponse;
 import com.fa26se040.icss.dto.incidentpolicy.IncidentDispatchPolicyUpdateRequest;
 import com.fa26se040.icss.dto.incidentpolicy.IncidentSeverityRuleResponse;
 import com.fa26se040.icss.dto.incidentpolicy.IncidentSeverityRuleUpdateRequest;
-import com.fa26se040.icss.entity.DutyPostType;
 import com.fa26se040.icss.entity.IncidentDispatchPolicy;
 import com.fa26se040.icss.entity.IncidentSeverityRule;
 import com.fa26se040.icss.entity.User;
@@ -19,7 +15,6 @@ import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.exception.IncidentPolicyErrorCode;
 import com.fa26se040.icss.exception.IncidentPolicyException;
 import com.fa26se040.icss.exception.UnauthorizedException;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
 import com.fa26se040.icss.repository.IncidentDispatchPolicyRepository;
 import com.fa26se040.icss.repository.IncidentSeverityRuleRepository;
 import com.fa26se040.icss.repository.UserRepository;
@@ -36,8 +31,8 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Màn chính sách sự cố (V90, ADMIN): luật severity (BR-SEV-04), chính sách dispatch theo mức và danh mục vị trí trực
- * (BR-DSP-12). Chỉ xem / sửa, không thêm xoá dòng. Mỗi lần sửa: so version client gửi → ghi kèm @Version → audit.
+ * Màn chính sách sự cố (V90, ADMIN): luật severity (BR-SEV-04) và chính sách dispatch theo mức. Danh mục vị trí trực
+ * (BR-DSP-12) đã bỏ ở V155. Chỉ xem / sửa, không thêm xoá dòng. Mỗi lần sửa: so version client gửi → ghi kèm @Version → audit.
  * Xung đột (version lệch hoặc optimistic lock lúc flush) trả ERR_INCPOL_004, không rơi vào handler chung ERR_AC_003.
  */
 @Slf4j
@@ -47,7 +42,6 @@ public class IncidentPolicyService {
 
     private final IncidentSeverityRuleRepository severityRuleRepository;
     private final IncidentDispatchPolicyRepository dispatchPolicyRepository;
-    private final DutyPostTypeRepository dutyPostTypeRepository;
     private final AuditService auditService;
     private final UserRepository userRepository;
 
@@ -184,63 +178,6 @@ public class IncidentPolicyService {
         }
     }
 
-    // ================================================================== danh mục vị trí trực
-
-    @Transactional(readOnly = true)
-    public List<DutyPostTypeResponse> getDutyPostTypes() {
-        return dutyPostTypeRepository.findAllByOrderBySortOrderAscCodeAsc().stream().map(this::mapDutyPost).toList();
-    }
-
-    /** Cho dropdown xếp ca (FM): chỉ vị trí đang sử dụng. */
-    @Transactional(readOnly = true)
-    public List<DutyPostTypeResponse> getActiveDutyPostTypes() {
-        return dutyPostTypeRepository.findByIsActiveTrueOrderBySortOrderAscCodeAsc().stream().map(this::mapDutyPost).toList();
-    }
-
-    @Transactional
-    public DutyPostTypeResponse updateDutyPostType(String code, DutyPostTypeUpdateRequest req, String actorEmail) {
-        DutyPostType post = dutyPostTypeRepository.findById(code)
-                .orElseThrow(() -> new IncidentPolicyException(IncidentPolicyErrorCode.ERR_INCPOL_003, code));
-        checkVersion(post.getVersion(), req.version());
-        if (DutyPostType.DEFAULT_CODE.equals(post.getCode()) && !Boolean.TRUE.equals(req.isActive())) {
-            throw new IncidentPolicyException(IncidentPolicyErrorCode.ERR_INCPOL_008, DutyPostType.DEFAULT_CODE);
-        }
-
-        String newLabel = req.label().trim();
-        Integer newSortOrder = req.sortOrder() != null ? req.sortOrder() : post.getSortOrder();
-        boolean unchanged = Objects.equals(newLabel, post.getLabel())
-                && Objects.equals(req.dispatchable(), post.getDispatchable())
-                && Objects.equals(req.isActive(), post.getIsActive())
-                && Objects.equals(newSortOrder, post.getSortOrder());
-        if (unchanged) {
-            log.info("DutyPostType {} unchanged, skipping audit", code);
-            return mapDutyPost(post);
-        }
-
-        User actor = currentUser(actorEmail);
-        DutyPostTypeAuditSnapshot oldSnapshot = snapshotOf(post);
-
-        post.setLabel(newLabel);
-        post.setDispatchable(req.dispatchable());
-        post.setIsActive(req.isActive());
-        post.setSortOrder(newSortOrder);
-        post.setUpdatedBy(actor);
-        DutyPostType saved = flushOrConflict(() -> dutyPostTypeRepository.saveAndFlush(post));
-
-        auditService.record(
-                AuditTargetType.DUTY_POST_TYPE,
-                AuditAction.UPDATE,
-                saved.getCode(),
-                null,
-                null,
-                oldSnapshot,
-                snapshotOf(saved),
-                "Cập nhật vị trí trực " + saved.getCode(),
-                actor
-        );
-        return mapDutyPost(saved);
-    }
-
     // ================================================================== dùng chung
 
     static void checkVersion(Long current, Long clientVersion) {
@@ -278,10 +215,6 @@ public class IncidentPolicyService {
                 p.getEscalateFmMinutes(), p.getNotifyFmImmediately());
     }
 
-    private static DutyPostTypeAuditSnapshot snapshotOf(DutyPostType d) {
-        return new DutyPostTypeAuditSnapshot(d.getCode(), d.getLabel(), d.getDispatchable(), d.getIsActive(), d.getSortOrder());
-    }
-
     private IncidentSeverityRuleResponse mapRule(IncidentSeverityRule r) {
         return new IncidentSeverityRuleResponse(
                 r.getId(), r.getEventType(), r.getAreaLevelCode(), r.getTimeWindow(), r.getSeverity(),
@@ -292,11 +225,5 @@ public class IncidentPolicyService {
         return new IncidentDispatchPolicyResponse(
                 p.getSeverity(), p.getStep1Size().intValue(), p.getStep1TimeoutSeconds(), p.getEscalateFmMinutes(),
                 p.getNotifyFmImmediately(), p.getVersion(), p.getUpdatedAt(), nameOf(p.getUpdatedBy()));
-    }
-
-    private DutyPostTypeResponse mapDutyPost(DutyPostType d) {
-        return new DutyPostTypeResponse(
-                d.getCode(), d.getLabel(), d.getDispatchable(), d.getIsActive(), d.getSortOrder(),
-                d.getVersion(), d.getUpdatedAt(), nameOf(d.getUpdatedBy()));
     }
 }

@@ -66,10 +66,6 @@ public class GuardShift {
     private LocalTime endTime;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "area_id")
-    private Area area;
-
-    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "building_id")
     private Building building;
 
@@ -97,11 +93,6 @@ public class GuardShift {
     @Column(name = "is_overtime", nullable = false)
     @Builder.Default
     private Boolean isOvertime = false;
-
-    // V90 (BR-DSP-13): vị trí trực của ca, FK duty_post_types.code; ca sinh tự động và ca không chọn = PATROL
-    @Column(name = "duty_post_code", nullable = false, length = 30)
-    @Builder.Default
-    private String dutyPostCode = DutyPostType.DEFAULT_CODE;
 
     // V154: lần FM chuyển ca ABSENT -> CHECKED_IN (người, thời điểm, lý do, ghi chú xác minh)
     @ManyToOne(fetch = FetchType.LAZY)
@@ -132,9 +123,6 @@ public class GuardShift {
         this.updatedAt = now;
         if (this.status == null) {
             this.status = ShiftStatus.SCHEDULED;
-        }
-        if (this.dutyPostCode == null || this.dutyPostCode.isBlank()) {
-            this.dutyPostCode = DutyPostType.DEFAULT_CODE;
         }
         if (this.isCrossBuilding == null) {
             this.isCrossBuilding = false;

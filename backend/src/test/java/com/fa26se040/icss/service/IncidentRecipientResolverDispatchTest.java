@@ -30,7 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
-/** V93 (BR-DSP-02, BR-DSP-13, BR-GB-07): IncidentRecipientResolver.findDispatchCandidates. */
+/** V93 (BR-DSP-02, BR-GB-07): IncidentRecipientResolver.findDispatchCandidates; V155 không còn lọc vị trí trực. */
 @ExtendWith(MockitoExtension.class)
 class IncidentRecipientResolverDispatchTest {
 
@@ -38,7 +38,6 @@ class IncidentRecipientResolverDispatchTest {
     private static final OffsetDateTime NOW = OffsetDateTime.of(TODAY, LocalTime.of(10, 0), ZoneOffset.ofHours(7));
     private static final Building ALPHA = Building.builder().id(UUID.randomUUID()).name("Tòa Alpha").build();
     private static final Building BETA = Building.builder().id(UUID.randomUUID()).name("Tòa Beta").build();
-    private static final Set<String> DISPATCHABLE = Set.of("PATROL");
     private static final Predicate<UUID> ALL_MOBILE = id -> true;
 
     @Mock
@@ -59,12 +58,11 @@ class IncidentRecipientResolverDispatchTest {
         return User.builder().id(UUID.randomUUID()).userCode(code).fullName("Bảo vệ " + code).role(Role.GUARD).build();
     }
 
-    private static GuardShift shift(User guard, Building building, String post) {
+    private static GuardShift shift(User guard, Building building) {
         return GuardShift.builder()
                 .id(UUID.randomUUID())
                 .guard(guard)
                 .building(building)
-                .dutyPostCode(post)
                 .shiftDate(TODAY)
                 .shiftType(ShiftType.SHIFT_MORNING)
                 .startTime(LocalTime.of(8, 0))
@@ -85,9 +83,9 @@ class IncidentRecipientResolverDispatchTest {
         User a = guard("A");
         User b = guard("B");
         User noBuilding = guard("C");
-        given(shift(a, ALPHA, "PATROL"), shift(b, BETA, "PATROL"), shift(noBuilding, null, "PATROL"));
+        given(shift(a, ALPHA), shift(b, BETA), shift(noBuilding, null));
 
-        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE, DISPATCHABLE);
+        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE);
 
         assertEquals(List.of(a), result);
     }
@@ -95,7 +93,7 @@ class IncidentRecipientResolverDispatchTest {
     @Test
     @DisplayName("Toà của sự cố null (khu không gắn tầng) -> không có ứng viên, không truy vấn ca")
     void nullIncidentBuilding_empty() {
-        List<User> result = resolver.findDispatchCandidates(NOW, null, null, Set.of(), ALL_MOBILE, DISPATCHABLE);
+        List<User> result = resolver.findDispatchCandidates(NOW, null, null, Set.of(), ALL_MOBILE);
         assertTrue(result.isEmpty());
         verifyNoInteractions(onDutyGuardQueryRepository);
     }
@@ -105,10 +103,10 @@ class IncidentRecipientResolverDispatchTest {
     void onlyMobileSession() {
         User mobile = guard("M");
         User webOnly = guard("W");
-        given(shift(mobile, ALPHA, "PATROL"), shift(webOnly, ALPHA, "PATROL"));
+        given(shift(mobile, ALPHA), shift(webOnly, ALPHA));
 
         List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(),
-                id -> id.equals(mobile.getId()), DISPATCHABLE);
+                id -> id.equals(mobile.getId()));
 
         assertEquals(List.of(mobile), result);
     }
@@ -119,36 +117,43 @@ class IncidentRecipientResolverDispatchTest {
         User free = guard("FREE");
         User busy = guard("BUSY");
         User subject = guard("nv001");
-        given(shift(free, ALPHA, "PATROL"), shift(busy, ALPHA, "PATROL"), shift(subject, ALPHA, "PATROL"));
+        given(shift(free, ALPHA), shift(busy, ALPHA), shift(subject, ALPHA));
 
         List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), " NV001 ", Set.of(busy.getId()),
-                ALL_MOBILE, DISPATCHABLE);
+                ALL_MOBILE);
 
         assertEquals(List.of(free), result);
     }
 
     @Test
-    @DisplayName("BR-DSP-13: ưu tiên vị trí được mời; người ở cổng / phòng camera bị loại khi còn người tuần tra")
-    void prefersDispatchablePost() {
-        User patrol = guard("P");
-        User gate = guard("G");
-        given(shift(patrol, ALPHA, "PATROL"), shift(gate, ALPHA, "GATE"));
+    @DisplayName("V155 (F1): không còn lọc vị trí trực -> mọi bảo vệ cùng toà, có phiên mobile đều là ứng viên, giữ thứ tự ca")
+    void noDutyPostFilter() {
+        User first = guard("P");
+        User second = guard("G");
+        User third = guard("CR");
+        given(shift(first, ALPHA), shift(second, ALPHA), shift(third, ALPHA));
 
-        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE, DISPATCHABLE);
+        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE);
 
-        assertEquals(List.of(patrol), result);
+        assertEquals(List.of(first, second, third), result);
     }
 
     @Test
-    @DisplayName("E11: mọi ứng viên đều ở vị trí không được mời -> bỏ điều kiện vị trí")
-    void fallbackWhenNoDispatchablePost() {
-        User gate = guard("G");
-        User cameraRoom = guard("CR");
-        given(shift(gate, ALPHA, "GATE"), shift(cameraRoom, ALPHA, "CAMERA_ROOM"));
+    @DisplayName("C1: ca SCHEDULED còn trong khung nhận ca là ứng viên; SCHEDULED đã quá start + N thì không")
+    void scheduledWithinCheckInWindow_isCandidate() {
+        User arriving = guard("ARR");
+        User late = guard("LATE");
+        GuardShift arrivingShift = shift(arriving, ALPHA);
+        arrivingShift.setStatus(ShiftStatus.SCHEDULED);
+        arrivingShift.setStartTime(LocalTime.of(10, 3));
+        GuardShift lateShift = shift(late, ALPHA);
+        lateShift.setStatus(ShiftStatus.SCHEDULED);
+        lateShift.setStartTime(LocalTime.of(9, 50));
+        given(arrivingShift, lateShift);
 
-        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE, DISPATCHABLE);
+        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE);
 
-        assertEquals(List.of(gate, cameraRoom), result);
+        assertEquals(List.of(arriving), result);
     }
 
     @Test
@@ -157,12 +162,12 @@ class IncidentRecipientResolverDispatchTest {
         User onDuty = guard("ON");
         User inactive = guard("OFF");
         inactive.setIsActive(false);
-        GuardShift ended = shift(guard("END"), ALPHA, "PATROL");
+        GuardShift ended = shift(guard("END"), ALPHA);
         ended.setStartTime(LocalTime.of(6, 0));
         ended.setEndTime(LocalTime.of(9, 0));
-        given(shift(onDuty, ALPHA, "PATROL"), shift(inactive, ALPHA, "PATROL"), ended);
+        given(shift(onDuty, ALPHA), shift(inactive, ALPHA), ended);
 
-        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE, DISPATCHABLE);
+        List<User> result = resolver.findDispatchCandidates(NOW, ALPHA.getId(), null, Set.of(), ALL_MOBILE);
 
         assertEquals(List.of(onDuty), result);
     }

@@ -521,22 +521,6 @@ class ActiveShiftCard extends StatelessWidget {
             ),
           ],
 
-          // Khu vực của ca (không ghép toà)
-          if (s.areaName != null && s.areaName!.trim().isNotEmpty)
-            _buildShiftInfoChip(
-              context,
-              Icons.place_outlined,
-              'Khu vực: ${s.areaName!.trim()}',
-            ),
-
-          // Vị trí trực (duty post) — chỉ hiện khi backend trả dutyPostLabel
-          if (s.dutyPostLabel != null && s.dutyPostLabel!.trim().isNotEmpty)
-            _buildShiftInfoChip(
-              context,
-              Icons.badge_outlined,
-              'Vị trí trực: ${s.dutyPostLabel!.trim()}',
-            ),
-
           // Ca luân chuyển sang toà khác toà của đội
           if (s.crossBuilding)
             _buildShiftInfoChip(

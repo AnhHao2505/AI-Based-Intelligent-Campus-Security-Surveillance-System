@@ -23,7 +23,6 @@ public class GuardChatMemberDto {
     private boolean onDuty;
     private String shiftName;
     private String buildingName;
-    private String dutyPostCode;
     private long unreadCount;
     private String lastMessage;
     private OffsetDateTime lastMessageAt;

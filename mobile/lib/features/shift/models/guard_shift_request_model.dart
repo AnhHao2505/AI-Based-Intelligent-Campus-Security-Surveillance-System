@@ -36,7 +36,6 @@ class AvailableSwapShiftModel {
   final String shiftTypeName;
   final String startTime;
   final String endTime;
-  final String? areaName;
   final String? building;
 
   AvailableSwapShiftModel({
@@ -51,7 +50,6 @@ class AvailableSwapShiftModel {
     required this.shiftTypeName,
     required this.startTime,
     required this.endTime,
-    this.areaName,
     this.building,
   });
 
@@ -68,7 +66,6 @@ class AvailableSwapShiftModel {
       shiftTypeName: json['shiftTypeName']?.toString() ?? '',
       startTime: json['startTime']?.toString() ?? '',
       endTime: json['endTime']?.toString() ?? '',
-      areaName: json['areaName']?.toString(),
       building: json['building']?.toString(),
     );
   }
@@ -116,7 +113,6 @@ class GuardShiftRequestModel {
   final String? targetShiftType;
   final String? targetStartTime;
   final String? targetEndTime;
-  final String? targetAreaName;
   final String requestType; // SWAP or LEAVE
   final bool isEmergency;
   final String reason;
@@ -140,7 +136,6 @@ class GuardShiftRequestModel {
     this.targetShiftType,
     this.targetStartTime,
     this.targetEndTime,
-    this.targetAreaName,
     required this.requestType,
     this.isEmergency = false,
     required this.reason,
@@ -170,7 +165,6 @@ class GuardShiftRequestModel {
       targetShiftType: json['targetShiftType']?.toString(),
       targetStartTime: json['targetStartTime']?.toString(),
       targetEndTime: json['targetEndTime']?.toString(),
-      targetAreaName: json['targetAreaName']?.toString(),
       requestType: json['requestType']?.toString() ?? 'SWAP_SHIFT',
       isEmergency: json['isEmergency'] == true,
       reason: json['reason']?.toString() ?? '',

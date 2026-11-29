@@ -451,7 +451,7 @@ public class GuardShiftExportService {
         headerRow.setHeightInPoints(24);
         String[] headers = {
                 "STT", "Ngày Trực", "Thứ", "Mã NV", "Họ và Tên",
-                "Đội Bảo Vệ", "Loại Ca", "Giờ Kế Hoạch", "Khu Vực",
+                "Đội Bảo Vệ", "Loại Ca", "Giờ Kế Hoạch", "Tòa Nhà",
                 "Giờ Check-in", "Giờ Check-out", "Trạng Thái", "Tăng Cường?", "Ghi Chú"
         };
         for (int i = 0; i < headers.length; i++) {
@@ -508,9 +508,9 @@ public class GuardShiftExportService {
             c7.setCellValue(planTime);
             c7.setCellStyle(styles.centerDataStyle);
 
-            // Khu vực
+            // Tòa nhà (V155: toà của ca -> toà của đội -> mô tả đội)
             Cell c8 = r.createCell(8);
-            c8.setCellValue(s.getArea() != null ? s.getArea().getName() : "");
+            c8.setCellValue(shiftBuildingName(s));
             c8.setCellStyle(styles.leftDataStyle);
 
             // Check-in
@@ -783,6 +783,20 @@ public class GuardShiftExportService {
             case SUNDAY: return "Chủ Nhật";
             default: return "";
         }
+    }
+
+    /** V155: toà của ca -> toà của đội của bảo vệ -> mô tả đội. */
+    private static String shiftBuildingName(GuardShift s) {
+        if (s.getBuilding() != null) {
+            return s.getBuilding().getName();
+        }
+        if (s.getGuard() != null && s.getGuard().getTeam() != null) {
+            String name = s.getGuard().getTeam().getBuilding() != null
+                    ? s.getGuard().getTeam().getBuilding().getName()
+                    : s.getGuard().getTeam().getDescription();
+            return name != null ? name : "";
+        }
+        return "";
     }
 
     private String formatShiftTypeName(ShiftType type) {

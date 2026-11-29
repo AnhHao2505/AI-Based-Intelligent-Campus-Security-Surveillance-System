@@ -5,19 +5,14 @@ import com.fa26se040.icss.dto.guard.GuardShiftCreateRequest;
 import com.fa26se040.icss.dto.guard.GuardShiftDto;
 import com.fa26se040.icss.dto.guard.GuardShiftUpdateRequest;
 import com.fa26se040.icss.dto.guard.WizardGenerateShiftsRequest;
-import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
-import com.fa26se040.icss.entity.DutyPostType;
-import com.fa26se040.icss.entity.Floor;
 import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.GuardTeam;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
-import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.BuildingRepository;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
 import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.GuardShiftRequestRepository;
 import com.fa26se040.icss.repository.GuardTeamDispatchRepository;
@@ -51,9 +46,6 @@ class GuardShiftBuildingServiceTest {
     private UserRepository userRepository;
 
     @Mock
-    private AreaRepository areaRepository;
-
-    @Mock
     private GuardTeamRepository teamRepository;
 
     @Mock
@@ -61,9 +53,6 @@ class GuardShiftBuildingServiceTest {
 
     @Mock
     private GuardTeamDispatchRepository dispatchRepository;
-
-    @Mock
-    private DutyPostTypeRepository dutyPostTypeRepository;
 
     @Mock
     private BuildingRepository buildingRepository;
@@ -76,10 +65,6 @@ class GuardShiftBuildingServiceTest {
     private GuardTeam teamAlpha;
     private GuardTeam teamBeta;
     private User guardAlpha;
-    private Floor floorAlpha;
-    private Area areaAlpha;
-    private Floor floorBeta;
-    private Area areaBeta;
 
     @BeforeEach
     void setUp() {
@@ -112,36 +97,10 @@ class GuardShiftBuildingServiceTest {
                 .role(Role.GUARD)
                 .team(teamAlpha)
                 .build();
-
-        floorAlpha = Floor.builder()
-                .id(UUID.randomUUID())
-                .building(buildingAlpha)
-                .name("Tầng G")
-                .build();
-
-        areaAlpha = Area.builder()
-                .id(UUID.randomUUID())
-                .name("Sảnh Alpha")
-                .floorEntity(floorAlpha)
-                .building("Tòa Alpha")
-                .build();
-
-        floorBeta = Floor.builder()
-                .id(UUID.randomUUID())
-                .building(buildingBeta)
-                .name("Tầng 1")
-                .build();
-
-        areaBeta = Area.builder()
-                .id(UUID.randomUUID())
-                .name("Sảnh Beta")
-                .floorEntity(floorBeta)
-                .building("Tòa Beta")
-                .build();
     }
 
     @Test
-    @DisplayName("P1b (BR-GB-02): Tạo ca tay không truyền buildingId -> lấy tòa theo đội của bảo vệ")
+    @DisplayName("P1b (BR-GB-02), V155: Tạo ca không có toà, đội có toà -> ca lấy toà của đội")
     void testCreateShift_DefaultBuildingFromTeam() {
         GuardShiftCreateRequest request = GuardShiftCreateRequest.builder()
                 .guardId(guardAlpha.getId())
@@ -149,12 +108,10 @@ class GuardShiftBuildingServiceTest {
                 .shiftType(ShiftType.SHIFT_MORNING)
                 .startTime(LocalTime.of(6, 0))
                 .endTime(LocalTime.of(14, 0))
-                .areaId(areaAlpha.getId())
                 .build();
 
         when(userRepository.findById(guardAlpha.getId())).thenReturn(Optional.of(guardAlpha));
         when(shiftRepository.existsByGuardIdAndShiftDateAndStartTime(any(), any(), any())).thenReturn(false);
-        when(areaRepository.findById(areaAlpha.getId())).thenReturn(Optional.of(areaAlpha));
         when(shiftRepository.save(any(GuardShift.class))).thenAnswer(inv -> {
             GuardShift s = inv.getArgument(0);
             s.setId(UUID.randomUUID());
@@ -166,7 +123,9 @@ class GuardShiftBuildingServiceTest {
         assertNotNull(dto);
         assertEquals(buildingAlpha.getId(), dto.getBuildingId());
         assertEquals("Tòa Alpha", dto.getBuildingName());
+        assertEquals("Tòa Alpha", dto.getBuilding());
         assertFalse(dto.getCrossBuilding());
+        verify(buildingRepository, never()).findById(any());
     }
 
     @Test
@@ -221,30 +180,6 @@ class GuardShiftBuildingServiceTest {
         assertEquals("Tòa Beta", dto.getBuildingName());
         assertTrue(dto.getCrossBuilding());
         assertEquals("Làm quen địa hình Tòa Beta", dto.getCrossBuildingReason());
-    }
-
-    @Test
-    @DisplayName("P1b (BR-GB-04): Gán khu vực không thuộc tòa nhà ca trực -> từ chối")
-    void testCreateShift_AreaNotBelongToShiftBuilding_Throws() {
-        // Ca ở Tòa Alpha nhưng gán khu vực Sảnh Beta
-        GuardShiftCreateRequest request = GuardShiftCreateRequest.builder()
-                .guardId(guardAlpha.getId())
-                .shiftDate(LocalDate.now())
-                .shiftType(ShiftType.SHIFT_MORNING)
-                .startTime(LocalTime.of(6, 0))
-                .endTime(LocalTime.of(14, 0))
-                .buildingId(buildingAlpha.getId())
-                .areaId(areaBeta.getId())
-                .build();
-
-        when(userRepository.findById(guardAlpha.getId())).thenReturn(Optional.of(guardAlpha));
-        when(shiftRepository.existsByGuardIdAndShiftDateAndStartTime(any(), any(), any())).thenReturn(false);
-        when(buildingRepository.findById(buildingAlpha.getId())).thenReturn(Optional.of(buildingAlpha));
-        when(areaRepository.findById(areaBeta.getId())).thenReturn(Optional.of(areaBeta));
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> guardScheduleService.createShift(request));
-        assertTrue(ex.getMessage().contains("không thuộc tòa nhà của ca"));
     }
 
     @Test
@@ -394,7 +329,7 @@ class GuardShiftBuildingServiceTest {
     }
 
     private GuardShift dispatchShiftAlphaGuardInBeta(UUID shiftId) {
-        // Ca điều chuyển: bảo vệ đội Alpha trực ở Tòa Beta, khu vực dự phòng nằm ở Tòa Alpha
+        // Ca điều chuyển: bảo vệ đội Alpha trực ở Tòa Beta
         return GuardShift.builder()
                 .id(shiftId)
                 .guard(guardAlpha)
@@ -402,7 +337,6 @@ class GuardShiftBuildingServiceTest {
                 .shiftType(ShiftType.SHIFT_MORNING)
                 .startTime(LocalTime.of(6, 0))
                 .endTime(LocalTime.of(14, 0))
-                .area(areaAlpha)
                 .building(buildingBeta)
                 .isCrossBuilding(true)
                 .crossBuildingReason("Điều động sang Đội Beta: Sự kiện")
@@ -442,23 +376,21 @@ class GuardShiftBuildingServiceTest {
     }
 
     @Test
-    @DisplayName("N1: Sửa ca điều chuyển, gửi lại khu vực hiện tại (khác toà của ca) -> không lỗi, giữ khu vực và cờ")
-    void testUpdateShift_DispatchShiftResendingCurrentArea_NoAreaCheck() {
+    @DisplayName("N1: Sửa ca điều chuyển, gửi lại đúng toà hiện tại -> không lỗi, không tra toà, giữ cờ và lý do")
+    void testUpdateShift_DispatchShiftResendingCurrentBuilding_KeepsCrossFlag() {
         UUID shiftId = UUID.randomUUID();
         GuardShift shift = dispatchShiftAlphaGuardInBeta(shiftId);
 
         when(shiftRepository.findById(shiftId)).thenReturn(Optional.of(shift));
         when(userRepository.findById(guardAlpha.getId())).thenReturn(Optional.of(guardAlpha));
-        when(areaRepository.findById(areaAlpha.getId())).thenReturn(Optional.of(areaAlpha));
         when(shiftRepository.save(any(GuardShift.class))).thenAnswer(inv -> inv.getArgument(0));
 
         GuardShiftUpdateRequest req = legacyUpdateRequest(shift)
-                .areaId(areaAlpha.getId())
                 .buildingId(buildingBeta.getId()) // gửi đúng toà hiện tại = không đổi toà
                 .build();
         GuardShiftDto dto = guardScheduleService.updateShift(shiftId, req);
 
-        assertEquals(areaAlpha.getId(), dto.getAreaId());
+        assertEquals(buildingBeta.getId(), dto.getBuildingId());
         assertTrue(dto.getCrossBuilding());
         assertEquals("Điều động sang Đội Beta: Sự kiện", dto.getCrossBuildingReason());
         verify(buildingRepository, never()).findById(any());
@@ -527,12 +459,10 @@ class GuardShiftBuildingServiceTest {
     }
 
     @Test
-    @DisplayName("M4: Field building giữ cách tính cũ (khu vực -> team.description); buildingName theo toà của ca")
-    void testMapShiftToDto_LegacyBuildingFieldUnchanged() {
-        UUID shiftId = UUID.randomUUID();
-        teamAlpha.setDescription("Tòa Alpha (mô tả)");
-        GuardShift noArea = GuardShift.builder()
-                .id(shiftId)
+    @DisplayName("V155: building và buildingName = toà của ca -> toà của đội -> mô tả đội; DTO không còn khu vực / vị trí trực")
+    void testMapShiftToDto_BuildingFromShiftThenTeamThenDescription() {
+        GuardShift ownBuilding = GuardShift.builder()
+                .id(UUID.randomUUID())
                 .guard(guardAlpha)
                 .shiftDate(LocalDate.now().plusDays(1))
                 .shiftType(ShiftType.SHIFT_MORNING)
@@ -542,35 +472,41 @@ class GuardShiftBuildingServiceTest {
                 .isCrossBuilding(true)
                 .status(ShiftStatus.COMPLETED)
                 .build();
-        Area areaStringOnly = Area.builder().id(UUID.randomUUID()).name("Cổng phụ").building("Khu cũ").build();
-        GuardShift withArea = GuardShift.builder()
+        GuardShift teamBuilding = GuardShift.builder()
                 .id(UUID.randomUUID())
                 .guard(guardAlpha)
                 .shiftDate(LocalDate.now().plusDays(2))
                 .shiftType(ShiftType.SHIFT_MORNING)
                 .startTime(LocalTime.of(6, 0))
                 .endTime(LocalTime.of(14, 0))
-                .area(areaStringOnly)
+                .status(ShiftStatus.COMPLETED)
+                .build();
+        GuardTeam teamWithoutBuilding = GuardTeam.builder().id(UUID.randomUUID()).teamName("Đội cũ")
+                .description("Khu cũ").build();
+        User oldGuard = User.builder().id(UUID.randomUUID()).fullName("Bảo vệ cũ").role(Role.GUARD)
+                .team(teamWithoutBuilding).build();
+        GuardShift descriptionOnly = GuardShift.builder()
+                .id(UUID.randomUUID())
+                .guard(oldGuard)
+                .shiftDate(LocalDate.now().plusDays(3))
+                .shiftType(ShiftType.SHIFT_MORNING)
+                .startTime(LocalTime.of(6, 0))
+                .endTime(LocalTime.of(14, 0))
                 .status(ShiftStatus.COMPLETED)
                 .build();
 
-        when(shiftRepository.findShifts(any(), any(), any(), any(), any())).thenReturn(List.of(noArea, withArea));
-        when(dutyPostTypeRepository.findAll()).thenReturn(List.of(
-                DutyPostType.builder().code("PATROL").label("Tuần tra").build()));
+        when(shiftRepository.findShifts(any(), any(), any(), any(), any()))
+                .thenReturn(List.of(ownBuilding, teamBuilding, descriptionOnly));
 
         List<GuardShiftDto> dtos = guardScheduleService.getShifts(LocalDate.now(), LocalDate.now().plusDays(3), null, null, null);
 
-        // Ca không khu vực: building = team.description như bản gốc, buildingName = toà của ca
-        assertEquals("Tòa Alpha (mô tả)", dtos.get(0).getBuilding());
+        assertEquals("Tòa Beta", dtos.get(0).getBuilding());
         assertEquals("Tòa Beta", dtos.get(0).getBuildingName());
         assertEquals(buildingBeta.getId(), dtos.get(0).getBuildingId());
-        // Ca có khu vực chỉ có chuỗi toà: building = area.building như bản gốc, buildingName = toà của đội
-        assertEquals("Khu cũ", dtos.get(1).getBuilding());
-        assertEquals("Tòa Alpha", dtos.get(1).getBuildingName());
-        // N2: nhãn vị trí trực lấy từ danh mục nạp một lần cho cả danh sách
-        assertEquals("Tuần tra", dtos.get(0).getDutyPostLabel());
-        assertEquals("Tuần tra", dtos.get(1).getDutyPostLabel());
-        verify(dutyPostTypeRepository, times(1)).findAll();
+        assertEquals("Tòa Alpha", dtos.get(1).getBuilding());
+        assertEquals(buildingAlpha.getId(), dtos.get(1).getBuildingId());
+        assertEquals("Khu cũ", dtos.get(2).getBuilding());
+        assertNull(dtos.get(2).getBuildingId());
     }
 
     @Test
@@ -579,21 +515,20 @@ class GuardShiftBuildingServiceTest {
         LocalDate from = LocalDate.of(2026, 11, 1);
         LocalDate to = LocalDate.of(2026, 11, 30);
 
-        Area areaNoFloor = Area.builder().id(UUID.randomUUID()).name("Bãi xe").building("Tòa Beta").build();
-        GuardShift unknownWithArea = GuardShift.builder()
+        GuardShift unknown1 = GuardShift.builder()
                 .id(UUID.randomUUID()).guard(guardAlpha).shiftDate(LocalDate.of(2026, 11, 3))
-                .status(ShiftStatus.COMPLETED).area(areaNoFloor).build();
-        GuardShift unknownNoArea = GuardShift.builder()
+                .status(ShiftStatus.COMPLETED).build();
+        GuardShift unknown2 = GuardShift.builder()
                 .id(UUID.randomUUID()).guard(guardAlpha).shiftDate(LocalDate.of(2026, 11, 4))
                 .status(ShiftStatus.COMPLETED).build();
         GuardShift home = GuardShift.builder()
                 .id(UUID.randomUUID()).guard(guardAlpha).shiftDate(LocalDate.of(2026, 11, 5))
-                .status(ShiftStatus.COMPLETED).area(areaAlpha).build();
+                .status(ShiftStatus.COMPLETED).building(buildingAlpha).build();
 
         when(userRepository.findByTeamIdAndDeletedAtIsNullAndIsActiveTrue(teamAlpha.getId()))
                 .thenReturn(List.of(guardAlpha));
         when(shiftRepository.findShiftsForRotationReport(from, to, teamAlpha.getId()))
-                .thenReturn(List.of(unknownWithArea, unknownNoArea, home));
+                .thenReturn(List.of(unknown1, unknown2, home));
         when(buildingRepository.findByIsActiveTrueOrderByNameAsc())
                 .thenReturn(List.of(buildingAlpha, buildingBeta));
 

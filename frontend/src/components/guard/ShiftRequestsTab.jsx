@@ -19,7 +19,6 @@ import {
   User,
   AlertTriangle,
   ClipboardList,
-  MapPin,
   ChevronDown
 } from 'lucide-react';
 import { guardScheduleApi } from '../../api/guardScheduleApi';
@@ -251,15 +250,11 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
         const reqCode = r.requesterCode || r.requesterGuard?.userCode || '';
         const subName = r.substituteGuardName || r.targetSubstituteGuard?.fullName || '';
         const reason = r.reason || '';
-        const area = r.areaName || r.shift?.area?.name || '';
-        const targetArea = r.targetAreaName || r.targetShift?.area?.name || '';
         return (
           reqName.toLowerCase().includes(kw) ||
           reqCode.toLowerCase().includes(kw) ||
           subName.toLowerCase().includes(kw) ||
-          reason.toLowerCase().includes(kw) ||
-          area.toLowerCase().includes(kw) ||
-          targetArea.toLowerCase().includes(kw)
+          reason.toLowerCase().includes(kw)
         );
       });
     }
@@ -806,8 +801,6 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
             const targetEndTime = (req.targetEndTime || req.targetShift?.endTime || '').substring(0, 5);
             const substituteCode = req.substituteGuardCode || req.targetSubstituteGuard?.userCode || '';
             const requesterTeamName = req.requesterTeamName || req.requesterGuard?.team?.teamName || '';
-            const areaName = req.areaName || req.shift?.area?.name || '';
-            const targetAreaName = req.targetAreaName || req.targetShift?.area?.name || '';
             const reviewNote = req.reviewNotes || req.reviewNote;
 
             // Shift categories
@@ -923,11 +916,6 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
                         <span className="schedule-shift-tag">
                           <Calendar size={13} /> {displayDate}
                         </span>
-                        {areaName && (
-                          <span className="schedule-shift-tag">
-                            <MapPin size={13} /> {areaName}
-                          </span>
-                        )}
                       </div>
                     </div>
 
@@ -961,11 +949,6 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
                           <span className="schedule-shift-tag">
                             <Calendar size={13} /> {formatDateVN(targetDate)}
                           </span>
-                          {targetAreaName && (
-                            <span className="schedule-shift-tag">
-                              <MapPin size={13} /> {targetAreaName}
-                            </span>
-                          )}
                         </div>
                       ) : (
                         <div className="text-xs italic text-slate-400 py-1">
@@ -990,11 +973,6 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
                         <span className="schedule-shift-tag">
                           <Calendar size={13} /> {displayDate}
                         </span>
-                        {areaName && (
-                          <span className="schedule-shift-tag">
-                            <MapPin size={13} /> {areaName}
-                          </span>
-                        )}
                       </div>
                     </div>
 

@@ -11,7 +11,6 @@ import com.fa26se040.icss.dto.guard.BuildingRotationReportResponse;
 import com.fa26se040.icss.dto.guard.GuardShiftCreateRequest;
 import com.fa26se040.icss.dto.guard.GuardShiftDto;
 import com.fa26se040.icss.dto.guard.GuardShiftUpdateRequest;
-import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.Notification;
@@ -23,10 +22,7 @@ import com.fa26se040.icss.enums.NotificationType;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
-import com.fa26se040.icss.entity.DutyPostType;
-import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.BuildingRepository;
-import com.fa26se040.icss.repository.DutyPostTypeRepository;
 import com.fa26se040.icss.exception.ConcurrentReviewException;
 import com.fa26se040.icss.repository.GuardShiftRepository;
 import com.fa26se040.icss.repository.NotificationRepository;
@@ -74,11 +70,9 @@ public class GuardScheduleService {
 
     private final GuardShiftRepository shiftRepository;
     private final UserRepository userRepository;
-    private final AreaRepository areaRepository;
     private final GuardTeamRepository teamRepository;
     private final GuardShiftRequestRepository shiftRequestRepository;
     private final GuardTeamDispatchRepository dispatchRepository;
-    private final DutyPostTypeRepository dutyPostTypeRepository;
     private final BuildingRepository buildingRepository;
     private final SystemConfigService systemConfigService;
     private final AuditService auditService;
@@ -320,21 +314,6 @@ public class GuardScheduleService {
             shiftRepository.deleteAll(existingScheduledShifts);
             log.info("Cleared {} existing SCHEDULED shifts for team [{}] from {} to {}",
                     existingScheduledShifts.size(), team != null ? team.getTeamName() : "CUSTOM", request.getStartDate(), effectiveEndDate);
-        }
-
-        // Tìm khu vực mặc định của tòa nhà nếu có truyền building
-        Area targetArea = null;
-        if (request.getBuilding() != null && !request.getBuilding().isBlank() && !"ALL".equalsIgnoreCase(request.getBuilding().trim())) {
-            List<Area> buildingAreas = areaRepository.findByBuildingIgnoreCaseAndFloorIgnoreCaseAndDeletedAtIsNull(request.getBuilding().trim(), "G");
-            if (buildingAreas.isEmpty()) {
-                buildingAreas = areaRepository.findByBuildingIgnoreCaseAndFloorIgnoreCaseAndDeletedAtIsNull(request.getBuilding().trim(), "1");
-            }
-            if (buildingAreas.isEmpty()) {
-                buildingAreas = areaRepository.findByBuildingIgnoreCaseAndDeletedAtIsNull(request.getBuilding().trim());
-            }
-            if (!buildingAreas.isEmpty()) {
-                targetArea = buildingAreas.get(0);
-            }
         }
 
         // Khởi tạo bộ theo dõi tải làm việc cho từng bảo vệ (Fair Load Balancing & Ergonomic Rotation)
@@ -596,7 +575,6 @@ public class GuardScheduleService {
                             .shiftType(shiftType)
                             .startTime(startTime)
                             .endTime(endTime)
-                            .area(targetArea)
                             .building(wizardBuilding)
                             .isCrossBuilding(isWizardCross)
                             .crossBuildingReason(wizardCrossReason)
@@ -628,7 +606,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CREATE,
                     batchTargetId,
-                    targetArea,
+                    null,
                     null,
                     null,
                     new GuardShiftBatchAuditSnapshot(
@@ -680,21 +658,13 @@ public class GuardScheduleService {
             throw new IllegalArgumentException("Bảo vệ này đã có ca trực vào ngày và giờ này");
         }
 
-        Area area = null;
-        if (request.getAreaId() != null) {
-            area = areaRepository.findById(request.getAreaId())
-                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khu vực được chỉ định"));
-        }
-
-        // P1b (4.2): Xác định tòa nhà của ca và kiểm tra luân chuyển
+        // P1b (4.2), V155: toà của ca = toà gửi lên, không gửi thì toà của đội; kiểm tra luân chuyển
         Building shiftBuilding = null;
         if (request.getBuildingId() != null) {
             shiftBuilding = buildingRepository.findById(request.getBuildingId())
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tòa nhà"));
         } else if (guard.getTeam() != null && guard.getTeam().getBuilding() != null) {
             shiftBuilding = guard.getTeam().getBuilding();
-        } else if (area != null && area.getFloorEntity() != null && area.getFloorEntity().getBuilding() != null) {
-            shiftBuilding = area.getFloorEntity().getBuilding();
         }
 
         boolean isCross = false;
@@ -711,32 +681,18 @@ public class GuardScheduleService {
             }
         }
 
-        // BR-GB-04: Khu vực khi gán phải thuộc tòa nhà của ca trực
-        if (area != null && shiftBuilding != null) {
-            Building areaBuilding = (area.getFloorEntity() != null) ? area.getFloorEntity().getBuilding() : null;
-            if (areaBuilding != null && !areaBuilding.getId().equals(shiftBuilding.getId())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + areaBuilding.getName()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            } else if (areaBuilding == null && area.getBuilding() != null && !area.getBuilding().equalsIgnoreCase(shiftBuilding.getName())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + area.getBuilding()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            }
-        }
-
         GuardShift shift = GuardShift.builder()
                 .guard(guard)
                 .shiftDate(request.getShiftDate())
                 .shiftType(request.getShiftType())
                 .startTime(request.getStartTime())
                 .endTime(request.getEndTime())
-                .area(area)
                 .building(shiftBuilding)
                 .isCrossBuilding(isCross)
                 .crossBuildingReason(crossReason)
                 .status(ShiftStatus.SCHEDULED)
                 .notes(request.getNotes())
                 .isOvertime(Boolean.TRUE.equals(request.getIsOvertime()))
-                .dutyPostCode(resolveDutyPostCode(request.getDutyPostCode(), null))
                 .build();
 
         GuardShift saved = shiftRepository.save(shift);
@@ -746,7 +702,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CREATE,
                     effective.getId() != null ? effective.getId().toString() : "UNKNOWN",
-                    effective.getArea(),
+                    null,
                     effective.getGuard(),
                     null,
                     GuardShiftAuditSnapshot.from(effective),
@@ -765,12 +721,6 @@ public class GuardScheduleService {
 
         User guard = userRepository.findById(request.getGuardId())
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nhân viên bảo vệ"));
-
-        Area area = null;
-        if (request.getAreaId() != null) {
-            area = areaRepository.findById(request.getAreaId())
-                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khu vực được chỉ định"));
-        }
 
         // P1b (4.2): Sửa ca không gửi buildingId (hoặc gửi đúng toà hiện tại) thì giữ toà hiện tại
         Building shiftBuilding = shift.getBuilding();
@@ -802,27 +752,11 @@ public class GuardScheduleService {
             crossReason = request.getCrossBuildingReason().isBlank() ? null : request.getCrossBuildingReason().trim();
         }
 
-        // BR-GB-04: Khu vực khi gán phải thuộc tòa nhà của ca trực
-        // Chỉ kiểm khi đổi khu vực hoặc đổi toà, để sửa ca cũ (vd. ca điều chuyển lấy khu vực dự phòng) không bị chặn
-        UUID currentAreaId = shift.getArea() != null ? shift.getArea().getId() : null;
-        boolean areaChanged = area != null && !area.getId().equals(currentAreaId);
-        if (area != null && shiftBuilding != null && (areaChanged || buildingChanged)) {
-            Building areaBuilding = (area.getFloorEntity() != null) ? area.getFloorEntity().getBuilding() : null;
-            if (areaBuilding != null && !areaBuilding.getId().equals(shiftBuilding.getId())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + areaBuilding.getName()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            } else if (areaBuilding == null && area.getBuilding() != null && !area.getBuilding().equalsIgnoreCase(shiftBuilding.getName())) {
-                throw new IllegalArgumentException("Khu vực trực (" + area.getName() + " thuộc " + area.getBuilding()
-                        + ") không thuộc tòa nhà của ca (" + shiftBuilding.getName() + ").");
-            }
-        }
-
         shift.setGuard(guard);
         shift.setShiftDate(request.getShiftDate());
         shift.setShiftType(request.getShiftType());
         shift.setStartTime(request.getStartTime());
         shift.setEndTime(request.getEndTime());
-        shift.setArea(area);
         shift.setBuilding(shiftBuilding);
         shift.setIsCrossBuilding(isCross);
         shift.setCrossBuildingReason(crossReason);
@@ -833,9 +767,6 @@ public class GuardScheduleService {
             shift.setIsOvertime(request.getIsOvertime());
         }
         shift.setNotes(request.getNotes());
-        if (request.getDutyPostCode() != null && !request.getDutyPostCode().isBlank()) {
-            shift.setDutyPostCode(resolveDutyPostCode(request.getDutyPostCode(), shift.getDutyPostCode()));
-        }
 
         GuardShift saved = shiftRepository.save(shift);
         GuardShift effective = saved != null ? saved : shift;
@@ -844,7 +775,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.UPDATE,
                     effective.getId() != null ? effective.getId().toString() : id.toString(),
-                    effective.getArea(),
+                    null,
                     effective.getGuard(),
                     oldSnap,
                     GuardShiftAuditSnapshot.from(effective),
@@ -853,26 +784,6 @@ public class GuardScheduleService {
             );
         }
         return mapShiftToDto(effective);
-    }
-
-    /**
-     * V90 (BR-DSP-13): mã vị trí trực của ca. Không gửi -> PATROL. Gửi mã khác mã hiện tại của ca thì phải là
-     * vị trí đang sử dụng; giữ nguyên mã hiện tại thì không kiểm (vị trí đã bị ngừng sau khi xếp ca vẫn giữ được).
-     */
-    private String resolveDutyPostCode(String requested, String current) {
-        if (requested == null || requested.isBlank()) {
-            return DutyPostType.DEFAULT_CODE;
-        }
-        String code = requested.trim().toUpperCase();
-        if (code.equals(current)) {
-            return code;
-        }
-        DutyPostType post = dutyPostTypeRepository.findById(code)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy vị trí trực: " + code));
-        if (!Boolean.TRUE.equals(post.getIsActive())) {
-            throw new IllegalArgumentException("Vị trí trực " + post.getLabel() + " đã ngừng sử dụng");
-        }
-        return code;
     }
 
     @Transactional
@@ -884,7 +795,6 @@ public class GuardScheduleService {
             throw new IllegalStateException("Không thể xóa ca trực đang diễn ra hoặc đã hoàn thành");
         }
         GuardShiftAuditSnapshot oldSnap = GuardShiftAuditSnapshot.from(shift);
-        Area shiftArea = shift.getArea();
         User shiftGuard = shift.getGuard();
 
         // Nullify foreign key references in shiftRequestRepository before deletion to preserve audit history
@@ -913,7 +823,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.DELETE,
                     id.toString(),
-                    shiftArea,
+                    null,
                     shiftGuard,
                     oldSnap,
                     null,
@@ -1112,7 +1022,7 @@ public class GuardScheduleService {
                         AuditTargetType.GUARD_SHIFT,
                         AuditAction.MARK_ABSENT,
                         effectiveAbsent.getId() != null ? effectiveAbsent.getId().toString() : shiftId.toString(),
-                        effectiveAbsent.getArea(),
+                        null,
                         guard,
                         oldSnap,
                         GuardShiftAuditSnapshot.from(effectiveAbsent),
@@ -1135,7 +1045,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CHECK_IN,
                     effective.getId() != null ? effective.getId().toString() : shiftId.toString(),
-                    effective.getArea(),
+                    null,
                     guard,
                     oldSnap,
                     GuardShiftAuditSnapshot.from(effective),
@@ -1198,7 +1108,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CHECK_OUT,
                     effective.getId() != null ? effective.getId().toString() : shiftId.toString(),
-                    effective.getArea(),
+                    null,
                     guard,
                     oldSnap,
                     GuardShiftAuditSnapshot.from(effective),
@@ -1253,7 +1163,7 @@ public class GuardScheduleService {
                                 AuditTargetType.GUARD_SHIFT,
                                 AuditAction.MARK_ABSENT,
                                 effective.getId() != null ? effective.getId().toString() : "UNKNOWN",
-                                effective.getArea(),
+                                null,
                                 effective.getGuard(),
                                 oldSnap,
                                 GuardShiftAuditSnapshot.from(effective),
@@ -1284,7 +1194,7 @@ public class GuardScheduleService {
         return shiftRepository.findWithGuardByShiftDateAndStatus(effectiveDate, ShiftStatus.ABSENT).stream()
                 .filter(s -> teamId == null || (s.getGuard().getTeam() != null && teamId.equals(s.getGuard().getTeam().getId())))
                 .filter(s -> {
-                    Building b = attendanceBuildingOf(s);
+                    Building b = shiftBuildingOf(s);
                     return buildingId == null || (b != null && buildingId.equals(b.getId()));
                 })
                 .map(s -> toAbsenceDto(s, nowLocal, window))
@@ -1373,7 +1283,7 @@ public class GuardScheduleService {
                     AuditTargetType.GUARD_SHIFT,
                     AuditAction.CONFIRM_PRESENCE,
                     effective.getId() != null ? effective.getId().toString() : shiftId.toString(),
-                    effective.getArea(),
+                    null,
                     guard,
                     oldSnap,
                     GuardShiftAuditSnapshot.from(effective),
@@ -1408,16 +1318,16 @@ public class GuardScheduleService {
                         && nowLocal.isBefore(IncidentRecipientResolver.shiftEnd(s)));
     }
 
-    /** Toà của ca cho tab vắng mặt: toà của ca -> toà của đội. */
-    private static Building attendanceBuildingOf(GuardShift s) {
+    /** V155: toà của ca = building_id của ca, không có thì toà của đội; không xác định được thì null. */
+    private static Building shiftBuildingOf(GuardShift s) {
         if (s.getBuilding() != null) {
             return s.getBuilding();
         }
         return s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getBuilding() : null;
     }
 
-    private static String attendanceBuildingNameOf(GuardShift s) {
-        Building b = attendanceBuildingOf(s);
+    private static String shiftBuildingNameOf(GuardShift s) {
+        Building b = shiftBuildingOf(s);
         if (b != null) {
             return b.getName();
         }
@@ -1427,7 +1337,7 @@ public class GuardScheduleService {
     private GuardShiftAbsenceDto toAbsenceDto(GuardShift s, LocalDateTime nowLocal, int checkInWindowMinutes) {
         User guard = s.getGuard();
         GuardTeam team = guard != null ? guard.getTeam() : null;
-        Building building = attendanceBuildingOf(s);
+        Building building = shiftBuildingOf(s);
         LocalDateTime start = LocalDateTime.of(s.getShiftDate(), s.getStartTime());
         LocalDateTime end = IncidentRecipientResolver.shiftEnd(s);
         String blockReason = null;
@@ -1449,7 +1359,7 @@ public class GuardScheduleService {
                 .endTime(s.getEndTime())
                 .shiftEndAt(end)
                 .buildingId(building != null ? building.getId() : null)
-                .buildingName(attendanceBuildingNameOf(s))
+                .buildingName(shiftBuildingNameOf(s))
                 .markedAbsentAt(start.plusMinutes(checkInWindowMinutes))
                 .status(s.getStatus())
                 .canConfirm(blockReason == null)
@@ -1476,8 +1386,8 @@ public class GuardScheduleService {
                 .shiftType(s.getShiftType())
                 .startTime(s.getStartTime())
                 .endTime(s.getEndTime())
-                .buildingId(attendanceBuildingOf(s) != null ? attendanceBuildingOf(s).getId() : null)
-                .buildingName(attendanceBuildingNameOf(s))
+                .buildingId(shiftBuildingOf(s) != null ? shiftBuildingOf(s).getId() : null)
+                .buildingName(shiftBuildingNameOf(s))
                 .arrivalAt(arrival)
                 .lateMinutes(arrival != null ? Math.max(0, Duration.between(start, arrival).toMinutes()) : null)
                 .reason(s.getAttendanceAdjustReason())
@@ -1562,9 +1472,8 @@ public class GuardScheduleService {
             int unknownBuildingShifts = 0;
 
             for (GuardShift s : guardShifts) {
-                // Toà của ca theo FK (toà của ca -> toà của khu vực qua tầng); không suy từ đội vì đang so với toà đội
-                Building shiftB = s.getBuilding() != null ? s.getBuilding()
-                        : (s.getArea() != null && s.getArea().getFloorEntity() != null ? s.getArea().getFloorEntity().getBuilding() : null);
+                // Toà của ca theo FK building_id; không suy từ đội vì đang so với toà đội
+                Building shiftB = s.getBuilding();
                 String bName = shiftB != null ? shiftB.getName() : "Chưa xác định";
                 shiftsByBuildingName.put(bName, shiftsByBuildingName.getOrDefault(bName, 0) + 1);
 
@@ -1606,54 +1515,15 @@ public class GuardScheduleService {
         );
     }
 
-    /** Toà của ca theo FK: toà của ca -> toà của khu vực qua tầng -> toà của đội; không xác định được thì null. */
-    private Building resolveShiftBuilding(GuardShift s) {
-        if (s.getBuilding() != null) {
-            return s.getBuilding();
-        }
-        if (s.getArea() != null && s.getArea().getFloorEntity() != null && s.getArea().getFloorEntity().getBuilding() != null) {
-            return s.getArea().getFloorEntity().getBuilding();
-        }
-        if (s.getGuard() != null && s.getGuard().getTeam() != null) {
-            return s.getGuard().getTeam().getBuilding();
-        }
-        return null;
+    private List<GuardShiftDto> mapShiftsToDto(List<GuardShift> shifts) {
+        return shifts.stream().map(this::mapShiftToDto).collect(Collectors.toList());
     }
 
     private GuardShiftDto mapShiftToDto(GuardShift s) {
-        return mapShiftToDto(s, loadDutyPostLabels());
-    }
-
-    // P1b (4.4): nạp danh mục vị trí trực một lần cho cả danh sách ca
-    private List<GuardShiftDto> mapShiftsToDto(List<GuardShift> shifts) {
-        Map<String, String> dutyPostLabels = loadDutyPostLabels();
-        return shifts.stream().map(s -> mapShiftToDto(s, dutyPostLabels)).collect(Collectors.toList());
-    }
-
-    private Map<String, String> loadDutyPostLabels() {
-        Map<String, String> labels = new HashMap<>();
-        for (DutyPostType post : dutyPostTypeRepository.findAll()) {
-            labels.put(post.getCode(), post.getLabel());
-        }
-        return labels;
-    }
-
-    private GuardShiftDto mapShiftToDto(GuardShift s, Map<String, String> dutyPostLabels) {
-        String shiftBuilding = (s.getArea() != null && s.getArea().getBuilding() != null && !s.getArea().getBuilding().isBlank())
-                ? s.getArea().getBuilding()
-                : (s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getDescription() : null);
-
-        // P1b (4.4): buildingId/buildingName lấy theo thứ tự toà của ca -> toà của khu vực (qua tầng)
-        // -> toà của đội -> team.description. Field building giữ cách tính cũ ở trên.
-        Building resolvedBuilding = resolveShiftBuilding(s);
+        // V155: toà của ca -> toà của đội -> team.description; building (chuỗi) và buildingName cùng cách tính
+        Building resolvedBuilding = shiftBuildingOf(s);
         UUID shiftBuildingId = resolvedBuilding != null ? resolvedBuilding.getId() : null;
-        String shiftBuildingName = resolvedBuilding != null
-                ? resolvedBuilding.getName()
-                : (s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getDescription() : null);
-
-        String dutyPostLabel = s.getDutyPostCode() != null
-                ? dutyPostLabels.getOrDefault(s.getDutyPostCode(), s.getDutyPostCode())
-                : null;
+        String shiftBuildingName = shiftBuildingNameOf(s);
 
         return GuardShiftDto.builder()
                 .id(s.getId())
@@ -1664,11 +1534,9 @@ public class GuardScheduleService {
                 .shiftType(s.getShiftType())
                 .startTime(s.getStartTime())
                 .endTime(s.getEndTime())
-                .areaId(s.getArea() != null ? s.getArea().getId() : null)
-                .areaName(s.getArea() != null ? s.getArea().getName() : null)
                 .buildingId(shiftBuildingId)
                 .buildingName(shiftBuildingName)
-                .building(shiftBuilding)
+                .building(shiftBuildingName)
                 .crossBuilding(Boolean.TRUE.equals(s.getIsCrossBuilding()))
                 .crossBuildingReason(s.getCrossBuildingReason())
                 .status(s.getStatus())
@@ -1676,8 +1544,6 @@ public class GuardScheduleService {
                 .checkOutAt(s.getCheckOutAt())
                 .notes(s.getNotes())
                 .isOvertime(s.getIsOvertime())
-                .dutyPostCode(s.getDutyPostCode())
-                .dutyPostLabel(dutyPostLabel)
                 .build();
     }
 }
