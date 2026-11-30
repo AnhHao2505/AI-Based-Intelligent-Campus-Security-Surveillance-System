@@ -345,6 +345,11 @@ const cleanIncidentMessage = (
 	}
 	let raw = String(msg)
 		.replace(/^\[[A-Z0-9_]+\]\s*/g, "")
+		// Khách được định danh bằng UUID nội bộ (guests.id) -> không hiển thị UUID lên UI
+		.replace(
+			/\s*\([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\)/gi,
+			"",
+		)
 		.trim();
 
 	// Nếu đã chứa cấu trúc phân dòng chuẩn (Tên: / Lý do: / Vị trí:), chuẩn hóa tối giản dòng Lý do và thay thế vị trí ROI/chung chung bằng tên khu vực thật

@@ -1046,7 +1046,7 @@ export default function CampusMapView({
 			skipNextAreaFlyRef.current = false;
 			return;
 		}
-		if (isCreatingArea || isCreatingCamera || isEditingCoords) return;
+		if (isCreatingArea || isCreatingCamera || isEditingCoords || pickingCameraLocation) return;
 		const area = areas.find((a) => a.id === selectedAreaId);
 		if (!area) return;
 		const matchedBld = DEFAULT_BUILDINGS_META.find((b) =>
@@ -1073,6 +1073,7 @@ export default function CampusMapView({
 		isCreatingArea,
 		isCreatingCamera,
 		isEditingCoords,
+		pickingCameraLocation,
 	]);
 
 	// Khi chọn 1 Camera từ danh sách bên trái, tự động mở đúng tòa + tầng và zoom vào vị trí ghim camera
@@ -1091,7 +1092,7 @@ export default function CampusMapView({
 			skipNextCameraFlyRef.current = false;
 			return;
 		}
-		if (isCreatingArea || isCreatingCamera || isEditingCoords) return;
+		if (isCreatingArea || isCreatingCamera || isEditingCoords || pickingCameraLocation) return;
 		const cam = cameras.find((c) => c.id === selectedCameraId);
 		if (!cam) return;
 
@@ -1141,6 +1142,7 @@ export default function CampusMapView({
 		isCreatingArea,
 		isCreatingCamera,
 		isEditingCoords,
+		pickingCameraLocation,
 	]);
 
 	const handleCreateCamTypeChange = (nextType) => {
@@ -2478,7 +2480,7 @@ export default function CampusMapView({
 								{allowRoomSwitchOnMapPick &&
 								String(pickingTargetCamera?.cameraType || "").toUpperCase() !==
 									"CORRIDOR"
-									? "Nhấn vào một phòng trên bản đồ để chọn khu vực & đặt ghim · Esc để hủy"
+									? "Nhấp phòng để chọn khu vực & đặt ghim (có thể đổi tòa/tầng ở góc trên) · Esc để hủy"
 									: "Nhấn vào phòng được gán để ghim · Esc để hủy"}
 							</span>
 						</div>

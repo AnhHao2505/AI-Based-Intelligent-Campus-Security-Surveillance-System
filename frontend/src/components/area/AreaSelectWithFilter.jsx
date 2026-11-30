@@ -5,33 +5,13 @@ import {
 	formatBuilding,
 	formatFloor,
 	formatLocation,
+	compareFloors,
 } from "../../utils/formatLocation";
 import {
 	countRestrictedAreasByLevel,
 	extractAreaLevelKey,
 } from "../../utils/campusCameraHelpers";
 import "../../styles/AreaSelectWithFilter.css";
-
-function getFloorSortWeight(floorLabel) {
-	const lower = floorLabel.toLowerCase();
-	if (lower.includes("trệt") || lower === "g") return 0;
-	if (lower.includes("hầm") || /^b\d+$/i.test(lower)) {
-		const num = parseInt(lower.replace(/\D/g, ""), 10);
-		return Number.isFinite(num) ? -num : -1;
-	}
-	const numMatch = lower.match(/\d+/);
-	if (numMatch) {
-		return parseInt(numMatch[0], 10);
-	}
-	return 10000;
-}
-
-function compareFloors(a, b) {
-	const wa = getFloorSortWeight(a);
-	const wb = getFloorSortWeight(b);
-	if (wa !== wb) return wa - wb;
-	return a.localeCompare(b, "vi");
-}
 
 function getLevelShortTag(area) {
 	const key = extractAreaLevelKey(area);

@@ -89,6 +89,7 @@
   position: absolute;
   top: 14px;
   left: 14px;
+  max-width: calc(100% - 76px);
   z-index: 10;
   display: flex;
   align-items: center;
@@ -231,30 +232,40 @@
   white-space: nowrap;
 }
 
-/* Drawing Hint Bar */
+/* Drawing / Camera Location Pick Hint Bar (anchored above bottom legend so top-left floor/building controls stay unobstructed) */
 .campus-draw-bar {
   position: absolute;
-  top: 14px;
+  bottom: 56px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: space-between;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 28px);
+  box-sizing: border-box;
   background: rgba(15, 23, 42, 0.94);
   color: #f8fafc;
-  padding: 8px 16px;
-  border-radius: 5px;
+  padding: 7px 12px;
+  border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.2);
-  font-size: 13px;
-  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 1.35;
 }
 
 .campus-draw-bar__info {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  min-width: 0;
+}
+
+.campus-draw-bar__info svg {
+  flex-shrink: 0;
 }
 
 .campus-draw-bar__sep {
@@ -268,13 +279,14 @@
 
 .campus-draw-bar__hint {
   font-size: 11.5px;
-  opacity: 0.7;
+  opacity: 0.78;
 }
 
 .campus-draw-bar__actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .campus-draw-btn {

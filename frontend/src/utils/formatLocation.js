@@ -65,3 +65,25 @@ export function formatFloor(floor) {
 export function formatLocation(building, floor, separator = " · ") {
 	return [formatBuilding(building), formatFloor(floor)].filter(Boolean).join(separator);
 }
+
+function getFloorSortWeight(floorLabel) {
+	const lower = floorLabel.toLowerCase();
+	if (lower.includes("trệt") || lower === "g") return 0;
+	if (lower.includes("hầm") || /^b\d+$/i.test(lower)) {
+		const num = parseInt(lower.replace(/\D/g, ""), 10);
+		return Number.isFinite(num) ? -num : -1;
+	}
+	const numMatch = lower.match(/\d+/);
+	if (numMatch) {
+		return parseInt(numMatch[0], 10);
+	}
+	return 10000;
+}
+
+/** So sánh 2 nhãn tầng theo thứ tự tự nhiên: Hầm -> Trệt -> Tầng 1, 2, ... -> chữ. */
+export function compareFloors(a, b) {
+	const wa = getFloorSortWeight(a);
+	const wb = getFloorSortWeight(b);
+	if (wa !== wb) return wa - wb;
+	return a.localeCompare(b, "vi");
+}

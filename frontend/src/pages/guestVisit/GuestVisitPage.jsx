@@ -12,15 +12,24 @@ import {
 	Users,
 	Inbox,
 	Camera,
+	Filter,
+	RotateCcw,
 } from "lucide-react";
 import Modal from "../../components/ui/Modal";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
 import PageHeader from "../../components/ui/PageHeader";
+import Select from "../../components/ui/Select";
 import { LoadingState, EmptyState, ErrorState } from "../../components/ui";
 import ReasonTextarea from "../../components/ui/ReasonTextarea";
 import guestVisitService from "../../services/guestVisitService";
 import { getLevelConfig } from "../../utils/areaHelpers";
+import {
+	formatBuilding,
+	formatFloor,
+	formatLocation,
+	compareFloors,
+} from "../../utils/formatLocation";
 import {
 	getGuestVisitStatus,
 	getGuestBiometricStatus,
@@ -88,6 +97,8 @@ export default function GuestVisitPage() {
 	const [startTime, setStartTime] = useState("");
 	const [endTime, setEndTime] = useState("");
 	const [areaIds, setAreaIds] = useState([]);
+	const [buildingFilter, setBuildingFilter] = useState("ALL");
+	const [floorFilter, setFloorFilter] = useState("ALL");
 	const [guests, setGuests] = useState(() => [newGuest()]);
 	const [creating, setCreating] = useState(false);
 	const [createError, setCreateError] = useState("");
@@ -197,15 +208,77 @@ export default function GuestVisitPage() {
 	};
 
 	const selectableAreas = useMemo(
-		() => areas.filter((a) => GUEST_ALLOWED_AREA_LEVELS.includes(a.areaLevel)),
+		() =>
+			areas
+				.filter((a) => GUEST_ALLOWED_AREA_LEVELS.includes(a.areaLevel))
+				.map((a) => ({
+					...a,
+					buildingLabel: formatBuilding(a.building),
+					floorLabel: formatFloor(a.floor),
+					locationLabel: formatLocation(a.building, a.floor),
+				})),
 		[areas],
 	);
+
+	const buildingList = useMemo(() => {
+		const set = new Set();
+		for (const a of selectableAreas) {
+			if (a.buildingLabel) set.add(a.buildingLabel);
+		}
+		return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
+	}, [selectableAreas]);
+
+	const floorListForBuilding = useMemo(() => {
+		const set = new Set();
+		for (const a of selectableAreas) {
+			if (buildingFilter !== "ALL" && a.buildingLabel !== buildingFilter) continue;
+			if (a.floorLabel) set.add(a.floorLabel);
+		}
+		return Array.from(set).sort(compareFloors);
+	}, [selectableAreas, buildingFilter]);
+
+	useEffect(() => {
+		if (buildingFilter !== "ALL" && !buildingList.includes(buildingFilter)) {
+			setBuildingFilter("ALL");
+		}
+	}, [buildingFilter, buildingList]);
+
+	useEffect(() => {
+		if (floorFilter !== "ALL" && !floorListForBuilding.includes(floorFilter)) {
+			setFloorFilter("ALL");
+		}
+	}, [floorFilter, floorListForBuilding]);
+
+	const filteredSelectableAreas = useMemo(
+		() =>
+			selectableAreas
+				.filter((a) => {
+					if (buildingFilter !== "ALL" && a.buildingLabel !== buildingFilter) return false;
+					if (floorFilter !== "ALL" && a.floorLabel !== floorFilter) return false;
+					return true;
+				})
+				.sort((a, b) => {
+					const bCmp = a.buildingLabel.localeCompare(b.buildingLabel, "vi");
+					if (bCmp !== 0) return bCmp;
+					const fCmp = compareFloors(a.floorLabel, b.floorLabel);
+					if (fCmp !== 0) return fCmp;
+					return (a.name || "").localeCompare(b.name || "", "vi");
+				}),
+		[selectableAreas, buildingFilter, floorFilter],
+	);
+
+	const showBuildingFilter = selectableAreas.length > 0;
+	const showFloorFilter = selectableAreas.length > 0;
+	const hasActiveAreaFilter = buildingFilter !== "ALL" || floorFilter !== "ALL";
+	const showAreaFilterBar = showBuildingFilter || showFloorFilter;
 
 	const openCreate = async () => {
 		setPurpose("");
 		setStartTime("");
 		setEndTime("");
 		setAreaIds([]);
+		setBuildingFilter("ALL");
+		setFloorFilter("ALL");
 		setGuests([newGuest()]);
 		setCreateError("");
 		setErrorGuestIndex(null);
@@ -602,34 +675,111 @@ export default function GuestVisitPage() {
 						) : selectableAreas.length === 0 ? (
 							<span className="guest-visit__muted">Không có khu vực nào nhận khách.</span>
 						) : (
-							<div className="guest-visit__areas">
-								{selectableAreas.map((a) => {
-									const level = getLevelConfig(a.areaLevel);
-									const blocked = a.hostCanInvite === false;
-									const blockReason = blocked
-										? AREA_BLOCK_REASONS[a.reasonCode] || "Không mời được khách vào khu này trong khung giờ đã chọn"
-										: null;
-									return (
-										<label
-											key={a.id}
-											className={`guest-visit__area${blocked ? " guest-visit__area--blocked" : ""}`}
-											title={blockReason || undefined}
-										>
-											<input
-												type="checkbox"
-												checked={!blocked && areaIds.includes(a.id)}
-												disabled={blocked}
-												onChange={() => toggleArea(a.id)}
-											/>
-											<span className="guest-visit__area-name">
-												{a.name}
-												{blockReason && <span className="guest-visit__area-reason">{blockReason}</span>}
+							<>
+								{showAreaFilterBar && (
+									<div className="guest-visit__area-toolbar">
+										<div className="guest-visit__area-filters">
+											<span className="guest-visit__area-filter-label">
+												<Filter size={12} />
+												<span>Lọc:</span>
 											</span>
-											<span className="guest-visit__muted">{level.name}</span>
-										</label>
-									);
-								})}
-							</div>
+											<div
+												className={`guest-visit__area-filter-selects${
+													showBuildingFilter && showFloorFilter ? "" : " guest-visit__area-filter-selects--single"
+												}`}
+											>
+												{showBuildingFilter && (
+													<Select
+														className={`guest-visit__area-filter-select${
+															buildingFilter !== "ALL" ? " guest-visit__area-filter-select--active" : ""
+														}`}
+														aria-label="Lọc khu vực theo tòa nhà"
+														value={buildingFilter}
+														onChange={(e) => setBuildingFilter(e.target.value)}
+														disabled={creating}
+														options={[
+															{ value: "ALL", label: "Mọi tòa nhà" },
+															...buildingList.map((b) => ({ value: b, label: b })),
+														]}
+													/>
+												)}
+												{showFloorFilter && (
+													<Select
+														className={`guest-visit__area-filter-select${
+															floorFilter !== "ALL" ? " guest-visit__area-filter-select--active" : ""
+														}`}
+														aria-label="Lọc khu vực theo tầng"
+														value={floorFilter}
+														onChange={(e) => setFloorFilter(e.target.value)}
+														disabled={creating}
+														options={[
+															{ value: "ALL", label: "Mọi tầng" },
+															...floorListForBuilding.map((f) => ({ value: f, label: f })),
+														]}
+													/>
+												)}
+											</div>
+										</div>
+										<div className="guest-visit__area-meta">
+											<span className="guest-visit__muted">
+												{filteredSelectableAreas.length}/{selectableAreas.length} khu vực
+												{areaIds.length > 0 ? ` · Đã chọn ${areaIds.length}` : ""}
+											</span>
+											{hasActiveAreaFilter && (
+												<button
+													type="button"
+													className="guest-visit__area-reset"
+													onClick={() => {
+														setBuildingFilter("ALL");
+														setFloorFilter("ALL");
+													}}
+													disabled={creating}
+												>
+													<RotateCcw size={11} />
+													<span>Xóa lọc</span>
+												</button>
+											)}
+										</div>
+									</div>
+								)}
+								{filteredSelectableAreas.length === 0 ? (
+									<div className="guest-visit__areas guest-visit__areas--empty">
+										<span className="guest-visit__muted">Không có khu vực nào phù hợp bộ lọc.</span>
+									</div>
+								) : (
+									<div className="guest-visit__areas">
+										{filteredSelectableAreas.map((a) => {
+											const level = getLevelConfig(a.areaLevel);
+											const blocked = a.hostCanInvite === false;
+											const blockReason = blocked
+												? AREA_BLOCK_REASONS[a.reasonCode] || "Không mời được khách vào khu này trong khung giờ đã chọn"
+												: null;
+											return (
+												<label
+													key={a.id}
+													className={`guest-visit__area${blocked ? " guest-visit__area--blocked" : ""}`}
+													title={blockReason || a.locationLabel || undefined}
+												>
+													<input
+														type="checkbox"
+														checked={!blocked && areaIds.includes(a.id)}
+														disabled={blocked}
+														onChange={() => toggleArea(a.id)}
+													/>
+													<span className="guest-visit__area-name">
+														<span>{a.name}</span>
+														{a.locationLabel && (
+															<span className="guest-visit__area-location">{a.locationLabel}</span>
+														)}
+														{blockReason && <span className="guest-visit__area-reason">{blockReason}</span>}
+													</span>
+													<span className="guest-visit__muted">{level.name}</span>
+												</label>
+											);
+										})}
+									</div>
+								)}
+							</>
 						)}
 						<span className="guest-visit__hint">
 							Bạn phải có quyền vào khu vực đó trong suốt khung giờ (theo cấp truy cập hoặc nhân sự chỉ định).
