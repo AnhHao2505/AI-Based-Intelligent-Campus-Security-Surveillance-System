@@ -49,6 +49,21 @@ GUEST_DENY_REASON_LABELS = {
     "BIOMETRIC_NOT_READY": "Dữ liệu khuôn mặt chưa sẵn sàng",
 }
 
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+def _format_person_label(matched_name: Optional[str], matched_code: Optional[str]) -> str:
+    """Hiển thị 'Tên (Mã)' cho nhân sự; với khách (code là UUID nội bộ) chỉ hiển thị Tên."""
+    name = (matched_name or "").strip()
+    code = (matched_code or "").strip()
+    if not code or _UUID_RE.match(code) or code == name:
+        return name or code
+    return f"{name} ({code})" if name else code
+
+
 class FrameAnalysisEngine:
     """
     Engine phân tích an ninh.
@@ -403,14 +418,16 @@ class FrameAnalysisEngine:
                 return "PERSON_INTRUSION", f"[PERSON_INTRUSION] Vị trí: {location_display}", None, "Ngoài giờ hoạt động"
             return "UNKNOWN_PERSON", f"[UNKNOWN_PERSON] Vị trí: {location_display}", None, "Người lạ"
 
+        person_label = _format_person_label(matched_name, matched_code)
+
         if backend_timeout:
             timeout_reason = "Không thể xác thực quyền (Backend không phản hồi / quá thời gian)"
             ev_type = "PERSON_INTRUSION" if after_hours else "UNAUTHORIZED_PERSON"
-            detail = f"[{ev_type}] Tên: {matched_name} ({matched_code})\nLý do: {timeout_reason}\nVị trí: {location_display}"
+            detail = f"[{ev_type}] Tên: {person_label}\nLý do: {timeout_reason}\nVị trí: {location_display}"
             return ev_type, detail, "UNVERIFIED_TIMEOUT", timeout_reason
 
         if after_hours:
-            detail = f"[PERSON_INTRUSION] Tên: {matched_name} ({matched_code})\nLý do: Ngoài giờ hoạt động\nVị trí: {location_display}"
+            detail = f"[PERSON_INTRUSION] Tên: {person_label}\nLý do: Ngoài giờ hoạt động\nVị trí: {location_display}"
             return "PERSON_INTRUSION", detail, None, "Ngoài giờ hoạt động"
 
         r_low = (clean_reason or "").lower()
@@ -430,7 +447,7 @@ class FrameAnalysisEngine:
             minimal_reason = "Ngoài giờ tiếp khách"
         else:
             minimal_reason = fallback_reason
-        detail = f"[UNAUTHORIZED_PERSON] Tên: {matched_name} ({matched_code})\nLý do: {minimal_reason}\nVị trí: {location_display}"
+        detail = f"[UNAUTHORIZED_PERSON] Tên: {person_label}\nLý do: {minimal_reason}\nVị trí: {location_display}"
         return "UNAUTHORIZED_PERSON", detail, None, minimal_reason
 
     def _find_active_zone_unknown_anchor(
