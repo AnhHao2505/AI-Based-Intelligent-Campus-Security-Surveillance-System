@@ -1661,35 +1661,48 @@ export default function AreaListPage() {
 											setPickingCameraLocation((prev) => {
 												const next = !prev;
 												if (next) {
-													const draftAreaId =
-														isCameraGeneralEditing &&
-														cameraEditDraftScope?.cameraType !== "CORRIDOR"
-															? cameraEditDraftScope?.areaId
+													const hasPinnedFloor = selectedFloor !== "ALL";
+													const hasPinnedBuilding = selectedBuilding !== "ALL";
+													if (!hasPinnedFloor || !hasPinnedBuilding) {
+														const draftAreaId =
+															isCameraGeneralEditing &&
+															cameraEditDraftScope?.cameraType !== "CORRIDOR"
+																? cameraEditDraftScope?.areaId
+																: null;
+														const draftArea = draftAreaId
+															? areaById.get(draftAreaId)
 															: null;
-													const draftArea = draftAreaId
-														? areaById.get(draftAreaId)
-														: null;
-													if (draftArea) {
-														if (draftArea.building)
-															setSelectedBuilding(draftArea.building);
-														if (draftArea.floor)
-															setSelectedFloor(draftArea.floor);
-														setSelectedAreaId(draftArea.id);
-													} else if (selectedCameraSummary) {
-														const areaInfo = extractCameraAreaInfo(
-															selectedCameraSummary,
-															areaById,
-														);
-														const matchedArea = areaInfo?.areaId
-															? areaById.get(areaInfo.areaId)
-															: null;
-														const bldg =
-															matchedArea?.building || areaInfo?.building;
-														const fl = matchedArea?.floor || areaInfo?.floor;
-														if (bldg) setSelectedBuilding(bldg);
-														if (fl) setSelectedFloor(fl);
-														if (areaInfo?.areaId)
-															setSelectedAreaId(areaInfo.areaId);
+														if (draftArea) {
+															if (!hasPinnedBuilding && draftArea.building) {
+																setSelectedBuilding(draftArea.building);
+															}
+															if (!hasPinnedFloor && draftArea.floor) {
+																setSelectedFloor(draftArea.floor);
+															}
+															if (!hasPinnedFloor) {
+																setSelectedAreaId(draftArea.id);
+															}
+														} else if (selectedCameraSummary) {
+															const areaInfo = extractCameraAreaInfo(
+																selectedCameraSummary,
+																areaById,
+															);
+															const matchedArea = areaInfo?.areaId
+																? areaById.get(areaInfo.areaId)
+																: null;
+															const bldg =
+																matchedArea?.building || areaInfo?.building;
+															const fl = matchedArea?.floor || areaInfo?.floor;
+															if (!hasPinnedBuilding && bldg) {
+																setSelectedBuilding(bldg);
+															}
+															if (!hasPinnedFloor && fl) {
+																setSelectedFloor(fl);
+															}
+															if (!hasPinnedFloor && areaInfo?.areaId) {
+																setSelectedAreaId(areaInfo.areaId);
+															}
+														}
 													}
 												}
 												return next;
