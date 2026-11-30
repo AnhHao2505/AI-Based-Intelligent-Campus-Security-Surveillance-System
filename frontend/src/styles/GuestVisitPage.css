@@ -171,6 +171,89 @@
   border-color: var(--theme-primary-border);
 }
 
+.guest-visit__area-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--theme-bg-surface-elevated);
+  border: 1px dashed var(--theme-border);
+}
+
+.guest-visit__area-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.guest-visit__area-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-text-muted);
+}
+
+.guest-visit__area-filter-selects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.guest-visit__area-filter-selects--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.guest-visit__area-filter-select .ui-select__field {
+  height: 30px;
+  font-size: 13px;
+  padding: 0 26px 0 8px;
+  border-radius: 4px;
+}
+
+.guest-visit__area-filter-select--active .ui-select__field {
+  border-color: var(--theme-primary-border);
+  color: var(--theme-text-primary);
+  font-weight: 500;
+}
+
+.guest-visit__area-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.guest-visit__area-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--theme-info-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.guest-visit__area-reset:hover:not(:disabled) {
+  background: var(--theme-primary-subtle);
+}
+
+.guest-visit__area-reset:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .guest-visit__areas {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -183,17 +266,30 @@
   background: var(--theme-bg-surface-elevated);
 }
 
-.guest-visit__area {
+.guest-visit__areas--empty {
   display: flex;
   align-items: center;
+  justify-content: center;
+  min-height: 56px;
+}
+
+.guest-visit__area {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
   font-size: 14px;
   color: var(--theme-text-primary);
   cursor: pointer;
 }
 
+.guest-visit__area input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
 .guest-visit__area .guest-visit__muted {
   margin-left: auto;
+  flex-shrink: 0;
   font-size: 12px;
 }
 
@@ -207,6 +303,12 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+.guest-visit__area-location {
+  font-size: 12px;
+  color: var(--theme-text-muted);
 }
 
 .guest-visit__area-reason {
