@@ -59,8 +59,8 @@ class StorageService:
             import urllib3
             from minio import Minio
             http_client = urllib3.PoolManager(
-                timeout=urllib3.Timeout(connect=2.0, read=30.0),
-                retries=urllib3.Retry(total=1, backoff_factor=0.2)
+                timeout=urllib3.Timeout(connect=5.0, read=120.0),
+                retries=urllib3.Retry(total=3, backoff_factor=0.5)
             )
             self.client = Minio(
                 endpoint=settings.MINIO_ENDPOINT,
@@ -312,7 +312,9 @@ class StorageService:
                     object_name=object_name,
                     file_path=file_path,
                     content_type="video/mp4",
-                    sse=SseS3()
+                    sse=SseS3(),
+                    part_size=5 * 1024 * 1024,
+                    num_parallel_uploads=1
                 )
                 logger.debug(f"☁️ [MinIO SSE-S3] Đã tải video thành công lên bucket [{bucket_name}]: {object_name}")
                 return True

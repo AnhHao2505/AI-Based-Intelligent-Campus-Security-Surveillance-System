@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from "react";
 import { Scan, Layers } from "lucide-react";
 import WebRtcPlayer from "../video/WebRtcPlayer";
 import {
-	formatCameraSubLabel,
 	formatCameraTileTitle,
 } from "../../utils/cameraGridHelpers";
 import {
@@ -139,7 +138,7 @@ export default function CameraSurveillanceTab({ camera, onOpenRoiEditor }) {
 					<div className="roi-live-banner">
 						<div className="roi-live-badge">
 							<span className="pulse-dot-red" />
-							<span>LUỒNG TRỰC TIẾP &amp;</span>
+							<span>LUỒNG TRỰC TIẾP</span>
 						</div>
 					</div>
 
@@ -157,7 +156,6 @@ export default function CameraSurveillanceTab({ camera, onOpenRoiEditor }) {
 								cameraCode={rawCameraCode}
 								cameraName={camera?.name || "Camera"}
 								displayLabel={formatCameraTileTitle(camera)}
-								cameraSubLabel={formatCameraSubLabel(camera)}
 								enabled={Boolean(rawCameraCode)}
 								host={
 									import.meta.env.VITE_MEDIAMTX_HOST ||

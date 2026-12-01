@@ -18,6 +18,7 @@
   justify-content: center;
   user-select: none;
   margin: 0 auto;
+  line-height: normal;
 }
 
 .soc-evidence-video-container .cctv-player-wrapper.is-portrait {
@@ -310,7 +311,7 @@
   left: 12px;
   right: 12px;
   bottom: 8px;
-  z-index: 12;
+  z-index: 17;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -331,7 +332,7 @@
 }
 
 .cctv-bottom-corners.is-above-dvr {
-  bottom: 58px;
+  bottom: 74px;
 }
 
 .cctv-floor-badge {
