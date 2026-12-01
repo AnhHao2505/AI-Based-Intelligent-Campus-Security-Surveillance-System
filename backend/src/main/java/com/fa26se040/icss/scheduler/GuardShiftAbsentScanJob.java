@@ -54,6 +54,14 @@ public class GuardShiftAbsentScanJob {
         } catch (Exception e) {
             log.error("[GUARD-ABSENT-SCAN] quét ca vắng mặt lỗi: {}", e.getMessage(), e);
         }
+        try {
+            int autoClosed = guardScheduleService.completeOverdueCheckedInShifts(now);
+            if (autoClosed > 0) {
+                log.info("[GUARD-ABSENT-SCAN] đã tự động đóng {} ca trực quá giờ check-out", autoClosed);
+            }
+        } catch (Exception e) {
+            log.error("[GUARD-ABSENT-SCAN] tự đóng ca quá giờ check-out lỗi: {}", e.getMessage(), e);
+        }
         return true;
     }
 

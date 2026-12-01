@@ -1142,6 +1142,62 @@ public class GuardScheduleService {
     }
 
     /**
+     * Tự động đóng các ca {@code CHECKED_IN} đã quá {@code shiftEnd + GUARD_SHIFT_CHECK_OUT_WINDOW_MINUTES}
+     * sang {@link ShiftStatus#COMPLETED} (giờ ra = giờ kết thúc ca) để không kẹt ca qua ngày và không chặn check-in ca kế.
+     *
+     * @return số ca vừa tự động đóng
+     */
+    @Transactional
+    public int completeOverdueCheckedInShifts(OffsetDateTime now) {
+        LocalDateTime nowLocal = now.atZoneSameInstant(VN_ZONE).toLocalDateTime();
+        LocalDate today = nowLocal.toLocalDate();
+        List<GuardShift> checkedIn = shiftRepository.findByStatusAndShiftDateLessThanEqual(ShiftStatus.CHECKED_IN, today);
+        if (checkedIn == null || checkedIn.isEmpty()) {
+            return 0;
+        }
+        int checkOutWindowMinutes = getCheckOutWindowMinutes();
+        AuditActor actor = AuditActor.system("GUARD_SHIFT_AUTO_CHECKOUT_JOB");
+        int completed = 0;
+        for (GuardShift shift : checkedIn) {
+            if (shift.getStatus() != ShiftStatus.CHECKED_IN) {
+                continue;
+            }
+            LocalDate endDate = shift.getEndTime().isBefore(shift.getStartTime())
+                    ? shift.getShiftDate().plusDays(1)
+                    : shift.getShiftDate();
+            LocalDateTime shiftEnd = LocalDateTime.of(endDate, shift.getEndTime());
+            LocalDateTime latestCheckOut = shiftEnd.plusMinutes(checkOutWindowMinutes);
+            if (!nowLocal.isAfter(latestCheckOut)) {
+                continue;
+            }
+            GuardShiftAuditSnapshot oldSnap = GuardShiftAuditSnapshot.from(shift);
+            shift.setStatus(ShiftStatus.COMPLETED);
+            shift.setCheckOutAt(shiftEnd.atZone(VN_ZONE).toOffsetDateTime());
+            String sysNote = "[Hệ thống tự đóng ca do quá hạn check-out]";
+            shift.setNotes(shift.getNotes() == null || shift.getNotes().isBlank()
+                    ? sysNote
+                    : shift.getNotes() + " | " + sysNote);
+            GuardShift saved = shiftRepository.save(shift);
+            GuardShift effective = saved != null ? saved : shift;
+            if (auditService != null) {
+                auditService.record(
+                        AuditTargetType.GUARD_SHIFT,
+                        AuditAction.CHECK_OUT,
+                        effective.getId() != null ? effective.getId().toString() : "UNKNOWN",
+                        null,
+                        effective.getGuard(),
+                        oldSnap,
+                        GuardShiftAuditSnapshot.from(effective),
+                        "Job tự động đóng ca do quá giờ check-out",
+                        actor
+                );
+            }
+            completed++;
+        }
+        return completed;
+    }
+
+    /**
      * Lõi dùng chung cho job và các chỗ gọi cũ ({@link #autoMarkAbsentIfOverdue}): ca SCHEDULED có
      * {@code nowLocal} &gt; giờ bắt đầu + N -> ABSENT, ghi audit MARK_ABSENT với {@code actor}.
      */
