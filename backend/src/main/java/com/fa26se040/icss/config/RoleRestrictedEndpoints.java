@@ -84,7 +84,10 @@ public final class RoleRestrictedEndpoints {
             rule(HttpMethod.POST, "/api/cameras/stream/cloud-relay", ADMIN, GUARD),
             rule(HttpMethod.POST, "/api/cameras/{cameraCode}/annotated-stream-token", ADMIN, GUARD),
             // GuardChatController: gửi ảnh trong chat (multipart)
-            rule(HttpMethod.POST, "/api/guard-chat/messages/image", GUARD, FM)
+            rule(HttpMethod.POST, "/api/guard-chat/messages/image", GUARD, FM),
+            // IncidentDeadLetterController (V157): tham số lọc / id sai của vai trò bị cấm vẫn ra 403, không 400
+            rule(HttpMethod.GET, "/api/incident-dead-letters", ADMIN),
+            rule(HttpMethod.PATCH, "/api/incident-dead-letters/{id}/review", ADMIN)
     );
 
     private static Rule rule(HttpMethod method, String pattern, String... roles) {

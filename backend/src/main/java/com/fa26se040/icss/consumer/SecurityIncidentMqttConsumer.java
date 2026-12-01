@@ -1,6 +1,7 @@
 package com.fa26se040.icss.consumer;
 
 import com.fa26se040.icss.dto.incident.IncidentEventDto;
+import com.fa26se040.icss.service.IncidentDeadLetterService;
 import com.fa26se040.icss.service.SecurityIncidentService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,8 @@ public class SecurityIncidentMqttConsumer implements IMqttMessageListener {
 
     private final SecurityIncidentService securityIncidentService;
     private final ObjectMapper objectMapper;
+    /** V157: tin lỗi vĩnh viễn được lưu vào incident_dead_letters trước khi ack, thay vì mất hẳn. */
+    private final IncidentDeadLetterService deadLetterService;
 
     /** Unique index chống trùng sự cố theo event_id (V92). */
     static final String EVENT_ID_UNIQUE_INDEX = "uq_security_incidents_event_id";
@@ -53,26 +56,31 @@ public class SecurityIncidentMqttConsumer implements IMqttMessageListener {
      */
     @Override
     public void messageArrived(String topic, MqttMessage message) {
-        if (message == null || message.getPayload() == null) {
-            log.warn("⚠️ [MQTT Consumer] Bỏ qua message null hoặc rỗng từ topic {}", topic);
+        if (message == null) {
+            log.warn("⚠️ [MQTT Consumer] Bỏ qua message null từ topic {}", topic);
             return;
         }
         OffsetDateTime receivedAt = OffsetDateTime.now(ZoneOffset.UTC);
-        String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
+        String payload = message.getPayload() != null ? new String(message.getPayload(), StandardCharsets.UTF_8) : "";
         log.info("🔔 [MQTT Consumer] Nhận sự kiện từ topic [{}]: {}", topic, payload);
-        processMessage(payload, receivedAt);
+        processMessage(topic, payload, receivedAt);
     }
 
     /**
      * Xử lý payload chuỗi JSON sự kiện an ninh từ AI Service
      */
     public void processMessage(String payload) {
-        processMessage(payload, null);
+        processMessage(null, payload, null);
     }
 
     public void processMessage(String payload, OffsetDateTime receivedAt) {
+        processMessage(null, payload, receivedAt);
+    }
+
+    public void processMessage(String topic, String payload, OffsetDateTime receivedAt) {
         if (payload == null || payload.isBlank()) {
-            log.warn("⚠️ [MQTT Consumer] Payload rỗng hoặc null, bỏ qua");
+            log.warn("⚠️ [MQTT Consumer] Payload rỗng hoặc null từ topic {}", topic);
+            recordDeadLetter(topic, payload, null, "EmptyPayload", "Payload rỗng", receivedAt);
             return;
         }
 
@@ -81,6 +89,7 @@ public class SecurityIncidentMqttConsumer implements IMqttMessageListener {
             IncidentEventDto incident = objectMapper.readValue(payload, IncidentEventDto.class);
             if (incident == null) {
                 log.warn("⚠️ [MQTT Consumer] Không thể parse IncidentEventDto từ payload");
+                recordDeadLetter(topic, payload, null, "NullPayload", "Payload JSON là null", receivedAt);
                 return;
             }
             if (receivedAt != null && (incident.getMqttReceivedAt() == null || incident.getMqttReceivedAt().isBlank())) {
@@ -95,18 +104,45 @@ public class SecurityIncidentMqttConsumer implements IMqttMessageListener {
                 log.info("[MQTT Consumer] Bỏ qua sự cố trùng event_id [{}]", eventId);
             } else {
                 log.error("❌ [MQTT Consumer] Lỗi xử lý sự kiện an ninh từ MQTT: {}", e.getMessage(), e);
+                recordDeadLetter(topic, payload, eventId, e, receivedAt);
             }
         } catch (Exception e) {
             // Lỗi tạm (mất kết nối DB, timeout, deadlock...): ném lại để paho KHÔNG gửi PUBACK. Paho 1.2.5 khi listener ném lỗi
             // sẽ ngắt kết nối, tự kết nối lại (automaticReconnect) và broker gửi lại tin chưa ack (cleanSession=false, QoS 1).
             // Transaction của ingestIncident đã rollback nên lần gửi lại tạo sự cố như bình thường; nếu bản trước thực ra
-            // đã commit thì bước chống trùng event_id bỏ qua. Lỗi vĩnh viễn chỉ ghi log để tin không bị gửi lại mãi.
+            // đã commit thì bước chống trùng event_id bỏ qua. Lỗi vĩnh viễn: lưu dead-letter (V157) rồi ack, để tin không
+            // bị gửi lại mãi mà cũng không mất hẳn.
             if (e instanceof RuntimeException runtime && isTransientFailure(runtime)) {
                 log.warn("⚠️ [MQTT Consumer] Lỗi tạm khi xử lý sự cố event_id [{}]: {}. Không xác nhận tin, broker sẽ gửi lại.",
                         eventId, NestedExceptionUtils.getMostSpecificCause(runtime).toString());
                 throw runtime;
             }
             log.error("❌ [MQTT Consumer] Lỗi xử lý sự kiện an ninh từ MQTT: {}", e.getMessage(), e);
+            recordDeadLetter(topic, payload, eventId, e, receivedAt);
+        }
+    }
+
+    private void recordDeadLetter(String topic, String payload, String eventId, Throwable error, OffsetDateTime receivedAt) {
+        recordDeadLetter(topic, payload, eventId, IncidentDeadLetterService.errorTypeOf(error),
+                IncidentDeadLetterService.errorMessageOf(error), receivedAt);
+    }
+
+    /**
+     * Lưu tin lỗi vĩnh viễn (transaction REQUIRES_NEW trong IncidentDeadLetterService) trước khi trả về cho paho ack.
+     * Lưu gặp lỗi DB tạm -> ném lại như lỗi tạm của ingest: paho không PUBACK, broker gửi lại, lần sau lưu lại được.
+     * Lưu gặp lỗi khác -> chỉ ghi log (tin bị ack), tránh gửi lại mãi một tin không bao giờ lưu được.
+     */
+    private void recordDeadLetter(String topic, String payload, String eventId, String errorType, String errorMessage,
+                                  OffsetDateTime receivedAt) {
+        try {
+            deadLetterService.record(topic, payload, eventId, errorType, errorMessage, receivedAt);
+        } catch (RuntimeException saveError) {
+            if (isTransientFailure(saveError)) {
+                log.warn("⚠️ [MQTT Consumer] Lỗi tạm khi lưu dead-letter event_id [{}]: {}. Không xác nhận tin, broker sẽ gửi lại.",
+                        eventId, NestedExceptionUtils.getMostSpecificCause(saveError).toString());
+                throw saveError;
+            }
+            log.error("❌ [MQTT Consumer] Không lưu được dead-letter event_id [{}], tin bị bỏ: {}", eventId, saveError.toString());
         }
     }
 
