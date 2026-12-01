@@ -12,11 +12,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.nio.charset.StandardCharsets;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -60,6 +63,15 @@ class MqttConfigRoutingTest {
 
         verify(incidentConsumer).messageArrived(INCIDENTS, message);
         verifyNoInteractions(recordingConsumer, edgeMqttControlService);
+    }
+
+    @Test
+    @DisplayName("Lỗi tạm consumer sự cố ném lại -> lọt ra khỏi routeUnlistenedMessage để paho không PUBACK, broker gửi lại")
+    void incidentConsumerTransientFailure_propagatesSoPahoDoesNotAck() {
+        RuntimeException transientFailure = new CannotCreateTransactionException("Could not open JPA EntityManager for transaction");
+        doThrow(transientFailure).when(incidentConsumer).messageArrived(INCIDENTS, message);
+
+        assertThatThrownBy(() -> config.routeUnlistenedMessage(INCIDENTS, message)).isSameAs(transientFailure);
     }
 
     @Test
