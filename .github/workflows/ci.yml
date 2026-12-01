@@ -100,6 +100,14 @@ jobs:
           java-version: "21"
           cache: maven
 
+      # cache: maven chỉ giữ ~/.m2/repository; bản Maven của wrapper (~/.m2/wrapper) phải cache riêng,
+      # không thì mỗi lần chạy lại tải apache-maven-*.zip từ Maven Central (đã bị HTTP 429).
+      - name: Cache Maven wrapper distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
+
       - name: Run tests
         run: ./mvnw -B test
 
