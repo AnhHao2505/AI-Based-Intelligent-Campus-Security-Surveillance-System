@@ -155,13 +155,6 @@ class FaceMatcher:
     def refresh_cache(self):
         """Tải toàn bộ vector khuôn mặt từ Backend API vào bộ nhớ RAM để tìm kiếm cực nhanh"""
         # KHÔNG xóa self.access_cache để chống bão request Thundering Herd lên Backend
-        is_mocked_db = (
-            hasattr(self._get_connection, "mock_calls") or
-            hasattr(self._get_connection, "assert_called") or
-            type(self._get_connection).__name__ in ("MagicMock", "Mock")
-        )
-        if is_mocked_db:
-            return self.cache.refresh_cache(get_connection_fn=self._get_connection)
         return self.cache.refresh_cache()
 
     def get_camera_area_name(self, camera_code: str):
@@ -337,7 +330,6 @@ class FaceMatcher:
         decision_ttl = float(getattr(settings, "ACCESS_DECISION_CACHE_TTL", 30.0))
         deny_ttl = float(getattr(settings, "ACCESS_DENY_CACHE_TTL", 5.0))
 
-        import requests
         from ..utils.http_client import get_http_session
         last_error = None
         # Gọi Backend ĐÚNG 1 LẦN (không retry sau timeout): retry làm trường hợp xấu nhất lên ~3.1s (2 x timeout
@@ -346,10 +338,7 @@ class FaceMatcher:
         # vẫn được urllib3 Retry của session dùng chung (utils/http_client.py) thử lại tự động.
         t_req_start = time.perf_counter()
         try:
-            if hasattr(requests.post, "mock_calls") or hasattr(requests.post, "assert_called"):
-                post_fn = requests.post
-            else:
-                post_fn = (getattr(self, "session", None) or get_http_session()).post
+            post_fn = (getattr(self, "session", None) or get_http_session()).post
 
             resp = post_fn(
                 endpoint,

@@ -54,7 +54,7 @@ def _matcher_with_backend_reply(reason, deny_reason=None):
 
 def test_camera_not_found_does_not_evict_face_from_cache():
     matcher, resp = _matcher_with_backend_reply("Camera không tồn tại")
-    with patch("requests.post", return_value=resp), patch.object(matcher.cache, "remove_face") as remove_face:
+    with patch("requests.Session.post", return_value=resp), patch.object(matcher.cache, "remove_face") as remove_face:
         allowed, reason, *_ = matcher.check_camera_access("CAM-002", "SE198765")
     assert allowed is False
     assert reason == "Camera không tồn tại"
@@ -63,14 +63,14 @@ def test_camera_not_found_does_not_evict_face_from_cache():
 
 def test_area_not_found_does_not_evict_face_from_cache():
     matcher, resp = _matcher_with_backend_reply("Khu vực không tồn tại")
-    with patch("requests.post", return_value=resp), patch.object(matcher.cache, "remove_face") as remove_face:
+    with patch("requests.Session.post", return_value=resp), patch.object(matcher.cache, "remove_face") as remove_face:
         matcher.check_camera_access("CAM-007", "SE198765")
     remove_face.assert_not_called()
 
 
 def test_user_not_found_still_evicts_face_from_cache():
     matcher, resp = _matcher_with_backend_reply("[VÀO ROI: Vùng giám sát 1] Người dùng không tồn tại")
-    with patch("requests.post", return_value=resp), patch.object(matcher.cache, "remove_face") as remove_face:
+    with patch("requests.Session.post", return_value=resp), patch.object(matcher.cache, "remove_face") as remove_face:
         matcher.check_camera_access("CAM-007", "SE198765")
     remove_face.assert_called_once_with("SE198765")
 

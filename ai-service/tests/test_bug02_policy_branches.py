@@ -9,7 +9,7 @@ from src.core.entity import BoundingBox, FaceDetectionResult
 
 
 def create_matcher():
-    with patch("src.core.face_matcher.FaceMatcher._get_connection"):
+    with patch("src.core.shared_face_cache.SharedFaceCache._refresh_cache_via_api", return_value=False):
         matcher = FaceMatcher(
             db_host="localhost",
             db_port=5432,
@@ -37,7 +37,7 @@ def test_check_camera_access_calls_backend_once_on_timeout():
     mock_resp.status_code = 200
     mock_resp.json.return_value = {"data": {"allowed": True, "reason": "Không được dùng tới", "areaName": "X"}}
 
-    with patch("requests.post", side_effect=[requests.exceptions.Timeout("Timeout attempt 1"), mock_resp]) as mock_post:
+    with patch("requests.Session.post", side_effect=[requests.exceptions.Timeout("Timeout attempt 1"), mock_resp]) as mock_post:
         t0 = time.perf_counter()
         allowed, reason, area, *rest = matcher.check_camera_access("CAM-SERVER-01", "SE123456", skip_cache=True)
         elapsed = time.perf_counter() - t0
@@ -55,7 +55,7 @@ def test_check_camera_access_falls_back_to_stale_cache_on_persistent_failure():
     cache_key = "CAM-SERVER-01:SE123456"
     matcher.access_cache[cache_key] = (True, "Đơn phê duyệt hợp lệ", "Phòng máy chủ", old_time)
 
-    with patch("requests.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
+    with patch("requests.Session.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
         allowed, reason, area, *rest = matcher.check_camera_access("CAM-SERVER-01", "SE123456", skip_cache=False)
         assert allowed is False
         assert "Backend không phản hồi" in reason
@@ -69,7 +69,7 @@ def test_check_camera_access_uses_recent_stale_allowed_cache_on_persistent_failu
     cache_key = "CAM-SERVER-01:SE123456"
     matcher.access_cache[cache_key] = (True, "Đơn phê duyệt hợp lệ", "Phòng máy chủ", old_time)
 
-    with patch("requests.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
+    with patch("requests.Session.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
         allowed, reason, area, *rest = matcher.check_camera_access("CAM-SERVER-01", "SE123456", skip_cache=False)
         assert allowed is True
         assert "Dùng tạm cache" in reason
@@ -84,7 +84,7 @@ def test_stale_allowed_window_follows_setting(monkeypatch):
     matcher = create_matcher()
     matcher.access_cache["CAM-SERVER-01:SE123456"] = (True, "Đơn phê duyệt hợp lệ", "Phòng máy chủ", time.time() - 100.0)
 
-    with patch("requests.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
+    with patch("requests.Session.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
         allowed, reason, *rest = matcher.check_camera_access("CAM-SERVER-01", "SE123456", skip_cache=False)
         assert allowed is True
         assert "Dùng tạm cache" in reason
@@ -94,7 +94,7 @@ def test_check_camera_access_public_area_no_cache_allows_and_logs():
     """Nhánh 3: Không có cache + Backend sập + Camera công cộng -> cho phép lưu thông, không cảnh báo vi phạm"""
     matcher = create_matcher()
 
-    with patch("requests.post", side_effect=requests.exceptions.Timeout("Backend down")):
+    with patch("requests.Session.post", side_effect=requests.exceptions.Timeout("Backend down")):
         allowed, reason, area, *rest = matcher.check_camera_access("CAM-GATE-01", "SE999999", skip_cache=True)
         assert allowed is True, "Tại khu vực công cộng khi Backend sập và không có cache, phải cho phép lưu thông"
         assert "Backend không phản hồi" in reason
@@ -104,7 +104,7 @@ def test_check_camera_access_restricted_area_no_cache_fail_closed_with_backend_u
     """Nhánh 4: Không có cache + Backend sập + Khu vực hạn chế -> Fail-Closed và ghi rõ 'Backend không phản hồi'"""
     matcher = create_matcher()
 
-    with patch("requests.post", side_effect=requests.exceptions.Timeout("Backend down")):
+    with patch("requests.Session.post", side_effect=requests.exceptions.Timeout("Backend down")):
         allowed, reason, area, *rest = matcher.check_camera_access("CAM-SERVER-01", "SE999999", skip_cache=True)
         assert allowed is False, "Tại khu vực hạn chế khi Backend sập, bắt buộc Fail-Closed (allowed=False)"
         assert "Backend không phản hồi" in reason
@@ -151,7 +151,7 @@ def test_check_camera_access_stale_cache_older_than_max_is_rejected():
     cache_key = "CAM-SERVER-01:SE123456"
     matcher.access_cache[cache_key] = (True, "Đơn phê duyệt cũ", "Phòng máy chủ", old_expired_time, "ACCESS_REQUEST")
 
-    with patch("requests.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
+    with patch("requests.Session.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
         allowed, reason, area, *rest = matcher.check_camera_access("CAM-SERVER-01", "SE123456", skip_cache=False)
         # Vì cache quá cũ (> 600s), không được dùng stale cache -> Fail-Closed
         assert allowed is False, f"Stale cache quá hạn 600s không được dùng, nhưng allowed lại là {allowed}"

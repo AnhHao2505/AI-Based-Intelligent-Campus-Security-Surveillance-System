@@ -199,7 +199,7 @@ def test_face_matcher_denial_cache_ttl_capped_by_starts_at():
     }
 
     with patch("time.time", return_value=now):
-        with patch("requests.post", return_value=mock_resp):
+        with patch("requests.Session.post", return_value=mock_resp):
             res = matcher.check_camera_access("CAM-001", "SE170123", skip_cache=True)
             assert res[0] is False
             assert res.starts_at == now + 3.0
@@ -225,7 +225,7 @@ def test_stale_if_error_skips_denial_when_starts_at_reached():
     # Khi t = 2011.0 (đã quá starts_at) và backend lỗi/timeout:
     # Không được trả về stale denial "Chưa tới khung giờ"
     with patch("time.time", return_value=t0 + 11.0):
-        with patch("requests.post", side_effect=Exception("Connection refused")):
+        with patch("requests.Session.post", side_effect=Exception("Connection refused")):
             matcher.is_camera_public = MagicMock(return_value=False)
             res = matcher.check_camera_access("CAM-001", "SE170123")
             assert res[0] is False

@@ -29,7 +29,7 @@ def _ts(hour: int) -> float:
 
 
 def _make_mocked_pipeline(camera_code: str, is_public: bool) -> VideoPipeline:
-    with patch("src.core.face_matcher.FaceMatcher._get_connection"):
+    with patch("src.core.shared_face_cache.SharedFaceCache._refresh_cache_via_api", return_value=False):
         pipeline = VideoPipeline(
             camera_code=camera_code,
             after_hour_start="22:00",
@@ -163,7 +163,7 @@ def test_shared_face_cache_db_fallback_queries_left_join_for_corridor():
     mock_conn.cursor.return_value = mock_cur
 
     with patch.object(cache, "_get_connection", return_value=mock_conn):
-        ok = cache.refresh_cache()
+        ok = cache.refresh_cache(get_connection_fn=cache._get_connection)
 
     assert ok is True
     assert cache.camera_area_map.get("CAM-CORR-01") == "Hành lang Cánh Đông"
