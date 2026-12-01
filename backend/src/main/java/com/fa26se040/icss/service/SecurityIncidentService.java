@@ -179,14 +179,10 @@ public class SecurityIncidentService {
 
         // Quy chuẩn an ninh khuôn viên: Khu vực Cấp 1 (PUBLIC) hoặc Hành lang (CORRIDOR, dùng chuẩn PUBLIC) cho phép tự do
         // ra vào trong giờ hoạt động -> Không tạo cảnh báo UNKNOWN_PERSON và UNAUTHORIZED_PERSON trong giờ
-        // (Ngoại lệ: Sự kiện Test do Bảo vệ kích hoạt để kiểm thử tính năng thì luôn được ghi nhận)
-        boolean isTestEvent = eventDto.getEventId() != null
-                && (eventDto.getEventId().startsWith("EVT-") || eventDto.getEventId().startsWith("TEST-"));
-
         AreaLevel effectiveAreaLevel = area != null ? area.getAreaLevel() : AreaLevel.PUBLIC;
         Integer effectiveAccessLevel = area != null ? area.getAreaAccessLevel() : 1;
-        boolean isPublicArea = !isTestEvent && (effectiveAreaLevel == AreaLevel.PUBLIC
-                || (effectiveAccessLevel != null && effectiveAccessLevel <= 1));
+        boolean isPublicArea = effectiveAreaLevel == AreaLevel.PUBLIC
+                || (effectiveAccessLevel != null && effectiveAccessLevel <= 1);
 
         if (isPublicArea && ("UNKNOWN_PERSON".equals(normalizedEventType) || "UNAUTHORIZED_PERSON".equals(normalizedEventType))) {
             log.info("Vị trí [{}] thuộc chuẩn PUBLIC - Bỏ qua cảnh báo [{}] trong giờ hoạt động bình thường.",
@@ -221,7 +217,7 @@ public class SecurityIncidentService {
 
         String camCode = eventDto.getCameraCode() != null ? eventDto.getCameraCode() : "CAM-UNKNOWN";
         String extractedSubjectCode = subjectUserCodeOf(cleanDetails);
-        if (!isTestEvent && extractedSubjectCode != null && !extractedSubjectCode.isBlank()
+        if (extractedSubjectCode != null && !extractedSubjectCode.isBlank()
                 && ("UNAUTHORIZED_PERSON".equals(normalizedEventType) || "PERSON_INTRUSION".equals(normalizedEventType))) {
             int dedupMinutes = systemConfigService != null
                     ? systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.INCIDENT_DEDUP_WINDOW_MINUTES)

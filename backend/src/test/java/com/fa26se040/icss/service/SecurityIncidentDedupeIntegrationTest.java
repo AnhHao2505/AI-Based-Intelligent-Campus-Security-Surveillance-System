@@ -298,39 +298,31 @@ class SecurityIncidentDedupeIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Tin trùng lọt qua bước kiểm tra qua REST /api/incidents/ingest -> 409 (GlobalExceptionHandler sẵn có)")
-    void duplicatePassingPreCheck_restIngestReturns409() throws Exception {
-        String eventId = eventIdPrefix + "-REST";
-        String json = payload(eventId);
-        String token = jwtTokenProvider.generateToken(adminUser);
+    @DisplayName("Đã xóa POST /api/incidents/ingest -> Guard gọi vào bị từ chối, không tạo sự cố")
+    void guardCallingRemovedIngestEndpoint_rejected() throws Exception {
+        User guardUser = userRepository.save(User.builder()
+                .userCode("GDDD-" + suffix)
+                .fullName("Guard " + suffix)
+                .email("gddd-" + suffix + "@fpt.edu.vn")
+                .role(Role.GUARD)
+                .accessLevel(2)
+                .isActive(true)
+                .build());
+        try {
+            String eventId = eventIdPrefix + "-GUARD-REJECT";
+            String token = jwtTokenProvider.generateToken(guardUser);
 
-        MvcResult result = whileOtherTransactionHoldsSameEventId(eventId, () -> mockMvc.perform(post("/api/incidents/ingest")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json))
-                .andReturn());
-
-        assertEquals(409, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        assertEquals(1, countByEventId(eventId));
-    }
-
-    @Test
-    @DisplayName("Gửi lại cùng event_id qua REST -> lần 2 trả sự cố cũ (201 như cũ), không tạo thêm")
-    void sameEventIdTwice_rest_returnsExisting() throws Exception {
-        String eventId = eventIdPrefix + "-REST2";
-        String json = payload(eventId);
-        String token = jwtTokenProvider.generateToken(adminUser);
-
-        for (int i = 0; i < 2; i++) {
             MvcResult result = mockMvc.perform(post("/api/incidents/ingest")
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(json))
+                            .content(payload(eventId)))
                     .andReturn();
-            assertEquals(201, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        }
 
-        assertEquals(1, countByEventId(eventId));
-        assertEquals(1, countEscalations(eventId));
+            int status = result.getResponse().getStatus();
+            assertTrue(status >= 400, "Expected client/error rejection status when Guard calls /api/incidents/ingest, got: " + status);
+            assertEquals(0, countByEventId(eventId));
+        } finally {
+            userRepository.deleteById(guardUser.getId());
+        }
     }
 }

@@ -106,6 +106,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/access-control/check-entry", "/api/internal/**").permitAll()
                         .requestMatchers("/ws-security/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // BE-03: thẻ <video> không gửi header Authorization; controller bắt buộc query token ngắn hạn
                         .requestMatchers(HttpMethod.GET, "/api/cameras/recordings/stream").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/cameras/recordings/thumbnail").permitAll()

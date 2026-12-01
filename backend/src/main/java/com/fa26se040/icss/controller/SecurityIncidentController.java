@@ -3,7 +3,6 @@ package com.fa26se040.icss.controller;
 import com.fa26se040.icss.dto.common.ApiResponse;
 import com.fa26se040.icss.dto.incident.IncidentClaimResponse;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
-import com.fa26se040.icss.dto.incident.IncidentEventDto;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.exception.IncidentClaimNotAllowedException;
@@ -145,24 +144,5 @@ public class SecurityIncidentController {
         // Guard marking incident alert as seen does NOT cut video anymore.
         // Incident recording is managed by AI Service (starts 2s after detection, ends when detection ceases).
         return ResponseEntity.ok(ApiResponse.success("ALL_ACKNOWLEDGED", "Đã xác nhận xem tất cả sự cố"));
-    }
-
-    /**
-     * [PRODUCTION HOOK] Endpoint chính thức để AI Service (Python) bắn sự cố trực tiếp qua HTTP REST (Webhook)
-     * Chạy song song hoặc dự phòng cho Kafka Consumer khi tích hợp luồng phát hiện AI thực tế.
-     */
-    @PostMapping("/ingest")
-    @PreAuthorize("hasAnyRole('ADMIN', 'GUARD')")
-    public ResponseEntity<ApiResponse<IncidentDetailResponse>> ingestDirectFromAiService(
-            @RequestBody IncidentEventDto event
-    ) {
-        log.info("Direct ingest incident from AI Service for camera [{}] type [{}]", event.getCameraCode(), event.getEventType());
-        IncidentDetailResponse response = securityIncidentService.ingestIncident(event);
-        if (response == null) {
-            return ResponseEntity.status(HttpStatus.OK)
-                    .body(ApiResponse.success(null, "Camera đã ngừng hoạt động (DECOMMISSIONED), sự cố được bỏ qua"));
-        }
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.success(response, "Sự cố an ninh đã được tiếp nhận và phát sóng toàn hệ thống"));
     }
 }
