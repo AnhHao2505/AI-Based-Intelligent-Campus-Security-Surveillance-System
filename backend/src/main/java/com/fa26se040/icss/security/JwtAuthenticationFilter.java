@@ -57,14 +57,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    // Chỉ nhận JWT qua header Authorization: Bearer. Không đọc query param `token` (JWT trong URL lọt vào
+    // access log, lịch sử trình duyệt, Referer). Query `token` của stream / ghi hình là token HMAC ngắn hạn,
+    // CameraController tự kiểm.
     private String getJwtFromRequest(HttpServletRequest request) {
         String bearerToken = request.getHeader("Authorization");
         if (StringUtils.hasText(bearerToken) && bearerToken.startsWith("Bearer ")) {
             return bearerToken.substring(7);
-        }
-        String paramToken = request.getParameter("token");
-        if (StringUtils.hasText(paramToken)) {
-            return paramToken;
         }
         return null;
     }
