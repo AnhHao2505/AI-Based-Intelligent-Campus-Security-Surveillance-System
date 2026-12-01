@@ -24,7 +24,7 @@ def test_check_camera_access_reads_and_caches_source():
         }
     }
 
-    with patch("requests.post", return_value=mock_resp):
+    with patch("requests.Session.post", return_value=mock_resp):
         res = matcher.check_camera_access("CAM-001", "SE123456", skip_cache=True)
         # (allowed, reason, area_name, source, deny_reason)
         assert len(res) == 5
@@ -58,7 +58,7 @@ def test_check_camera_access_missing_source_is_none():
         }
     }
 
-    with patch("requests.post", return_value=mock_resp):
+    with patch("requests.Session.post", return_value=mock_resp):
         res = matcher.check_camera_access("CAM-001", "SE999999", skip_cache=True)
         assert len(res) == 5
         allowed, reason, area_name, source, deny_reason = res

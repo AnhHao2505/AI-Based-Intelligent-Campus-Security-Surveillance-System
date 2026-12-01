@@ -154,12 +154,12 @@ def test_check_entry_timeout_after_hours_marked_distinctly():
     the timeout behind 'Lý do: Ngoài giờ hoạt động'; it must carry verification_status='UNVERIFIED_TIMEOUT'
     and clearly state Backend không phản hồi in details.
     """
-    with patch("src.core.face_matcher.FaceMatcher._get_connection"):
+    with patch("src.core.shared_face_cache.SharedFaceCache._refresh_cache_via_api", return_value=False):
         matcher = FaceMatcher(db_host="localhost", db_port=5432, db_user="u", db_pass="p", db_name="d")
     matcher.public_camera_codes = set()
     matcher.camera_area_map = {"CAM-005": "Phòng Server"}
 
-    with patch("requests.post", side_effect=requests.exceptions.ReadTimeout("timeout 1.5s")):
+    with patch("requests.Session.post", side_effect=requests.exceptions.ReadTimeout("timeout 1.5s")):
         res = matcher.check_camera_access("CAM-005", "EMP001", skip_cache=True)
 
     assert res[0] is False

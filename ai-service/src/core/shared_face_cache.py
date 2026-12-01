@@ -195,16 +195,9 @@ class SharedFaceCache:
         Hoán đổi nguyên tử (Atomic snapshot swap).
         Trả về True nếu nạp thành công, False nếu thất bại (giữ nguyên cache cũ).
         """
-        # Nếu đang trong unit test mock _get_connection hoặc có get_connection_fn tường minh
-        is_mocked_db = (
-            get_connection_fn is not None or
-            hasattr(self._get_connection, "mock_calls") or
-            hasattr(self._get_connection, "assert_called") or
-            type(self._get_connection).__name__ in ("MagicMock", "Mock")
-        )
-        if is_mocked_db:
-            fn = get_connection_fn if get_connection_fn is not None else self._get_connection
-            return self._refresh_cache_via_db(get_connection_fn=fn)
+        # Chỉ nạp thẳng từ DB khi nơi gọi truyền get_connection_fn tường minh
+        if get_connection_fn is not None:
+            return self._refresh_cache_via_db(get_connection_fn=get_connection_fn)
 
         # Mặc định: nạp qua HTTP API nội bộ của Backend (/api/internal/ai/sync-data)
         return self._refresh_cache_via_api(sync_url=sync_url)

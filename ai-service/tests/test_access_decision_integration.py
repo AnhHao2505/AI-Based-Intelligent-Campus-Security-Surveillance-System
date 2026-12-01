@@ -35,7 +35,7 @@ class TestAccessDecisionIntegration(unittest.TestCase):
             {"code": "LOCKED01", "full_name": "Tài Khoản Bị Khóa", "vector": [0.0]*512, "is_active": False}
         ]
 
-    @patch('requests.post')
+    @patch('requests.Session.post')
     def test_check_camera_access_allowed(self, mock_post):
         """Test khi Backend checkEntry trả về ALLOWED"""
         mock_resp = MagicMock()
@@ -67,7 +67,7 @@ class TestAccessDecisionIntegration(unittest.TestCase):
         self.assertEqual(source2, "ASSIGNED_PERSONNEL")
         mock_post.assert_not_called()
 
-    @patch('requests.post')
+    @patch('requests.Session.post')
     def test_check_camera_access_denied(self, mock_post):
         """Test khi Backend checkEntry trả về DENIED (Không có quyền vào phòng)"""
         mock_resp = MagicMock()
@@ -91,7 +91,7 @@ class TestAccessDecisionIntegration(unittest.TestCase):
         self.assertEqual(area_name, "Phòng Lab 01")
         self.assertEqual(source, "NONE")
 
-    @patch('requests.post', side_effect=Exception("Backend connection refused"))
+    @patch('requests.Session.post', side_effect=Exception("Backend connection refused"))
     def test_backend_error_stale_cache_allowed_expired_61s_restricted_area_fails_closed(self, mock_post):
         """3) backend lỗi + cache allowed=True đã hết hạn 61 giây, camera khu hạn chế → allowed=False"""
         now = time.time()
@@ -102,7 +102,7 @@ class TestAccessDecisionIntegration(unittest.TestCase):
         self.assertFalse(allowed)
         self.assertIn("Backend không phản hồi", reason)
 
-    @patch('requests.post', side_effect=Exception("Backend connection refused"))
+    @patch('requests.Session.post', side_effect=Exception("Backend connection refused"))
     def test_backend_error_stale_cache_denied_expired_300s_reused(self, mock_post):
         """4) backend lỗi + cache allowed=False đã hết hạn 300 giây → dùng lại (allowed=False, lý do có "[Backend không phản hồi")"""
         now = time.time()

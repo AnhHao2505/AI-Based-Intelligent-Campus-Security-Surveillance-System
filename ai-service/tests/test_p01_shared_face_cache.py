@@ -113,7 +113,7 @@ def test_atomic_swap_and_exponential_backoff():
     mock_conn.cursor.return_value = mock_cur
 
     with patch.object(cache, "_get_connection", return_value=mock_conn):
-        assert cache.refresh_cache() is True
+        assert cache.refresh_cache(get_connection_fn=cache._get_connection) is True
         assert len(cache.cached_faces) == 1
         assert cache.cached_faces[0]["code"] == "U01"
         assert cache.cached_matrix is not None
@@ -123,22 +123,22 @@ def test_atomic_swap_and_exponential_backoff():
     # 2. DB gặp sự cố kết nối
     with patch.object(cache, "_get_connection", side_effect=RuntimeError("DB Connection Lost")):
         # Lần fail 1
-        assert cache.refresh_cache() is False
+        assert cache.refresh_cache(get_connection_fn=cache._get_connection) is False
         # Vẫn giữ nguyên cache cũ (không mất dữ liệu)
         assert len(cache.cached_faces) == 1
         assert cache.cached_faces[0]["code"] == "U01"
         assert cache._current_backoff == 4.0
 
         # Lần fail 2
-        assert cache.refresh_cache() is False
+        assert cache.refresh_cache(get_connection_fn=cache._get_connection) is False
         assert cache._current_backoff == 8.0
 
         # Lần fail 3, 4, 5
-        cache.refresh_cache() # 16.0
-        cache.refresh_cache() # 32.0
-        cache.refresh_cache() # 60.0 (max)
+        cache.refresh_cache(get_connection_fn=cache._get_connection) # 16.0
+        cache.refresh_cache(get_connection_fn=cache._get_connection) # 32.0
+        cache.refresh_cache(get_connection_fn=cache._get_connection) # 60.0 (max)
         assert cache._current_backoff == 60.0
-        cache.refresh_cache() # vẫn là 60.0
+        cache.refresh_cache(get_connection_fn=cache._get_connection) # vẫn là 60.0
         assert cache._current_backoff == 60.0
         # Dữ liệu cũ vẫn nguyên vẹn
         assert len(cache.cached_faces) == 1
@@ -157,7 +157,7 @@ def test_atomic_swap_and_exponential_backoff():
     mock_conn2.cursor.return_value = mock_cur2
 
     with patch.object(cache, "_get_connection", return_value=mock_conn2):
-        assert cache.refresh_cache() is True
+        assert cache.refresh_cache(get_connection_fn=cache._get_connection) is True
         # Dữ liệu được hoán đổi nguyên tử sang 2 users
         assert len(cache.cached_faces) == 2
         assert cache.cached_matrix.shape == (2, 512)
@@ -187,7 +187,7 @@ def test_np_fromstring_fast_parsing():
     mock_conn.cursor.return_value = mock_cur
 
     with patch.object(cache, "_get_connection", return_value=mock_conn):
-        assert cache.refresh_cache() is True
+        assert cache.refresh_cache(get_connection_fn=cache._get_connection) is True
         assert len(cache.cached_faces) == 1
         parsed_vec = cache.cached_faces[0]["vector"]
         assert isinstance(parsed_vec, np.ndarray)

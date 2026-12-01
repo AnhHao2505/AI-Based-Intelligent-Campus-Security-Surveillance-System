@@ -43,7 +43,7 @@ def test_refresh_cache_closes_conn_and_does_not_advance_last_cache_time_on_error
     mock_conn.cursor.return_value = mock_cur
 
     with patch.object(matcher, "_get_connection", return_value=mock_conn):
-        matcher.refresh_cache()
+        matcher.cache.refresh_cache(get_connection_fn=matcher._get_connection)
         # Connection must be closed
         mock_conn.close.assert_called_once()
         # last_cache_time must NOT be advanced to now (must remain 0 so subsequent calls can retry)
