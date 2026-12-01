@@ -76,6 +76,19 @@ class JwtUserStateIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("JWT hợp lệ gửi qua query ?token= mà không có header Authorization -> không xác thực (401)")
+    void validJwtInQueryParam_withoutHeader_notAuthenticated() throws Exception {
+        User admin = newUser("adm", Role.ADMIN);
+        String jwt = jwtTokenProvider.generateToken(admin);
+
+        mockMvc.perform(get("/api/users/{code}", target.getUserCode()).header("Authorization", "Bearer " + jwt))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/users/{code}", target.getUserCode()).param("token", jwt))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     @DisplayName("S1: vô hiệu hoá tài khoản rồi gọi API bằng token cũ -> 401")
     void deactivatedUser_oldTokenRejected() throws Exception {
         User admin = newUser("adm", Role.ADMIN);
