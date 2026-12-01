@@ -100,6 +100,8 @@ Tất cả câu lệnh thực hiện từ thư mục gốc của dự án (`d:/D
 > Khi chạy frontend ở địa chỉ khác `http://localhost:5173` (máy chủ demo, tên miền thật), đặt `APP_FRONTEND_BASE_URL` (địa chỉ gắn vào link đặt lại mật khẩu trong e-mail) và `APP_CORS_ALLOWED_ORIGINS` (các origin được gọi API, phân tách bằng dấu phẩy) trong `.env`. Bỏ trống thì dùng cổng dev 5173 / 5174 / 3000.
 >
 > pgAdmin tách sang `docker-compose.tools.yml`: không chạy cùng `docker compose up -d`, chỉ nghe trên `127.0.0.1:5050`, không tự khởi động lại. **Trước khi bật phải điền `PGADMIN_DEFAULT_EMAIL` và `PGADMIN_DEFAULT_PASSWORD` trong `.env`**; thiếu thì lệnh có `docker-compose.tools.yml` báo lỗi `required variable PGADMIN_DEFAULT_EMAIL is missing a value`. Lệnh chỉ dùng file chính không cần hai biến này.
+>
+> **MinIO build từ mã nguồn:** MinIO đã ngừng phát hành image Docker (`minio/minio:latest` không kéo được trên máy mới), nên service `minio` build từ `minio/Dockerfile`, cùng bản `RELEASE.2025-09-07T16-13-09Z` với bản cloud trên Railway, thành image cục bộ `sep/minio:RELEASE.2025-09-07T16-13-09Z`. Lần đầu `docker compose up` sẽ build image này: mất vài phút, cần mạng tới GitHub (tải mã nguồn MinIO) và Docker Hub (`golang:1.24.6-alpine`, `alpine:3`). Có thể build trước bằng `docker compose build minio`. Dữ liệu trong volume `miniodata` giữ nguyên vì cùng phiên bản MinIO.
 
 ```bash
 # 1. Khởi động toàn bộ 7 container ngầm
@@ -179,7 +181,7 @@ Dự án đã tích hợp sẵn dịch vụ MinIO trong file `docker-compose.yml
 
 Bước 1: Mở terminal tại thư mục gốc dự án (`AI-Based-Intelligent-Campus-Security-Surveillance-System`).
 
-Bước 2: Khởi chạy container MinIO:
+Bước 2: Khởi chạy container MinIO (lần đầu sẽ build image từ `minio/Dockerfile`, mất vài phút, xem ghi chú "MinIO build từ mã nguồn" ở mục "4. Cẩm Nang Câu Lệnh Vận Hành"):
 docker-compose up -d minio
 
 Bước 3: Kiểm tra trạng thái container:
@@ -192,7 +194,8 @@ Bước 5: Dừng dịch vụ MinIO khi không sử dụng:
 docker-compose stop minio
 
 2.2. Sử dụng Docker Command độc lập (Chỉ chạy MinIO container lẻ)
-Nếu bạn chỉ muốn chạy duy nhất một container MinIO độc lập mà không cần docker-compose:
+Nếu bạn chỉ muốn chạy duy nhất một container MinIO độc lập mà không cần docker-compose
+(build image trước bằng `docker compose build minio`; image `minio/minio` trên Docker Hub không còn phát hành):
 
 docker run -d \
  --name minio-server \
@@ -201,7 +204,7 @@ docker run -d \
  -e "MINIO_ROOT_USER=${MINIO_ROOT_USER}" \
  -e "MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}" \
  -v minio_data:/data \
- minio/minio server /data --console-address ":9001"
+ sep/minio:RELEASE.2025-09-07T16-13-09Z server /data --console-address ":9001"
 
 ================================================================================ 4. KẾT NỐI VÀ KIỂM TRA HỆ THỐNG
 

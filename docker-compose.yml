@@ -25,8 +25,12 @@ services:
   # 2. pgAdmin 4 — tách sang docker-compose.tools.yml (tuỳ chọn, cách bật xem SYSTEM_GUIDE.md mục 4)
 
   # 3. MinIO — Lưu trữ ảnh khuôn mặt, ảnh bằng chứng vi phạm (S3-compatible)
+  #    MinIO ngừng phát hành image Docker: build từ mã nguồn (minio/Dockerfile, cùng bản với Railway).
+  #    Tên image cục bộ để không trùng image trên Docker Hub.
   minio:
-    image: minio/minio:latest
+    build:
+      context: ./minio
+    image: sep/minio:RELEASE.2025-09-07T16-13-09Z
     container_name: sep_minio
     restart: always
     environment:
@@ -40,7 +44,8 @@ services:
     volumes:
       - miniodata:/data
     healthcheck:
-      test: [ "CMD", "mc", "ready", "local" ]
+      # Image build từ mã nguồn không có mc; wget của busybox có sẵn trong alpine:3
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:9000/minio/health/live" ]
       interval: 5s
       timeout: 5s
       retries: 5
