@@ -28,6 +28,10 @@ const _me = {
 class FakeIncidentService extends IncidentService {
   final Map<String, IncidentModel> server = {};
   bool resolveFails = false;
+  int resolveFailStatus = 409;
+  String resolveFailMessage = 'Sự cố đã được xử lý';
+  String? lastOutcome;
+  String? lastCategory;
 
   /// Chạy sau [afterClaimHops] lượt microtask kể từ lúc claim trả về: rơi vào lúc provider đã lấy idx
   /// và đang chờ StorageHelper.getUser().
@@ -74,6 +78,8 @@ class FakeIncidentService extends IncidentService {
     String? resolutionNotes,
     String? evidenceImageUrl,
   }) async {
+    lastOutcome = outcome;
+    lastCategory = resolutionCategory;
     if (resolveFails) {
       final options = RequestOptions(
         path: '/api/incidents/$incidentId/resolve',
@@ -82,8 +88,8 @@ class FakeIncidentService extends IncidentService {
         requestOptions: options,
         response: Response(
           requestOptions: options,
-          statusCode: 409,
-          data: {'message': 'Sự cố đã được xử lý'},
+          statusCode: resolveFailStatus,
+          data: {'message': resolveFailMessage},
         ),
         type: DioExceptionType.badResponse,
       );
@@ -349,8 +355,8 @@ void main() {
   });
 
   group('Panel "BÁO CÁO XỬ LÝ HIỆN TRƯỜNG"', () {
-    /// Mở màn danh sách với 1 sự cố đang do bảo vệ này xử lý, mở panel và bấm "Xử lý xong".
-    Future<void> openSheetAndSubmit(WidgetTester tester) async {
+    /// Mở màn danh sách với 1 sự cố đang do bảo vệ này xử lý và mở form báo cáo trong panel.
+    Future<void> openSheet(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1400, 2000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -380,8 +386,33 @@ void main() {
       await tester.tap(find.text('Báo cáo xử lý'));
       await tester.pumpAndSettle();
       expect(find.text('BÁO CÁO XỬ LÝ HIỆN TRƯỜNG'), findsOneWidget);
+    }
 
+    /// Mở panel như [openSheet] rồi bấm "Xử lý xong" với lựa chọn mặc định.
+    Future<void> openSheetAndSubmit(WidgetTester tester) async {
+      await openSheet(tester);
       await tester.tap(find.text('Xử lý xong'));
+      await tester.pumpAndSettle();
+    }
+
+    DropdownButton<String> categoryDropdown(WidgetTester tester) => tester
+        .widget<DropdownButton<String>>(find.byType(DropdownButton<String>));
+
+    List<String?> categoryItems(WidgetTester tester) =>
+        categoryDropdown(tester).items!.map((item) => item.value).toList();
+
+    // ElevatedButton.icon dựng lớp con riêng nên tìm theo predicate, không theo byType
+    ElevatedButton submitButton(WidgetTester tester) => tester.widget(
+      find.ancestor(
+        of: find.text('Xử lý xong'),
+        matching: find.byWidgetPredicate((w) => w is ElevatedButton),
+      ),
+    );
+
+    Future<void> chooseCategory(WidgetTester tester, String label) async {
+      await tester.tap(find.byType(DropdownButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
       await tester.pumpAndSettle();
     }
 
@@ -409,8 +440,91 @@ void main() {
       expect(find.text('Xử lý xong'), findsOneWidget);
       expect(provider.activeIncident?.id, equals('inc-1'));
       expect(find.text('Sự cố đã được xử lý'), findsOneWidget);
+      // Người dùng thấy được lỗi: không bị panel (route modal) che
+      expect(find.text('Sự cố đã được xử lý').hitTestable(), findsOneWidget);
 
       provider.dispose();
     });
+
+    testWidgets(
+      'Dropdown chỉ hiện biện pháp hợp lệ; về "Có sự cố" thì FALSE_ALARM bị đặt lại trống, chưa gửi được',
+      (tester) async {
+        await openSheet(tester);
+
+        // Mặc định: Có sự cố + Nhắc nhở & giải tán; không có Báo động giả trong danh sách
+        expect(categoryDropdown(tester).value, equals('REMINDED_DISPERSED'));
+        expect(categoryItems(tester), isNot(contains('FALSE_ALARM')));
+        expect(categoryItems(tester), hasLength(5));
+
+        // Báo động giả / Nhầm: gợi ý sẵn FALSE_ALARM, danh sách đủ 6 mục
+        await tester.tap(find.text('Báo động giả / Nhầm'));
+        await tester.pumpAndSettle();
+        expect(categoryDropdown(tester).value, equals('FALSE_ALARM'));
+        expect(categoryItems(tester), contains('FALSE_ALARM'));
+        expect(categoryItems(tester), hasLength(6));
+
+        // Quay lại Có sự cố: FALSE_ALARM không hợp lệ -> trống, hiện gợi ý, nút gửi bị khoá
+        await tester.tap(find.text('Có sự cố (Xác thực)'));
+        await tester.pumpAndSettle();
+        expect(categoryDropdown(tester).value, isNull);
+        expect(categoryItems(tester), isNot(contains('FALSE_ALARM')));
+        expect(find.text('Chọn biện pháp xử lý'), findsOneWidget);
+        expect(submitButton(tester).onPressed, isNull);
+
+        // Chọn lại biện pháp hợp lệ -> gửi được đúng tổ hợp
+        await chooseCategory(tester, 'Áp tải ra khỏi khu vực');
+        expect(categoryDropdown(tester).value, equals('ESCORTED_OUT'));
+        expect(submitButton(tester).onPressed, isNotNull);
+        await tester.tap(find.text('Xử lý xong'));
+        await tester.pumpAndSettle();
+        expect(service.lastOutcome, equals('VERIFIED'));
+        expect(service.lastCategory, equals('ESCORTED_OUT'));
+
+        provider.dispose();
+      },
+    );
+
+    testWidgets('Đổi kết quả khi biện pháp còn hợp lệ: giữ nguyên biện pháp', (
+      tester,
+    ) async {
+      await openSheet(tester);
+
+      await tester.tap(find.text('Báo động giả / Nhầm'));
+      await tester.pumpAndSettle();
+      await chooseCategory(tester, 'Tạm giữ / Báo cấp trên');
+      expect(categoryDropdown(tester).value, equals('DETAINED_ESCALATED'));
+
+      await tester.tap(find.text('Có sự cố (Xác thực)'));
+      await tester.pumpAndSettle();
+      expect(categoryDropdown(tester).value, equals('DETAINED_ESCALATED'));
+      expect(submitButton(tester).onPressed, isNotNull);
+
+      provider.dispose();
+    });
+
+    testWidgets(
+      'Backend trả 400: hiện đúng thông điệp của backend trong panel, người dùng thấy được',
+      (tester) async {
+        const backendMessage =
+            'Không thể đóng sự cố với kết quả "Có sự cố (Xác thực)" và biện pháp "Báo động giả / Nhầm lẫn" '
+            '(VERIFIED + FALSE_ALARM). Nếu là báo động giả, hãy chọn kết quả "Báo động giả / Nhầm"; '
+            'nếu sự cố có thật, hãy chọn biện pháp xử lý khác.';
+        service.resolveFails = true;
+        service.resolveFailStatus = 400;
+        service.resolveFailMessage = backendMessage;
+
+        await openSheetAndSubmit(tester);
+
+        expect(find.text('BÁO CÁO XỬ LÝ HIỆN TRƯỜNG'), findsOneWidget);
+        expect(provider.activeIncident?.id, equals('inc-1'));
+        expect(find.text(backendMessage).hitTestable(), findsOneWidget);
+
+        // Đổi biện pháp thì lỗi cũ được xoá
+        await chooseCategory(tester, 'Lập biên bản vi phạm');
+        expect(find.text(backendMessage), findsNothing);
+
+        provider.dispose();
+      },
+    );
   });
 }

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../models/incident_model.dart';
+import '../models/incident_resolution_rules.dart';
 import '../providers/incident_provider.dart';
 import '../../../core/widgets/authorized_network_image.dart';
 
@@ -40,18 +41,12 @@ class IncidentDetailSheet extends StatefulWidget {
 
 class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
   bool _isExpanded = false;
-  String _outcome = 'VERIFIED';
-  String _category = 'REMINDED_DISPERSED';
+  String _outcome = IncidentResolutionRules.outcomeVerified;
+  // null = chưa chọn biện pháp (bị đặt lại khi đổi kết quả), chưa gửi được
+  String? _category = 'REMINDED_DISPERSED';
+  // Lỗi lần gửi gần nhất, hiện ngay trong panel (SnackBar của trang bên dưới bị panel modal che)
+  String? _submitError;
   final TextEditingController _notesController = TextEditingController();
-
-  final Map<String, String> _categoryLabels = {
-    'REMINDED_DISPERSED': 'Nhắc nhở & giải tán',
-    'ESCORTED_OUT': 'Áp tải ra khỏi khu vực',
-    'REPORT_FILED': 'Lập biên bản vi phạm',
-    'DETAINED_ESCALATED': 'Tạm giữ / Báo cấp trên',
-    'FALSE_ALARM': 'Báo động giả / Nhầm lẫn',
-    'OTHER': 'Khác',
-  };
 
   @override
   void dispose() {
@@ -59,14 +54,30 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
     super.dispose();
   }
 
+  /// Đổi kết quả; biện pháp không còn hợp lệ với kết quả mới thì để trống (quy tắc ở IncidentResolutionRules).
+  /// [presetCategory]: biện pháp gợi ý sẵn khi chọn kết quả này.
+  void _selectOutcome(String outcome, {String? presetCategory}) {
+    setState(() {
+      _outcome = outcome;
+      _category = IncidentResolutionRules.categoryAfterOutcomeChange(
+        outcome,
+        presetCategory ?? _category,
+      );
+      _submitError = null;
+    });
+  }
+
   void _submitResolution(BuildContext context) async {
+    final category = _category;
+    if (category == null) return;
     final provider = context.read<IncidentProvider>();
     final messenger = ScaffoldMessenger.of(context);
     final route = ModalRoute.of(context);
     final navigator = Navigator.of(context);
+    setState(() => _submitError = null);
     final success = await provider.resolveIncident(
       outcome: _outcome,
-      resolutionCategory: _category,
+      resolutionCategory: category,
       resolutionNotes: _notesController.text.trim().isNotEmpty
           ? _notesController.text.trim()
           : null,
@@ -86,18 +97,18 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
         ),
       );
     } else if (provider.errorMessage != null) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(provider.errorMessage!),
-          backgroundColor: const Color(0xFFEF4444),
-        ),
-      );
+      // Thông điệp lấy nguyên từ body lỗi backend (ApiClient.formatError -> message)
+      setState(() => _submitError = provider.errorMessage);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<IncidentProvider>();
+    // Dropdown chỉ hiện biện pháp hợp lệ với kết quả đang chọn
+    final allowedCategories = IncidentResolutionRules.allowedCategories(
+      _outcome,
+    );
 
     return Material(
       elevation: 16,
@@ -302,7 +313,11 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                           fontWeight: FontWeight.w600,
                         ),
                         onSelected: (val) {
-                          if (val) setState(() => _outcome = 'VERIFIED');
+                          if (val) {
+                            _selectOutcome(
+                              IncidentResolutionRules.outcomeVerified,
+                            );
+                          }
                         },
                       ),
                     ),
@@ -332,10 +347,11 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                         ),
                         onSelected: (val) {
                           if (val) {
-                            setState(() {
-                              _outcome = 'DISMISSED';
-                              _category = 'FALSE_ALARM';
-                            });
+                            _selectOutcome(
+                              IncidentResolutionRules.outcomeDismissed,
+                              presetCategory:
+                                  IncidentResolutionRules.categoryFalseAlarm,
+                            );
                           }
                         },
                       ),
@@ -347,6 +363,10 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                 // Resolution Category Dropdown
                 DropdownButtonFormField<String>(
                   initialValue: _category,
+                  hint: const Text(
+                    'Chọn biện pháp xử lý',
+                    style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                  ),
                   dropdownColor: const Color(0xFF1E293B),
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                   iconEnabledColor: const Color(0xFF94A3B8),
@@ -375,11 +395,11 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
-                  items: _categoryLabels.entries.map((e) {
+                  items: allowedCategories.map((category) {
                     return DropdownMenuItem<String>(
-                      value: e.key,
+                      value: category,
                       child: Text(
-                        e.value,
+                        IncidentResolutionRules.categoryLabels[category]!,
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
@@ -388,7 +408,12 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                     );
                   }).toList(),
                   onChanged: (val) {
-                    if (val != null) setState(() => _category = val);
+                    if (val != null) {
+                      setState(() {
+                        _category = val;
+                        _submitError = null;
+                      });
+                    }
                   },
                 ),
                 const SizedBox(height: 10),
@@ -419,6 +444,40 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                // Lỗi gửi báo cáo (vd. 400 từ backend), hiện trong panel để không bị che
+                if (_submitError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444).withAlpha(38),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: const Color(0xFFEF4444)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.error_outline,
+                          size: 16,
+                          color: Color(0xFFFCA5A5),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _submitError!,
+                            style: const TextStyle(
+                              color: Color(0xFFFCA5A5),
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
               ],
 
               // Actions Row
@@ -475,7 +534,8 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                     Expanded(
                       flex: 3,
                       child: ElevatedButton.icon(
-                        onPressed: provider.isResolveLoading
+                        onPressed:
+                            provider.isResolveLoading || _category == null
                             ? null
                             : () => _submitResolution(context),
                         icon: provider.isResolveLoading
