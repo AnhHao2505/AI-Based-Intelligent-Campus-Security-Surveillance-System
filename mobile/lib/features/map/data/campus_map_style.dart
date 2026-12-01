@@ -34,6 +34,7 @@ String colorHex(Color c) {
 const String campusRoomLayerId = 'campus-room-layer';
 const String campusPinsLayerId = 'campus-pins-layer';
 const String campusRoomLabelsLayerId = 'campus-room-labels-layer';
+const String campusBuildingLabelsLayerId = 'campus-building-labels-layer';
 const String campusIncidentPinLayerId = 'campus-incident-pin-layer';
 
 /// Quầng đỏ đứng yên dưới ghim sự cố (cùng nguồn với lớp ghim sự cố), không nhận chạm: chạm vẫn rơi vào ghim sự cố.
@@ -57,6 +58,7 @@ const List<String> campusLayerOrder = [
   'campus-route-outline',
   'campus-route-line',
   'campus-route-direct',
+  campusBuildingLabelsLayerId,
   campusPinsLayerId,
   campusIncidentHaloLayerId,
   campusRoomLabelsLayerId,

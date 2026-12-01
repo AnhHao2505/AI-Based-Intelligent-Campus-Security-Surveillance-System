@@ -273,7 +273,9 @@ CampusRoute planCampusRoute({
     final n = _nearest(graph.nodes.where((x) => x.isOutdoor), gps.latitude, gps.longitude);
     if (n != null) {
       nearestOutdoorDistanceMeters = _dist(gps.latitude, gps.longitude, n);
-      if (wantOutdoor && nearestOutdoorDistanceMeters <= kGpsFarFromCampusMeters) {
+      // Nếu <= 450m: dùng GPS ngoài trời chuẩn. Nếu > 450m nhưng người dùng chủ động chọn
+      // "Đang ở ngoài sân (Tầng G)" (forceOutdoorStart): cho phép nối thẳng từ GPS xa tới cổng khuôn viên để test.
+      if (wantOutdoor && (forceOutdoorStart || nearestOutdoorDistanceMeters <= kGpsFarFromCampusMeters)) {
         outdoorStart = n;
       }
     }
@@ -290,6 +292,10 @@ CampusRoute planCampusRoute({
     mode = CampusRouteStartMode.outdoorGps;
     startPoint = CampusRoutePoint(gps!, building: 'OUTDOOR', floorOrder: 0);
     startCandidates = [outdoorStart];
+    if (nearestOutdoorDistanceMeters != null && nearestOutdoorDistanceMeters > kGpsFarFromCampusMeters) {
+      final km = (nearestOutdoorDistanceMeters / 1000).toStringAsFixed(1);
+      routeWarning = 'GPS đang cách khuôn viên ~$km km — đang nối thẳng tới khuôn viên để dẫn đường.';
+    }
   } else {
     mode = CampusRouteStartMode.selectedFloor;
     startBuilding = gpsBuilding ?? canonical(selectedBuilding);

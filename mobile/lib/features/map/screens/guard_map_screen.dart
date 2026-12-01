@@ -2,7 +2,7 @@ import 'dart:math' show Point, max;
 
 import 'package:flutter/foundation.dart' show kDebugMode, listEquals;
 import 'package:material_ui/material_ui.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
@@ -40,6 +40,8 @@ const String _guardSource = 'campus-guard';
 const String _routeSource = 'campus-route';
 const String _portalsSource = 'campus-portals';
 const String _roomLabelsSource = 'campus-room-labels';
+const String _buildingLabelsSource = 'campus-building-labels';
+const String _buildingLabelsLayer = campusBuildingLabelsLayerId;
 
 /// Ảnh symbol đã vẽ (PNG), dùng lại khi style nạp lại / mở lại màn; chỉ vẽ một lần cho mỗi id.
 final Map<String, CampusSprite> _spriteCache = {};
@@ -84,7 +86,7 @@ class GuardMapScreen extends StatefulWidget {
 }
 
 class _GuardMapScreenState extends State<GuardMapScreen>
-    with PeerClaimNoticeMixin {
+    with PeerClaimNoticeMixin, WidgetsBindingObserver {
   late final MapProvider _provider;
   ml.MapLibreMapController? _map;
   bool _styleReady = false;
@@ -97,6 +99,7 @@ class _GuardMapScreenState extends State<GuardMapScreen>
   String? _pinsKey;
   String? _portalsKey;
   String? _labelsKey;
+  String? _buildingLabelsKey;
   Set<String> _matchedRoomAreaIds = const {};
   bool _syncing = false;
 
@@ -120,6 +123,7 @@ class _GuardMapScreenState extends State<GuardMapScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _provider = context.read<MapProvider>();
     _provider.addListener(_onProviderChanged);
 
@@ -148,7 +152,15 @@ class _GuardMapScreenState extends State<GuardMapScreen>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _provider.initLocation();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _provider.removeListener(_onProviderChanged);
     super.dispose();
   }
@@ -227,44 +239,39 @@ class _GuardMapScreenState extends State<GuardMapScreen>
     );
   }
 
-  void _syncCameraBearing() {
-    final b = _map?.cameraPosition?.bearing;
-    if (b != null &&
-        b.isFinite &&
-        (b - _cameraBearing).abs() > 0.5 &&
-        mounted) {
+  bool get _isMapRotated {
+    final norm = ((_cameraBearing % 360) + 540) % 360 - 180;
+    return norm.abs() > 1.0;
+  }
+
+  void _updateBearing(double? b) {
+    if (b != null && b.isFinite && (b - _cameraBearing).abs() > 0.5 && mounted) {
       setState(() => _cameraBearing = b);
     }
   }
 
-  /// Xoay góc nhìn 2D theo chiều kim đồng hồ 45° (giữ nguyên mặt phẳng tilt = 0°).
-  void _rotate2dStep() {
-    final map = _map;
-    if (map == null || !_styleReady) return;
-    if (_isFollowingGps && mounted) setState(() => _isFollowingGps = false);
-    final cur = map.cameraPosition;
-    final currentBearing = cur?.bearing ?? _cameraBearing;
-    final nextBearing = ((currentBearing + 45) % 360);
-    setState(() => _cameraBearing = nextBearing);
-    map.animateCamera(
-      ml.CameraUpdate.newCameraPosition(
-        ml.CameraPosition(
-          target:
-              cur?.target ??
-              ml.LatLng(
-                _provider.visibleCampusCenter?.latitude ?? 10.8405,
-                _provider.visibleCampusCenter?.longitude ?? 106.8112,
-              ),
-          zoom: cur?.zoom ?? 18.0,
-          tilt: campusDefaultTilt,
-          bearing: nextBearing,
-        ),
-      ),
-      duration: const Duration(milliseconds: 280),
-    );
+  void _syncCameraBearing() => _updateBearing(_map?.cameraPosition?.bearing);
+
+  /// Bay camera về toà [buildingName] hoặc toàn khuôn viên FPT.
+  void _flyToBuildingOrCampus(String? buildingName) {
+    if (_isFollowingGps && mounted) {
+      setState(() => _isFollowingGps = false);
+    }
+    final c = _provider.visibleCampus ?? _provider.campus;
+    final b = c?.boundsForBuilding(buildingName) ??
+        _provider.visibleCampusBounds ??
+        _provider.campus?.bounds;
+    if (b != null) {
+      _fitBounds(b.south, b.west, b.north, b.east);
+      return;
+    }
+    final center = _provider.visibleCampusCenter ?? _provider.campusCenter;
+    if (center != null) {
+      _focusOn(center, 18.0, preserveCamera: false);
+    }
   }
 
-  /// Đưa góc nhìn 2D về hướng Bắc (bearing = 0°, tilt = 0°).
+  /// Đưa góc nhìn 2D về hướng Bắc chuẩn Đông-Tây-Nam-Bắc (bearing = 0°, tilt = 0°).
   void _resetNorth2d() {
     final map = _map;
     if (map == null || !_styleReady) return;
@@ -440,6 +447,10 @@ class _GuardMapScreenState extends State<GuardMapScreen>
   }
 
   Future<void> _toggleFollowGps() async {
+    if (_provider.gpsStatus != GpsStatus.ready) {
+      await _handleGpsPermissionOrService();
+      return;
+    }
     if (_isFollowingGps) {
       if (mounted) setState(() => _isFollowingGps = false);
       return;
@@ -460,6 +471,28 @@ class _GuardMapScreenState extends State<GuardMapScreen>
     }
     final target = _provider.visibleCampusCenter ?? _provider.campusCenter;
     if (target != null) _focusOn(target, 18.0);
+  }
+
+  Future<void> _handleGpsPermissionOrService() async {
+    await _provider.initLocation();
+    if (!mounted) return;
+    final status = _provider.gpsStatus;
+    if (status == GpsStatus.ready) {
+      final gps = _provider.guardLocation;
+      if (gps != null) {
+        setState(() {
+          _isFollowingGps = true;
+          _lastFollowedGps = gps;
+        });
+        _focusOn(gps, 18.3, bearing: _provider.guardHeading);
+      }
+      return;
+    }
+    final msg = status == GpsStatus.serviceDisabled
+        ? 'Vị trí (GPS) trên điện thoại đang tắt. Đang mở Cài đặt vị trí...'
+        : 'Ứng dụng chưa có quyền Vị trí. Đang mở Cài đặt quyền...';
+    _showSnack(msg);
+    await _provider.openLocationOrPermissionSettings();
   }
 
   void _fitRoute(List<LatLng> points) {
@@ -725,6 +758,21 @@ class _GuardMapScreenState extends State<GuardMapScreen>
         filter: _routeDirectFilter,
         enableInteraction: false,
       );
+      // Tên tòa nhà khi zoom ra xa (< roomLabelMinZoom): ẩn tên phòng, hiện tên tòa ở tâm tòa.
+      await map.addGeoJsonSource(_buildingLabelsSource, empty);
+      await map.addSymbolLayer(
+        _buildingLabelsSource,
+        _buildingLabelsLayer,
+        const ml.SymbolLayerProperties(
+          iconImage: ['get', 'imageId'],
+          iconSize: 1.05,
+          iconAllowOverlap: true,
+          iconIgnorePlacement: true,
+          iconOpacity: 0.96,
+        ),
+        maxzoom: roomLabelMinZoom,
+        enableInteraction: false,
+      );
       await map.addGeoJsonSource(_pinsSource, empty);
       await map.addCircleLayer(_pinsSource, _pinsLayer, _areaPinPaint);
       // Quầng đỏ đứng yên dưới ghim sự cố (cùng nguồn với lớp ghim sự cố), không nhận chạm. Nằm DƯỚI tên phòng
@@ -839,7 +887,8 @@ class _GuardMapScreenState extends State<GuardMapScreen>
     if (_styleImages.contains(id)) return;
     var sprite = _spriteCache[id];
     if (sprite == null) {
-      sprite = id.startsWith(roomLabelImagePrefix)
+      sprite = (id.startsWith(roomLabelImagePrefix) ||
+              id.startsWith(buildingLabelImagePrefix))
           ? await renderRoomLabelForImageId(id)
           : await renderPortalIcon(id);
       if (sprite == null) return;
@@ -938,6 +987,32 @@ class _GuardMapScreenState extends State<GuardMapScreen>
           '[MAP] portals ${effectiveBldg ?? 'ALL'}/${p.selectedFloorOrder}: '
           '${(portals['features'] as List).length} điểm, ${sw.elapsedMilliseconds} ms',
         );
+      }
+
+      // Tên tòa nhà khi zoom xa (< roomLabelMinZoom)
+      final bldLabelsKey = '${identityHashCode(campus)}';
+      if (bldLabelsKey != _buildingLabelsKey) {
+        _buildingLabelsKey = bldLabelsKey;
+        final features = <Map<String, dynamic>>[];
+        for (final b in campus?.visibleBuildings ?? const <CampusBuilding>[]) {
+          final bBounds = campus?.boundsForBuilding(b.name);
+          if (bBounds == null) continue;
+          final imageId = '$buildingLabelImagePrefix${b.name}';
+          await _ensureImage(map, imageId);
+          features.add({
+            'type': 'Feature',
+            'id': 'bld_${b.name}',
+            'properties': {'imageId': imageId},
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [bBounds.centerLongitude, bBounds.centerLatitude],
+            },
+          });
+        }
+        await map.setGeoJsonSource(_buildingLabelsSource, {
+          'type': 'FeatureCollection',
+          'features': features,
+        });
       }
 
       // Tên phòng: dựng lại khi đổi toà / tầng / khu đang chọn / danh sách khu (tải lại từ API)
@@ -1107,6 +1182,7 @@ class _GuardMapScreenState extends State<GuardMapScreen>
         hasCampus: provider.campus != null,
         visibleCampus: provider.visibleCampus ?? provider.campus,
         isDebugPinGps: provider.isDebugPinGps,
+        gpsStatus: provider.gpsStatus,
       ),
     );
     final mapProvider = _provider;
@@ -1159,9 +1235,8 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                   trackCameraPosition: true,
                   rotateGesturesEnabled: true,
                   tiltGesturesEnabled: false,
-                  compassEnabled: true,
-                  compassViewPosition: ml.CompassViewPosition.topRight,
-                  compassViewMargins: const Point(14, 146),
+                  // Tắt la bàn mặc định của MapLibre; dùng nút la bàn kim Bắc đỏ chuẩn Google Maps ở góc trên phải khi map bị xoay.
+                  compassEnabled: false,
                   // Đã có OsmAttributionBar riêng ở mép đáy; tắt nút (i) mặc định của MapLibre Android để không mở
                   // dialog trắng trống khi chạm nhầm.
                   attributionEnabled: false,
@@ -1171,6 +1246,7 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                     controller.onFeatureTapped.add(_onFeatureTapped);
                   },
                   onMapClick: kDebugMode ? _onMapClick : null,
+                  onCameraMove: (pos) => _updateBearing(pos.bearing),
                   onCameraIdle: _syncCameraBearing,
                   onStyleLoadedCallback: _onStyleLoaded,
                 );
@@ -1204,26 +1280,34 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                   child: Row(
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.arrow_back_rounded, size: 22),
+                        icon: const Icon(Icons.arrow_back_rounded, size: 21),
                         color: AppColors.txtPrimary(context),
                         onPressed: () => Navigator.pop(context),
                         tooltip: 'Quay lại',
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Bản Đồ Tuần Tra',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.txtPrimary(context),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        visualDensity: VisualDensity.compact,
+                        style: IconButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.all(5),
+                          minimumSize: const Size(32, 32),
                         ),
                       ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Bản Đồ Tuần Tra',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.txtPrimary(context),
+                            ),
+                            maxLines: 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
                       IconButton(
                         key: const ValueKey('map-legend-toggle'),
                         icon: Icon(
@@ -1238,8 +1322,12 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                         onPressed: () =>
                             setState(() => _showLegend = !_showLegend),
                         tooltip: 'Chú giải màu khu vực',
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(),
+                        visualDensity: VisualDensity.compact,
+                        style: IconButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.all(5),
+                          minimumSize: const Size(32, 32),
+                        ),
                       ),
                       if (kDebugMode) ...[
                         const SizedBox(width: 2),
@@ -1257,14 +1345,18 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                           onPressed: () =>
                               setState(() => _isPickGpsMode = !_isPickGpsMode),
                           tooltip: 'Chấm GPS thử nghiệm (Debug)',
-                          padding: const EdgeInsets.all(6),
-                          constraints: const BoxConstraints(),
+                          visualDensity: VisualDensity.compact,
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.all(5),
+                            minimumSize: const Size(32, 32),
+                          ),
                         ),
                       ],
                       const SizedBox(width: 2),
                       if (mapState.isLoadingPins || mapState.isLoadingCampus)
                         const Padding(
-                          padding: EdgeInsets.all(6),
+                          padding: EdgeInsets.all(5),
                           child: SizedBox(
                             width: 18,
                             height: 18,
@@ -1276,12 +1368,16 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                         )
                       else
                         IconButton(
-                          icon: const Icon(Icons.refresh_rounded, size: 21),
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
                           color: AppColors.txtPrimary(context),
                           onPressed: () => mapProvider.fetchAreaPins(),
                           tooltip: 'Làm mới',
-                          padding: const EdgeInsets.all(6),
-                          constraints: const BoxConstraints(),
+                          visualDensity: VisualDensity.compact,
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.all(5),
+                            minimumSize: const Size(32, 32),
+                          ),
                         ),
                     ],
                   ),
@@ -1400,49 +1496,54 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                   ),
 
                 if (mapState.buildings.isNotEmpty)
-                  SizedBox(
-                    height: 38,
-                    child: ListView.builder(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      itemCount: mapState.buildings.length > 1
-                          ? mapState.buildings.length + 1
-                          : mapState.buildings.length,
-                      itemBuilder: (context, index) {
-                        final hasAllChip = mapState.buildings.length > 1;
-                        final isAll = hasAllChip && index == 0;
-                        final bldName = isAll
-                            ? null
-                            : mapState.buildings[hasAllChip
-                                  ? index - 1
-                                  : index];
-                        final isSelected = hasAllChip
-                            ? mapState.selectedBuilding == bldName
-                            : (mapState.selectedBuilding == bldName ||
-                                  mapState.selectedBuilding == null);
-                        final chipLabel = isAll
-                            ? 'Tất cả'
-                            : (bldName != null &&
-                                  (bldName.trim().toLowerCase().startsWith(
-                                        'tòa ',
-                                      ) ||
-                                      bldName.trim().toLowerCase().startsWith(
-                                        'toa ',
-                                      )))
-                            ? bldName.trim()
-                            : 'Tòa ${bldName ?? ""}';
-
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: _chip(
-                            context,
-                            label: chipLabel,
-                            selected: isSelected,
-                            onSelected: () =>
-                                mapProvider.selectBuilding(bldName),
-                          ),
-                        );
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: _buildBuildingSelector(
+                      context,
+                      buildings: mapState.buildings,
+                      selectedBuilding: mapState.selectedBuilding,
+                      onSelect: (bldName) {
+                        mapProvider.selectBuilding(bldName);
+                        _flyToBuildingOrCampus(bldName);
                       },
+                    ),
+                  ),
+                if (_isMapRotated)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8, right: 14),
+                      child: Material(
+                        color: AppColors.crd(context).withAlpha(242),
+                        shape: const CircleBorder(),
+                        elevation: 4,
+                        shadowColor: Colors.black38,
+                        child: InkWell(
+                          key: const ValueKey('map-google-compass'),
+                          customBorder: const CircleBorder(),
+                          onTap: _resetNorth2d,
+                          child: Tooltip(
+                            message: 'Xoay bản đồ về hướng Bắc',
+                            child: SizedBox(
+                              width: 42,
+                              height: 42,
+                              child: Center(
+                                child: Transform.rotate(
+                                  angle: -_cameraBearing * pi / 180,
+                                  child: CustomPaint(
+                                    size: const Size(24, 24),
+                                    painter: _CompassNeedlePainter(
+                                      southColor: AppColors.isDark(context)
+                                          ? const Color(0xFFCBD5E1)
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -1525,35 +1626,42 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                 ],
                 const SizedBox(height: 8),
                 FloatingActionButton.small(
-                  heroTag: 'fab_my_loc',
-                  backgroundColor: _isFollowingGps
-                      ? AppColors.primary
-                      : AppColors.crd(context),
-                  foregroundColor: _isFollowingGps
-                      ? Colors.white
-                      : AppColors.primaryLight,
+                  heroTag: 'fab_campus',
+                  backgroundColor: AppColors.crd(context),
+                  foregroundColor: AppColors.txtPrimary(context),
                   elevation: 4,
-                  onPressed: _toggleFollowGps,
-                  tooltip: _isFollowingGps ? 'Đang bám GPS' : 'Bám GPS',
-                  child: const Icon(Icons.my_location_rounded, size: 20),
+                  onPressed: () =>
+                      _flyToBuildingOrCampus(mapState.selectedBuilding),
+                  tooltip: 'Về khuôn viên',
+                  child: const Icon(Icons.apartment_rounded, size: 20),
                 ),
                 const SizedBox(height: 8),
                 GestureDetector(
-                  onLongPress: _resetNorth2d,
+                  onLongPress: _provider.openLocationOrPermissionSettings,
                   child: FloatingActionButton.small(
-                    heroTag: 'fab_rotate_2d',
-                    backgroundColor: _cameraBearing.abs() > 1
-                        ? AppColors.primary.withAlpha(235)
-                        : AppColors.crd(context),
-                    foregroundColor: _cameraBearing.abs() > 1
-                        ? Colors.white
-                        : AppColors.txtPrimary(context),
-                    elevation: 3,
-                    onPressed: _rotate2dStep,
-                    tooltip: 'Xoay góc 2D (giữ để về Bắc)',
-                    child: Transform.rotate(
-                      angle: -_cameraBearing * pi / 180,
-                      child: const Icon(Icons.explore_rounded, size: 20),
+                    heroTag: 'fab_my_loc',
+                    backgroundColor: mapState.gpsStatus != GpsStatus.ready
+                        ? const Color(0xFFFEF3C7)
+                        : (_isFollowingGps
+                              ? AppColors.primary
+                              : AppColors.crd(context)),
+                    foregroundColor: mapState.gpsStatus != GpsStatus.ready
+                        ? const Color(0xFFD97706)
+                        : (_isFollowingGps
+                              ? Colors.white
+                              : AppColors.primaryLight),
+                    elevation: 4,
+                    onPressed: _toggleFollowGps,
+                    tooltip: mapState.gpsStatus != GpsStatus.ready
+                        ? 'Bật GPS / Cấp quyền vị trí (giữ để mở Cài đặt)'
+                        : (_isFollowingGps
+                              ? 'Đang bám GPS (giữ để mở Cài đặt)'
+                              : 'Bám GPS (giữ để mở Cài đặt)'),
+                    child: Icon(
+                      mapState.gpsStatus != GpsStatus.ready
+                          ? Icons.location_disabled_rounded
+                          : Icons.my_location_rounded,
+                      size: 20,
                     ),
                   ),
                 ),
@@ -1564,8 +1672,9 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                   foregroundColor: AppColors.txtPrimary(context),
                   elevation: 3,
                   onPressed: () {
-                    if (_isFollowingGps)
+                    if (_isFollowingGps) {
                       setState(() => _isFollowingGps = false);
+                    }
                     _map?.animateCamera(ml.CameraUpdate.zoomIn());
                   },
                   tooltip: 'Phóng to',
@@ -1578,8 +1687,9 @@ class _GuardMapScreenState extends State<GuardMapScreen>
                   foregroundColor: AppColors.txtPrimary(context),
                   elevation: 3,
                   onPressed: () {
-                    if (_isFollowingGps)
+                    if (_isFollowingGps) {
                       setState(() => _isFollowingGps = false);
+                    }
                     _map?.animateCamera(ml.CameraUpdate.zoomOut());
                   },
                   tooltip: 'Thu nhỏ',
@@ -1691,31 +1801,224 @@ class _GuardMapScreenState extends State<GuardMapScreen>
     );
   }
 
-  Widget _chip(
+  static String _formatBuildingLabel(String? name) {
+    if (name == null || name.trim().isEmpty) return 'Tất cả tòa';
+    final trimmed = name.trim();
+    final lower = trimmed.toLowerCase();
+    return (lower.startsWith('tòa ') || lower.startsWith('toa '))
+        ? trimmed
+        : 'Tòa $trimmed';
+  }
+
+  /// Nút chọn tòa gọn ở góc trái trên (không icon, không dấu tick); khi có nhiều tòa mở Bottom Sheet chọn tòa.
+  Widget _buildBuildingSelector(
     BuildContext context, {
-    required String label,
-    required bool selected,
-    required VoidCallback onSelected,
+    required List<String> buildings,
+    required String? selectedBuilding,
+    required ValueChanged<String?> onSelect,
   }) {
-    return FilterChip(
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-          color: selected ? Colors.white : AppColors.txtSecondary(context),
+    final hasMultiple = buildings.length > 1;
+    final activeLabel = hasMultiple
+        ? _formatBuildingLabel(selectedBuilding)
+        : _formatBuildingLabel(buildings.first);
+
+    return Material(
+      color: AppColors.primary,
+      borderRadius: BorderRadius.circular(8),
+      elevation: 3,
+      shadowColor: Colors.black38,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () {
+          if (!hasMultiple) {
+            onSelect(buildings.first);
+          } else {
+            _showBuildingPickerSheet(
+              context,
+              buildings: buildings,
+              selectedBuilding: selectedBuilding,
+              onSelect: onSelect,
+            );
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                activeLabel,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+              if (hasMultiple) ...[
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 16,
+                  color: Colors.white,
+                ),
+              ],
+            ],
+          ),
         ),
       ),
-      selected: selected,
-      onSelected: (_) => onSelected(),
-      backgroundColor: AppColors.crd(context).withAlpha(220),
-      selectedColor: AppColors.primary,
-      checkmarkColor: Colors.white,
-      side: BorderSide(
-        color: selected ? AppColors.primary : AppColors.crdBorder(context),
-      ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
     );
   }
+
+  void _showBuildingPickerSheet(
+    BuildContext context, {
+    required List<String> buildings,
+    required String? selectedBuilding,
+    required ValueChanged<String?> onSelect,
+  }) {
+    final campus = _provider.visibleCampus ?? _provider.campus;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.crd(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Chọn tòa nhà',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.txtPrimary(ctx),
+                ),
+              ),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.45,
+                ),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    _buildingPickerItem(
+                      ctx,
+                      label: 'Tất cả tòa',
+                      subtitle: '${buildings.length} tòa trong khuôn viên',
+                      selected: selectedBuilding == null,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        onSelect(null);
+                      },
+                    ),
+                    for (final b in buildings)
+                      _buildingPickerItem(
+                        ctx,
+                        label: _formatBuildingLabel(b),
+                        subtitle: () {
+                          final floors = campus?.floorOrdersFor(b) ?? const [];
+                          return floors.isEmpty
+                              ? null
+                              : '${floors.length} tầng';
+                        }(),
+                        selected: selectedBuilding == b,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          onSelect(b);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildingPickerItem(
+    BuildContext context, {
+    required String label,
+    String? subtitle,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      dense: true,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      tileColor: selected ? AppColors.primary.withAlpha(24) : null,
+      title: Text(
+        label,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          color: selected ? AppColors.primary : AppColors.txtPrimary(context),
+        ),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: AppColors.txtSecondary(context),
+              ),
+            ),
+      onTap: onTap,
+    );
+  }
+}
+
+/// Vẽ kim la bàn 2 nửa: mũi hướng Bắc màu đỏ, mũi hướng Nam màu xám.
+class _CompassNeedlePainter extends CustomPainter {
+  final Color southColor;
+
+  const _CompassNeedlePainter({required this.southColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final halfW = size.width * 0.2;
+    final tipOffset = size.height * 0.44;
+
+    final northPath = Path()
+      ..moveTo(cx, cy - tipOffset)
+      ..lineTo(cx + halfW, cy)
+      ..lineTo(cx - halfW, cy)
+      ..close();
+
+    final southPath = Path()
+      ..moveTo(cx, cy + tipOffset)
+      ..lineTo(cx + halfW, cy)
+      ..lineTo(cx - halfW, cy)
+      ..close();
+
+    canvas.drawPath(
+      northPath,
+      Paint()
+        ..color = const Color(0xFFDC2626)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      southPath,
+      Paint()
+        ..color = southColor
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      Offset(cx, cy),
+      size.width * 0.08,
+      Paint()..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CompassNeedlePainter oldDelegate) =>
+      oldDelegate.southColor != southColor;
 }

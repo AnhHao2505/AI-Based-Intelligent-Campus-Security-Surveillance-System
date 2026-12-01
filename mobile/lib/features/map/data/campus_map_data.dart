@@ -139,6 +139,18 @@ class CampusMapData {
   CampusBounds get visibleBounds {
     final visible = visibleBuildings;
     if (visible.isEmpty || visible.length == buildings.length) return bounds;
+    return _boundsOfBuildings(visible) ?? bounds;
+  }
+
+  /// Khung bao riêng của toà [buildingName] (hoặc toàn bộ toà hiển thị khi [buildingName] null).
+  CampusBounds? boundsForBuilding(String? buildingName) {
+    if (buildingName == null || buildingName.trim().isEmpty) return visibleBounds;
+    final b = buildingFor(buildingName);
+    if (b == null) return null;
+    return _boundsOfBuildings([b]);
+  }
+
+  CampusBounds? _boundsOfBuildings(List<CampusBuilding> targets) {
     var west = double.infinity, south = double.infinity, east = -double.infinity, north = -double.infinity;
     void extend(dynamic coords) {
       if (coords is List && coords.isNotEmpty && coords.first is num) {
@@ -155,7 +167,7 @@ class CampusMapData {
       }
     }
 
-    for (final b in visible) {
+    for (final b in targets) {
       for (final f in b.floors) {
         final layer = floors[floorKey(b.name, f.floorOrder)];
         if (layer == null) continue;
@@ -164,7 +176,7 @@ class CampusMapData {
         }
       }
     }
-    if (!west.isFinite) return bounds;
+    if (!west.isFinite) return null;
     return CampusBounds(west: west, south: south, east: east, north: north);
   }
 

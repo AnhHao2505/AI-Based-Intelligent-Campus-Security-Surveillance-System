@@ -87,7 +87,7 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
     final userCode = user?.userCode ?? 'Chưa cập nhật';
     final email = user?.email ?? 'Chưa cập nhật';
     final role = (user?.role == 'GUARD' || user?.role == 'INTERNAL_GUARD')
-        ? 'Bảo vệ tuần tra'
+        ? 'Bảo vệ'
         : (user?.role ?? 'Bảo vệ');
 
     showDialog(
@@ -165,15 +165,8 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
                   _buildProfileRow(
                     context,
                     Icons.email_outlined,
-                    'Email',
+                    'Gmail',
                     email,
-                  ),
-                  const Divider(height: 16),
-                  _buildProfileRow(
-                    context,
-                    Icons.business_outlined,
-                    'Cơ sở',
-                    'FPT Campus',
                   ),
                 ],
               ),
@@ -207,13 +200,18 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
           label,
           style: TextStyle(fontSize: 12, color: AppColors.txtMuted(context)),
         ),
-        const Spacer(),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: AppColors.txtPrimary(context),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.txtPrimary(context),
+            ),
           ),
         ),
       ],
@@ -236,8 +234,10 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: RefreshIndicator(
+      body: Stack(
+        children: [
+          SafeArea(
+            child: RefreshIndicator(
           color: AppColors.primaryLight,
           backgroundColor: AppColors.surf(context),
           onRefresh: () => shiftProvider.fetchWeeklyShifts(),
@@ -364,21 +364,6 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
                           );
                         },
                       ),
-                      const SizedBox(width: 2),
-
-                      // Shift requests history button
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(),
-                        icon: Icon(
-                          Icons.swap_horiz,
-                          color: AppColors.txtSecondary(context),
-                          size: 22,
-                        ),
-                        tooltip: 'Lịch sử đổi / xin nghỉ ca',
-                        onPressed: () => MyShiftRequestsSheet.show(context),
-                      ),
                       const SizedBox(width: 4),
 
                       // Profile & Account Icon Menu (Top Right)
@@ -399,6 +384,13 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
                         onSelected: (value) {
                           if (value == 'profile') {
                             _showProfileDialog(context, user);
+                          } else if (value == 'incidents') {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const IncidentListScreen(),
+                              ),
+                            );
                           } else if (value == 'requests') {
                             MyShiftRequestsSheet.show(context);
                           } else if (value == 'logout') {
@@ -447,6 +439,26 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
                                 const SizedBox(width: 10),
                                 Text(
                                   'Hồ sơ cá nhân',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: AppColors.txtPrimary(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem<String>(
+                            value: 'incidents',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.shield_outlined,
+                                  size: 19,
+                                  color: AppColors.txtPrimary(context),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'Danh sách sự cố',
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: AppColors.txtPrimary(context),
@@ -731,30 +743,29 @@ class _GuardScheduleScreenState extends State<GuardScheduleScreen> {
           ),
         ),
       ),
-      floatingActionButton: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          const FloatingGuardChatButton(heroTag: 'fab_chat_schedule'),
-          const SizedBox(height: 12),
-          FloatingActionButton.extended(
-            heroTag: 'fab_map_schedule',
-            backgroundColor: AppColors.primary,
-            foregroundColor: Colors.white,
-            elevation: 4,
-            icon: const Icon(Icons.map_rounded, size: 20),
-            label: const Text(
-              'Bản đồ tuần tra',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-            ),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const GuardMapScreen()),
-              );
-            },
+          Positioned(
+            left: 16,
+            bottom: 16 + MediaQuery.viewPaddingOf(context).bottom,
+            child: const FloatingGuardChatButton(heroTag: 'fab_chat_schedule'),
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'fab_map_schedule',
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        icon: const Icon(Icons.map_rounded, size: 20),
+        label: const Text(
+          'Bản đồ tuần tra',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+        ),
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const GuardMapScreen()),
+          );
+        },
       ),
     );
   }
