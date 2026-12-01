@@ -100,9 +100,11 @@ Tất cả câu lệnh thực hiện từ thư mục gốc của dự án (`d:/D
 > Khi chạy frontend ở địa chỉ khác `http://localhost:5173` (máy chủ demo, tên miền thật), đặt `APP_FRONTEND_BASE_URL` (địa chỉ gắn vào link đặt lại mật khẩu trong e-mail) và `APP_CORS_ALLOWED_ORIGINS` (các origin được gọi API, phân tách bằng dấu phẩy) trong `.env`. Bỏ trống thì dùng cổng dev 5173 / 5174 / 3000.
 >
 > pgAdmin tách sang `docker-compose.tools.yml`: không chạy cùng `docker compose up -d`, chỉ nghe trên `127.0.0.1:5050`, không tự khởi động lại. **Trước khi bật phải điền `PGADMIN_DEFAULT_EMAIL` và `PGADMIN_DEFAULT_PASSWORD` trong `.env`**; thiếu thì lệnh có `docker-compose.tools.yml` báo lỗi `required variable PGADMIN_DEFAULT_EMAIL is missing a value`. Lệnh chỉ dùng file chính không cần hai biến này.
+>
+> **MinIO build từ mã nguồn:** MinIO đã ngừng phát hành image Docker (`minio/minio:latest` không kéo được trên máy mới), nên service `minio` build từ `minio/Dockerfile`, cùng bản `RELEASE.2025-09-07T16-13-09Z` với bản cloud trên Railway, thành image cục bộ `sep/minio:RELEASE.2025-09-07T16-13-09Z`. Lần đầu `docker compose up` sẽ build image này: mất vài phút, cần mạng tới GitHub (tải mã nguồn MinIO) và Docker Hub (`golang:1.24.6-alpine`, `alpine:3`). Có thể build trước bằng `docker compose build minio`. Dữ liệu trong volume `miniodata` giữ nguyên vì cùng phiên bản MinIO.
 
 ```bash
-# 1. Khởi động toàn bộ 7 container ngầm
+# 1. Khởi động 4 container ngầm (postgres, minio, mosquitto, mediamtx); backend, frontend, ai-service chạy riêng (xem bên dưới)
 docker compose up -d
 
 # 2. Kiểm tra trạng thái các container (Đảm bảo các container đều healthy/Up)
@@ -116,31 +118,51 @@ docker compose -f docker-compose.yml -f docker-compose.tools.yml up -d pgadmin
 
 # 5. Dừng pgAdmin
 docker compose -f docker-compose.yml -f docker-compose.tools.yml stop pgadmin
+
+# 6. Kéo image mới: dùng --ignore-buildable vì sep/minio build tại máy, không có trên Docker Hub (pull trơn sẽ lỗi)
+docker compose pull --ignore-buildable
 ```
 
 ### Xem Nhật Ký (Logs):
 
+Backend, frontend và ai-service chạy trực tiếp (mục dưới) nên log hiện ngay trong terminal chạy lệnh. Log các container trong `docker-compose.yml`:
+
 ```bash
-# Xem log Backend theo thời gian thực
+# Xem log một container hạ tầng (vd. minio, postgres, mosquitto, mediamtx)
+docker compose logs -f minio
+
+# Chỉ dùng khi bỏ comment service đó trong docker-compose.yml:
 docker logs -f sep_backend
-
-# Xem log AI Service theo thời gian thực
 docker logs -f sep_ai_service
-
-# Xem log Frontend
 docker logs -f sep_frontend
 ```
 
-### Cập nhật & Rebuild riêng từng dịch vụ khi sửa code:
+### Chạy Backend / Frontend / AI Service khi sửa code:
+
+Ba service này đang bị comment trong `docker-compose.yml`, chạy trực tiếp trên máy (mỗi service một terminal, sau khi `docker compose up -d`):
 
 ```bash
-# Rebuild Frontend khi sửa giao diện React
+# Backend (Spring Boot, cổng 8080): sửa Java thì dừng (Ctrl+C) rồi chạy lại
+cd backend
+./mvnw spring-boot:run
+
+# Frontend (Vite + React, cổng 5173): Vite tự nạp lại khi sửa giao diện
+cd frontend
+npm ci        # lần đầu hoặc khi package-lock.json đổi
+npm run dev
+
+# AI Service (FastAPI, cổng 8000): --reload tự nạp lại khi sửa Python
+cd ai-service
+python3.11 -m venv .venv          # lần đầu; Python 3.11 như ai-service/Dockerfile và CI
+source .venv/bin/activate         # mỗi terminal mới (Windows: .venv\Scripts\activate)
+pip install -r requirements.txt   # lần đầu hoặc khi requirements.txt đổi
+python -m uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+```bash
+# Chỉ dùng khi bỏ comment service đó trong docker-compose.yml: rebuild image rồi chạy lại container
 docker compose up -d --build frontend
-
-# Rebuild Backend khi sửa Java / Spring Boot
 docker compose up -d --build backend
-
-# Rebuild AI Service khi sửa Python / Model
 docker compose up -d --build ai-service
 ```
 
@@ -179,20 +201,21 @@ Dự án đã tích hợp sẵn dịch vụ MinIO trong file `docker-compose.yml
 
 Bước 1: Mở terminal tại thư mục gốc dự án (`AI-Based-Intelligent-Campus-Security-Surveillance-System`).
 
-Bước 2: Khởi chạy container MinIO:
-docker-compose up -d minio
+Bước 2: Khởi chạy container MinIO (lần đầu sẽ build image từ `minio/Dockerfile`, mất vài phút, xem ghi chú "MinIO build từ mã nguồn" ở mục "4. Cẩm Nang Câu Lệnh Vận Hành"):
+docker compose up -d minio
 
 Bước 3: Kiểm tra trạng thái container:
-docker-compose ps minio
+docker compose ps minio
 
 Bước 4: Kiểm tra log của MinIO:
-docker-compose logs -f minio
+docker compose logs -f minio
 
 Bước 5: Dừng dịch vụ MinIO khi không sử dụng:
-docker-compose stop minio
+docker compose stop minio
 
 2.2. Sử dụng Docker Command độc lập (Chỉ chạy MinIO container lẻ)
-Nếu bạn chỉ muốn chạy duy nhất một container MinIO độc lập mà không cần docker-compose:
+Nếu bạn chỉ muốn chạy duy nhất một container MinIO độc lập mà không cần docker compose
+(build image trước bằng `docker compose build minio`; image `minio/minio` trên Docker Hub không còn phát hành):
 
 docker run -d \
  --name minio-server \
@@ -201,7 +224,7 @@ docker run -d \
  -e "MINIO_ROOT_USER=${MINIO_ROOT_USER}" \
  -e "MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}" \
  -v minio_data:/data \
- minio/minio server /data --console-address ":9001"
+ sep/minio:RELEASE.2025-09-07T16-13-09Z server /data --console-address ":9001"
 
 ================================================================================ 4. KẾT NỐI VÀ KIỂM TRA HỆ THỐNG
 
