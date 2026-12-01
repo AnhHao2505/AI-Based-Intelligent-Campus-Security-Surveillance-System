@@ -1,12 +1,16 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.entity.GuardShift;
+import com.fa26se040.icss.entity.GuardShiftRequest;
 import com.fa26se040.icss.entity.GuardTeam;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.GuardShiftRequestStatus;
+import com.fa26se040.icss.enums.GuardShiftRequestType;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.enums.ShiftStatus;
 import com.fa26se040.icss.enums.ShiftType;
 import com.fa26se040.icss.repository.GuardShiftRepository;
+import com.fa26se040.icss.repository.GuardShiftRequestRepository;
 import com.fa26se040.icss.repository.GuardTeamRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +37,7 @@ import java.util.stream.Collectors;
 public class GuardShiftExportService {
 
     private final GuardShiftRepository guardShiftRepository;
+    private final GuardShiftRequestRepository guardShiftRequestRepository;
     private final UserRepository userRepository;
     private final GuardTeamRepository guardTeamRepository;
 
@@ -74,6 +79,17 @@ public class GuardShiftExportService {
                 .filter(s -> s.getGuard() != null)
                 .collect(Collectors.groupingBy(s -> s.getGuard().getId()));
 
+        // 3. Fetch approved leave requests in month
+        List<GuardShiftRequest> leaveRequests = guardShiftRequestRepository.findRequests(
+                GuardShiftRequestStatus.APPROVED,
+                teamId,
+                startDate,
+                endDate
+        );
+        Map<UUID, Long> leavesByGuard = (leaveRequests == null ? Collections.<GuardShiftRequest>emptyList() : leaveRequests).stream()
+                .filter(r -> r.getRequestType() == GuardShiftRequestType.LEAVE_REQUEST && r.getRequester() != null)
+                .collect(Collectors.groupingBy(r -> r.getRequester().getId(), Collectors.counting()));
+
         // 4. Build Excel Workbook
         try (XSSFWorkbook workbook = new XSSFWorkbook()) {
             CreationHelper createHelper = workbook.getCreationHelper();
@@ -81,8 +97,8 @@ public class GuardShiftExportService {
             // Setup Styles
             Styles styles = createStyles(workbook, createHelper);
 
-            // Sheet 1: tổng số ca trực từng bảo vệ (F2)
-            buildSummarySheet(workbook, styles, year, month, teamName, guards, shiftsByGuard);
+            // Sheet 1: Tổng hợp chi tiết ca trực từng bảo vệ (không tiền, không chữ ký)
+            buildSummarySheet(workbook, styles, year, month, teamName, guards, shiftsByGuard, leavesByGuard);
 
             // Sheet 2: Shift Details Logs
             buildDetailSheet(workbook, styles, year, month, teamName, allShifts);
@@ -95,8 +111,9 @@ public class GuardShiftExportService {
     }
 
     /**
-     * F2 / A-3 (V155): sheet 1 chỉ còn tổng số ca trực của từng bảo vệ, không còn tham số, cột hay công thức tiền.
-     * Chỉ đếm ca COMPLETED và CHECKED_IN; ca SCHEDULED (chưa diễn ra), ABSENT, CANCELLED không tính.
+     * Sheet 1 thống kê số ca theo loại (Sáng/Chiều/Đêm/Trực thay -> Tổng Ca Thường, Tổng Ca Tăng Cường, Tổng Ca Trực),
+     * Nghỉ phép, Vắng mặt và Ghi chú tóm tắt; không chứa công thức tiền hay vùng ký tên.
+     * Chỉ đếm ca COMPLETED và CHECKED_IN vào nhóm ca đã làm; SCHEDULED và CANCELLED không cộng vào tổng công.
      */
     private void buildSummarySheet(
             XSSFWorkbook workbook,
@@ -105,12 +122,18 @@ public class GuardShiftExportService {
             int month,
             String teamName,
             List<User> guards,
-            Map<UUID, List<GuardShift>> shiftsByGuard
+            Map<UUID, List<GuardShift>> shiftsByGuard,
+            Map<UUID, Long> leavesByGuard
     ) {
         Sheet sheet = workbook.createSheet("Tổng Hợp Ca Trực");
         sheet.setDisplayGridlines(true);
 
-        String[] headers = {"STT", "Mã NV", "Họ và Tên", "Đội Bảo Vệ", "Tổng Số Ca Trực"};
+        String[] headers = {
+                "STT", "Mã NV", "Họ và Tên", "Email", "Đội Bảo Vệ",
+                "Ca Sáng", "Ca Chiều", "Ca Đêm", "Trực Thay",
+                "Tổng Ca Thường", "Tổng Ca Tăng Cường", "Tổng Ca Trực",
+                "Nghỉ Phép", "Vắng Mặt", "Ghi Chú"
+        };
         int lastCol = headers.length - 1;
         int rowIdx = 0;
 
@@ -149,10 +172,50 @@ public class GuardShiftExportService {
         for (User guard : guards) {
             Row r = sheet.createRow(rowIdx++);
             r.setHeightInPoints(20);
+            int excelRowNum = rowIdx; // 1-based Excel row index
 
-            long workedShifts = shiftsByGuard.getOrDefault(guard.getId(), Collections.emptyList()).stream()
-                    .filter(GuardShiftExportService::countsAsWorkedShift)
-                    .count();
+            int morningCount = 0;
+            int afternoonCount = 0;
+            int nightCount = 0;
+            int substituteCount = 0;
+            int overtimeCount = 0;
+            int absentCount = 0;
+            int checkedInCount = 0;
+            int scheduledCount = 0;
+
+            for (GuardShift s : shiftsByGuard.getOrDefault(guard.getId(), Collections.emptyList())) {
+                if (s.getStatus() == ShiftStatus.CANCELLED) {
+                    continue;
+                }
+                if (s.getStatus() == ShiftStatus.ABSENT) {
+                    absentCount++;
+                    continue;
+                }
+                if (s.getStatus() == ShiftStatus.SCHEDULED) {
+                    scheduledCount++;
+                    continue;
+                }
+                if (!countsAsWorkedShift(s)) {
+                    continue;
+                }
+                if (s.getStatus() == ShiftStatus.CHECKED_IN) {
+                    checkedInCount++;
+                }
+
+                if (isOvertimeShift(s)) {
+                    overtimeCount++;
+                } else if (isSubstituteShift(s)) {
+                    substituteCount++;
+                } else if (s.getShiftType() == ShiftType.SHIFT_MORNING) {
+                    morningCount++;
+                } else if (s.getShiftType() == ShiftType.SHIFT_AFTERNOON) {
+                    afternoonCount++;
+                } else if (s.getShiftType() == ShiftType.SHIFT_NIGHT) {
+                    nightCount++;
+                }
+            }
+
+            long leaveCount = leavesByGuard.getOrDefault(guard.getId(), 0L);
 
             Cell c0 = r.createCell(0);
             c0.setCellValue(stt++);
@@ -167,79 +230,121 @@ public class GuardShiftExportService {
             c2.setCellStyle(styles.leftDataStyle);
 
             Cell c3 = r.createCell(3);
-            c3.setCellValue(guard.getTeam() != null ? guard.getTeam().getTeamName() : "Chưa phân đội");
+            c3.setCellValue(guard.getEmail() != null ? guard.getEmail() : "");
             c3.setCellStyle(styles.leftDataStyle);
 
             Cell c4 = r.createCell(4);
-            c4.setCellValue(workedShifts);
-            c4.setCellStyle(styles.numberDataStyle);
+            c4.setCellValue(guard.getTeam() != null ? guard.getTeam().getTeamName() : "Chưa phân đội");
+            c4.setCellStyle(styles.leftDataStyle);
+
+            Cell c5 = r.createCell(5);
+            c5.setCellValue(morningCount);
+            c5.setCellStyle(styles.numberDataStyle);
+
+            Cell c6 = r.createCell(6);
+            c6.setCellValue(afternoonCount);
+            c6.setCellStyle(styles.numberDataStyle);
+
+            Cell c7 = r.createCell(7);
+            c7.setCellValue(nightCount);
+            c7.setCellStyle(styles.numberDataStyle);
+
+            Cell c8 = r.createCell(8);
+            c8.setCellValue(substituteCount);
+            c8.setCellStyle(styles.numberDataStyle);
+
+            // Tổng Ca Thường = SUM(F<row>:I<row>)
+            Cell c9 = r.createCell(9);
+            c9.setCellFormula(String.format("SUM(F%d:I%d)", excelRowNum, excelRowNum));
+            c9.setCellStyle(styles.formulaNumberStyle);
+
+            // Tổng Ca Tăng Cường
+            Cell c10 = r.createCell(10);
+            c10.setCellValue(overtimeCount);
+            c10.setCellStyle(styles.numberDataStyle);
+
+            // Tổng Ca Trực = Tổng Ca Thường + Tổng Ca Tăng Cường
+            Cell c11 = r.createCell(11);
+            c11.setCellFormula(String.format("J%d+K%d", excelRowNum, excelRowNum));
+            c11.setCellStyle(styles.formulaNumberStyle);
+
+            Cell c12 = r.createCell(12);
+            c12.setCellValue(leaveCount);
+            c12.setCellStyle(styles.numberDataStyle);
+
+            Cell c13 = r.createCell(13);
+            c13.setCellValue(absentCount);
+            c13.setCellStyle(styles.numberDataStyle);
+
+            Cell c14 = r.createCell(14);
+            c14.setCellValue(buildSummaryNote(checkedInCount, scheduledCount));
+            c14.setCellStyle(styles.leftDataStyle);
         }
 
         int dataEndRow = rowIdx; // 1-based index of last data row
 
-        // Total Row = tổng cột "Tổng Số Ca Trực"
+        // Total Row = tổng các cột số F (5) .. N (13)
         Row totalRow = sheet.createRow(rowIdx++);
         totalRow.setHeightInPoints(24);
         Cell totLabel = totalRow.createCell(0);
         totLabel.setCellValue("TỔNG CỘNG:");
         totLabel.setCellStyle(styles.totalLabelStyle);
-        sheet.addMergedRegion(new CellRangeAddress(rowIdx - 1, rowIdx - 1, 0, lastCol - 1));
-        for (int col = 1; col < lastCol; col++) {
+        sheet.addMergedRegion(new CellRangeAddress(rowIdx - 1, rowIdx - 1, 0, 4));
+        for (int col = 1; col <= 4; col++) {
             Cell emptyC = totalRow.createCell(col);
             emptyC.setCellStyle(styles.totalLabelStyle);
         }
-        Cell totalCell = totalRow.createCell(lastCol);
-        String colLetter = getColumnLetter(lastCol);
-        if (dataStartRow <= dataEndRow) {
-            totalCell.setCellFormula(String.format("SUM(%s%d:%s%d)", colLetter, dataStartRow, colLetter, dataEndRow));
-        } else {
-            totalCell.setCellValue(0);
+        for (int col = 5; col <= 13; col++) {
+            Cell totalCell = totalRow.createCell(col);
+            String colLetter = getColumnLetter(col);
+            if (dataStartRow <= dataEndRow) {
+                totalCell.setCellFormula(String.format("SUM(%s%d:%s%d)", colLetter, dataStartRow, colLetter, dataEndRow));
+            } else {
+                totalCell.setCellValue(0);
+            }
+            totalCell.setCellStyle(styles.totalNumberStyle);
         }
-        totalCell.setCellStyle(styles.totalNumberStyle);
-
-        // Signatures area
-        rowIdx += 2;
-        Row sigTitleRow = sheet.createRow(rowIdx++);
-        Cell sig1 = sigTitleRow.createCell(1);
-        sig1.setCellValue("Người Lập Bảng");
-        sig1.setCellStyle(styles.signatureHeaderStyle);
-
-        Cell sig2 = sigTitleRow.createCell(3);
-        sig2.setCellValue("Đội Trưởng Bảo Vệ");
-        sig2.setCellStyle(styles.signatureHeaderStyle);
-
-        Cell sig3 = sigTitleRow.createCell(4);
-        sig3.setCellValue("Trưởng Phòng QLVH / Kế Toán");
-        sig3.setCellStyle(styles.signatureHeaderStyle);
-
-        Row sigNoteRow = sheet.createRow(rowIdx);
-        Cell sn1 = sigNoteRow.createCell(1);
-        sn1.setCellValue("(Ký và ghi rõ họ tên)");
-        sn1.setCellStyle(styles.signatureNoteStyle);
-
-        Cell sn2 = sigNoteRow.createCell(3);
-        sn2.setCellValue("(Ký và ghi rõ họ tên)");
-        sn2.setCellStyle(styles.signatureNoteStyle);
-
-        Cell sn3 = sigNoteRow.createCell(4);
-        sn3.setCellValue("(Ký và ghi rõ họ tên)");
-        sn3.setCellStyle(styles.signatureNoteStyle);
+        Cell totalNoteCell = totalRow.createCell(14);
+        totalNoteCell.setCellStyle(styles.totalLabelStyle);
 
         // Auto-fit columns
         for (int i = 0; i < headers.length; i++) {
             sheet.autoSizeColumn(i);
             int width = sheet.getColumnWidth(i);
-            sheet.setColumnWidth(i, Math.max(width + 800, 3200));
+            sheet.setColumnWidth(i, Math.max(width + 700, 2800));
         }
-        sheet.setColumnWidth(0, 2000);  // STT
-        sheet.setColumnWidth(2, 6000);  // Họ và tên
-        sheet.setColumnWidth(3, 4500);  // Đội bảo vệ
-        sheet.setColumnWidth(4, 7000);  // Tổng số ca trực / chữ ký kế toán
+        sheet.setColumnWidth(0, 1800);   // STT
+        sheet.setColumnWidth(2, 5500);   // Họ và tên
+        sheet.setColumnWidth(3, 6200);   // Email
+        sheet.setColumnWidth(4, 4500);   // Đội bảo vệ
+        sheet.setColumnWidth(9, 4200);   // Tổng Ca Thường
+        sheet.setColumnWidth(10, 4600);  // Tổng Ca Tăng Cường
+        sheet.setColumnWidth(11, 3800);  // Tổng Ca Trực
+        sheet.setColumnWidth(14, 6500);  // Ghi chú
     }
 
     /** A-3: ca được tính vào tổng số ca trực = đã hoàn thành hoặc đang trực. */
     static boolean countsAsWorkedShift(GuardShift s) {
         return s.getStatus() == ShiftStatus.COMPLETED || s.getStatus() == ShiftStatus.CHECKED_IN;
+    }
+
+    static boolean isOvertimeShift(GuardShift s) {
+        return Boolean.TRUE.equals(s.getIsOvertime()) || (s.getNotes() != null && s.getNotes().contains("⚡"));
+    }
+
+    static boolean isSubstituteShift(GuardShift s) {
+        return s.getNotes() != null && (s.getNotes().contains("Trực thay do ") || s.getNotes().contains("Trực thay"));
+    }
+
+    private static String buildSummaryNote(int checkedInCount, int scheduledCount) {
+        List<String> parts = new ArrayList<>();
+        if (checkedInCount > 0) {
+            parts.add(checkedInCount + " ca đang trực");
+        }
+        if (scheduledCount > 0) {
+            parts.add(scheduledCount + " ca đã lên lịch");
+        }
+        return String.join("; ", parts);
     }
 
     private void buildDetailSheet(
@@ -253,6 +358,12 @@ public class GuardShiftExportService {
         Sheet sheet = workbook.createSheet("Chi Tiết Ca Trực");
         sheet.setDisplayGridlines(true);
 
+        String[] headers = {
+                "STT", "Ngày Trực", "Mã NV", "Họ và Tên",
+                "Đội Bảo Vệ", "Loại Ca", "Giờ Kế Hoạch", "Tòa Nhà",
+                "Giờ Check-in", "Giờ Check-out", "Trạng Thái", "Tăng Cường?", "Ghi Chú"
+        };
+        int lastCol = headers.length - 1;
         int rowIdx = 0;
 
         // Title
@@ -261,25 +372,20 @@ public class GuardShiftExportService {
         Cell titleCell = titleRow.createCell(0);
         titleCell.setCellValue(String.format("BẢNG ĐỐI SOÁT CHI TIẾT TỪNG CA TRỰC - THÁNG %02d/%d", month, year));
         titleCell.setCellStyle(styles.titleStyle);
-        sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, 13));
+        sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, lastCol));
 
         // Subtitle
         Row infoRow = sheet.createRow(rowIdx++);
         Cell infoCell = infoRow.createCell(0);
         infoCell.setCellValue(String.format("Đội bảo vệ: %s  |  Tổng số ca: %d ca", teamName, shifts.size()));
         infoCell.setCellStyle(styles.subInfoStyle);
-        sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, 13));
+        sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, lastCol));
 
         rowIdx++; // Blank line
 
         // Headers
         Row headerRow = sheet.createRow(rowIdx++);
         headerRow.setHeightInPoints(24);
-        String[] headers = {
-                "STT", "Ngày Trực", "Thứ", "Mã NV", "Họ và Tên",
-                "Đội Bảo Vệ", "Loại Ca", "Giờ Kế Hoạch", "Tòa Nhà",
-                "Giờ Check-in", "Giờ Check-out", "Trạng Thái", "Tăng Cường?", "Ghi Chú"
-        };
         for (int i = 0; i < headers.length; i++) {
             Cell c = headerRow.createCell(i);
             c.setCellValue(headers[i]);
@@ -291,79 +397,73 @@ public class GuardShiftExportService {
             Row r = sheet.createRow(rowIdx++);
             r.setHeightInPoints(19);
 
-            // STT
+            // 0: STT
             Cell c0 = r.createCell(0);
             c0.setCellValue(stt++);
             c0.setCellStyle(styles.centerDataStyle);
 
-            // Ngày trực
+            // 1: Ngày trực (gộp thứ: T2 28/09/2026)
             Cell c1 = r.createCell(1);
-            c1.setCellValue(s.getShiftDate().format(DATE_FORMATTER));
+            c1.setCellValue(formatShiftDateWithDay(s.getShiftDate()));
             c1.setCellStyle(styles.centerDataStyle);
 
-            // Thứ
+            // 2: Mã NV
             Cell c2 = r.createCell(2);
-            c2.setCellValue(getDayOfWeekName(s.getShiftDate()));
+            c2.setCellValue(s.getGuard() != null && s.getGuard().getUserCode() != null ? s.getGuard().getUserCode() : "");
             c2.setCellStyle(styles.centerDataStyle);
 
-            // Mã NV
+            // 3: Họ tên
             Cell c3 = r.createCell(3);
-            c3.setCellValue(s.getGuard() != null && s.getGuard().getUserCode() != null ? s.getGuard().getUserCode() : "");
-            c3.setCellStyle(styles.centerDataStyle);
+            c3.setCellValue(s.getGuard() != null && s.getGuard().getFullName() != null ? s.getGuard().getFullName() : "");
+            c3.setCellStyle(styles.leftDataStyle);
 
-            // Họ tên
+            // 4: Đội
             Cell c4 = r.createCell(4);
-            c4.setCellValue(s.getGuard() != null && s.getGuard().getFullName() != null ? s.getGuard().getFullName() : "");
+            c4.setCellValue(s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getTeamName() : "");
             c4.setCellStyle(styles.leftDataStyle);
 
-            // Đội
+            // 5: Loại ca
             Cell c5 = r.createCell(5);
-            c5.setCellValue(s.getGuard() != null && s.getGuard().getTeam() != null ? s.getGuard().getTeam().getTeamName() : "");
-            c5.setCellStyle(styles.leftDataStyle);
+            c5.setCellValue(formatShiftTypeName(s.getShiftType()));
+            c5.setCellStyle(styles.centerDataStyle);
 
-            // Loại ca
+            // 6: Giờ kế hoạch
             Cell c6 = r.createCell(6);
-            c6.setCellValue(formatShiftTypeName(s.getShiftType()));
-            c6.setCellStyle(styles.centerDataStyle);
-
-            // Giờ kế hoạch
-            Cell c7 = r.createCell(7);
             String planTime = String.format("%s - %s",
                     s.getStartTime() != null ? s.getStartTime().format(TIME_FORMATTER) : "",
                     s.getEndTime() != null ? s.getEndTime().format(TIME_FORMATTER) : "");
-            c7.setCellValue(planTime);
-            c7.setCellStyle(styles.centerDataStyle);
+            c6.setCellValue(planTime);
+            c6.setCellStyle(styles.centerDataStyle);
 
-            // Tòa nhà (V155: toà của ca -> toà của đội -> mô tả đội)
+            // 7: Tòa nhà (V155: toà của ca -> toà của đội -> mô tả đội)
+            Cell c7 = r.createCell(7);
+            c7.setCellValue(shiftBuildingName(s));
+            c7.setCellStyle(styles.leftDataStyle);
+
+            // 8: Check-in
             Cell c8 = r.createCell(8);
-            c8.setCellValue(shiftBuildingName(s));
-            c8.setCellStyle(styles.leftDataStyle);
+            c8.setCellValue(s.getCheckInAt() != null ? s.getCheckInAt().format(DATETIME_FORMATTER) : "--");
+            c8.setCellStyle(styles.centerDataStyle);
 
-            // Check-in
+            // 9: Check-out
             Cell c9 = r.createCell(9);
-            c9.setCellValue(s.getCheckInAt() != null ? s.getCheckInAt().format(DATETIME_FORMATTER) : "--");
+            c9.setCellValue(s.getCheckOutAt() != null ? s.getCheckOutAt().format(DATETIME_FORMATTER) : "--");
             c9.setCellStyle(styles.centerDataStyle);
 
-            // Check-out
+            // 10: Trạng thái
             Cell c10 = r.createCell(10);
-            c10.setCellValue(s.getCheckOutAt() != null ? s.getCheckOutAt().format(DATETIME_FORMATTER) : "--");
+            c10.setCellValue(formatShiftStatusName(s.getStatus()));
             c10.setCellStyle(styles.centerDataStyle);
 
-            // Trạng thái
+            // 11: Tăng cường / OT?
             Cell c11 = r.createCell(11);
-            c11.setCellValue(formatShiftStatusName(s.getStatus()));
+            c11.setCellValue(isOvertimeShift(s) ? "Có (OT)" : "Không");
             c11.setCellStyle(styles.centerDataStyle);
 
-            // OT?
+            // 12: Ghi chú
             Cell c12 = r.createCell(12);
-            boolean isOt = Boolean.TRUE.equals(s.getIsOvertime()) || (s.getNotes() != null && s.getNotes().contains("⚡"));
-            c12.setCellValue(isOt ? "Có (OT)" : "Không");
-            c12.setCellStyle(styles.centerDataStyle);
-
-            // Ghi chú
-            Cell c13 = r.createCell(13);
-            c13.setCellValue(s.getNotes() != null ? s.getNotes() : "");
-            c13.setCellStyle(styles.leftDataStyle);
+            c12.setCellValue(s.getNotes() != null ? s.getNotes() : "");
+            c12.setCellStyle(styles.leftDataStyle);
         }
 
         // Auto-fit columns
@@ -373,10 +473,11 @@ public class GuardShiftExportService {
             sheet.setColumnWidth(i, Math.max(width + 600, 3000));
         }
         sheet.setColumnWidth(0, 1800);  // STT
-        sheet.setColumnWidth(4, 5500);  // Họ tên
-        sheet.setColumnWidth(9, 4800);  // Check-in
-        sheet.setColumnWidth(10, 4800); // Check-out
-        sheet.setColumnWidth(13, 7000); // Ghi chú
+        sheet.setColumnWidth(1, 3800);  // Ngày Trực (T2 28/09/2026)
+        sheet.setColumnWidth(3, 5500);  // Họ tên
+        sheet.setColumnWidth(8, 4800);  // Check-in
+        sheet.setColumnWidth(9, 4800);  // Check-out
+        sheet.setColumnWidth(12, 7000); // Ghi chú
     }
 
     private Styles createStyles(XSSFWorkbook workbook, CreationHelper createHelper) {
@@ -458,12 +559,20 @@ public class GuardShiftExportService {
         s.numberDataStyle.setVerticalAlignment(VerticalAlignment.CENTER);
         setBorders(s.numberDataStyle, BorderStyle.THIN);
 
-        // Total Row Styles
+        // Formula Result Style (Tổng Ca Thường, Tổng Ca Trực)
         XSSFFont totalFont = workbook.createFont();
         totalFont.setFontName("Segoe UI");
         totalFont.setFontHeightInPoints((short) 10);
         totalFont.setBold(true);
 
+        s.formulaNumberStyle = workbook.createCellStyle();
+        s.formulaNumberStyle.setFont(totalFont);
+        s.formulaNumberStyle.setDataFormat(createHelper.createDataFormat().getFormat("#,##0"));
+        s.formulaNumberStyle.setAlignment(HorizontalAlignment.RIGHT);
+        s.formulaNumberStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+        setBorders(s.formulaNumberStyle, BorderStyle.THIN);
+
+        // Total Row Styles
         s.totalLabelStyle = workbook.createCellStyle();
         s.totalLabelStyle.setFont(totalFont);
         s.totalLabelStyle.setAlignment(HorizontalAlignment.CENTER);
@@ -480,20 +589,6 @@ public class GuardShiftExportService {
         s.totalNumberStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
         s.totalNumberStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
         setBorders(s.totalNumberStyle, BorderStyle.MEDIUM);
-
-        // Signatures
-        s.signatureHeaderStyle = workbook.createCellStyle();
-        s.signatureHeaderStyle.setFont(totalFont);
-        s.signatureHeaderStyle.setAlignment(HorizontalAlignment.CENTER);
-
-        XSSFFont sigNoteFont = workbook.createFont();
-        sigNoteFont.setFontName("Segoe UI");
-        sigNoteFont.setFontHeightInPoints((short) 9);
-        sigNoteFont.setItalic(true);
-
-        s.signatureNoteStyle = workbook.createCellStyle();
-        s.signatureNoteStyle.setFont(sigNoteFont);
-        s.signatureNoteStyle.setAlignment(HorizontalAlignment.CENTER);
 
         return s;
     }
@@ -514,17 +609,20 @@ public class GuardShiftExportService {
         return sb.toString();
     }
 
-    private String getDayOfWeekName(LocalDate date) {
+    private String formatShiftDateWithDay(LocalDate date) {
+        if (date == null) return "";
+        String dayPrefix;
         switch (date.getDayOfWeek()) {
-            case MONDAY: return "Thứ 2";
-            case TUESDAY: return "Thứ 3";
-            case WEDNESDAY: return "Thứ 4";
-            case THURSDAY: return "Thứ 5";
-            case FRIDAY: return "Thứ 6";
-            case SATURDAY: return "Thứ 7";
-            case SUNDAY: return "Chủ Nhật";
-            default: return "";
+            case MONDAY: dayPrefix = "T2"; break;
+            case TUESDAY: dayPrefix = "T3"; break;
+            case WEDNESDAY: dayPrefix = "T4"; break;
+            case THURSDAY: dayPrefix = "T5"; break;
+            case FRIDAY: dayPrefix = "T6"; break;
+            case SATURDAY: dayPrefix = "T7"; break;
+            case SUNDAY: dayPrefix = "CN"; break;
+            default: dayPrefix = ""; break;
         }
+        return dayPrefix + " " + date.format(DATE_FORMATTER);
     }
 
     /** V155: toà của ca -> toà của đội của bảo vệ -> mô tả đội. */
@@ -571,9 +669,8 @@ public class GuardShiftExportService {
         CellStyle centerDataStyle;
         CellStyle leftDataStyle;
         CellStyle numberDataStyle;
+        CellStyle formulaNumberStyle;
         CellStyle totalLabelStyle;
         CellStyle totalNumberStyle;
-        CellStyle signatureHeaderStyle;
-        CellStyle signatureNoteStyle;
     }
 }

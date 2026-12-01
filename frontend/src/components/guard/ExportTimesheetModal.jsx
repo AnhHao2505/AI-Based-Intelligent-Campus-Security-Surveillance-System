@@ -154,7 +154,7 @@ export default function ExportTimesheetModal({ isOpen, onClose, teams = [], curr
                   Sheet 1
                 </span>
                 <span className="leading-relaxed">
-                  Tổng số ca trực của từng bảo vệ trong tháng, kèm bảng chi tiết từng ca.
+                  Tổng hợp số ca Sáng/Chiều/Đêm, Trực thay, Tổng ca thường, Tăng cường, Tổng ca trực, Nghỉ phép và Vắng mặt của từng bảo vệ.
                 </span>
               </div>
               <div className="flex items-start gap-2.5 p-2.5 rounded-lg bg-white dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80">
