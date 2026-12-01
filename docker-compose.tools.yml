@@ -1,0 +1,24 @@
+# Công cụ tuỳ chọn, không chạy cùng `docker compose up -d`. Luôn dùng kèm file chính (cần service postgres và
+# mạng sep_network khai báo ở docker-compose.yml):
+#   docker compose -f docker-compose.yml -f docker-compose.tools.yml up -d pgadmin
+# Trước khi bật phải điền PGADMIN_DEFAULT_EMAIL và PGADMIN_DEFAULT_PASSWORD trong .env.
+services:
+  # pgAdmin 4 — Giao diện quản lý PostgreSQL
+  pgadmin:
+    image: dpage/pgadmin4:9.17
+    container_name: sep_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:?PGADMIN_DEFAULT_EMAIL is required (set it in .env)}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?PGADMIN_DEFAULT_PASSWORD is required (set it in .env)}
+    ports:
+      - "127.0.0.1:5050:80" # chỉ bind loopback trên host
+    volumes:
+      - pgadmindata:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - sep_network
+
+volumes:
+  pgadmindata:

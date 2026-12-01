@@ -29,7 +29,7 @@
 
 - **Kho ảnh MinIO (S3):** [http://localhost:9001](http://localhost:9001)
 - **Tài liệu API AI Service (Swagger):** [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Web pgAdmin 4:** [http://localhost:5050](http://localhost:5050)
+- **Web pgAdmin 4 (tuỳ chọn, chạy bằng `docker-compose.tools.yml`, xem mục 4):** [http://127.0.0.1:5050](http://127.0.0.1:5050)
 - **Kiểm tra sức khỏe Backend (Actuator):** [http://localhost:8080/actuator/health](http://localhost:8080/actuator/health)
 
 ---
@@ -60,7 +60,7 @@
 | :---------------------- | :------------------- | :------------------ | :--------------------------------------------- |
 | **PostgreSQL Database** | xem .env (POSTGRES_USER) | xem .env (POSTGRES_PASSWORD) | Tên CSDL: `campus_security`, Port `5432`       |
 | **MinIO S3 Storage**    | xem .env (MINIO_ROOT_USER) | xem .env (MINIO_ROOT_PASSWORD) | Tên Bucket chính: `security-evidence`          |
-| **pgAdmin 4 Web**       | xem .env (PGADMIN_DEFAULT_EMAIL) | xem .env (PGADMIN_DEFAULT_PASSWORD) | Server host: `postgres`, DB: `campus_security` |
+| **pgAdmin 4 Web**       | xem .env (PGADMIN_DEFAULT_EMAIL) | xem .env (PGADMIN_DEFAULT_PASSWORD) | Chỉ chạy khi kèm `docker-compose.tools.yml`. Server host: `postgres`, DB: `campus_security` |
 
 ---
 
@@ -93,11 +93,13 @@ Tất cả câu lệnh thực hiện từ thư mục gốc của dự án (`d:/D
 
 ### Khởi động & Dừng hệ thống:
 
-> Backend bắt buộc có `JWT_SECRET` và `MINIO_ROOT_PASSWORD` trong `.env`; thiếu một trong hai thì backend không khởi động (lỗi `Could not resolve placeholder`).
+> Backend bắt buộc có `JWT_SECRET`, `MINIO_ROOT_USER` và `MINIO_ROOT_PASSWORD` trong `.env` (`MINIO_ROOT_USER` không còn mặc định `minioadmin` từ PR #321); thiếu một trong ba thì backend không khởi động (lỗi `Could not resolve placeholder`).
 >
 > Backend cũng bắt buộc có `APP_SECURITY_CAMERA_SECRET` (khoá mã hoá mật khẩu camera đã lưu, ≥ 32 ký tự, không có giá trị mặc định). Thiếu hoặc ngắn hơn 32 ký tự thì backend dừng khi khởi động. **Phải giữ nguyên giá trị đã mã hoá dữ liệu hiện có**: đổi giá trị thì mật khẩu camera đã lưu không giải mã được, phải nhập lại từng camera. Chỉ môi trường mới (DB chưa có camera) mới sinh khoá mới bằng `openssl rand -hex 32`. Backend đọc `.env` ở thư mục chạy lệnh và thư mục cha (`spring.config.import` trong `application.yml`), nên chạy `./mvnw spring-boot:run` từ `backend/` là đọc được `.env` ở gốc repo.
 >
 > Khi chạy frontend ở địa chỉ khác `http://localhost:5173` (máy chủ demo, tên miền thật), đặt `APP_FRONTEND_BASE_URL` (địa chỉ gắn vào link đặt lại mật khẩu trong e-mail) và `APP_CORS_ALLOWED_ORIGINS` (các origin được gọi API, phân tách bằng dấu phẩy) trong `.env`. Bỏ trống thì dùng cổng dev 5173 / 5174 / 3000.
+>
+> pgAdmin tách sang `docker-compose.tools.yml`: không chạy cùng `docker compose up -d`, chỉ nghe trên `127.0.0.1:5050`, không tự khởi động lại. **Trước khi bật phải điền `PGADMIN_DEFAULT_EMAIL` và `PGADMIN_DEFAULT_PASSWORD` trong `.env`**; thiếu thì lệnh có `docker-compose.tools.yml` báo lỗi `required variable PGADMIN_DEFAULT_EMAIL is missing a value`. Lệnh chỉ dùng file chính không cần hai biến này.
 
 ```bash
 # 1. Khởi động toàn bộ 7 container ngầm
@@ -108,6 +110,12 @@ docker ps
 
 # 3. Dừng toàn bộ hệ thống
 docker compose down
+
+# 4. (Tuỳ chọn) Bật pgAdmin tại http://127.0.0.1:5050 (điền PGADMIN_DEFAULT_EMAIL / PGADMIN_DEFAULT_PASSWORD trong .env trước)
+docker compose -f docker-compose.yml -f docker-compose.tools.yml up -d pgadmin
+
+# 5. Dừng pgAdmin
+docker compose -f docker-compose.yml -f docker-compose.tools.yml stop pgadmin
 ```
 
 ### Xem Nhật Ký (Logs):
