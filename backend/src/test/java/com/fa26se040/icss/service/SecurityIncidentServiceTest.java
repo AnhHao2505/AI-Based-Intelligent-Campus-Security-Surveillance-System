@@ -48,6 +48,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -1209,5 +1210,122 @@ class SecurityIncidentServiceTest {
         assertEquals(IncidentStatus.CLAIMED, incident.getStatus());
         verify(incidentRepository, never()).saveAndFlush(any());
         verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+    }
+
+    // ===== Claim / resolve: /topic/incidents/updates chỉ gửi sau commit =====
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> sentIncidentUpdate() {
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/incidents/updates"), captor.capture());
+        return (Map<String, Object>) captor.getValue();
+    }
+
+    @Test
+    @DisplayName("Có transaction: claim chỉ gửi /topic/incidents/updates sau commit, đúng 1 lần, payload giữ nguyên")
+    void claim_withTransaction_updateSentOnlyAfterCommit() {
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
+        when(incidentRepository.saveAndFlush(any())).thenReturn(incident);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            incidentService.claimIncident(incident.getId(), guardUser.getEmail());
+            verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+
+            TransactionSynchronizationUtils.triggerAfterCommit();
+
+            Map<String, Object> payload = sentIncidentUpdate();
+            assertEquals(incident.getId(), payload.get("incidentId"));
+            assertEquals("CLAIMED", payload.get("status"));
+            assertEquals(guardUser.getId(), payload.get("claimedById"));
+            assertEquals("Trần Văn Bảo", payload.get("claimedByName"));
+            assertNotNull(payload.get("claimedAt"));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("Có transaction: claim vấp OptimisticLockingFailureException -> rollback, không gửi cập nhật")
+    void claim_optimisticLockConflict_sendsNothing() {
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRecipientResolver.isGuardOnShift(eq(guardUser), any())).thenReturn(true);
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any()))
+                .thenThrow(new OptimisticLockingFailureException("Row was updated by another transaction"));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThrows(IllegalStateException.class,
+                    () -> incidentService.claimIncident(incident.getId(), guardUser.getEmail()));
+
+            TransactionSynchronizationUtils.triggerAfterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+            verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("Có transaction: resolve chỉ gửi /topic/incidents/updates sau commit, đúng 1 lần, payload giữ nguyên")
+    void resolve_withTransaction_updateSentOnlyAfterCommit() {
+        incident.setStatus(IncidentStatus.CLAIMED);
+        incident.setClaimedBy(guardUser);
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRepository.saveAndFlush(any())).thenReturn(incident);
+        IncidentResolveRequest req = IncidentResolveRequest.builder()
+                .outcome(IncidentOutcome.VERIFIED)
+                .resolutionCategory(IncidentResolutionCategory.REMINDED_DISPERSED)
+                .resolutionNotes("Đã nhắc nhở")
+                .build();
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            incidentService.resolveIncident(incident.getId(), req, guardUser.getEmail());
+            verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+
+            TransactionSynchronizationUtils.triggerAfterCommit();
+
+            Map<String, Object> payload = sentIncidentUpdate();
+            assertEquals(incident.getId(), payload.get("incidentId"));
+            assertEquals("RESOLVED_VERIFIED", payload.get("status"));
+            assertEquals("VERIFIED", payload.get("outcome"));
+            assertEquals("REMINDED_DISPERSED", payload.get("resolutionCategory"));
+            assertEquals("Đã nhắc nhở", payload.get("resolutionNotes"));
+            assertEquals(guardUser.getId(), payload.get("resolvedById"));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("Có transaction: resolve bởi người không nhận sự cố -> AccessDeniedException, không gửi cập nhật")
+    void resolve_byNonClaimer_sendsNothing() {
+        User other = guard("Bảo vệ khác");
+        incident.setStatus(IncidentStatus.CLAIMED);
+        incident.setClaimedBy(other);
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        IncidentResolveRequest req = IncidentResolveRequest.builder()
+                .outcome(IncidentOutcome.DISMISSED)
+                .resolutionCategory(IncidentResolutionCategory.FALSE_ALARM)
+                .build();
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    () -> incidentService.resolveIncident(incident.getId(), req, guardUser.getEmail()));
+
+            TransactionSynchronizationUtils.triggerAfterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+            verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+            verify(incidentRepository, never()).saveAndFlush(any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 }
