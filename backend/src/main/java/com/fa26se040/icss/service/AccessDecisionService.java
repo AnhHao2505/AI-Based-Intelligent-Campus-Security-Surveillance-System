@@ -166,8 +166,15 @@ public class AccessDecisionService {
             );
         }
 
-        // 4. Access Level: cấp người ≥ cấp của loại khu vực (V83, loại ⇔ cấp, không còn cờ chỉ định đích danh)
-        if (user.getAccessLevel() != null
+        boolean guardOffShiftAfterHours = user.getRole() == Role.GUARD
+                && incidentRecipientResolver != null
+                && isAfterHoursForCorridor(at)
+                && !isGuardOnShift(user.getId(), at);
+
+        // 4. Access Level: cấp người ≥ cấp của loại khu vực (V83, loại ⇔ cấp, không còn cờ chỉ định đích danh).
+        //    Đồng bộ luật ngoài giờ với camera hành lang (C1 + P4-a): ngoài giờ hoạt động, GUARD chỉ vào theo cấp khi đang trong ca trực.
+        if (!guardOffShiftAfterHours
+                && user.getAccessLevel() != null
                 && area.getAreaAccessLevel() != null
                 && user.getAccessLevel() >= area.getAreaAccessLevel()) {
             return AccessDecision.allowed(
@@ -330,6 +337,10 @@ public class AccessDecisionService {
             return AccessDecision.denied("Cấp độ truy cập không đủ (Khu vực Cấp " + area.getAreaAccessLevel() + ", người dùng Cấp " + user.getAccessLevel() + ")");
         }
 
+        if (guardOffShiftAfterHours) {
+            return AccessDecision.denied("Bảo vệ không có ca trực trong khung giờ này");
+        }
+
         // 7. Mặc định: Không có nguồn cấp quyền nào -> deny NONE
         return AccessDecision.denied("Không có quyền ra vào khu vực này");
     }
@@ -437,7 +448,11 @@ public class AccessDecisionService {
             List<AreaEventSchedule> cachedSchedules,
             List<AccessRequest> cachedRequests
     ) {
-        if (user.getAccessLevel() != null && area.getAreaAccessLevel() != null
+        boolean guardOffShiftAfterHours = user.getRole() == Role.GUARD
+                && incidentRecipientResolver != null
+                && isAfterHoursForCorridor(at)
+                && !isGuardOnShift(user.getId(), at);
+        if (!guardOffShiftAfterHours && user.getAccessLevel() != null && area.getAreaAccessLevel() != null
                 && user.getAccessLevel() >= area.getAreaAccessLevel()) {
             return null;
         }

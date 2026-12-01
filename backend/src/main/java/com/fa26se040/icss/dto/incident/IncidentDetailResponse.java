@@ -52,6 +52,8 @@ public class IncidentDetailResponse {
     private IncidentDispatchStage dispatchStage;
     private Integer repeatCount;
     private String verificationStatus;
+    private String subjectUserCode;
+    private String subjectFullName;
     private OffsetDateTime frameCapturedAt;
     private OffsetDateTime mqttPublishedAt;
     private OffsetDateTime mqttReceivedAt;

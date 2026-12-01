@@ -2,7 +2,12 @@ package com.fa26se040.icss.repository;
 
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.enums.IncidentStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -12,7 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface SecurityIncidentRepository extends JpaRepository<SecurityIncident, UUID> {
+public interface SecurityIncidentRepository extends JpaRepository<SecurityIncident, UUID>, JpaSpecificationExecutor<SecurityIncident> {
 
         @Query("SELECT i FROM SecurityIncident i " +
                         "LEFT JOIN FETCH i.area " +
@@ -106,4 +111,16 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
         List<SecurityIncident> findIncidentsInPeriod(
                         @Param("from") java.time.OffsetDateTime from,
                         @Param("to") java.time.OffsetDateTime to);
+
+        @Override
+        @EntityGraph(attributePaths = {"area", "claimedBy", "resolvedBy"})
+        Page<SecurityIncident> findAll(Specification<SecurityIncident> spec, Pageable pageable);
+
+        @Query("SELECT i FROM SecurityIncident i " +
+                        "WHERE i.detectedAt < :cutoff " +
+                        "AND (i.imageUrl IS NOT NULL OR i.evidenceImageUrl IS NOT NULL) " +
+                        "ORDER BY i.detectedAt ASC")
+        List<SecurityIncident> findIncidentsWithImagesBefore(
+                        @Param("cutoff") java.time.OffsetDateTime cutoff,
+                        Pageable pageable);
 }

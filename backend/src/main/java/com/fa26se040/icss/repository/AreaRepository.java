@@ -151,4 +151,6 @@ public interface AreaRepository extends JpaRepository<Area, UUID> {
     @Query("SELECT COUNT(i) FROM SecurityIncident i WHERE i.area.id = :areaId AND i.status IN :statuses")
     long countIncidentsByAreaIdAndStatusIn(@Param("areaId") UUID areaId,
                                            @Param("statuses") Collection<com.fa26se040.icss.enums.IncidentStatus> statuses);
+
+    java.util.List<Area> findByDeletedAtIsNullOrderByNameAsc();
 }

@@ -36,6 +36,7 @@ import AuditLogPage from "./pages/accessControl/AuditLogPage";
 import AccessLevelsRedirect from "./pages/accessControl/AccessLevelsRedirect";
 import RecordingPage from "./pages/cameras/RecordingPage";
 import SecurityReportPage from "./pages/reports/SecurityReportPage";
+import IncidentHistoryPage from "./pages/incidents/IncidentHistoryPage";
 import DemoModeBanner from "./components/common/DemoModeBanner";
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
@@ -56,6 +57,7 @@ const ROUTE_TITLES = {
 	"/access-requests": "Yêu cầu truy cập",
 	"/access-history": "Lịch sử vào khu vực của tôi",
 	"/admin/access-history": "Lịch sử vào khu vực",
+	"/incidents": "Tra cứu sự cố",
 	"/notifications": "Thông báo",
 	"/admin/access-requests": "Phê duyệt yêu cầu",
 	"/guest-visits": "Khách của tôi",
@@ -390,6 +392,15 @@ function App() {
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.FACILITY_MANAGER, ROLES.ADMIN]}>
 										<AccessHistoryAdminPage />
+									</ProtectedRoute>
+								}
+							/>
+
+							<Route
+								path="/incidents"
+								element={
+									<ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.FACILITY_MANAGER, ROLES.GUARD]}>
+										<IncidentHistoryPage />
 									</ProtectedRoute>
 								}
 							/>

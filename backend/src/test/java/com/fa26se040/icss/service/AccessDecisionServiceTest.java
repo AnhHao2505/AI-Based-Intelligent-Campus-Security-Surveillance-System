@@ -1598,7 +1598,7 @@ class AccessDecisionServiceTest {
                 .status(CameraStatus.ACTIVE)
                 .area(null)
                 .build();
-        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-CORR-01")).thenReturn(Optional.of(corridorCam));
+        lenient().when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-CORR-01")).thenReturn(Optional.of(corridorCam));
         return shiftQuery;
     }
 
@@ -1699,5 +1699,51 @@ class AccessDecisionServiceTest {
         assertFalse(denied.getReason().contains("đang trong ca trực"), denied.getReason());
         assertTrue(denied.getReason().contains("vô hiệu hoá"), denied.getReason());
         verify(shiftQuery, never()).findByGuardIdAndStatusInAndShiftDateBetween(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Đồng bộ phòng PUBLIC / CONFIDENTIAL ngoài giờ: Bảo vệ đang trực -> cho phép theo cấp; Bảo vệ ngoài ca -> từ chối")
+    void publicAndConfidentialRoom_nightRuleExemptsOnShiftGuardOnly() {
+        OnDutyGuardQueryRepository shiftQuery = useRealShiftResolver();
+        Area publicRoom = Area.builder()
+                .id(UUID.randomUUID())
+                .name("Sảnh Công Cộng")
+                .areaLevel(AreaLevel.PUBLIC)
+                .areaAccessLevel(1)
+                .isActive(true)
+                .build();
+        Camera publicCam = Camera.builder()
+                .cameraCode("CAM-PUB-01")
+                .name("Camera Sảnh")
+                .cameraType(CameraType.PUBLIC_AREA)
+                .status(CameraStatus.ACTIVE)
+                .area(publicRoom)
+                .build();
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-PUB-01")).thenReturn(Optional.of(publicCam));
+
+        OffsetDateTime nightAt = at(23);
+
+        User onDutyGuard = guard("BV010", "Bảo Vệ Trực Ca");
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("BV010")).thenReturn(Optional.of(onDutyGuard));
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(onDutyGuard.getId()), any(), any(), any()))
+                .thenReturn(List.of(nightShiftOf(onDutyGuard, nightAt, ShiftStatus.CHECKED_IN)));
+
+        var onShiftAllowed = accessDecisionService.checkCameraEntry("CAM-PUB-01", "BV010", nightAt);
+        assertTrue(onShiftAllowed.isAllowed());
+        assertEquals(AccessSource.ACCESS_LEVEL, onShiftAllowed.getSource());
+
+        User offDutyGuard = guard("BV011", "Bảo Vệ Ngoài Ca");
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("BV011")).thenReturn(Optional.of(offDutyGuard));
+        when(shiftQuery.findByGuardIdAndStatusInAndShiftDateBetween(eq(offDutyGuard.getId()), any(), any(), any()))
+                .thenReturn(List.of());
+
+        var offShiftDenied = accessDecisionService.checkCameraEntry("CAM-PUB-01", "BV011", nightAt);
+        assertFalse(offShiftDenied.isAllowed());
+        assertEquals(AccessSource.NONE, offShiftDenied.getSource());
+        assertTrue(offShiftDenied.getReason().contains("không có ca trực"), offShiftDenied.getReason());
+
+        // Ban ngày (10:00): Bảo vệ ngoài ca vẫn vào sảnh PUBLIC bình thường theo cấp
+        var daytimeAllowed = accessDecisionService.checkCameraEntry("CAM-PUB-01", "BV011", at(10));
+        assertTrue(daytimeAllowed.isAllowed());
     }
 }

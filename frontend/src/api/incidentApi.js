@@ -14,6 +14,19 @@ export const incidentApi = {
     return apiGet(`/api/incidents${queryString}`);
   },
 
+  searchIncidents: (params = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        query.append(key, value);
+      }
+    });
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    return apiGet(`/api/incidents/search${queryString}`);
+  },
+
+  getAreaOptions: () => apiGet('/api/incidents/area-options'),
+
   claimIncident: (id) => apiPost(`/api/incidents/${id}/claim`),
 
   resolveIncident: (id, data) => apiPost(`/api/incidents/${id}/resolve`, data),
