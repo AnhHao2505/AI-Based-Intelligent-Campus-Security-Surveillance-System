@@ -250,6 +250,8 @@ public class MqttConfig {
 
         @Override
         public void messageArrived(String topic, MqttMessage message) {
+            // Không bọc try/catch: lỗi tạm SecurityIncidentMqttConsumer ném lại phải tới được paho để tin không bị PUBACK.
+            // Tin broker gửi lại sau khi kết nối lại có thể vào đây trước khi subscribe() gắn lại listener riêng.
             routeUnlistenedMessage(topic, message);
         }
 

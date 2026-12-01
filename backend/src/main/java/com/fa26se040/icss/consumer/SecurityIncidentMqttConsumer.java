@@ -7,12 +7,22 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.IMqttMessageListener;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTransientConnectionException;
+import java.sql.SQLTransientException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Set;
 
 @Slf4j
 @Component
@@ -24,6 +34,19 @@ public class SecurityIncidentMqttConsumer implements IMqttMessageListener {
 
     /** Unique index chống trùng sự cố theo event_id (V92). */
     static final String EVENT_ID_UNIQUE_INDEX = "uq_security_incidents_event_id";
+
+    /** SQLState PostgreSQL của lỗi tạm, ngoài cả lớp "08" (connection exception). */
+    private static final Set<String> TRANSIENT_SQL_STATES = Set.of(
+            "40001",                            // serialization_failure
+            "40P01",                            // deadlock_detected
+            "55P03",                            // lock_not_available (lock_timeout)
+            "57014",                            // query_canceled (statement_timeout)
+            "57P01", "57P02", "57P03",          // DB đang tắt / vừa sập / đang khởi động
+            "53000", "53100", "53200", "53300"  // thiếu tài nguyên, đầy đĩa, hết bộ nhớ, quá số kết nối
+    );
+
+    /** Chặn vòng lặp khi chuỗi cause tự trỏ vòng. */
+    private static final int MAX_CAUSE_DEPTH = 20;
 
     /**
      * Callback khi nhận được message từ MQTT broker
@@ -74,8 +97,54 @@ public class SecurityIncidentMqttConsumer implements IMqttMessageListener {
                 log.error("❌ [MQTT Consumer] Lỗi xử lý sự kiện an ninh từ MQTT: {}", e.getMessage(), e);
             }
         } catch (Exception e) {
+            // Lỗi tạm (mất kết nối DB, timeout, deadlock...): ném lại để paho KHÔNG gửi PUBACK. Paho 1.2.5 khi listener ném lỗi
+            // sẽ ngắt kết nối, tự kết nối lại (automaticReconnect) và broker gửi lại tin chưa ack (cleanSession=false, QoS 1).
+            // Transaction của ingestIncident đã rollback nên lần gửi lại tạo sự cố như bình thường; nếu bản trước thực ra
+            // đã commit thì bước chống trùng event_id bỏ qua. Lỗi vĩnh viễn chỉ ghi log để tin không bị gửi lại mãi.
+            if (e instanceof RuntimeException runtime && isTransientFailure(runtime)) {
+                log.warn("⚠️ [MQTT Consumer] Lỗi tạm khi xử lý sự cố event_id [{}]: {}. Không xác nhận tin, broker sẽ gửi lại.",
+                        eventId, NestedExceptionUtils.getMostSpecificCause(runtime).toString());
+                throw runtime;
+            }
             log.error("❌ [MQTT Consumer] Lỗi xử lý sự kiện an ninh từ MQTT: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * Lỗi tạm: tin vẫn đúng, chỉ là hạ tầng chưa sẵn sàng, gửi lại sau sẽ xử lý được. Xét theo thứ tự:
+     * <ol>
+     *   <li>Không lấy được kết nối / không mở được transaction: lỗi tạm (chưa chạy câu SQL nào của tin này).</li>
+     *   <li>Có SQLState: lớp "08" hoặc {@link #TRANSIENT_SQL_STATES}. SQLState cụ thể hơn loại ngoại lệ Spring dịch ra,
+     *       vd Spring xếp 54000 (program_limit_exceeded) vào DataAccessResourceFailureException dù tin đó gửi lại vẫn lỗi.</li>
+     *   <li>Không có SQLState: theo loại ngoại lệ tạm của Spring / JDBC (vd optimistic lock).</li>
+     * </ol>
+     * Không khớp quy tắc nào thì là lỗi vĩnh viễn: xếp nhầm lỗi vĩnh viễn vào nhóm tạm làm tin bị gửi lại mãi và chặn
+     * mọi tin MQTT phía sau (paho xử lý tuần tự trên một luồng, mỗi lần lỗi lại ngắt kết nối).
+     */
+    static boolean isTransientFailure(Throwable error) {
+        String sqlState = null;
+        boolean transientType = false;
+        int depth = 0;
+        for (Throwable t = error; t != null && depth < MAX_CAUSE_DEPTH; t = t.getCause(), depth++) {
+            if (t instanceof CannotCreateTransactionException || t instanceof SQLTransientConnectionException) {
+                return true;
+            }
+            if (t instanceof SQLException sql && sql.getSQLState() != null) {
+                // Giữ SQLState sâu nhất (gần lỗi gốc của PostgreSQL nhất)
+                sqlState = sql.getSQLState();
+            }
+            if (t instanceof TransientDataAccessException
+                    || t instanceof RecoverableDataAccessException
+                    || t instanceof DataAccessResourceFailureException
+                    || t instanceof SQLTransientException
+                    || t instanceof SQLRecoverableException) {
+                transientType = true;
+            }
+        }
+        if (sqlState != null) {
+            return sqlState.startsWith("08") || TRANSIENT_SQL_STATES.contains(sqlState);
+        }
+        return transientType;
     }
 
     private static boolean isDuplicateEventId(DataIntegrityViolationException e) {
