@@ -296,6 +296,31 @@ async def sync_online_cameras_worker():
             pass
         await asyncio.sleep(8.0)
 
+# /health không cần xác thực nên không được mở kết nối DB theo từng lần gọi: trạng thái DB do tác vụ nền cập nhật.
+DB_HEALTH_CHECK_INTERVAL_SECONDS = 30.0
+db_health_state: Dict[str, Any] = {"connected": False, "checked_at": None}
+_db_health_task: Optional[asyncio.Task] = None
+
+
+def probe_db_health() -> None:
+    """Mở thử một kết nối DB và ghi kết quả cùng thời điểm kiểm tra vào db_health_state."""
+    if not (default_pipeline and default_pipeline.face_matcher):
+        return
+    try:
+        conn = default_pipeline.face_matcher._get_connection()
+        conn.close()
+        connected = True
+    except Exception:
+        connected = False
+    db_health_state.update(connected=connected, checked_at=time.time())
+
+
+async def monitor_db_health():
+    while True:
+        await asyncio.to_thread(probe_db_health)
+        await asyncio.sleep(DB_HEALTH_CHECK_INTERVAL_SECONDS)
+
+
 @app.on_event("shutdown")
 async def shutdown_event():
     global default_pipeline, edge_agent
@@ -389,6 +414,8 @@ async def startup_event():
         logger.warning(f"⚠️ Không thể khởi tạo EdgeMqttAgent: {e}")
     asyncio.create_task(sync_ai_config_from_backend())
     asyncio.create_task(sync_online_cameras_worker())
+    global _db_health_task
+    _db_health_task = asyncio.create_task(monitor_db_health())
         # Khởi động background thread retry upload bù video tồn khi MinIO online (BUG-04a)
     global _retry_upload_thread, _retry_upload_stop_event
     _retry_upload_stop_event.clear()
@@ -426,15 +453,6 @@ async def health_check():
     mqtt_connected = bool(default_pipeline.mqtt_client.is_connected) if (default_pipeline and default_pipeline.mqtt_client) else False
     minio_connected = bool(default_pipeline.storage_service.is_connected) if (default_pipeline and default_pipeline.storage_service) else False
 
-    db_connected = False
-    if default_pipeline and default_pipeline.face_matcher:
-        try:
-            conn = default_pipeline.face_matcher._get_connection()
-            conn.close()
-            db_connected = True
-        except Exception:
-            db_connected = False
-
     is_healthy = pipeline_ready and yolo_loaded and scrfd_loaded and arcface_loaded and models_warmed_up
     return {
         "status": "UP" if is_healthy else "DOWN",
@@ -445,7 +463,8 @@ async def health_check():
             "scrfd_model": scrfd_loaded,
             "arcface_model": arcface_loaded
         },
-        "db_connected": db_connected,
+        "db_connected": db_health_state["connected"],
+        "db_checked_at": db_health_state["checked_at"],
         "mqtt_connected": mqtt_connected,
         "minio_connected": minio_connected
     }
