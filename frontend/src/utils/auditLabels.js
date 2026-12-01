@@ -95,6 +95,7 @@ export const LOGIN_FAILURE_REASON_LABELS = {
 	LOCKED: "Đang bị khoá tạm",
 	GOOGLE_NOT_REGISTERED: "Google chưa đăng ký",
 	GOOGLE_TOKEN_INVALID: "Xác minh Google thất bại",
+	GOOGLE_EMAIL_NOT_VERIFIED: "E-mail Google chưa xác minh",
 };
 
 // PR-AUDIT: nhóm của tab "Nhật ký" (màn Quản lý tài khoản) -> module audit + hành động thuộc nhóm

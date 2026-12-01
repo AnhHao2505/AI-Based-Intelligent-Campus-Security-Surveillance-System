@@ -265,8 +265,13 @@ class AuthAuditIntegrationTest extends AbstractIntegrationTest {
     }
 
     private static GoogleIdToken.Payload payload(String email) {
+        return payload(email, true);
+    }
+
+    private static GoogleIdToken.Payload payload(String email, Boolean emailVerified) {
         GoogleIdToken.Payload p = new GoogleIdToken.Payload();
         p.setEmail(email);
+        p.setEmailVerified(emailVerified);
         return p;
     }
 
@@ -288,6 +293,35 @@ class AuthAuditIntegrationTest extends AbstractIntegrationTest {
             assertThat((String) row.get("new_json")).doesNotContain(unregistered);
             assertThat(row.get("method")).isEqualTo("GOOGLE");
         });
+        assertThat(authAudits("LOGIN_SUCCESS", active.getEmail())).singleElement()
+                .satisfies(row -> assertThat(row.get("method")).isEqualTo("GOOGLE"));
+    }
+
+    @Test
+    @DisplayName("Google: email_verified=false -> LOGIN_FAILED GOOGLE_EMAIL_NOT_VERIFIED, không gắn vào tài khoản trùng e-mail; "
+            + "true -> LOGIN_SUCCESS")
+    void googleEmailNotVerified_recorded() throws Exception {
+        User active = newUser("gev", Role.NORMAL_USER);
+        when(googleTokenVerifier.verify("aa-ev-false")).thenReturn(payload(active.getEmail(), false));
+        when(googleTokenVerifier.verify("aa-ev-true")).thenReturn(payload(active.getEmail(), true));
+
+        MvcResult rejected = mockMvc.perform(origin(post("/api/auth/google"), randomIp()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"idToken\":\"aa-ev-false\"}")).andReturn();
+        assertThat(rejected.getResponse().getStatus()).isEqualTo(401);
+
+        assertThat(unknownAudits("LOGIN_FAILED", active.getEmail())).singleElement().satisfies(row -> {
+            assertThat(row.get("reason")).isEqualTo("GOOGLE_EMAIL_NOT_VERIFIED");
+            assertThat(row.get("method")).isEqualTo("GOOGLE");
+            assertThat(row.get("subject_user_id")).isNull();
+            assertThat((String) row.get("new_json")).doesNotContain(active.getEmail());
+            assertNoSensitive(row);
+        });
+        assertThat(authAudits("LOGIN_FAILED", active.getEmail())).isEmpty();
+        assertThat(authAudits("LOGIN_SUCCESS", active.getEmail())).isEmpty();
+
+        MvcResult ok = mockMvc.perform(origin(post("/api/auth/google"), randomIp()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"idToken\":\"aa-ev-true\"}")).andReturn();
+        assertThat(ok.getResponse().getStatus()).isEqualTo(200);
         assertThat(authAudits("LOGIN_SUCCESS", active.getEmail())).singleElement()
                 .satisfies(row -> assertThat(row.get("method")).isEqualTo("GOOGLE"));
     }
