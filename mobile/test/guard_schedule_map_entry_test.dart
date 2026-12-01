@@ -112,10 +112,10 @@ void main() {
       const expectedOrder = [
         'Làm mới lịch trực',
         'Sự cố an ninh',
-        'Lịch sử đổi / xin nghỉ ca',
       ];
       final present = tooltips.where(expectedOrder.contains).toList();
       expect(present, expectedOrder);
+      expect(find.byTooltip('Lịch sử đổi / xin nghỉ ca'), findsNothing);
       expect(find.byTooltip('Tài khoản & Tùy chọn'), findsOneWidget);
     },
   );

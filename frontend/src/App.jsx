@@ -17,7 +17,7 @@ import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
 import UnauthorizedPage from "./pages/UnauthorizedPage";
 import AreaListPage from "./pages/areas/AreaListPage";
-import GuardDashboardPage from "./pages/guard/GuardDashboardPage";
+import GuardSurveillancePage from "./pages/guard/GuardSurveillancePage";
 import AccessRequestPage from "./pages/accessRequest/AccessRequestPage";
 import ApprovalPage from "./pages/approvals/ApprovalPage";
 import GuestVisitPage from "./pages/guestVisit/GuestVisitPage";
@@ -346,7 +346,7 @@ function App() {
 								path="/guard"
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.GUARD]}>
-										<GuardDashboardPage />
+										<GuardSurveillancePage />
 									</ProtectedRoute>
 								}
 							/>

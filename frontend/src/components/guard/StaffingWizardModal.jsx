@@ -25,8 +25,6 @@ export default function StaffingWizardModal({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [building, setBuilding] = useState('');
-  const [showCrossConfirm, setShowCrossConfirm] = useState(false);
-  const [crossBuildingReason, setCrossBuildingReason] = useState('');
 
   const [weekdayMorningDemand, setWeekdayMorningDemand] = useState(2);
   const [weekdayAfternoonDemand, setWeekdayAfternoonDemand] = useState(2);
@@ -115,8 +113,6 @@ export default function StaffingWizardModal({
     if (isOpen) {
       setError(null);
       setResult(null);
-      setShowCrossConfirm(false);
-      setCrossBuildingReason('');
 
       // Gán ngày mặc định là Thứ 2 tuần này tới Chủ Nhật tuần này
       setStartDate(thisMondayStr);
@@ -132,15 +128,6 @@ export default function StaffingWizardModal({
   const activeTeam = useMemo(() => {
     return teams.find((t) => t.id === selectedTeamId) || null;
   }, [teams, selectedTeamId]);
-
-  // Tìm toà nhà chính quy của đội
-  const teamHomeBuildingName = useMemo(() => {
-    if (!activeTeam) return null;
-    if (activeTeam.building && activeTeam.building.name) return activeTeam.building.name;
-    if (activeTeam.buildingName) return activeTeam.buildingName;
-    if (activeTeam.assignedArea) return activeTeam.assignedArea;
-    return null;
-  }, [activeTeam]);
 
   // Thành viên của đội
   const activeTeamMembers = useMemo(() => {
@@ -160,25 +147,24 @@ export default function StaffingWizardModal({
         setBuilding(bName);
       }
 
-      // Nạp cấu hình quân số định biên mẫu nếu có
+      // Nạp cấu hình quân số định biên của đội (trực tiếp từ DTO hoặc fallback shiftPatternJson nếu có)
+      let pat = null;
       if (team.shiftPatternJson) {
         try {
-          const pat = typeof team.shiftPatternJson === 'string'
+          pat = typeof team.shiftPatternJson === 'string'
             ? JSON.parse(team.shiftPatternJson)
             : team.shiftPatternJson;
-          if (pat) {
-            setWeekdayMorningDemand(pat.weekdayMorningDemand ?? 2);
-            setWeekdayAfternoonDemand(pat.weekdayAfternoonDemand ?? 2);
-            setWeekdayNightDemand(pat.weekdayNightDemand ?? 2);
-            setSundayMorningDemand(pat.sundayMorningDemand ?? pat.weekendMorningDemand ?? 2);
-            setSundayAfternoonDemand(pat.sundayAfternoonDemand ?? pat.weekendAfternoonDemand ?? 2);
-            setSundayNightDemand(pat.sundayNightDemand ?? pat.weekendNightDemand ?? 2);
-            setHasSundayCustom(pat.hasSundayCustom ?? pat.hasWeekendCustom ?? true);
-          }
         } catch (e) {
           console.warn('Lỗi parse shiftPatternJson của đội:', e);
         }
       }
+      setWeekdayMorningDemand(team.weekdayMorningDemand ?? pat?.weekdayMorningDemand ?? 2);
+      setWeekdayAfternoonDemand(team.weekdayAfternoonDemand ?? pat?.weekdayAfternoonDemand ?? 2);
+      setWeekdayNightDemand(team.weekdayNightDemand ?? pat?.weekdayNightDemand ?? 2);
+      setSundayMorningDemand(team.sundayMorningDemand ?? pat?.sundayMorningDemand ?? pat?.weekendMorningDemand ?? 2);
+      setSundayAfternoonDemand(team.sundayAfternoonDemand ?? pat?.sundayAfternoonDemand ?? pat?.weekendAfternoonDemand ?? 2);
+      setSundayNightDemand(team.sundayNightDemand ?? pat?.sundayNightDemand ?? pat?.weekendNightDemand ?? 2);
+      setHasSundayCustom(team.hasSundayCustom ?? pat?.hasSundayCustom ?? pat?.hasWeekendCustom ?? true);
     }
   };
 
@@ -229,22 +215,10 @@ export default function StaffingWizardModal({
       return;
     }
 
-    const isCross = Boolean(
-      activeTeam &&
-      teamHomeBuildingName &&
-      building &&
-      building.trim().toLowerCase() !== teamHomeBuildingName.trim().toLowerCase()
-    );
-
-    if (isCross) {
-      setShowCrossConfirm(true);
-      return;
-    }
-
-    doGenerate(false, null);
+    doGenerate();
   };
 
-  const doGenerate = async (confirmCross, reason) => {
+  const doGenerate = async () => {
     setLoading(true);
     setError(null);
     try {
@@ -269,8 +243,6 @@ export default function StaffingWizardModal({
         selectedGuardIds: selectedMemberIds,
         memberGuardIds: selectedMemberIds,
         buildingId: matchedBld?.id || undefined,
-        confirmCrossBuilding: confirmCross ? true : undefined,
-        crossBuildingReason: confirmCross && reason && reason.trim() ? reason.trim() : undefined,
         building: building || availableBuildings[0] || 'Tòa Epsilon'
       };
 
@@ -555,61 +527,6 @@ export default function StaffingWizardModal({
           </form>
         )}
       </div>
-
-      {/* Hộp thoại xác nhận luân chuyển tòa nhà */}
-      {showCrossConfirm && (
-        <div className="fixed inset-0 z-[1200] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full max-h-[calc(100dvh-2rem)] my-auto overflow-y-auto p-6 shadow-2xl flex flex-col gap-5 animate-in zoom-in-95">
-            <div className="flex items-start gap-3.5">
-              <div className="p-3 rounded-xl bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400 shrink-0 border border-amber-200 dark:border-amber-800">
-                <AlertCircle size={24} />
-              </div>
-              <div className="flex flex-col gap-1">
-                <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                  Xác nhận ca luân chuyển
-                </h4>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  <strong>{activeTeam?.teamName}</strong> trực chính tại <strong>{teamHomeBuildingName}</strong>, nhưng lịch này xếp ở <strong>{building}</strong>. Các ca tạo ra sẽ được đánh dấu luân chuyển.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Lý do (tùy chọn):
-              </label>
-              <input
-                type="text"
-                value={crossBuildingReason}
-                onChange={(e) => setCrossBuildingReason(e.target.value)}
-                placeholder="Tăng cường sự kiện, bù quân số..."
-                className="w-full h-11 px-4 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#f37021]"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowCrossConfirm(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCrossConfirm(false);
-                  doGenerate(true, crossBuildingReason);
-                }}
-                className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-[#f37021] hover:bg-[#e05e10] transition flex items-center gap-2"
-              >
-                <span>Xác nhận</span>
-                <ArrowRight size={14} />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

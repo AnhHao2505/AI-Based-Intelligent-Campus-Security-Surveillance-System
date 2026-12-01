@@ -279,8 +279,14 @@ Future<CampusSprite?> renderRoomLabel({required String name, required String lev
   return _encode(recorder, width, height);
 }
 
-/// Vẽ nhãn theo id ảnh (roomLabelImageId); không phải id nhãn → null.
+const String buildingLabelImagePrefix = 'building_label::';
+
+/// Vẽ nhãn theo id ảnh (roomLabelImageId hoặc buildingLabelImagePrefix); không phải id nhãn → null.
 Future<CampusSprite?> renderRoomLabelForImageId(String id) {
+  if (id.startsWith(buildingLabelImagePrefix)) {
+    final name = id.substring(buildingLabelImagePrefix.length);
+    return renderRoomLabel(name: name, levelCode: 'LOW', selected: true);
+  }
   final parsed = parseRoomLabelImageId(id);
   if (parsed == null) return Future.value(null);
   return renderRoomLabel(name: parsed.name, levelCode: parsed.levelCode, selected: parsed.selected);

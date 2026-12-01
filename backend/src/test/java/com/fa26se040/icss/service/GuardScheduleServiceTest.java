@@ -31,6 +31,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -812,5 +814,87 @@ class GuardScheduleServiceTest {
                 any(AuditActor.class)
         );
         assertEquals(100, targetIdCaptor.getValue().length());
+    }
+
+    @Test
+    @DisplayName("completeOverdueCheckedInShifts tự đóng ca ngày quá hạn check-out thành COMPLETED và ghi audit CHECK_OUT")
+    void testCompleteOverdueCheckedInShifts_DaytimeOverdueCompletesWithAudit() {
+        ZoneOffset vnOffset = ZoneOffset.ofHours(7);
+        LocalDate shiftDate = LocalDate.of(2026, 11, 30);
+        UUID shiftId = UUID.randomUUID();
+        GuardShift overdueShift = GuardShift.builder()
+                .id(shiftId)
+                .guard(guardUser)
+                .shiftDate(shiftDate)
+                .shiftType(ShiftType.SHIFT_MORNING)
+                .startTime(LocalTime.of(6, 0))
+                .endTime(LocalTime.of(14, 0))
+                .status(ShiftStatus.CHECKED_IN)
+                .checkInAt(OffsetDateTime.of(shiftDate, LocalTime.of(6, 0), vnOffset))
+                .notes("Ghi chú ban đầu")
+                .build();
+
+        OffsetDateTime now = OffsetDateTime.of(shiftDate, LocalTime.of(14, 6), vnOffset);
+        when(shiftRepository.findByStatusAndShiftDateLessThanEqual(ShiftStatus.CHECKED_IN, shiftDate))
+                .thenReturn(List.of(overdueShift));
+        when(shiftRepository.save(any(GuardShift.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        int completed = guardScheduleService.completeOverdueCheckedInShifts(now);
+
+        assertEquals(1, completed);
+        assertEquals(ShiftStatus.COMPLETED, overdueShift.getStatus());
+        assertEquals(OffsetDateTime.of(shiftDate, LocalTime.of(14, 0), vnOffset), overdueShift.getCheckOutAt());
+        assertEquals("Ghi chú ban đầu | [Hệ thống tự đóng ca do quá hạn check-out]", overdueShift.getNotes());
+        verify(shiftRepository).save(overdueShift);
+        verify(auditService).record(
+                eq(AuditTargetType.GUARD_SHIFT),
+                eq(AuditAction.CHECK_OUT),
+                eq(shiftId.toString()),
+                isNull(),
+                eq(guardUser),
+                any(GuardShiftAuditSnapshot.class),
+                any(GuardShiftAuditSnapshot.class),
+                eq("Job tự động đóng ca do quá giờ check-out"),
+                any(AuditActor.class)
+        );
+    }
+
+    @Test
+    @DisplayName("completeOverdueCheckedInShifts xử lý ca đêm qua ngày mới và bỏ qua ca còn trong cửa sổ check-out")
+    void testCompleteOverdueCheckedInShifts_OvernightAndWithinWindow() {
+        ZoneOffset vnOffset = ZoneOffset.ofHours(7);
+        LocalDate shiftDate = LocalDate.of(2026, 11, 30);
+        LocalDate nextDay = shiftDate.plusDays(1);
+
+        GuardShift overnightShift = GuardShift.builder()
+                .id(UUID.randomUUID())
+                .guard(guardUser)
+                .shiftDate(shiftDate)
+                .shiftType(ShiftType.SHIFT_NIGHT)
+                .startTime(LocalTime.of(22, 0))
+                .endTime(LocalTime.of(6, 0))
+                .status(ShiftStatus.CHECKED_IN)
+                .checkInAt(OffsetDateTime.of(shiftDate, LocalTime.of(22, 0), vnOffset))
+                .build();
+
+        // Still within [06:00, 06:05] check-out window -> must stay CHECKED_IN
+        OffsetDateTime withinWindow = OffsetDateTime.of(nextDay, LocalTime.of(6, 5), vnOffset);
+        when(shiftRepository.findByStatusAndShiftDateLessThanEqual(ShiftStatus.CHECKED_IN, nextDay))
+                .thenReturn(List.of(overnightShift));
+
+        assertEquals(0, guardScheduleService.completeOverdueCheckedInShifts(withinWindow));
+        assertEquals(ShiftStatus.CHECKED_IN, overnightShift.getStatus());
+        assertNull(overnightShift.getCheckOutAt());
+        verify(shiftRepository, never()).save(any());
+
+        // Past 06:05 -> transitions to COMPLETED with checkOutAt = 06:00 next day
+        OffsetDateTime pastWindow = OffsetDateTime.of(nextDay, LocalTime.of(6, 6), vnOffset);
+        when(shiftRepository.save(any(GuardShift.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals(1, guardScheduleService.completeOverdueCheckedInShifts(pastWindow));
+        assertEquals(ShiftStatus.COMPLETED, overnightShift.getStatus());
+        assertEquals(OffsetDateTime.of(nextDay, LocalTime.of(6, 0), vnOffset), overnightShift.getCheckOutAt());
+        assertEquals("[Hệ thống tự đóng ca do quá hạn check-out]", overnightShift.getNotes());
+        verify(shiftRepository).save(overnightShift);
     }
 }

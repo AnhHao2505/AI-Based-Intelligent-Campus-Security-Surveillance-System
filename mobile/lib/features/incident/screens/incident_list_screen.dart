@@ -259,42 +259,15 @@ class _IncidentListScreenState extends State<IncidentListScreen>
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Text(
-                  'Sự Cố An Ninh',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.txtPrimary(context),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                // Chấm trạng thái kết nối STOMP
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: incidentProvider.isStompConnected
-                        ? const Color(0xFF10B981)
-                        : const Color(0xFFF59E0B),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  incidentProvider.isStompConnected
-                      ? 'Trực tiếp'
-                      : 'Mất kết nối',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w500,
-                    color: incidentProvider.isStompConnected
-                        ? const Color(0xFF10B981)
-                        : const Color(0xFFF59E0B),
-                  ),
-                ),
-              ],
+            Text(
+              'Sự Cố An Ninh',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+                color: AppColors.txtPrimary(context),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
             Text(
               '${filteredList.length} sự cố được ghi nhận',
@@ -365,42 +338,49 @@ class _IncidentListScreenState extends State<IncidentListScreen>
   Widget _buildFilterTabs(int pendingCount) {
     return Container(
       height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: AppColors.crd(context),
         border: Border(
           bottom: BorderSide(color: AppColors.crdBorder(context), width: 1),
         ),
       ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
+      child: Row(
         children: [
-          _buildTabPill(
-            tab: IncidentFilterTab.pending,
-            label: 'Cần xử lý',
-            badgeCount: pendingCount,
-            color: const Color(0xFFEF4444),
+          Expanded(
+            child: _buildTabPill(
+              tab: IncidentFilterTab.pending,
+              label: 'Cần xử lý',
+              badgeCount: pendingCount,
+              color: const Color(0xFFEF4444),
+            ),
           ),
-          const SizedBox(width: 8),
-          _buildTabPill(
-            tab: IncidentFilterTab.claimed,
-            label: 'Đang xử lý',
-            badgeCount: null,
-            color: const Color(0xFF3B82F6),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _buildTabPill(
+              tab: IncidentFilterTab.claimed,
+              label: 'Đang xử lý',
+              badgeCount: null,
+              color: const Color(0xFF3B82F6),
+            ),
           ),
-          const SizedBox(width: 8),
-          _buildTabPill(
-            tab: IncidentFilterTab.resolved,
-            label: 'Đã giải quyết',
-            badgeCount: null,
-            color: const Color(0xFF10B981),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _buildTabPill(
+              tab: IncidentFilterTab.resolved,
+              label: 'Đã giải quyết',
+              badgeCount: null,
+              color: const Color(0xFF10B981),
+            ),
           ),
-          const SizedBox(width: 8),
-          _buildTabPill(
-            tab: IncidentFilterTab.all,
-            label: 'Tất cả',
-            badgeCount: null,
-            color: AppColors.primaryLight,
+          const SizedBox(width: 6),
+          Expanded(
+            child: _buildTabPill(
+              tab: IncidentFilterTab.all,
+              label: 'Tất cả',
+              badgeCount: null,
+              color: AppColors.primaryLight,
+            ),
           ),
         ],
       ),
@@ -420,7 +400,8 @@ class _IncidentListScreenState extends State<IncidentListScreen>
       borderRadius: BorderRadius.circular(10),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected ? color : color.withAlpha(20),
           borderRadius: BorderRadius.circular(10),
@@ -429,36 +410,43 @@ class _IncidentListScreenState extends State<IncidentListScreen>
             width: 1,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                color: isSelected ? Colors.white : color,
-              ),
-            ),
-            if (badgeCount != null && badgeCount > 0) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
                   color: isSelected ? Colors.white : color,
-                  borderRadius: BorderRadius.circular(5),
                 ),
-                child: Text(
-                  '$badgeCount',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: isSelected ? color : Colors.white,
+              ),
+              if (badgeCount != null && badgeCount > 0) ...[
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected ? Colors.white : color,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    '$badgeCount',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: isSelected ? color : Colors.white,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

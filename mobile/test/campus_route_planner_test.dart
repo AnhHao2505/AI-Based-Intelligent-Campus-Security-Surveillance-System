@@ -84,6 +84,27 @@ void main() {
       expect(r.warningMessage, contains('ngoài khuôn viên'));
     });
 
+    test('(b+) GPS xa (> ngưỡng) nhưng forceOutdoorStart = true → nối thẳng từ GPS tới nút ngoài trời gần nhất', () {
+      final o = outdoorNode();
+      final far = _north(o.latitude, o.longitude, 22000);
+      final dest = graph.nodes.firstWhere((n) => n.building == 'Tòa Epsilon' && n.floorOrder == 2 && n.type == 'NODE');
+      final r = planCampusRoute(
+        graph: graph,
+        campus: campus,
+        gps: far,
+        forceOutdoorStart: true,
+        destinationLatitude: dest.latitude,
+        destinationLongitude: dest.longitude,
+        destinationBuilding: 'Tòa Epsilon',
+        destinationFloorOrder: 2,
+      );
+      expect(r.startMode, CampusRouteStartMode.outdoorGps);
+      expect(r.isDirectFallback, isFalse);
+      expect(r.points.first.latLng, far);
+      expect(r.points[1].building, 'OUTDOOR');
+      expect(r.warningMessage, contains('nối thẳng tới khuôn viên'));
+    });
+
     test('(a+) GPS cách node ngoài trời ~300 m (trong khuôn viên FPT HCM <= 450 m) vẫn nối outdoorGps', () {
       final o = outdoorNode();
       final campusEdgeGps = _north(o.latitude, o.longitude, 300);

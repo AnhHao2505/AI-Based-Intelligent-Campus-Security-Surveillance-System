@@ -12,6 +12,14 @@ import '../data/campus_route_planner.dart';
 import '../models/area_pin_model.dart';
 import '../services/route_settings_service.dart';
 
+enum GpsStatus {
+  unknown,
+  ready,
+  serviceDisabled,
+  permissionDenied,
+  permissionDeniedForever,
+}
+
 class MapProvider extends ChangeNotifier {
   final ApiClient _apiClient;
   final RouteSettingsService _routeSettingsService;
@@ -125,10 +133,15 @@ class MapProvider extends ChangeNotifier {
   bool _isLocating = false;
   bool get isLocating => _isLocating;
 
+  GpsStatus _gpsStatus = GpsStatus.unknown;
+  GpsStatus get gpsStatus => _gpsStatus;
+
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
 
   StreamSubscription<Position>? _locationSubscription;
+  StreamSubscription<ServiceStatus>? _serviceStatusSubscription;
+  Future<void>? _initLocationFuture;
   RouteEtaSettings _lastEtaSettings = RouteEtaSettings.defaults;
   LatLng? _lastRoutedGps;
 
@@ -251,7 +264,39 @@ class MapProvider extends ChangeNotifier {
   }
 
   /// Initialize real-time location tracking using geolocator (no fixed mock fallback)
-  Future<void> initLocation() async {
+  Future<void> initLocation() {
+    _ensureServiceStatusListener();
+    return _initLocationFuture ??= _runInitLocation().whenComplete(() {
+      _initLocationFuture = null;
+    });
+  }
+
+  void _ensureServiceStatusListener() {
+    if (_serviceStatusSubscription != null || kIsWeb) return;
+    try {
+      _serviceStatusSubscription = Geolocator.getServiceStatusStream().listen(
+        (status) {
+          if (status == ServiceStatus.enabled) {
+            debugPrint('[MapProvider] Location service enabled -> restarting GPS stream');
+            initLocation();
+          } else {
+            debugPrint('[MapProvider] Location service disabled');
+            _gpsStatus = GpsStatus.serviceDisabled;
+            _locationSubscription?.cancel();
+            _locationSubscription = null;
+            notifyListeners();
+          }
+        },
+        onError: (err) {
+          debugPrint('[MapProvider] getServiceStatusStream error: $err');
+        },
+      );
+    } catch (e) {
+      debugPrint('[MapProvider] getServiceStatusStream unavailable: $e');
+    }
+  }
+
+  Future<void> _runInitLocation() async {
     _isLocating = true;
     notifyListeners();
 
@@ -259,6 +304,7 @@ class MapProvider extends ChangeNotifier {
       bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
         debugPrint('[MapProvider] Location services are disabled on device.');
+        _gpsStatus = GpsStatus.serviceDisabled;
         _isLocating = false;
         notifyListeners();
         return;
@@ -269,21 +315,33 @@ class MapProvider extends ChangeNotifier {
         permission = await Geolocator.requestPermission();
       }
 
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        debugPrint('[MapProvider] Location permission not granted: $permission');
+      if (permission == LocationPermission.denied) {
+        debugPrint('[MapProvider] Location permission denied.');
+        _gpsStatus = GpsStatus.permissionDenied;
         _isLocating = false;
         notifyListeners();
         return;
       }
 
+      if (permission == LocationPermission.deniedForever) {
+        debugPrint('[MapProvider] Location permission deniedForever.');
+        _gpsStatus = GpsStatus.permissionDeniedForever;
+        _isLocating = false;
+        notifyListeners();
+        return;
+      }
+
+      _gpsStatus = GpsStatus.ready;
+
       late LocationSettings locationSettings;
       if (defaultTargetPlatform == TargetPlatform.android) {
+        // Dùng FusedLocationProvider (forceLocationManager: false) để bắt GPS + Wi-Fi + Cell
+        // nhanh và ổn định cả trong nhà lẫn ngoài trời.
         locationSettings = AndroidSettings(
           accuracy: LocationAccuracy.best,
           distanceFilter: 0,
-          forceLocationManager: true,
-          intervalDuration: const Duration(milliseconds: 500),
+          forceLocationManager: false,
+          intervalDuration: const Duration(seconds: 1),
         );
       } else {
         locationSettings = const LocationSettings(
@@ -300,9 +358,10 @@ class MapProvider extends ChangeNotifier {
         updateGuardLocation(pos, heading: lastKnown.heading);
       }
 
-      // 2. Lấy vị trí GPS thực tế hiện tại
-      Geolocator.getCurrentPosition(locationSettings: locationSettings)
-          .then((position) {
+      // 2. Lấy vị trí GPS thực tế hiện tại (giới hạn 8s tránh treo vô hạn nếu tín hiệu yếu)
+      Geolocator.getCurrentPosition(
+        locationSettings: locationSettings,
+      ).timeout(const Duration(seconds: 8)).then((position) {
         if (_isDebugPinGps) return;
         final pos = LatLng(position.latitude, position.longitude);
         debugPrint('[MapProvider] Fresh current position: ${pos.latitude}, ${pos.longitude}');
@@ -312,7 +371,7 @@ class MapProvider extends ChangeNotifier {
       });
 
       // 3. Lắng nghe luồng GPS real-time liên tục
-      _locationSubscription?.cancel();
+      await _locationSubscription?.cancel();
       _locationSubscription = Geolocator.getPositionStream(
         locationSettings: locationSettings,
       ).listen(
@@ -331,6 +390,19 @@ class MapProvider extends ChangeNotifier {
     } finally {
       _isLocating = false;
       notifyListeners();
+    }
+  }
+
+  /// Mở cài đặt Vị trí hoặc Quyền ứng dụng tương ứng với [gpsStatus].
+  Future<void> openLocationOrPermissionSettings() async {
+    if (_gpsStatus == GpsStatus.serviceDisabled) {
+      await Geolocator.openLocationSettings();
+    } else if (_gpsStatus == GpsStatus.permissionDeniedForever) {
+      await Geolocator.openAppSettings();
+    } else if (_gpsStatus == GpsStatus.permissionDenied || _gpsStatus == GpsStatus.unknown) {
+      await initLocation();
+    } else {
+      await Geolocator.openAppSettings();
     }
   }
 
@@ -596,6 +668,7 @@ class MapProvider extends ChangeNotifier {
   @override
   void dispose() {
     _locationSubscription?.cancel();
+    _serviceStatusSubscription?.cancel();
     super.dispose();
   }
 }

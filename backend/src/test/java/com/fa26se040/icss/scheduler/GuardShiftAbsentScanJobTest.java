@@ -44,6 +44,9 @@ class GuardShiftAbsentScanJobTest {
         verify(guardScheduleService).markOverdueShiftsAbsent(T0);
         verify(guardScheduleService).markOverdueShiftsAbsent(T0.plusMinutes(3));
         verify(guardScheduleService, times(2)).markOverdueShiftsAbsent(any());
+        verify(guardScheduleService).completeOverdueCheckedInShifts(T0);
+        verify(guardScheduleService).completeOverdueCheckedInShifts(T0.plusMinutes(3));
+        verify(guardScheduleService, times(2)).completeOverdueCheckedInShifts(any());
     }
 
     @Test
