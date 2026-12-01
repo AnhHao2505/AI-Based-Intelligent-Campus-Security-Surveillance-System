@@ -27,6 +27,7 @@ public class AuthAuditRecorder {
     public static final String LOCKED = "LOCKED";
     public static final String GOOGLE_NOT_REGISTERED = "GOOGLE_NOT_REGISTERED";
     public static final String GOOGLE_TOKEN_INVALID = "GOOGLE_TOKEN_INVALID";
+    public static final String GOOGLE_EMAIL_NOT_VERIFIED = "GOOGLE_EMAIL_NOT_VERIFIED";
 
     public static final String METHOD_PASSWORD = "PASSWORD";
     public static final String METHOD_GOOGLE = "GOOGLE";

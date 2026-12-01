@@ -383,8 +383,13 @@ class AuthLoginIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ Google
 
     private static GoogleIdToken.Payload payload(String email) {
+        return payload(email, true);
+    }
+
+    private static GoogleIdToken.Payload payload(String email, Boolean emailVerified) {
         GoogleIdToken.Payload p = new GoogleIdToken.Payload();
         p.setEmail(email);
+        p.setEmailVerified(emailVerified);
         return p;
     }
 
@@ -410,6 +415,26 @@ class AuthLoginIntegrationTest extends AbstractIntegrationTest {
         }
 
         MvcResult ok = googleLogin("tok-active", randomIp());
+        assertThat(ok.getResponse().getStatus()).isEqualTo(200);
+        assertThat(json(ok).path("data").path("user").path("email").asText()).isEqualTo(active.getEmail());
+    }
+
+    @Test
+    @DisplayName("Google: email_verified=false hoặc thiếu -> 401 câu chung dù e-mail thuộc tài khoản đang hoạt động; true -> 200")
+    void googleEmailNotVerified_rejected() throws Exception {
+        User active = newUser("gev", Role.NORMAL_USER);
+        when(googleTokenVerifier.verify("tok-ev-false")).thenReturn(payload(active.getEmail(), false));
+        when(googleTokenVerifier.verify("tok-ev-missing")).thenReturn(payload(active.getEmail(), null));
+        when(googleTokenVerifier.verify("tok-ev-true")).thenReturn(payload(active.getEmail(), true));
+
+        String expected = bodyWithoutTimestamp(login(unknownEmail(), password, randomIp()));
+        for (String token : new String[]{"tok-ev-false", "tok-ev-missing"}) {
+            MvcResult r = googleLogin(token, randomIp());
+            assertGenericFailure(r);
+            assertThat(bodyWithoutTimestamp(r)).as(token).isEqualTo(expected);
+        }
+
+        MvcResult ok = googleLogin("tok-ev-true", randomIp());
         assertThat(ok.getResponse().getStatus()).isEqualTo(200);
         assertThat(json(ok).path("data").path("user").path("email").asText()).isEqualTo(active.getEmail());
     }

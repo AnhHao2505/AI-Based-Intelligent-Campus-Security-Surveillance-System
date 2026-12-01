@@ -283,7 +283,8 @@ public class AuthService {
     }
 
     /**
-     * PR-AU (BR-AU-32): Google chưa đăng ký, token sai, lỗi xác minh, tài khoản vô hiệu hoá / đã xoá hoặc đang khoá tạm
+     * PR-AU (BR-AU-32): Google chưa đăng ký, token sai, lỗi xác minh, e-mail chưa được Google xác minh
+     * (email_verified khác true), tài khoản vô hiệu hoá / đã xoá hoặc đang khoá tạm
      * -> cùng câu LOGIN_FAILED_MESSAGE; không nối thông điệp lỗi kỹ thuật ra ngoài.
      */
     public AuthResponse authenticateGoogleUser(GoogleLoginRequest request) {
@@ -294,6 +295,13 @@ public class AuthService {
             if (payload == null) {
                 log.warn("Google token verification failed (invalid token)");
                 auditLoginFailed(null, null, AuthAuditRecorder.METHOD_GOOGLE, AuthAuditRecorder.GOOGLE_TOKEN_INVALID);
+                throw loginFailed();
+            }
+            // E-mail chưa xác minh thì không chứng minh được quyền sở hữu: không tra / gắn audit vào tài khoản trùng e-mail
+            if (!Boolean.TRUE.equals(payload.getEmailVerified())) {
+                log.warn("Google login failed: email_verified is not true for email: {}", LogMasker.maskEmail(payload.getEmail()));
+                auditLoginFailed(LoginAttemptLimiter.normalize(payload.getEmail()), null, AuthAuditRecorder.METHOD_GOOGLE,
+                        AuthAuditRecorder.GOOGLE_EMAIL_NOT_VERIFIED);
                 throw loginFailed();
             }
             email = payload.getEmail();
