@@ -399,7 +399,7 @@ function App() {
 							<Route
 								path="/incidents"
 								element={
-									<ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.FACILITY_MANAGER, ROLES.GUARD]}>
+									<ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.FACILITY_MANAGER]}>
 										<IncidentHistoryPage />
 									</ProtectedRoute>
 								}

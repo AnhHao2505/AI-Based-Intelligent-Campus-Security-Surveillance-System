@@ -86,8 +86,8 @@ public final class RoleRestrictedEndpoints {
             // GuardChatController: gửi ảnh trong chat (multipart)
             rule(HttpMethod.POST, "/api/guard-chat/messages/image", GUARD, FM),
             // SecurityIncidentController: tra cứu sự cố phân trang (V156)
-            rule(HttpMethod.GET, "/api/incidents/search", ADMIN, FM, GUARD),
-            rule(HttpMethod.GET, "/api/incidents/area-options", ADMIN, FM, GUARD)
+            rule(HttpMethod.GET, "/api/incidents/search", ADMIN, FM),
+            rule(HttpMethod.GET, "/api/incidents/area-options", ADMIN, FM)
     );
 
     private static Rule rule(HttpMethod method, String pattern, String... roles) {

@@ -166,7 +166,7 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("GET /api/incidents/search lọc theo người (họ tên / mã), khu vực, khoảng ngày và phân trang; NORMAL_USER bị 403")
+    @DisplayName("GET /api/incidents/search lọc theo người (họ tên / mã), khu vực, khoảng ngày và phân trang; GUARD & NORMAL_USER bị 403")
     void searchIncidents_filtersByPersonAreaTimeAndEnforcesRbac() throws Exception {
         // 1. Lọc theo họ tên người vi phạm trong 7 ngày mặc định (FM gọi được)
         mockMvc.perform(get("/api/incidents/search")
@@ -180,7 +180,7 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
         // 2. Lọc theo khu vực areaB nhưng mặc định 7 ngày -> inc2 (10 ngày trước) không nằm trong 7 ngày
         mockMvc.perform(get("/api/incidents/search")
                         .param("areaId", areaB.getId().toString())
-                        .header("Authorization", bearer(guardUser)))
+                        .header("Authorization", bearer(fmUser)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(0));
 
@@ -191,7 +191,7 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
                         .param("areaId", areaB.getId().toString())
                         .param("from", from15d.toString())
                         .param("to", toNow.toString())
-                        .header("Authorization", bearer(guardUser)))
+                        .header("Authorization", bearer(fmUser)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].id").value(inc2.getId().toString()));
@@ -203,7 +203,10 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
                         .header("Authorization", bearer(fmUser)))
                 .andExpect(status().isBadRequest());
 
-        // 5. NORMAL_USER bị chặn 403 ngay tầng filter
+        // 5. GUARD và NORMAL_USER đều bị chặn 403 ngay tầng filter (chỉ dành cho FM và ADMIN)
+        mockMvc.perform(get("/api/incidents/search")
+                        .header("Authorization", bearer(guardUser)))
+                .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/incidents/search")
                         .header("Authorization", bearer(normalUser)))
                 .andExpect(status().isForbidden());

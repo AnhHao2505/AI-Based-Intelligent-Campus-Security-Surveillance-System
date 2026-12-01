@@ -65,7 +65,7 @@ public class SecurityIncidentController {
     }
 
     @GetMapping("/search")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER', 'GUARD')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
     public ResponseEntity<ApiResponse<Page<IncidentDetailResponse>>> searchIncidents(
             @RequestParam(required = false) UUID areaId,
             @RequestParam(required = false) String search,
@@ -82,7 +82,7 @@ public class SecurityIncidentController {
     }
 
     @GetMapping("/area-options")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER', 'GUARD')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
     public ResponseEntity<ApiResponse<List<IncidentAreaOptionDto>>> getIncidentAreaOptions() {
         return ResponseEntity.ok(ApiResponse.success(
                 securityIncidentService.getIncidentAreaOptions(),
