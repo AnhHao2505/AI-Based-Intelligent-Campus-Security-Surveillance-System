@@ -6,7 +6,13 @@ RUN apk add --no-cache git
 WORKDIR /src
 RUN git clone --depth 1 --branch RELEASE.2025-09-07T16-13-09Z https://github.com/minio/minio .
 
-RUN CGO_ENABLED=0 go build -trimpath -o /out/minio .
+# Chèn phiên bản như bản release chính thức (Makefile của MinIO, target hotfix-vars): MINIO_RELEASE=RELEASE và thời
+# điểm release RFC3339 suy từ tag, để minio --version in RELEASE.<thời điểm> và commit id của tag.
+# gen-ldflags.go đọc commit id bằng git log trong /src.
+RUN TAG=$(git describe --tags --abbrev=0) \
+ && VERSION=$(echo "$TAG" | sed 's#^RELEASE\.\([0-9]*\)-\([0-9]*\)-\([0-9]*\)T\([0-9]*\)-\([0-9]*\)-\([0-9]*\)Z$#\1-\2-\3T\4:\5:\6Z#') \
+ && LDFLAGS=$(MINIO_RELEASE=RELEASE go run buildscripts/gen-ldflags.go "$VERSION") \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o /out/minio .
 
 # Stage 2: image chạy
 FROM alpine:3
