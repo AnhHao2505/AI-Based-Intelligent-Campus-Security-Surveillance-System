@@ -1,9 +1,9 @@
 package com.fa26se040.icss.controller;
 
 import com.fa26se040.icss.dto.common.ApiResponse;
+import com.fa26se040.icss.dto.incident.IncidentAreaOptionDto;
 import com.fa26se040.icss.dto.incident.IncidentClaimResponse;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
-import com.fa26se040.icss.dto.incident.IncidentEventDto;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.exception.IncidentClaimNotAllowedException;
@@ -13,12 +13,15 @@ import com.fa26se040.icss.service.SecurityIncidentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -59,6 +62,32 @@ public class SecurityIncidentController {
                 ? securityIncidentService.getIncidents(building, status, true, userEmail)
                 : securityIncidentService.getIncidents(building, status);
         return ResponseEntity.ok(ApiResponse.success(incidents, "Lấy danh sách sự cố an ninh thành công"));
+    }
+
+    @GetMapping("/search")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<Page<IncidentDetailResponse>>> searchIncidents(
+            @RequestParam(required = false) UUID areaId,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String eventType,
+            @RequestParam(required = false) IncidentStatus status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        Page<IncidentDetailResponse> result = securityIncidentService.searchIncidents(
+                areaId, search, eventType, status, from, to, page, size);
+        return ResponseEntity.ok(ApiResponse.success(result, "Tìm kiếm sự cố an ninh thành công"));
+    }
+
+    @GetMapping("/area-options")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<List<IncidentAreaOptionDto>>> getIncidentAreaOptions() {
+        return ResponseEntity.ok(ApiResponse.success(
+                securityIncidentService.getIncidentAreaOptions(),
+                "Lấy danh sách khu vực lọc sự cố thành công"
+        ));
     }
 
     @PostMapping("/{id}/claim")
@@ -145,24 +174,5 @@ public class SecurityIncidentController {
         // Guard marking incident alert as seen does NOT cut video anymore.
         // Incident recording is managed by AI Service (starts 2s after detection, ends when detection ceases).
         return ResponseEntity.ok(ApiResponse.success("ALL_ACKNOWLEDGED", "Đã xác nhận xem tất cả sự cố"));
-    }
-
-    /**
-     * [PRODUCTION HOOK] Endpoint chính thức để AI Service (Python) bắn sự cố trực tiếp qua HTTP REST (Webhook)
-     * Chạy song song hoặc dự phòng cho Kafka Consumer khi tích hợp luồng phát hiện AI thực tế.
-     */
-    @PostMapping("/ingest")
-    @PreAuthorize("hasAnyRole('ADMIN', 'GUARD')")
-    public ResponseEntity<ApiResponse<IncidentDetailResponse>> ingestDirectFromAiService(
-            @RequestBody IncidentEventDto event
-    ) {
-        log.info("Direct ingest incident from AI Service for camera [{}] type [{}]", event.getCameraCode(), event.getEventType());
-        IncidentDetailResponse response = securityIncidentService.ingestIncident(event);
-        if (response == null) {
-            return ResponseEntity.status(HttpStatus.OK)
-                    .body(ApiResponse.success(null, "Camera đã ngừng hoạt động (DECOMMISSIONED), sự cố được bỏ qua"));
-        }
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.success(response, "Sự cố an ninh đã được tiếp nhận và phát sóng toàn hệ thống"));
     }
 }

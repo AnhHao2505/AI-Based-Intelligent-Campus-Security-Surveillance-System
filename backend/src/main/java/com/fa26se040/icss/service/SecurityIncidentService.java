@@ -112,12 +112,15 @@ public class SecurityIncidentService {
     @Autowired(required = false)
     private com.fa26se040.icss.repository.FloorRepository floorRepository;
 
+    @Autowired(required = false)
+    private com.fa26se040.icss.repository.AreaRepository areaRepository;
+
     @Transactional
     public IncidentDetailResponse ingestIncident(IncidentEventDto eventDto) {
         log.info("Processing incoming incident for camera [{}] type [{}]",
                 eventDto.getCameraCode(), eventDto.getEventType());
 
-        // 0. Chống tạo trùng theo event_id (AI gửi lại cùng sự kiện qua MQTT hoặc REST): đã có thì trả sự cố cũ,
+        // 0. Chống tạo trùng theo event_id (AI gửi lại cùng sự kiện qua MQTT): đã có thì trả sự cố cũ,
         //    không lưu, không gửi WebSocket, không tạo bản ghi leo thang, không bật ghi hình. event_id rỗng -> chạy như cũ.
         //    Hai tin đến cùng lúc cùng lọt qua bước này thì unique index uq_security_incidents_event_id (V92) chặn bản thứ hai.
         if (eventDto.getEventId() != null && !eventDto.getEventId().isBlank()) {
@@ -179,14 +182,10 @@ public class SecurityIncidentService {
 
         // Quy chuẩn an ninh khuôn viên: Khu vực Cấp 1 (PUBLIC) hoặc Hành lang (CORRIDOR, dùng chuẩn PUBLIC) cho phép tự do
         // ra vào trong giờ hoạt động -> Không tạo cảnh báo UNKNOWN_PERSON và UNAUTHORIZED_PERSON trong giờ
-        // (Ngoại lệ: Sự kiện Test do Bảo vệ kích hoạt để kiểm thử tính năng thì luôn được ghi nhận)
-        boolean isTestEvent = eventDto.getEventId() != null
-                && (eventDto.getEventId().startsWith("EVT-") || eventDto.getEventId().startsWith("TEST-"));
-
         AreaLevel effectiveAreaLevel = area != null ? area.getAreaLevel() : AreaLevel.PUBLIC;
         Integer effectiveAccessLevel = area != null ? area.getAreaAccessLevel() : 1;
-        boolean isPublicArea = !isTestEvent && (effectiveAreaLevel == AreaLevel.PUBLIC
-                || (effectiveAccessLevel != null && effectiveAccessLevel <= 1));
+        boolean isPublicArea = effectiveAreaLevel == AreaLevel.PUBLIC
+                || (effectiveAccessLevel != null && effectiveAccessLevel <= 1);
 
         if (isPublicArea && ("UNKNOWN_PERSON".equals(normalizedEventType) || "UNAUTHORIZED_PERSON".equals(normalizedEventType))) {
             log.info("Vị trí [{}] thuộc chuẩn PUBLIC - Bỏ qua cảnh báo [{}] trong giờ hoạt động bình thường.",
@@ -220,8 +219,10 @@ public class SecurityIncidentService {
         }
 
         String camCode = eventDto.getCameraCode() != null ? eventDto.getCameraCode() : "CAM-UNKNOWN";
-        String extractedSubjectCode = subjectUserCodeOf(cleanDetails);
-        if (!isTestEvent && extractedSubjectCode != null && !extractedSubjectCode.isBlank()
+        ExtractedPersonInfo extractedSubjectInfo = extractPersonInfo(cleanDetails);
+        String extractedSubjectCode = subjectUserCodeOf(extractedSubjectInfo);
+        String extractedSubjectFullName = subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode);
+        if (extractedSubjectCode != null && !extractedSubjectCode.isBlank()
                 && ("UNAUTHORIZED_PERSON".equals(normalizedEventType) || "PERSON_INTRUSION".equals(normalizedEventType))) {
             int dedupMinutes = systemConfigService != null
                     ? systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.INCIDENT_DEDUP_WINDOW_MINUTES)
@@ -259,8 +260,9 @@ public class SecurityIncidentService {
                 .verificationStatus(truncate(eventDto.getVerificationStatus(), 32))
                 .build();
         incident.setSeverity(resolveSeverity(normalizedEventType, effectiveAreaLevel, locationName, detectedAt));
-        // V93 (BR-DSP-02): luôn lưu mã người bị nhận diện để phục vụ điều phối và gộp sự cố 5 phút.
+        // V93 (BR-DSP-02) + V156: luôn lưu mã và họ tên người bị nhận diện để phục vụ điều phối, gộp sự cố và tìm kiếm.
         incident.setSubjectUserCode(extractedSubjectCode);
+        incident.setSubjectFullName(extractedSubjectFullName);
 
         SecurityIncident saved = incidentRepository.save(incident);
         // Ghi xuống DB ngay: tin trùng đến cùng lúc vấp unique index event_id tại đây, trước mọi tác dụng phụ bên dưới
@@ -729,6 +731,14 @@ public class SecurityIncidentService {
         }
         if (cleanCode != null) {
             incident.setSubjectUserCode(cleanCode);
+            String resolvedFullName = dto.getUserName() != null && !dto.getUserName().isBlank() && !dto.getUserName().trim().equalsIgnoreCase(cleanCode)
+                    ? truncate(dto.getUserName(), 150)
+                    : userRepository.findByUserCodeAndDeletedAtIsNull(cleanCode)
+                            .map(u -> truncate(u.getFullName(), 150))
+                            .orElse(null);
+            if (resolvedFullName != null) {
+                incident.setSubjectFullName(resolvedFullName);
+            }
         }
         if (newImageUrl != null && !newImageUrl.isBlank()) {
             incident.setImageUrl(newImageUrl);
@@ -744,6 +754,7 @@ public class SecurityIncidentService {
         payload.put("eventType", saved.getEventType());
         payload.put("resolutionNotes", saved.getResolutionNotes());
         payload.put("subjectUserCode", saved.getSubjectUserCode());
+        payload.put("subjectFullName", saved.getSubjectFullName());
         if (saved.getImageUrl() != null) {
             payload.put("imageUrl", saved.getImageUrl());
         }
@@ -811,12 +822,19 @@ public class SecurityIncidentService {
     }
 
     /** V93 (BR-DSP-02): mã người bị nhận diện trong details (parser có sẵn); người lạ / không xác định -> null. */
-    private String subjectUserCodeOf(String cleanDetails) {
-        ExtractedPersonInfo info = extractPersonInfo(cleanDetails);
-        if (info.userCode == null || info.userCode.isBlank() || "UNKNOWN".equalsIgnoreCase(info.userCode)) {
+    private String subjectUserCodeOf(ExtractedPersonInfo info) {
+        if (info == null || info.userCode == null || info.userCode.isBlank() || "UNKNOWN".equalsIgnoreCase(info.userCode)) {
             return null;
         }
         return info.userCode.length() > 50 ? info.userCode.substring(0, 50) : info.userCode;
+    }
+
+    private String subjectFullNameOf(ExtractedPersonInfo info, String extractedCode) {
+        if (extractedCode == null || info == null || info.fullName == null || info.fullName.isBlank()
+                || "Người lạ / Chưa rõ mặt".equalsIgnoreCase(info.fullName.trim())) {
+            return null;
+        }
+        return truncate(info.fullName, 150);
     }
 
     /** V93 (E2): tên người đã nhận sự cố, đọc thẳng từ DB; không đọc được -> null. */
@@ -854,6 +872,88 @@ public class SecurityIncidentService {
     public List<IncidentDetailResponse> getIncidents(String building, IncidentStatus status, boolean assignedShiftOnly, String userEmail) {
         List<SecurityIncident> list = incidentRepository.findIncidents(building, status);
         return mapToDetailResponses(filterForGuardIfRequested(list, assignedShiftOnly, userEmail));
+    }
+
+    /**
+     * V156: Tìm kiếm sự cố có phân trang theo khu vực, từ khóa người / camera, loại sự cố, trạng thái và khoảng thời gian
+     * (mặc định 7 ngày gần nhất như AccessHistoryService).
+     */
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<IncidentDetailResponse> searchIncidents(
+            UUID areaId,
+            String search,
+            String eventType,
+            IncidentStatus status,
+            OffsetDateTime from,
+            OffsetDateTime to,
+            int page,
+            int size
+    ) {
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime end = to != null ? to : now;
+        OffsetDateTime start = from != null ? from : end.minusDays(7);
+        if (start.isAfter(end)) {
+            throw new IllegalArgumentException("Thời gian bắt đầu không được lớn hơn thời gian kết thúc");
+        }
+
+        int safePage = Math.max(0, page);
+        int safeSize = size < 1 ? 20 : Math.min(size, 100);
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(
+                safePage,
+                safeSize,
+                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "detectedAt")
+        );
+
+        String cleanSearch = (search != null && !search.isBlank()) ? "%" + search.trim().toLowerCase() + "%" : null;
+        String cleanEventType = (eventType != null && !eventType.isBlank()) ? normalizeEventType(eventType.trim()) : null;
+
+        org.springframework.data.jpa.domain.Specification<SecurityIncident> spec = (root, query, cb) -> {
+            java.util.List<jakarta.persistence.criteria.Predicate> predicates = new java.util.ArrayList<>();
+            if (areaId != null) {
+                predicates.add(cb.equal(root.get("area").get("id"), areaId));
+            }
+            if (cleanEventType != null) {
+                predicates.add(cb.equal(root.get("eventType"), cleanEventType));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (cleanSearch != null) {
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("subjectUserCode")), cleanSearch),
+                        cb.like(cb.lower(root.get("subjectFullName")), cleanSearch),
+                        cb.like(cb.lower(root.get("cameraCode")), cleanSearch),
+                        cb.like(cb.lower(root.get("resolutionNotes")), cleanSearch)
+                ));
+            }
+            predicates.add(cb.greaterThanOrEqualTo(root.get("detectedAt"), start));
+            predicates.add(cb.lessThanOrEqualTo(root.get("detectedAt"), end));
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+
+        org.springframework.data.domain.Page<SecurityIncident> pageResult = incidentRepository.findAll(spec, pageable);
+        Map<String, Camera> camerasByCode = batchLoadCameras(pageResult.getContent());
+        return pageResult.map(i -> {
+            Camera cam = i.getCameraCode() != null ? camerasByCode.get(i.getCameraCode().toUpperCase()) : null;
+            if (cam == null) {
+                cam = findCameraByCode(i.getCameraCode());
+            }
+            return mapToDetailResponse(i, cam);
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public List<com.fa26se040.icss.dto.incident.IncidentAreaOptionDto> getIncidentAreaOptions() {
+        if (areaRepository == null) {
+            return List.of();
+        }
+        return areaRepository.findByDeletedAtIsNullOrderByNameAsc().stream()
+                .map(a -> com.fa26se040.icss.dto.incident.IncidentAreaOptionDto.builder()
+                        .id(a.getId())
+                        .name(a.getName())
+                        .building(a.getBuilding())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     private List<SecurityIncident> filterForGuardIfRequested(List<SecurityIncident> list, boolean assignedShiftOnly, String userEmail) {
@@ -1080,16 +1180,16 @@ public class SecurityIncidentService {
         );
     }
 
-    private List<IncidentDetailResponse> mapToDetailResponses(List<SecurityIncident> list) {
-        if (list == null || list.isEmpty()) {
-            return List.of();
-        }
+    private Map<String, Camera> batchLoadCameras(List<SecurityIncident> list) {
         Map<String, Camera> camerasByCode = new HashMap<>();
+        if (list == null || list.isEmpty() || cameraRepository == null) {
+            return camerasByCode;
+        }
         java.util.Set<String> codes = list.stream()
                 .map(SecurityIncident::getCameraCode)
                 .filter(c -> c != null && !c.isBlank())
                 .collect(Collectors.toSet());
-        if (!codes.isEmpty() && cameraRepository != null) {
+        if (!codes.isEmpty()) {
             List<Camera> found = cameraRepository.findByCameraCodeIn(codes);
             if (found != null) {
                 for (Camera c : found) {
@@ -1099,6 +1199,14 @@ public class SecurityIncidentService {
                 }
             }
         }
+        return camerasByCode;
+    }
+
+    private List<IncidentDetailResponse> mapToDetailResponses(List<SecurityIncident> list) {
+        if (list == null || list.isEmpty()) {
+            return List.of();
+        }
+        Map<String, Camera> camerasByCode = batchLoadCameras(list);
         return list.stream()
                 .map(i -> {
                     Camera cam = i.getCameraCode() != null ? camerasByCode.get(i.getCameraCode().toUpperCase()) : null;
@@ -1155,6 +1263,8 @@ public class SecurityIncidentService {
                 .dispatchStage(i.getDispatchStage())
                 .repeatCount(i.getRepeatCount() != null ? i.getRepeatCount() : 1)
                 .verificationStatus(i.getVerificationStatus())
+                .subjectUserCode(i.getSubjectUserCode())
+                .subjectFullName(i.getSubjectFullName())
                 .build();
     }
 

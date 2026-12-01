@@ -416,10 +416,6 @@ function CameraHealthMatrixPanel({ query, manageLink, manageLabel }) {
 						<span className="camera-matrix-legend__dot camera-tile--offline" />
 						Ngoại tuyến
 					</span>
-					<span className="camera-matrix-legend__item">
-						<span className="camera-matrix-legend__dot camera-tile--maintenance" />
-						Bảo trì
-					</span>
 				</div>
 				<div className="camera-matrix-groups">
 					{grouped.slice(0, 6).map(([groupName, cams]) => {

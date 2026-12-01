@@ -913,7 +913,7 @@ class SecurityIncidentServiceTest {
     }
 
     @Test
-    @DisplayName("CORRIDOR áp dụng chuẩn PUBLIC: bỏ qua UNKNOWN_PERSON ban ngày (không phải Test event)")
+    @DisplayName("CORRIDOR áp dụng chuẩn PUBLIC: bỏ qua UNKNOWN_PERSON ban ngày (kể cả event_id bắt đầu bằng EVT-/TEST-)")
     void ingestIncident_corridorDaytimeUnknown_ignoredByPublicRule() {
         Camera corridorCam = Camera.builder()
                 .cameraCode("CAM-CORR-PUB")
@@ -926,18 +926,63 @@ class SecurityIncidentServiceTest {
                 .mapLongitude(106.809)
                 .build();
 
-        IncidentEventDto eventDto = IncidentEventDto.builder()
-                .eventId("AI-DAY-001")
-                .cameraCode("CAM-CORR-PUB")
-                .eventType("UNKNOWN_PERSON")
-                .build();
-
         when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-CORR-PUB"))
                 .thenReturn(Optional.of(corridorCam));
 
-        IncidentDetailResponse result = incidentService.ingestIncident(eventDto);
-        assertNull(result);
+        for (String prefixId : List.of("AI-DAY-001", "EVT-DAY-001", "TEST-DAY-001")) {
+            IncidentEventDto eventDto = IncidentEventDto.builder()
+                    .eventId(prefixId)
+                    .cameraCode("CAM-CORR-PUB")
+                    .eventType("UNKNOWN_PERSON")
+                    .build();
+
+            IncidentDetailResponse result = incidentService.ingestIncident(eventDto);
+            assertNull(result, prefixId);
+        }
         verify(incidentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Sự kiện có event_id EVT-/TEST- vẫn phải gộp trùng (dedup) trong cửa sổ thời gian")
+    void ingestIncident_evtOrTestPrefix_stillDedupesOpenIncident() {
+        Area restrictedArea = Area.builder()
+                .id(UUID.randomUUID())
+                .name("Phòng Server")
+                .building("TOA_ALPHA")
+                .areaLevel(com.fa26se040.icss.enums.AreaLevel.CONFIDENTIAL)
+                .areaAccessLevel(2)
+                .build();
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-DEDUP-01"))
+                .thenReturn(Optional.of(Camera.builder().cameraCode("CAM-DEDUP-01").area(restrictedArea).build()));
+
+        SecurityIncident openExisting = SecurityIncident.builder()
+                .id(UUID.randomUUID())
+                .eventId("EVT-FIRST")
+                .cameraCode("CAM-DEDUP-01")
+                .area(restrictedArea)
+                .building("TOA_ALPHA")
+                .eventType("UNAUTHORIZED_PERSON")
+                .subjectUserCode("SV001")
+                .status(IncidentStatus.NEW)
+                .repeatCount(1)
+                .detectedAt(OffsetDateTime.now().minusMinutes(1))
+                .build();
+
+        when(incidentRepository.findFirstByCameraCodeAndEventTypeAndSubjectUserCodeAndStatusInAndDetectedAtAfterOrderByDetectedAtDesc(
+                eq("CAM-DEDUP-01"), eq("UNAUTHORIZED_PERSON"), eq("SV001"), any(), any()))
+                .thenReturn(Optional.of(openExisting));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        IncidentEventDto dupTestEvent = IncidentEventDto.builder()
+                .eventId("TEST-DUP-002")
+                .cameraCode("CAM-DEDUP-01")
+                .eventType("UNAUTHORIZED_PERSON")
+                .details("[UNAUTHORIZED_PERSON] Đối tượng: Nguyễn Văn A (SV001)")
+                .build();
+
+        IncidentDetailResponse result = incidentService.ingestIncident(dupTestEvent);
+        assertNull(result);
+        assertEquals(2, openExisting.getRepeatCount());
     }
 
     @Test

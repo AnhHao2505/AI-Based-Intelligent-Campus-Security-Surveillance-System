@@ -119,7 +119,10 @@ public enum ConfigKey {
     GUARD_SHIFT_CHECK_OUT_WINDOW_MINUTES("GUARD_SHIFT_CHECK_OUT_WINDOW_MINUTES", "5"),
     // V154: chu kỳ job tự đánh vắng mặt (1–5 phút) và số sự cố CLAIMED tối đa một bảo vệ giữ cùng lúc (G5)
     GUARD_SHIFT_ABSENT_SCAN_MINUTES("GUARD_SHIFT_ABSENT_SCAN_MINUTES", "1"),
-    INCIDENT_CLAIM_MAX_CONCURRENT("INCIDENT_CLAIM_MAX_CONCURRENT", "1");
+    INCIDENT_CLAIM_MAX_CONCURRENT("INCIDENT_CLAIM_MAX_CONCURRENT", "1"),
+    // V156: thời hạn lưu trữ ảnh bằng chứng sự cố và ảnh khuôn mặt của tài khoản đã xóa mềm (ngày)
+    INCIDENT_IMAGE_RETENTION_DAYS("INCIDENT_IMAGE_RETENTION_DAYS", "90"),
+    DELETED_USER_FACE_RETENTION_DAYS("DELETED_USER_FACE_RETENTION_DAYS", "30");
 
     private final String key;
     private final String defaultValue;

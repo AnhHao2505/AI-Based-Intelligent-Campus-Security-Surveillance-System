@@ -1,0 +1,260 @@
+import { useCallback, useEffect, useState } from "react";
+import { RotateCcw, Search, ShieldAlert } from "lucide-react";
+import "../../styles/AccessHistoryPage.css";
+import PageHeader from "../../components/ui/PageHeader";
+import { Badge, Button, EmptyState, ErrorState, Input, LoadingState, Pagination, Select, Table } from "../../components/ui";
+import AccessResultBadge from "../../components/accessHistory/AccessResultBadge";
+import { incidentApi } from "../../api/incidentApi";
+import {
+	dateRangeError,
+	defaultDateRange,
+	placeholderUserCodeLabel,
+	toRangeParams,
+} from "../../utils/accessHistoryHelpers";
+import { formatDateTime } from "../../utils/formatDateTime";
+
+const PAGE_SIZE = 20;
+
+const INCIDENT_TYPE_OPTIONS = [
+	{ value: "", label: "Tất cả loại sự cố" },
+	{ value: "UNAUTHORIZED_PERSON", label: "Không có quyền" },
+	{ value: "UNKNOWN_PERSON", label: "Người lạ" },
+	{ value: "PERSON_INTRUSION", label: "Đột nhập ngoài giờ" },
+	{ value: "SUSPICIOUS_MOVING_OBJECT", label: "Vật thể bất thường" },
+];
+
+const INCIDENT_STATUS_OPTIONS = [
+	{ value: "", label: "Tất cả trạng thái" },
+	{ value: "NEW", label: "Chưa tiếp nhận" },
+	{ value: "CLAIMED", label: "Đang xử lý" },
+	{ value: "RESOLVED_VERIFIED", label: "Đã xác minh" },
+	{ value: "RESOLVED_DISMISSED", label: "Đã bác bỏ" },
+];
+
+const STATUS_BADGE_META = {
+	NEW: { label: "Chưa tiếp nhận", variant: "danger" },
+	CLAIMED: { label: "Đang xử lý", variant: "warning" },
+	RESOLVED_VERIFIED: { label: "Đã xác minh", variant: "success" },
+	RESOLVED_DISMISSED: { label: "Đã bác bỏ", variant: "neutral" },
+};
+
+/**
+ * Tra cứu sự cố an ninh toàn hệ thống (ADMIN, FACILITY_MANAGER, GUARD) — GET /api/incidents/search.
+ * Lọc theo khu vực, từ khóa người / camera, loại sự cố, trạng thái và khoảng ngày (cùng bố cục Lịch sử vào khu vực).
+ */
+export default function IncidentHistoryPage() {
+	const [areaOptions, setAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
+	const [areaId, setAreaId] = useState("");
+	const [searchInput, setSearchInput] = useState("");
+	const [search, setSearch] = useState("");
+	const [eventType, setEventType] = useState("");
+	const [status, setStatus] = useState("");
+	const [fromDate, setFromDate] = useState(() => defaultDateRange().from);
+	const [toDate, setToDate] = useState(() => defaultDateRange().to);
+
+	const [incidents, setIncidents] = useState([]);
+	const [page, setPage] = useState(0);
+	const [totalPages, setTotalPages] = useState(0);
+	const [totalElements, setTotalElements] = useState(0);
+	const [loading, setLoading] = useState(true);
+	const [error, setError] = useState(null);
+
+	const rangeError = dateRangeError(fromDate, toDate);
+
+	useEffect(() => {
+		const fetchAreas = async () => {
+			try {
+				const areas = await incidentApi.getAreaOptions();
+				const list = Array.isArray(areas) ? areas : [];
+				setAreaOptions([
+					{ value: "", label: "Tất cả khu vực" },
+					...list.map((a) => ({ value: a.id, label: a.name })),
+				]);
+			} catch (err) {
+				console.error("Lỗi tải danh sách khu vực lọc sự cố:", err);
+			}
+		};
+		fetchAreas();
+	}, []);
+
+	// Gõ từ khóa tìm kiếm: chờ 400ms rồi mới gọi API
+	useEffect(() => {
+		const handler = setTimeout(() => {
+			setSearch(searchInput.trim());
+			setPage(0);
+		}, 400);
+		return () => clearTimeout(handler);
+	}, [searchInput]);
+
+	const loadIncidents = useCallback(async () => {
+		if (rangeError) return;
+		setLoading(true);
+		setError(null);
+		try {
+			const res = await incidentApi.searchIncidents({
+				areaId,
+				search,
+				eventType,
+				status,
+				...toRangeParams(fromDate, toDate),
+				page,
+				size: PAGE_SIZE,
+			});
+			setIncidents(res?.content || []);
+			setTotalPages(res?.totalPages || 0);
+			setTotalElements(res?.totalElements || 0);
+		} catch (err) {
+			setError(err?.message || "Không tải được danh sách sự cố an ninh");
+			setIncidents([]);
+		} finally {
+			setLoading(false);
+		}
+	}, [areaId, search, eventType, status, fromDate, toDate, page, rangeError]);
+
+	useEffect(() => {
+		loadIncidents();
+	}, [loadIncidents]);
+
+	const onFilter = (setter) => (e) => {
+		setter(e.target.value);
+		setPage(0);
+	};
+
+	const resetFilters = () => {
+		const range = defaultDateRange();
+		setAreaId("");
+		setSearchInput("");
+		setSearch("");
+		setEventType("");
+		setStatus("");
+		setFromDate(range.from);
+		setToDate(range.to);
+		setPage(0);
+	};
+
+	const columns = [
+		{
+			key: "detectedAt",
+			title: "Thời gian",
+			width: "165px",
+			render: (v) => <span className="ahp-time">{formatDateTime(v, true)}</span>,
+		},
+		{
+			key: "subjectUserCode",
+			title: "Người",
+			render: (v, record) => {
+				const placeholder = placeholderUserCodeLabel(v);
+				if (!v || placeholder) {
+					return (
+						<span className="ahp-person">
+							<span className="ahp-person__placeholder">
+								{record.subjectFullName || placeholder || "Người lạ"}
+							</span>
+						</span>
+					);
+				}
+				return (
+					<span className="ahp-person">
+						<span className="ahp-person__code">{v}</span>
+						{record.subjectFullName && <span className="ahp-person__name">{record.subjectFullName}</span>}
+					</span>
+				);
+			},
+		},
+		{
+			key: "areaName",
+			title: "Khu vực",
+			render: (v, record) => v || record.cameraName || record.building || "—",
+		},
+		{ key: "cameraCode", title: "Camera", isCode: true, width: "130px" },
+		{
+			key: "eventType",
+			title: "Loại sự cố",
+			width: "160px",
+			render: (v) => <AccessResultBadge result={v} />,
+		},
+		{
+			key: "status",
+			title: "Trạng thái",
+			width: "140px",
+			render: (v) => {
+				const meta = STATUS_BADGE_META[v] || { label: v || "—", variant: "neutral" };
+				return <Badge variant={meta.variant}>{meta.label}</Badge>;
+			},
+		},
+		{
+			key: "resolutionNotes",
+			title: "Ghi chú / Người xử lý",
+			render: (v, record) => {
+				const handler = record.resolvedByName || record.claimedByName;
+				return (
+					<span className="ahp-person">
+						<span className="ahp-muted">{v || "—"}</span>
+						{handler && <span className="ahp-person__name">Xử lý: {handler}</span>}
+					</span>
+				);
+			},
+		},
+	];
+
+	const renderBody = () => {
+		if (rangeError) {
+			return <EmptyState icon={ShieldAlert} title="Khoảng ngày không hợp lệ" description={rangeError} />;
+		}
+		if (loading) return <LoadingState text="Đang tải danh sách sự cố..." />;
+		if (error) return <ErrorState message={error} onRetry={loadIncidents} />;
+		if (incidents.length === 0) {
+			return (
+				<EmptyState
+					icon={ShieldAlert}
+					title="Không tìm thấy sự cố nào"
+					description="Không có bản ghi sự cố khớp bộ lọc trong khoảng ngày đã chọn."
+				/>
+			);
+		}
+		return (
+			<>
+				<Table columns={columns} data={incidents} />
+				<Pagination
+					currentPage={page}
+					totalPages={totalPages}
+					totalElements={totalElements}
+					pageSize={PAGE_SIZE}
+					onPageChange={setPage}
+					itemLabel="sự cố"
+				/>
+			</>
+		);
+	};
+
+	return (
+		<div className="ahp-container">
+			<PageHeader
+				title="Tra cứu sự cố"
+				description="Tìm kiếm lịch sử sự cố an ninh theo người, khu vực, loại cảnh báo và khoảng thời gian."
+			/>
+			<div className="ahp-card">
+				<div className="ahp-toolbar">
+					<Select label="Khu vực" value={areaId} onChange={onFilter(setAreaId)} options={areaOptions} />
+					<Input
+						label="Người / Camera"
+						value={searchInput}
+						onChange={(e) => setSearchInput(e.target.value)}
+						placeholder="Mã, họ tên hoặc camera..."
+						icon={Search}
+					/>
+					<Select label="Loại sự cố" value={eventType} onChange={onFilter(setEventType)} options={INCIDENT_TYPE_OPTIONS} />
+					<Select label="Trạng thái" value={status} onChange={onFilter(setStatus)} options={INCIDENT_STATUS_OPTIONS} />
+					<Input label="Từ ngày" type="date" value={fromDate} onChange={onFilter(setFromDate)} />
+					<Input label="Đến ngày" type="date" value={toDate} onChange={onFilter(setToDate)} error={rangeError || undefined} />
+					<div className="ahp-toolbar__actions">
+						<Button variant="secondary" icon={RotateCcw} onClick={resetFilters}>
+							Đặt lại
+						</Button>
+					</div>
+				</div>
+				<div className="ahp-body">{renderBody()}</div>
+			</div>
+		</div>
+	);
+}

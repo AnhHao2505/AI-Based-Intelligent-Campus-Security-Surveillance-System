@@ -9,19 +9,15 @@ import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.Floor;
 import com.fa26se040.icss.entity.SecurityIncident;
-import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.CameraStatus;
 import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.enums.OperationalStatus;
-import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.BuildingRepository;
 import com.fa26se040.icss.repository.CameraRepository;
 import com.fa26se040.icss.repository.FloorRepository;
 import com.fa26se040.icss.repository.SecurityIncidentRepository;
-import com.fa26se040.icss.repository.UserRepository;
-import com.fa26se040.icss.security.JwtTokenProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,12 +25,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -52,7 +45,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
  * Chống tạo trùng sự cố theo event_id trên DB test thật (V92): bước kiểm tra đầu ingestIncident và unique index
@@ -79,15 +71,9 @@ class SecurityIncidentDedupeIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     private FloorRepository floorRepository;
     @Autowired
-    private UserRepository userRepository;
-    @Autowired
-    private JwtTokenProvider jwtTokenProvider;
-    @Autowired
     private PlatformTransactionManager transactionManager;
     @Autowired
     private JdbcTemplate jdbc;
-    @Autowired
-    private MockMvc mockMvc;
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -95,7 +81,6 @@ class SecurityIncidentDedupeIntegrationTest extends AbstractIntegrationTest {
     private String eventIdPrefix;
     private Area area;
     private Camera camera;
-    private User adminUser;
     private Object originalAiServiceUrl;
 
     @BeforeEach
@@ -123,14 +108,6 @@ class SecurityIncidentDedupeIntegrationTest extends AbstractIntegrationTest {
                 .operationalStatus(OperationalStatus.ONLINE)
                 .area(area)
                 .build());
-        adminUser = userRepository.save(User.builder()
-                .userCode("ADDD-" + suffix)
-                .fullName("ADDD " + suffix)
-                .email("addd-" + suffix + "@fpt.edu.vn")
-                .role(Role.ADMIN)
-                .accessLevel(3)
-                .isActive(true)
-                .build());
 
         Object target = AopTestUtils.getUltimateTargetObject(incidentService);
         originalAiServiceUrl = ReflectionTestUtils.getField(target, "aiServiceUrl");
@@ -145,7 +122,6 @@ class SecurityIncidentDedupeIntegrationTest extends AbstractIntegrationTest {
         jdbc.update("DELETE FROM camera_access_logs WHERE camera_code = ?", camera.getCameraCode());
         cameraRepository.deleteById(camera.getId());
         areaRepository.deleteById(area.getId());
-        userRepository.deleteById(adminUser.getId());
     }
 
     private IncidentEventDto event(String eventId) {
@@ -295,42 +271,5 @@ class SecurityIncidentDedupeIntegrationTest extends AbstractIntegrationTest {
 
         assertEquals(1, countByEventId(eventId));
         assertEquals(0, countEscalations(eventId));
-    }
-
-    @Test
-    @DisplayName("Tin trùng lọt qua bước kiểm tra qua REST /api/incidents/ingest -> 409 (GlobalExceptionHandler sẵn có)")
-    void duplicatePassingPreCheck_restIngestReturns409() throws Exception {
-        String eventId = eventIdPrefix + "-REST";
-        String json = payload(eventId);
-        String token = jwtTokenProvider.generateToken(adminUser);
-
-        MvcResult result = whileOtherTransactionHoldsSameEventId(eventId, () -> mockMvc.perform(post("/api/incidents/ingest")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json))
-                .andReturn());
-
-        assertEquals(409, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        assertEquals(1, countByEventId(eventId));
-    }
-
-    @Test
-    @DisplayName("Gửi lại cùng event_id qua REST -> lần 2 trả sự cố cũ (201 như cũ), không tạo thêm")
-    void sameEventIdTwice_rest_returnsExisting() throws Exception {
-        String eventId = eventIdPrefix + "-REST2";
-        String json = payload(eventId);
-        String token = jwtTokenProvider.generateToken(adminUser);
-
-        for (int i = 0; i < 2; i++) {
-            MvcResult result = mockMvc.perform(post("/api/incidents/ingest")
-                            .header("Authorization", "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(json))
-                    .andReturn();
-            assertEquals(201, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        }
-
-        assertEquals(1, countByEventId(eventId));
-        assertEquals(1, countEscalations(eventId));
     }
 }

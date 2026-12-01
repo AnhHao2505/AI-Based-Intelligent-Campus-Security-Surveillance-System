@@ -142,6 +142,8 @@ icss:
     guest-visit-tick-cron: ${GUEST_VISIT_TICK_CRON:0 */1 * * * *}
     # Dọn nhật ký ra vào tại camera (số ngày giữ: ENTRY_LOG_RETENTION_DAYS trong system_configurations)
     access-log-retention-cron: ${ACCESS_LOG_RETENTION_CRON:0 30 2 * * *}
+    # V156: dọn ảnh sự cố (INCIDENT_IMAGE_RETENTION_DAYS) và ảnh mặt tài khoản đã xóa (DELETED_USER_FACE_RETENTION_DAYS)
+    media-retention-cron: ${MEDIA_RETENTION_CRON:0 45 2 * * *}
     # Đợt điều động đội bảo vệ đã qua ngày kết thúc -> COMPLETED (GuardTeamDispatchService), mặc định 00:00 mỗi ngày
     guard-dispatch-expire-cron: ${GUARD_DISPATCH_EXPIRE_CRON:0 0 0 * * *}
     # Job leo thang sự cố: chu kỳ đọc từ INCIDENT_ESCALATION_CHECK_SECONDS (system_configurations), cờ này chỉ bật/tắt job
@@ -160,5 +162,16 @@ recording:
     path: ${RECORDING_STORAGE_PATH:./recording}
   evidence:
     path: ${EVIDENCE_STORAGE_PATH:./evidence}
+
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
 
 

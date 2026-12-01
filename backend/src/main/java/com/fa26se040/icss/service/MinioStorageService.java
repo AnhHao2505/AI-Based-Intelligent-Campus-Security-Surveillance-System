@@ -365,6 +365,55 @@ public class MinioStorageService {
     }
 
     /**
+     * V156: xóa object ảnh bằng chứng sự cố trong bucket evidence theo URL hoặc object key đã lưu trong DB.
+     * Trả true khi đã xóa thành công (hoặc chuỗi rỗng / không thuộc bucket evidence nên không cần giữ tham chiếu MinIO);
+     * trả false khi gọi MinIO thất bại để tác vụ dọn dẹp giữ lại cột URL và thử lại ở lần quét sau.
+     */
+    public boolean deleteEvidenceObjectByUrl(String urlOrKey) {
+        if (urlOrKey == null || urlOrKey.isBlank()) {
+            return true;
+        }
+        String objectName = extractBucketObjectKey(urlOrKey, bucketEvidence);
+        if (objectName == null || objectName.isBlank()) {
+            return true;
+        }
+        try {
+            minioClient.removeObject(
+                    RemoveObjectArgs.builder()
+                            .bucket(bucketEvidence)
+                            .object(objectName)
+                            .build()
+            );
+            log.info("[MINIO] Deleted expired security evidence object: {}/{}", bucketEvidence, objectName);
+            return true;
+        } catch (Exception e) {
+            log.error("[MINIO ERROR] Failed to delete security evidence object {}/{}: {}", bucketEvidence, objectName, e.getMessage());
+            return false;
+        }
+    }
+
+    static String extractBucketObjectKey(String rawUrlOrKey, String bucket) {
+        if (rawUrlOrKey == null || bucket == null || bucket.isBlank()) {
+            return null;
+        }
+        String clean = rawUrlOrKey.trim();
+        int queryIdx = clean.indexOf('?');
+        if (queryIdx >= 0) {
+            clean = clean.substring(0, queryIdx);
+        }
+        String prefix = bucket + "/";
+        if (clean.startsWith(prefix)) {
+            return clean.substring(prefix.length());
+        }
+        String slashMarker = "/" + bucket + "/";
+        int idx = clean.indexOf(slashMarker);
+        if (idx >= 0) {
+            return clean.substring(idx + slashMarker.length());
+        }
+        return null;
+    }
+
+    /**
      * NFR-05: lưu object với ServerSideEncryptionS3 (SSE-S3, khoá KMS mặc định của MinIO). Không có đường lưu dạng rõ:
      * MinIO từ chối SSE (chưa cấu hình KMS / lỗi KMS) -> log ERROR [NFR-05] + {@link com.fa26se040.icss.exception.StorageEncryptionException}.
      */
