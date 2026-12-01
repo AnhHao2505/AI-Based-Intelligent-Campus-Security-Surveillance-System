@@ -332,6 +332,14 @@ class StorageService:
                 return False
         return False
 
+    def _remove_recording_thumbnail(self, object_name: str) -> None:
+        """Xoá một thumbnail ghi hình; lỗi chỉ ghi log để không chặn việc xoá các video còn lại."""
+        try:
+            self.client.remove_object(self.bucket_recordings, object_name)
+            logger.debug(f"♻️ [Retention] Đã xóa thumbnail trên MinIO: {object_name}")
+        except Exception as e:
+            logger.warning(f"⚠️ [Retention] Không thể xóa thumbnail [{object_name}]: {e}")
+
     def enforce_recording_retention(
         self,
         camera_code: str,
@@ -342,7 +350,9 @@ class StorageService:
         Tự động xoay vòng lưu trữ (Rolling Retention) cho bucket 'camera-recordings':
         Xoá các phân đoạn video định kỳ có thời gian lưu vượt quá retention_hours (mặc định đọc từ settings.RECORDING_RETENTION_HOURS hoặc 0.5 giờ).
         Nếu max_segments được truyền vào, áp dụng thêm giới hạn số lượng phân đoạn tối đa.
-        Trả về danh sách object_name đã xóa.
+        Thumbnail .jpg cùng tên bị xoá theo video; thumbnail mồ côi (không còn .mp4) quá hạn cũng bị dọn.
+        Trả về danh sách object_name video (.mp4) đã xóa — không gồm thumbnail, vì mỗi key được báo về Backend
+        thành một sự kiện RECORDING_DELETED.
         """
         deleted_keys: List[str] = []
         if not self.is_connected or not self.client or not camera_code:
@@ -377,10 +387,30 @@ class StorageService:
                     excess = remaining[: len(remaining) - max_segments]
                     to_delete.extend(excess)
 
+            # Thumbnail dùng chung tên với video, chỉ khác đuôi
+            thumbs = {
+                o.object_name[:-4]: o
+                for o in objs
+                if o.object_name and o.object_name.lower().endswith(".jpg")
+            }
+
             for old_obj in to_delete:
                 self.client.remove_object(self.bucket_recordings, old_obj.object_name)
                 deleted_keys.append(old_obj.object_name)
                 logger.info(f"♻️ [Retention] Đã xóa video định kỳ cũ trên MinIO (> {retention_hours}h): {old_obj.object_name}")
+                thumb = thumbs.get(old_obj.object_name[:-4])
+                if thumb is not None:
+                    self._remove_recording_thumbnail(thumb.object_name)
+
+            video_stems = {o.object_name[:-4] for o in mp4_objs}
+            for stem, thumb in thumbs.items():
+                last_mod = getattr(thumb, "last_modified", None)
+                if stem in video_stems or last_mod is None:
+                    continue
+                if last_mod.tzinfo is None:
+                    last_mod = last_mod.replace(tzinfo=timezone.utc)
+                if last_mod < cutoff_utc:
+                    self._remove_recording_thumbnail(thumb.object_name)
         except Exception as e:
             logger.warning(f"⚠️ [Retention] Không thể dẹp video cũ cho camera [{camera_code}]: {e}")
         return deleted_keys
