@@ -24,6 +24,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
@@ -249,5 +251,32 @@ class SecurityIncidentIdentityUpdateTest {
         ArgumentCaptor<SecurityIncident> captor = ArgumentCaptor.forClass(SecurityIncident.class);
         verify(incidentRepository).save(captor.capture());
         assertEquals(SESSION, captor.getValue().getAiSessionId());
+    }
+
+    @Test
+    @DisplayName("AUTHORIZED tự đóng: lệnh dừng ghi hình (MQTT) lỗi sau commit -> vẫn gửi cập nhật /topic/incidents/updates")
+    void authorized_autoClose_recordingStopFailure_doesNotBlockUpdate() {
+        when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
+                .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        EdgeMqttControlService edge = mock(EdgeMqttControlService.class);
+        when(edge.isConnected()).thenReturn(true);
+        doThrow(new IllegalStateException("MQTT broker mất kết nối"))
+                .when(edge).publishIncidentStopCommand(anyString(), anyBoolean());
+        ReflectionTestUtils.setField(incidentService, "edgeMqttControlService", edge);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            incidentService.ingestIncident(update("AUTHORIZED"));
+            verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+
+            // Lệnh dừng đăng ký trước cập nhật: lỗi của nó không được lan ra và chặn cập nhật
+            assertDoesNotThrow(TransactionSynchronizationUtils::triggerAfterCommit);
+
+            verify(edge).publishIncidentStopCommand(anyString(), eq(false));
+            assertEquals("RESOLVED_DISMISSED", sentUpdate().get("status"));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 }

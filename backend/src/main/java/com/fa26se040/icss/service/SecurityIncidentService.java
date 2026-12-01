@@ -470,7 +470,7 @@ public class SecurityIncidentService {
             try {
                 action.run();
             } catch (Exception e) {
-                log.error("Lỗi khi gửi cảnh báo sau commit cho sự cố [{}]: {}", incidentId, e.getMessage(), e);
+                log.error("Lỗi khi gửi ra ngoài sau commit cho sự cố [{}]: {}", incidentId, e.getMessage(), e);
             }
         });
     }
@@ -731,7 +731,8 @@ public class SecurityIncidentService {
             incidentDispatchService.cancelPendingOffersForClosedIncident(saved.getId(), now);
         }
         UUID incidentId = saved.getId();
-        IncidentDispatchService.runAfterCommit(() -> triggerIncidentRecordingStop(incidentId));
+        // Bắt lỗi riêng: lệnh dừng ghi hình (MQTT tới Edge) lỗi không được chặn cập nhật /topic/incidents/updates đăng ký sau
+        runAfterCommitLogged(incidentId, () -> triggerIncidentRecordingStop(incidentId));
 
         Map<String, Object> payload = baseIdentityPayload(saved);
         payload.put("status", saved.getStatus().name());
@@ -1097,7 +1098,8 @@ public class SecurityIncidentService {
             updatePayload.put("severity", severityName(saved));
             updatePayload.put("dispatchStage", dispatchStageName(saved));
 
-            messagingTemplate.convertAndSend("/topic/incidents/updates", updatePayload);
+            // Gửi sau commit: claim bị rollback (vd. lỗi lúc commit) thì web / mobile không thấy trạng thái CLAIMED ảo
+            runAfterCommitLogged(saved.getId(), () -> messagingTemplate.convertAndSend("/topic/incidents/updates", updatePayload));
             log.info("Incident [{}] claimed successfully by [{}]", incidentId, guard.getFullName());
 
             return IncidentClaimResponse.builder()
@@ -1234,7 +1236,8 @@ public class SecurityIncidentService {
         updatePayload.put("severity", severityName(saved));
         updatePayload.put("dispatchStage", dispatchStageName(saved));
 
-        messagingTemplate.convertAndSend("/topic/incidents/updates", updatePayload);
+        // Gửi sau commit: đóng sự cố bị rollback thì web / mobile không thấy trạng thái đã đóng ảo
+        runAfterCommitLogged(saved.getId(), () -> messagingTemplate.convertAndSend("/topic/incidents/updates", updatePayload));
         log.info("Incident [{}] resolved with status [{}] by [{}]", incidentId, newStatus, guard.getFullName());
 
         return mapToDetailResponse(saved);
