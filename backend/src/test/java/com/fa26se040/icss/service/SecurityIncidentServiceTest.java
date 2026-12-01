@@ -30,8 +30,19 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
+
+import java.sql.SQLException;
 
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -1077,5 +1088,126 @@ class SecurityIncidentServiceTest {
         assertEquals(1, mobileResult.size());
         assertEquals(inShift.getId(), mobileResult.get(0).getId());
         assertEquals(2, webResult.size());
+    }
+
+    // ===== Gửi sau commit; lỗi làm transaction rollback-only không bị nuốt; VERIFIED + FALSE_ALARM =====
+
+    /** Bọc service bằng TransactionInterceptor thật (như proxy @Transactional của Spring) với transaction manager giả. */
+    private SecurityIncidentService transactionalProxy(PlatformTransactionManager txManager) {
+        ProxyFactory factory = new ProxyFactory(incidentService);
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(new TransactionInterceptor(txManager, new AnnotationTransactionAttributeSource()));
+        return (SecurityIncidentService) factory.getProxy();
+    }
+
+    @Test
+    @DisplayName("Có transaction: cảnh báo bảo vệ / toà nhà / toàn cục chỉ gửi sau commit, mỗi kênh đúng 1 lần")
+    void ingest_withTransaction_alertsSentOnlyAfterCommit() {
+        stubCameraAndSave();
+        User onDuty = guard("Bảo vệ đang trực");
+        when(incidentRecipientResolver.findOnDutyGuards(any())).thenReturn(List.of(onDuty));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            IncidentDetailResponse result = incidentService.ingestIncident(alertEvent());
+
+            // Trong transaction: đã lưu sự cố và bản ghi leo thang, chưa gửi gì ra ngoài
+            verify(incidentEscalationRepository).save(any(IncidentEscalation.class));
+            verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+
+            TransactionSynchronizationUtils.triggerAfterCommit();
+
+            verify(messagingTemplate, times(1)).convertAndSend(eq(guardTopic(onDuty)), same((Object) result));
+            verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/buildings/TOA_ALPHA/alerts"), same((Object) result));
+            verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/security-alerts"), same((Object) result));
+            assertNotNull(result.getWsPushedAt());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("Có transaction: transaction rollback -> không gửi cảnh báo nào (không ai nhận id sự cố không tồn tại)")
+    void ingest_withTransaction_rollbackSendsNothing() {
+        stubCameraAndSave();
+        when(incidentRecipientResolver.findOnDutyGuards(any())).thenReturn(List.of(guard("Bảo vệ đang trực")));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            incidentService.ingestIncident(alertEvent());
+
+            TransactionSynchronizationUtils.triggerAfterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+            verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("Lỗi DB ở bước tìm bảo vệ đã làm transaction rollback-only -> ném lại đúng lỗi gốc, rollback, không gửi cảnh báo")
+    void ingest_dbErrorMarkingRollbackOnly_rethrowsOriginalError() {
+        stubCameraAndSave();
+        PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+        SimpleTransactionStatus status = new SimpleTransactionStatus();
+        when(txManager.getTransaction(any())).thenReturn(status);
+        DataAccessResourceFailureException dbError = new DataAccessResourceFailureException("could not execute statement",
+                new SQLException("An I/O error occurred while sending to the backend.", "08006"));
+        // Như repository tham gia transaction: lỗi -> TransactionInterceptor đánh dấu rollback-only rồi ném
+        when(incidentRecipientResolver.findOnDutyGuards(any())).thenAnswer(invocation -> {
+            status.setRollbackOnly();
+            throw dbError;
+        });
+
+        RuntimeException thrown = assertThrows(RuntimeException.class,
+                () -> transactionalProxy(txManager).ingestIncident(alertEvent()));
+
+        assertSame(dbError, thrown);
+        verify(txManager).rollback(status);
+        verify(txManager, never()).commit(any());
+        verify(incidentEscalationRepository, never()).save(any());
+        verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+    }
+
+    @Test
+    @DisplayName("Có transaction: resolver lỗi tầng Java (không rollback-only) -> vẫn nuốt như BR-IE-05, commit, leo thang 0 người nhận")
+    void ingest_javaLevelResolverError_stillSwallowedAndCommitted() {
+        stubCameraAndSave();
+        PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+        SimpleTransactionStatus status = new SimpleTransactionStatus();
+        when(txManager.getTransaction(any())).thenReturn(status);
+        when(incidentRecipientResolver.findOnDutyGuards(any())).thenThrow(new IllegalStateException("resolver hỏng"));
+
+        IncidentDetailResponse result = transactionalProxy(txManager).ingestIncident(alertEvent());
+
+        assertNotNull(result);
+        verify(txManager).commit(status);
+        ArgumentCaptor<IncidentEscalation> captor = ArgumentCaptor.forClass(IncidentEscalation.class);
+        verify(incidentEscalationRepository).save(captor.capture());
+        assertEquals(0, captor.getValue().getGuardRecipientCount());
+    }
+
+    @Test
+    @DisplayName("Đóng sự cố với VERIFIED + FALSE_ALARM -> IllegalStateException (400 INVALID_STATE), không lưu, không gửi")
+    void resolve_verifiedWithFalseAlarm_rejected() {
+        incident.setStatus(IncidentStatus.CLAIMED);
+        incident.setClaimedBy(guardUser);
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+
+        IncidentResolveRequest req = IncidentResolveRequest.builder()
+                .outcome(IncidentOutcome.VERIFIED)
+                .resolutionCategory(IncidentResolutionCategory.FALSE_ALARM)
+                .build();
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> incidentService.resolveIncident(incident.getId(), req, guardUser.getEmail()));
+
+        assertTrue(ex.getMessage().contains("VERIFIED + FALSE_ALARM"), ex.getMessage());
+        // Không chứa "đã được xử lý" để controller trả 400 INVALID_STATE, không phải 409
+        assertFalse(ex.getMessage().contains("đã được xử lý"), ex.getMessage());
+        assertEquals(IncidentStatus.CLAIMED, incident.getStatus());
+        verify(incidentRepository, never()).saveAndFlush(any());
+        verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
     }
 }
