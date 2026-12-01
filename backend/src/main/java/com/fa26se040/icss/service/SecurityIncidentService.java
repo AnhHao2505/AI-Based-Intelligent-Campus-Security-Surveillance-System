@@ -43,7 +43,9 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -295,17 +297,15 @@ public class SecurityIncidentService {
                         .build();
                 cameraAccessLogService.recordAccessLog(logEntry, detectedAt);
             } catch (Exception ex) {
+                rethrowIfTransactionRollbackOnly(ex);
                 log.warn("Không thể đồng bộ sự cố sang nhật ký camera: {}", ex.getMessage());
             }
         }
 
         // 1c. Tự động kích hoạt ghi hình sự cố an ninh (Incident Recording) sang AI Service
-        // Bắt đầu ghi hình ngay lập tức từ khi phát hiện tới khi Bảo vệ click "Xác nhận đã xem"
-        try {
-            triggerIncidentRecordingStart(saved);
-        } catch (Exception ex) {
-            log.warn("Không thể kích hoạt ghi hình sự cố sang AI service: {}", ex.getMessage());
-        }
+        // Bắt đầu ghi hình từ khi phát hiện tới khi Bảo vệ click "Xác nhận đã xem". Chỉ bật sau commit: sự cố bị rollback
+        // thì không ghi hình cho id không tồn tại.
+        IncidentDispatchService.runAfterCommit(() -> startIncidentRecording(saved));
 
         // 2'. V93 (K6, BR-DSP-01): phân phối theo đợt chỉ chạy khi DISPATCH_ENABLED = true. Tắt (hoặc service chưa inject)
         //     -> đi đúng luồng cũ ở mục 2 bên dưới. Bước 1 có người được mời -> KHÔNG gửi 3 kênh broadcast (X3).
@@ -319,13 +319,15 @@ public class SecurityIncidentService {
 
         // 2. Real-time WebSocket dispatching
         // A. BR-IE-01 / BR-IE-02: gửi cho bảo vệ đang trực (ca CHECKED_IN, trong khung giờ).
-        //    BR-IE-03: tạo 1 bản ghi leo thang cùng transaction, đếm số bảo vệ đã gửi được.
-        //    Resolver lỗi -> vẫn tạo bản ghi với 0 người nhận để job báo FM ở lần chạy kế (BR-IE-05).
-        //    Lỗi SQL trong transaction này làm cả transaction rollback (kể cả sự cố) — try/catch chỉ chặn lỗi tầng Java.
-        //    V93: phần gửi tách thành sendToOnDutyGuards / sendToBuildingAndGlobalTopics (giữ nguyên nội dung, thứ tự)
-        //    để job dùng lại khi sự cố chuyển STEP1 -> BROADCAST.
-        response.setWsPushedAt(OffsetDateTime.now(ZoneOffset.UTC));
-        int guardRecipientCount = sendToOnDutyGuards(saved, response, locationName, building, detectedAt);
+        //    BR-IE-03: tạo 1 bản ghi leo thang cùng transaction, đếm số bảo vệ đang trực sẽ nhận được (có phiên mobile).
+        //    Resolver lỗi tầng Java -> vẫn tạo bản ghi với 0 người nhận để job báo FM ở lần chạy kế (BR-IE-05).
+        //    Lỗi SQL trong transaction này làm cả transaction rollback (kể cả sự cố): lỗi đó được ném lại nguyên gốc
+        //    (rethrowIfTransactionRollbackOnly) thay vì nuốt rồi thành UnexpectedRollbackException lúc commit.
+        //    Người nhận đọc trong transaction (bản ghi leo thang cần số đếm); mọi lần gửi WebSocket chạy sau commit.
+        //    V93: phần gửi tách thành sendToOnDutyGuards / sendToBuildingAndGlobalTopics để job dùng lại khi sự cố
+        //    chuyển STEP1 -> BROADCAST.
+        GuardRecipients guardRecipients = resolveGuardRecipients(saved, detectedAt);
+        int guardRecipientCount = countReachableOnDutyGuards(guardRecipients);
 
         try {
             incidentEscalationRepository.save(IncidentEscalation.builder()
@@ -334,11 +336,12 @@ public class SecurityIncidentService {
                     .guardRecipientCount(guardRecipientCount)
                     .build());
         } catch (Exception e) {
+            rethrowIfTransactionRollbackOnly(e);
             log.error("Không tạo được bản ghi leo thang cho sự cố [{}]: {}", saved.getId(), e.getMessage(), e);
         }
 
-        sendToBuildingAndGlobalTopics(saved, response, building);
-        logNfrTrace(response);
+        runAfterCommitLogged(saved.getId(),
+                () -> sendIngestAlerts(saved, response, guardRecipients, locationName, building));
 
         // V93 (BR-DSP-09): mức có notify_fm_immediately -> báo FM ngay qua kênh riêng (sau commit). Chỉ khi DISPATCH_ENABLED.
         if (dispatchEnabled) {
@@ -347,23 +350,45 @@ public class SecurityIncidentService {
         return response;
     }
 
+    /** Mục 1c của ingest, chạy sau commit: sự cố bị rollback thì không ghi hình cho id không tồn tại. */
+    private void startIncidentRecording(SecurityIncident saved) {
+        try {
+            triggerIncidentRecordingStart(saved);
+        } catch (Exception ex) {
+            log.warn("Không thể kích hoạt ghi hình sự cố sang AI service: {}", ex.getMessage());
+        }
+    }
+
+    /** Mục 2 của ingest, phần gửi, chạy sau commit: kênh riêng bảo vệ, kênh toà nhà và toàn cục, rồi ghi NFR trace. */
+    private void sendIngestAlerts(SecurityIncident saved, IncidentDetailResponse response, GuardRecipients guardRecipients,
+                                  String locationName, String building) {
+        response.setWsPushedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        sendToOnDutyGuards(saved, response, guardRecipients, locationName, building);
+        sendToBuildingAndGlobalTopics(saved, response, building);
+        logNfrTrace(response);
+    }
+
+    /** Người nhận kênh riêng /topic/guards/{id}/alerts: đọc DB trong transaction, gửi sau commit. */
+    private record GuardRecipients(int onDutyCount, Map<UUID, User> recipients, Set<UUID> onDutyIds) {
+    }
+
     /**
-     * Mục 2.A của ingest (tách nguyên văn ở V93): gửi sự cố tới kênh riêng của bảo vệ đang trực (CHECKED_IN)
-     * và bảo vệ được phân công ca tại thời điểm sự cố (SCHEDULED/CHECKED_IN).
-     * guardRecipientCount vẫn chỉ đếm bảo vệ CHECKED_IN có phiên mobile (BR-IE-02 / BR-IE-05).
+     * Mục 2.A của ingest, phần đọc (chạy trong transaction): bảo vệ đang trực (CHECKED_IN) và bảo vệ được phân công ca
+     * tại thời điểm sự cố (SCHEDULED/CHECKED_IN). Resolver lỗi tầng Java -> danh sách rỗng như cũ (BR-IE-05).
      */
-    private int sendToOnDutyGuards(SecurityIncident saved, IncidentDetailResponse response, String areaName,
-                                   String building, OffsetDateTime detectedAt) {
+    private GuardRecipients resolveGuardRecipients(SecurityIncident saved, OffsetDateTime detectedAt) {
         List<User> onDutyGuards = List.of();
         try {
             onDutyGuards = incidentRecipientResolver.findOnDutyGuards(detectedAt);
         } catch (Exception e) {
+            rethrowIfTransactionRollbackOnly(e);
             log.error("Lỗi khi tìm bảo vệ đang trực cho sự cố [{}]: {}", saved.getId(), e.getMessage(), e);
         }
         List<User> assignedGuards = List.of();
         try {
             assignedGuards = incidentRecipientResolver.findAssignedGuardsAt(detectedAt);
         } catch (Exception e) {
+            rethrowIfTransactionRollbackOnly(e);
             log.error("Lỗi khi tìm bảo vệ được phân công ca cho sự cố [{}]: {}", saved.getId(), e.getMessage(), e);
         }
 
@@ -385,25 +410,78 @@ public class SecurityIncidentService {
                 }
             }
         }
+        return new GuardRecipients(onDutyGuards.size(), recipients, onDutyIds);
+    }
 
+    /**
+     * guardRecipientCount (BR-IE-02 / BR-IE-05): bảo vệ CHECKED_IN có phiên mobile trong số người sẽ nhận. Tính trước
+     * commit vì bản ghi leo thang lưu cùng transaction; việc gửi chạy sau commit.
+     */
+    private int countReachableOnDutyGuards(GuardRecipients guards) {
+        int count = 0;
+        for (User guard : guards.recipients().values()) {
+            if (guards.onDutyIds().contains(guard.getId()) && canReceiveGuardAlerts(guard)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Mục 2.A của ingest, phần gửi: chỉ gọi sau commit, để sự cố bị rollback thì không bảo vệ nào nhận cảnh báo trỏ tới
+     * id không tồn tại. Payload giữ nguyên.
+     */
+    private void sendToOnDutyGuards(SecurityIncident saved, IncidentDetailResponse response, GuardRecipients guards,
+                                    String areaName, String building) {
         log.info("Incident [{}] in area [{}] (Building: [{}]): Found [{}] on-duty guards, [{}] total shift-assigned recipients to notify",
-                saved.getId(), areaName, building, onDutyGuards.size(), recipients.size());
+                saved.getId(), areaName, building, guards.onDutyCount(), guards.recipients().size());
 
-        int guardRecipientCount = 0;
-        for (User guard : recipients.values()) {
+        for (User guard : guards.recipients().values()) {
             String guardTopic = "/topic/guards/" + guard.getId() + "/alerts";
             try {
                 messagingTemplate.convertAndSend(guardTopic, response);
-                if (onDutyIds.contains(guard.getId()) && canReceiveGuardAlerts(guard)) {
-                    guardRecipientCount++;
-                }
                 log.info("Dispatched incident [{}] to guard [{}] ({}) at topic [{}]",
                         saved.getId(), guard.getFullName(), guard.getEmail(), guardTopic);
             } catch (Exception e) {
                 log.error("Lỗi khi gửi cảnh báo sự cố [{}] tới [{}]: {}", saved.getId(), guardTopic, e.getMessage(), e);
             }
         }
-        return guardRecipientCount;
+    }
+
+    /**
+     * Lỗi đã làm transaction hiện tại rollback-only (lỗi DB qua repository, hoặc RuntimeException đi qua method
+     * {@code @Transactional} tham gia transaction này) thì không được nuốt: nuốt đi thì lúc commit chỉ còn
+     * UnexpectedRollbackException không kèm nguyên nhân, sự cố bị rollback mà MQTT consumer không phân loại được lỗi.
+     * Ném lại lỗi gốc để consumer xếp loại (lỗi DB tạm -> không ack, broker gửi lại). Lỗi không làm hỏng transaction
+     * (lỗi tầng Java) vẫn để try/catch gọi hàm này xử lý như cũ.
+     */
+    private static void rethrowIfTransactionRollbackOnly(Exception e) {
+        if (e instanceof RuntimeException runtime && isCurrentTransactionRollbackOnly()) {
+            throw runtime;
+        }
+    }
+
+    /**
+     * Gửi sau commit; lỗi trong lúc gửi chỉ ghi log. Không bắt thì lỗi lan ra nơi gọi commit (sự cố đã lưu nhưng nơi gọi
+     * nhận lỗi) và chặn các lần gửi sau commit đăng ký sau đó.
+     */
+    private static void runAfterCommitLogged(UUID incidentId, Runnable action) {
+        IncidentDispatchService.runAfterCommit(() -> {
+            try {
+                action.run();
+            } catch (Exception e) {
+                log.error("Lỗi khi gửi cảnh báo sau commit cho sự cố [{}]: {}", incidentId, e.getMessage(), e);
+            }
+        });
+    }
+
+    private static boolean isCurrentTransactionRollbackOnly() {
+        try {
+            return TransactionAspectSupport.currentTransactionStatus().isRollbackOnly();
+        } catch (NoTransactionException e) {
+            // Không chạy trong method @Transactional (vd. unit test gọi thẳng service)
+            return false;
+        }
     }
 
     /**
@@ -441,6 +519,7 @@ public class SecurityIncidentService {
             }
             invited = incidentDispatchService.selectStep1Guards(saved, policy, now);
         } catch (Exception e) {
+            rethrowIfTransactionRollbackOnly(e);
             log.error("[DISPATCH] incident={}: lỗi khi chọn bảo vệ bước 1, phát cảnh báo như cũ: {}",
                     saved.getId(), e.getMessage(), e);
             return null;
@@ -470,6 +549,7 @@ public class SecurityIncidentService {
                     .guardRecipientCount(offers.size())
                     .build());
         } catch (Exception e) {
+            rethrowIfTransactionRollbackOnly(e);
             log.error("Không tạo được bản ghi leo thang cho sự cố [{}]: {}", saved.getId(), e.getMessage(), e);
         }
 
@@ -551,19 +631,14 @@ public class SecurityIncidentService {
             return false;
         }
 
-        // Số bảo vệ được nhắm tới đổi thành số người nhận broadcast (0 -> job leo thang báo FM ở lần chạy kế)
-        int targeted = 0;
-        try {
-            targeted = (int) incidentRecipientResolver.findOnDutyGuards(now).stream()
-                    .filter(this::canReceiveGuardAlerts)
-                    .count();
-        } catch (Exception e) {
-            log.error("Lỗi khi tìm bảo vệ đang trực cho sự cố [{}]: {}", incidentId, e.getMessage(), e);
-        }
+        // Số bảo vệ được nhắm tới đổi thành số người nhận broadcast (0 -> job leo thang báo FM ở lần chạy kế).
+        // Người nhận đọc một lần trong transaction (dùng cho cả số đếm lẫn lần gửi); sau commit chỉ gửi, như ingest.
+        GuardRecipients guardRecipients = resolveGuardRecipients(incident, now);
+        int targeted = countReachableOnDutyGuards(guardRecipients);
         incidentEscalationRepository.updateGuardRecipientCountForIncident(incidentId, targeted);
 
-        IncidentDispatchService.runAfterCommit(() -> {
-            sendToOnDutyGuards(incident, response, areaName, building, now);
+        runAfterCommitLogged(incidentId, () -> {
+            sendToOnDutyGuards(incident, response, guardRecipients, areaName, building);
             sendToBuildingAndGlobalTopics(incident, response, building);
         });
         log.info("[DISPATCH] incident={}: hết lời mời ở bước 1, chuyển BROADCAST ({} bảo vệ đang trực)", incidentId, targeted);
@@ -1108,6 +1183,14 @@ public class SecurityIncidentService {
         // Validation 3: Only the claiming guard can resolve the incident
         if (incident.getClaimedBy() == null || !incident.getClaimedBy().getEmail().equalsIgnoreCase(guardEmail)) {
             throw new AccessDeniedException("Bạn không phải người tiếp nhận sự cố này");
+        }
+
+        // Validation 4: "có sự cố thật" (VERIFIED) mâu thuẫn với phân loại báo động giả (FALSE_ALARM) -> 400 INVALID_STATE
+        if (request.getOutcome() == IncidentOutcome.VERIFIED
+                && request.getResolutionCategory() == IncidentResolutionCategory.FALSE_ALARM) {
+            throw new IllegalStateException("Không thể đóng sự cố với kết quả \"Có sự cố (Xác thực)\" và biện pháp "
+                    + "\"Báo động giả / Nhầm lẫn\" (VERIFIED + FALSE_ALARM). Nếu là báo động giả, hãy chọn kết quả "
+                    + "\"Báo động giả / Nhầm\"; nếu sự cố có thật, hãy chọn biện pháp xử lý khác.");
         }
 
         SecurityIncidentAuditSnapshot oldSnap = SecurityIncidentAuditSnapshot.from(incident);

@@ -352,7 +352,8 @@ public class IncidentDispatchService {
 
     /**
      * Chạy sau khi transaction hiện tại commit; không có transaction đang đồng bộ (vd. unit test) -> chạy ngay.
-     * Chỉ dùng cho các lần gửi MỚI của PR-2; 6 chỗ gửi cũ vẫn gửi trong transaction như trước.
+     * Dùng cho các lần gửi của PR-2 và cho cảnh báo / bật ghi hình khi ingest sự cố. Lỗi trong action lan ra nơi gọi
+     * commit và chặn các action đăng ký sau, nên action phải tự bắt lỗi.
      */
     public static void runAfterCommit(Runnable action) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
