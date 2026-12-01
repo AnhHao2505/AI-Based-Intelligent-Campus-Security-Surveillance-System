@@ -21,6 +21,7 @@ import {
   ClipboardList,
   Zap,
   UserCheck,
+  UserX,
   ArrowRightLeft,
   FileSpreadsheet
 } from 'lucide-react';
@@ -35,7 +36,7 @@ import ExportTimesheetModal from '../../components/guard/ExportTimesheetModal';
 import GuardTeamsTab from '../../components/guard/GuardTeamsTab';
 import ShiftRequestsTab from '../../components/guard/ShiftRequestsTab';
 import AbsenceAdjustmentTab from '../../components/guard/AbsenceAdjustmentTab';
-import BuildingRotationReportTab from '../../components/guard/BuildingRotationReportTab';
+import ConfirmPresenceModal from '../../components/guard/ConfirmPresenceModal';
 import '../../styles/GuardSchedulePage.css';
 
 // Shift Type definitions
@@ -100,19 +101,19 @@ export default function GuardTeamManagementPage() {
   const [showShiftModal, setShowShiftModal] = useState(false);
   const [showWizardModal, setShowWizardModal] = useState(false);
   const [editingShift, setEditingShift] = useState(null);
-  // Shift modal state for building & cross-building (PR-1b); V155: ca không còn khu vực / vị trí trực
+  // Shift modal state for guard & home building
   const [shiftModalGuardId, setShiftModalGuardId] = useState('');
-  const [shiftModalCrossBuilding, setShiftModalCrossBuilding] = useState(false);
-  const [shiftModalBuildingId, setShiftModalBuildingId] = useState('');
-  const [shiftModalCrossBuildingReason, setShiftModalCrossBuildingReason] = useState('');
   const [isCreateTeamModalOpen, setIsCreateTeamModalOpen] = useState(false);
   const [showBulkClearModal, setShowBulkClearModal] = useState(false);
   const [bulkClearScope, setBulkClearScope] = useState('ALL');
   const [bulkClearSelectedTeamId, setBulkClearSelectedTeamId] = useState('');
   const [clearingShifts, setClearingShifts] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
-  // V154: số ca VẮNG MẶT hôm nay FM còn chuyển được sang Đang trực (badge tab Xử Lý Vắng Mặt)
+  // V154: số ca VẮNG MẶT hôm nay FM còn chuyển được sang Đang trực (badge nút Vắng mặt trên Lịch Trực Tuần)
   const [absenceActionableCount, setAbsenceActionableCount] = useState(0);
+  const [showAbsenceDrawer, setShowAbsenceDrawer] = useState(false);
+  const [confirmPresenceItem, setConfirmPresenceItem] = useState(null);
+  const [presenceToast, setPresenceToast] = useState('');
 
   // Calculate Monday to Sunday of the active week in local time
   const weekDays = useMemo(() => {
@@ -325,6 +326,17 @@ export default function GuardTeamManagementPage() {
     refreshAbsenceCount();
   }, [refreshAbsenceCount]);
 
+  useEffect(() => {
+    if (!showAbsenceDrawer) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !confirmPresenceItem && !document.querySelector('[aria-labelledby="confirm-presence-title"]')) {
+        setShowAbsenceDrawer(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAbsenceDrawer, confirmPresenceItem]);
+
   // Week navigation handlers
   const handlePrevWeek = () => {
     const prev = new Date(currentDate);
@@ -408,24 +420,36 @@ export default function GuardTeamManagementPage() {
     return b?.name || bld;
   }, [buildings]);
 
-  // Determine the assigned building code for a guard
+  // Determine the assigned building code for a guard (only from assigned team or active dispatch)
   const getGuardAssignedBuildingCode = useCallback((guard) => {
     const guardTeamId = guard.team?.id || guard.teamId;
     const team = (teams || []).find((t) => t.id === guardTeamId);
+    if (team?.buildingName) {
+      return team.buildingName;
+    }
     if (team?.description && team.description !== 'CO_SO_HCM') {
       return team.description;
     }
     if (guard.activeDispatch?.toTeamId) {
       const dispTeam = (teams || []).find((t) => t.id === guard.activeDispatch.toTeamId);
-      if (dispTeam?.description) return dispTeam.description;
-    }
-    const guardShifts = displayShifts.filter((s) => s.guardId === guard.id || s.guard?.id === guard.id);
-    if (guardShifts.length > 0) {
-      const sWithBld = guardShifts.find((s) => s.building);
-      if (sWithBld) return sWithBld.building;
+      if (dispTeam?.buildingName) return dispTeam.buildingName;
+      if (dispTeam?.description && dispTeam.description !== 'CO_SO_HCM') return dispTeam.description;
     }
     return null;
-  }, [teams, displayShifts]);
+  }, [teams]);
+
+  const isShiftPastEndTime = useCallback((shift) => {
+    if (!shift?.shiftDate || !shift?.startTime || !shift?.endTime) return false;
+    const [y, m, d] = shift.shiftDate.split('-').map(Number);
+    const [sh, sm] = shift.startTime.slice(0, 5).split(':').map(Number);
+    const [eh, em] = shift.endTime.slice(0, 5).split(':').map(Number);
+    if (![y, m, d, sh, sm, eh, em].every(Number.isFinite)) return false;
+    const endDt = new Date(y, m - 1, d, eh, em, 0, 0);
+    if (eh < sh || (eh === sh && em <= sm)) {
+      endDt.setDate(endDt.getDate() + 1);
+    }
+    return Date.now() > endDt.getTime();
+  }, []);
 
   // Delete shift handler
   const handleDeleteShift = async (id) => {
@@ -438,20 +462,13 @@ export default function GuardTeamManagementPage() {
     }
   };
 
-  // Sync shift modal state when opening or switching editingShift (PR-1b)
+  // Sync shift modal state when opening or switching editingShift
   useEffect(() => {
     if (showShiftModal) {
       const gId = editingShift?.guardId || editingShift?.guard?.id || '';
       setShiftModalGuardId(gId);
-      const isCross = editingShift ? !!editingShift.crossBuilding : false;
-      setShiftModalCrossBuilding(isCross);
-      setShiftModalBuildingId(editingShift?.buildingId || '');
-      setShiftModalCrossBuildingReason(editingShift?.crossBuildingReason || '');
     } else {
       setShiftModalGuardId('');
-      setShiftModalCrossBuilding(false);
-      setShiftModalBuildingId('');
-      setShiftModalCrossBuildingReason('');
     }
   }, [showShiftModal, editingShift]);
 
@@ -904,27 +921,20 @@ export default function GuardTeamManagementPage() {
                           </span>
                         </div>
                       )}
-
-                      {/* Cross-building shift badge (PR-1b) */}
-                      {shift.crossBuilding && (
-                        <div
-                          className="mt-1 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10.5px] font-semibold flex items-center gap-1 border border-sky-200 dark:border-sky-800/60 opacity-95"
-                          title={shift.crossBuildingReason ? `Luân chuyển toà: ${shift.crossBuildingReason}` : 'Ca trực luân chuyển toà'}
-                        >
-                          <Building2 size={11} className="shrink-0 text-sky-600 dark:text-sky-400" />
-                          <span className="truncate">
-                            Luân chuyển{shift.buildingName ? `: ${shift.buildingName}` : ''}
-                          </span>
-                        </div>
-                      )}
                     </div>
 
                     {/* Status badge */}
                     <div className="mt-1.5 pt-1 border-t border-black/10 dark:border-white/10 flex items-center justify-between text-[10px]">
                       {shift.status === 'CHECKED_IN' ? (
-                        <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
-                          <span className="live-pulse" /> Đang nhận ca
-                        </span>
+                        isShiftPastEndTime(shift) ? (
+                          <span className="text-amber-700 dark:text-amber-300 font-bold flex items-center gap-1">
+                            Quá giờ · Chưa check-out
+                          </span>
+                        ) : (
+                          <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
+                            <span className="live-pulse" /> Đang nhận ca
+                          </span>
+                        )
                       ) : shift.status === 'COMPLETED' ? (
                         <span className="opacity-80 font-medium">Đã hoàn thành</span>
                       ) : shift.status === 'ABSENT' ? (
@@ -941,6 +951,33 @@ export default function GuardTeamManagementPage() {
                         </span>
                       )}
                     </div>
+
+                    {shift.status === 'ABSENT' &&
+                      !isShiftPastEndTime(shift) &&
+                      guard.isActive !== false &&
+                      guard.status !== 'INACTIVE' && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmPresenceItem({
+                              shiftId: shift.id,
+                              guardName: guard.fullName || shift.guardName || 'Bảo vệ',
+                              guardCode: guard.userCode || shift.guardCode || '',
+                              teamName: guard.teamName || guard.team?.teamName || shift.teamName || '',
+                              shiftType: shift.shiftType,
+                              shiftDate: shift.shiftDate,
+                              startTime: shift.startTime,
+                              endTime: shift.endTime,
+                            });
+                          }}
+                          className="mt-1.5 w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 dark:text-emerald-300 dark:border-emerald-800/70 transition cursor-pointer"
+                          title="Xác nhận bảo vệ đã có mặt và chuyển ca sang Đang trực"
+                        >
+                          <UserCheck size={11} className="shrink-0" />
+                          <span>Xác nhận có mặt</span>
+                        </button>
+                    )}
                   </div>
                 );
               })}
@@ -997,6 +1034,27 @@ export default function GuardTeamManagementPage() {
         <div className="schedule-header__actions">
           {activeTab === 'SCHEDULE' && (
             <div className="flex items-center flex-wrap gap-2 sm:gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAbsenceDrawer(true)}
+                className={`schedule-btn-secondary ${
+                  absenceActionableCount > 0
+                    ? 'text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100/80 dark:hover:bg-rose-950/50'
+                    : ''
+                }`}
+                title="Xem ca vắng mặt và lịch sử điều chỉnh"
+              >
+                <UserX
+                  size={15}
+                  className={absenceActionableCount > 0 ? 'text-rose-600 dark:text-rose-400 shrink-0' : 'shrink-0'}
+                />
+                <span>Vắng mặt</span>
+                {absenceActionableCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-rose-600 text-white">
+                    {absenceActionableCount}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setShowExportModal(true)}
@@ -1077,34 +1135,28 @@ export default function GuardTeamManagementPage() {
             </span>
           )}
         </button>
-
-        <button
-          type="button"
-          className={`schedule-tab-btn ${activeTab === 'ABSENCES' ? 'schedule-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('ABSENCES')}
-        >
-          <UserCheck size={17} />
-          <span>Xử Lý Vắng Mặt</span>
-          {absenceActionableCount > 0 && (
-            <span className="schedule-tab-badge !bg-rose-50 !text-rose-700 !border-rose-200">
-              {absenceActionableCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className={`schedule-tab-btn ${activeTab === 'ROTATION_REPORT' ? 'schedule-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('ROTATION_REPORT')}
-        >
-          <Building2 size={17} />
-          <span>Luân Chuyển Tòa Nhà</span>
-        </button>
       </nav>
 
       {/* 3. TAB 1: WEEKLY SCHEDULE VIEW */}
       {activeTab === 'SCHEDULE' && (
         <div className="space-y-5">
+          {presenceToast && (
+            <div
+              role="status"
+              className="flex gap-3 items-center rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+            >
+              <UserCheck size={18} className="shrink-0" />
+              <span className="flex-1">{presenceToast}</span>
+              <button
+                type="button"
+                onClick={() => setPresenceToast('')}
+                aria-label="Đóng thông báo"
+                className="schedule-modal__close-btn"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
           {/* Readiness KPI Cards */}
           <div className="schedule-kpi-grid">
         {/* Card 1: Total Guards */}
@@ -1416,26 +1468,6 @@ export default function GuardTeamManagementPage() {
         <ShiftRequestsTab onRequestsUpdated={fetchData} />
       )}
 
-      {/* TAB: XỬ LÝ VẮNG MẶT (V154) */}
-      {activeTab === 'ABSENCES' && (
-        <AbsenceAdjustmentTab
-          teams={teams}
-          buildings={buildings}
-          onChanged={() => {
-            refreshAbsenceCount();
-            fetchData();
-          }}
-        />
-      )}
-
-      {/* 6. TAB 4: ROTATION REPORT (PR-1b) */}
-      {activeTab === 'ROTATION_REPORT' && (
-        <BuildingRotationReportTab
-          teams={teams}
-          buildings={buildings}
-        />
-      )}
-
       {/* ========================================================
           MODAL: ADD / EDIT SHIFT
       ======================================================== */}
@@ -1492,14 +1524,7 @@ export default function GuardTeamManagementPage() {
                   endTime = '06:00';
                 }
 
-                if (shiftModalCrossBuilding && !shiftModalBuildingId) {
-                  alert('Vui lòng chọn toà nhà khi bật chế độ luân chuyển.');
-                  return;
-                }
-
-                const finalBuildingId = shiftModalCrossBuilding
-                  ? shiftModalBuildingId
-                  : (guardHomeBuilding?.id || editingShift?.buildingId || null);
+                const finalBuildingId = guardHomeBuilding?.id || editingShift?.buildingId || null;
 
                 const payload = {
                   guardId: shiftModalGuardId || form.guardId.value,
@@ -1508,8 +1533,8 @@ export default function GuardTeamManagementPage() {
                   startTime: startTime,
                   endTime: endTime,
                   buildingId: finalBuildingId,
-                  crossBuilding: shiftModalCrossBuilding,
-                  crossBuildingReason: shiftModalCrossBuilding ? (shiftModalCrossBuildingReason || null) : null,
+                  crossBuilding: false,
+                  crossBuildingReason: null,
                   notes: form.notes ? form.notes.value : '',
                   status: form.status ? form.status.value : (editingShift?.status || 'SCHEDULED'),
                   isOvertime: form.isOvertime ? form.isOvertime.checked : (editingShift?.isOvertime || false)
@@ -1547,73 +1572,14 @@ export default function GuardTeamManagementPage() {
                   />
                 </div>
 
-                {/* Toà của đội & Công tắc trực toà khác (luân chuyển) - PR-1b */}
-                <div className="schedule-form-group p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      <Building2 size={15} className="text-blue-600" />
-                      <span>
-                        Toà: <strong className="text-slate-900 dark:text-white font-bold">{guardHomeBuildingName}</strong> (theo đội)
-                      </span>
-                    </div>
-                    <label className="flex items-center gap-1.5 cursor-pointer text-xs font-medium text-slate-600 dark:text-slate-400">
-                      <input
-                        type="checkbox"
-                        checked={shiftModalCrossBuilding}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setShiftModalCrossBuilding(checked);
-                          if (!checked) {
-                            setShiftModalBuildingId('');
-                            setShiftModalCrossBuildingReason('');
-                          }
-                        }}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
-                      />
-                      <span>Trực toà khác (luân chuyển)</span>
-                    </label>
+                {/* Toà của đội */}
+                <div className="schedule-form-group p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <Building2 size={15} className="text-blue-600" />
+                    <span>
+                      Toà: <strong className="text-slate-900 dark:text-white font-bold">{guardHomeBuildingName}</strong> (theo đội)
+                    </span>
                   </div>
-
-                  {shiftModalCrossBuilding && (
-                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700/80 space-y-2.5">
-                      <div>
-                        <label className="schedule-form-label text-xs">
-                          <span>Chọn Toà Trực Luân Chuyển</span>
-                          <span className="required">*</span>
-                        </label>
-                        <Select
-                          value={shiftModalBuildingId}
-                          onChange={(e) => setShiftModalBuildingId(e.target.value)}
-                          options={[
-                            { value: '', label: 'Chọn tòa nhà' },
-                            ...buildings.map((b) => ({ value: b.id, label: b.name })),
-                          ]}
-                        />
-                      </div>
-
-                      {shiftModalBuildingId && (
-                        <div className="p-2.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
-                          <AlertCircle size={15} className="shrink-0 mt-0.5 text-amber-600" />
-                          <span>
-                            <strong>{selectedShiftGuard?.fullName || 'Bảo vệ'}</strong> trực chính ở {guardHomeBuildingName}, ca này xếp tại <strong>{buildings.find((b) => b.id === shiftModalBuildingId)?.name || 'tòa khác'}</strong>.
-                          </span>
-                        </div>
-                      )}
-
-                      <div>
-                        <label className="schedule-form-label text-xs">
-                          <span>Lý do luân chuyển (tùy chọn)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={shiftModalCrossBuildingReason}
-                          onChange={(e) => setShiftModalCrossBuildingReason(e.target.value)}
-                          placeholder="Tăng cường sự kiện, bù quân số..."
-                          className="schedule-form-input text-xs"
-                        />
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 <div className="schedule-form-row">
@@ -1888,6 +1854,69 @@ export default function GuardTeamManagementPage() {
         onClose={() => setShowExportModal(false)}
         teams={teams}
         currentDate={currentDate}
+      />
+
+      {/* ========================================================
+          DRAWER: XỬ LÝ VẮNG MẶT & LỊCH SỬ ĐIỀU CHỈNH (V154)
+      ======================================================== */}
+      {showAbsenceDrawer && (
+        <div
+          className="fixed inset-0 z-[1050] bg-slate-950/50 backdrop-blur-[1px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAbsenceDrawer(false);
+          }}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="absence-drawer-title"
+            className="w-full max-w-4xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
+          >
+            <div className="schedule-modal__header shrink-0">
+              <div className="schedule-modal__header-left">
+                <div className="schedule-modal__icon-badge !bg-rose-50 !border-rose-200 !text-rose-600 dark:!bg-rose-950/60 dark:!border-rose-900 dark:!text-rose-400">
+                  <UserX size={18} />
+                </div>
+                <div className="schedule-modal__header-text">
+                  <h3 id="absence-drawer-title" className="schedule-modal__title">Xử Lý Vắng Mặt</h3>
+                  <p className="schedule-modal__subtitle">
+                    Xác nhận bảo vệ có mặt và tra cứu lịch sử đã điều chỉnh theo ngày
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="schedule-modal__close-btn"
+                onClick={() => setShowAbsenceDrawer(false)}
+                aria-label="Đóng"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+              <AbsenceAdjustmentTab
+                teams={teams}
+                buildings={buildings}
+                onChanged={() => {
+                  refreshAbsenceCount();
+                  fetchData();
+                }}
+              />
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* ========================================================
+          MODAL: XÁC NHẬN CÓ MẶT TRỰC TIẾP TỪ THẺ CA VẮNG MẶT
+      ======================================================== */}
+      <ConfirmPresenceModal
+        item={confirmPresenceItem}
+        onClose={() => setConfirmPresenceItem(null)}
+        onSuccess={async (message) => {
+          setPresenceToast(message);
+          await Promise.all([refreshAbsenceCount(), fetchData()]);
+        }}
       />
     </div>
   );
