@@ -70,7 +70,7 @@ import {
 	acknowledgeIncident,
 	acknowledgeAllIncidents,
 } from "../../services/incidentService";
-import "../../styles/GuardDashboardPage.css";
+import "../../styles/GuardSurveillancePage.css";
 import { LoadingState, ErrorState } from "../../components/ui";
 import { minimizeReason } from "../../utils/accessHistoryHelpers";
 import {

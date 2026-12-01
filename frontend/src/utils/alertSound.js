@@ -16,7 +16,7 @@
 
 export const PLAYED_TTL_MS = 30 * 60 * 1000;
 export const COOLDOWN_MS = 1500;
-// Bằng cửa sổ gộp thẻ sự cố "cùng camera + cùng loại trong 4 giây" ở GuardDashboardPage
+// Bằng cửa sổ gộp thẻ sự cố "cùng camera + cùng loại trong 4 giây" ở GuardSurveillancePage
 export const GROUP_WINDOW_MS = 4000;
 const MAX_PLAYED_KEYS = 300;
 const STORAGE_KEY = "icss.soc.alertSound.v1";
