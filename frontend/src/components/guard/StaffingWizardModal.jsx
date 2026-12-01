@@ -147,25 +147,24 @@ export default function StaffingWizardModal({
         setBuilding(bName);
       }
 
-      // Nạp cấu hình quân số định biên mẫu nếu có
+      // Nạp cấu hình quân số định biên của đội (trực tiếp từ DTO hoặc fallback shiftPatternJson nếu có)
+      let pat = null;
       if (team.shiftPatternJson) {
         try {
-          const pat = typeof team.shiftPatternJson === 'string'
+          pat = typeof team.shiftPatternJson === 'string'
             ? JSON.parse(team.shiftPatternJson)
             : team.shiftPatternJson;
-          if (pat) {
-            setWeekdayMorningDemand(pat.weekdayMorningDemand ?? 2);
-            setWeekdayAfternoonDemand(pat.weekdayAfternoonDemand ?? 2);
-            setWeekdayNightDemand(pat.weekdayNightDemand ?? 2);
-            setSundayMorningDemand(pat.sundayMorningDemand ?? pat.weekendMorningDemand ?? 2);
-            setSundayAfternoonDemand(pat.sundayAfternoonDemand ?? pat.weekendAfternoonDemand ?? 2);
-            setSundayNightDemand(pat.sundayNightDemand ?? pat.weekendNightDemand ?? 2);
-            setHasSundayCustom(pat.hasSundayCustom ?? pat.hasWeekendCustom ?? true);
-          }
         } catch (e) {
           console.warn('Lỗi parse shiftPatternJson của đội:', e);
         }
       }
+      setWeekdayMorningDemand(team.weekdayMorningDemand ?? pat?.weekdayMorningDemand ?? 2);
+      setWeekdayAfternoonDemand(team.weekdayAfternoonDemand ?? pat?.weekdayAfternoonDemand ?? 2);
+      setWeekdayNightDemand(team.weekdayNightDemand ?? pat?.weekdayNightDemand ?? 2);
+      setSundayMorningDemand(team.sundayMorningDemand ?? pat?.sundayMorningDemand ?? pat?.weekendMorningDemand ?? 2);
+      setSundayAfternoonDemand(team.sundayAfternoonDemand ?? pat?.sundayAfternoonDemand ?? pat?.weekendAfternoonDemand ?? 2);
+      setSundayNightDemand(team.sundayNightDemand ?? pat?.sundayNightDemand ?? pat?.weekendNightDemand ?? 2);
+      setHasSundayCustom(team.hasSundayCustom ?? pat?.hasSundayCustom ?? pat?.hasWeekendCustom ?? true);
     }
   };
 

@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Clock,
   History,
-  Info,
   Lock,
   RefreshCw,
   Search,
@@ -87,15 +86,6 @@ export default function AbsenceAdjustmentTab({ teams = [], buildings = [], onCha
     [history, buildingId, matchesKeyword]
   );
 
-  // N của khung nhận ca suy ra từ "Ghi vắng lúc" = giờ bắt đầu + N; chưa có ca vắng thì không ghi số phút
-  const checkInWindowMinutes = useMemo(() => {
-    const first = absences.find((a) => a.markedAbsentAt && a.shiftDate && a.startTime);
-    if (!first) return null;
-    const start = parseLocal(`${first.shiftDate}T${first.startTime}`);
-    const marked = parseLocal(first.markedAbsentAt);
-    return start && marked ? Math.round((marked - start) / 60000) : null;
-  }, [absences]);
-
   const teamOptions = useMemo(
     () => [{ value: '', label: 'Tất cả đội' }, ...teams.map((t) => ({ value: t.id, label: t.teamName || t.name }))],
     [teams]
@@ -113,21 +103,6 @@ export default function AbsenceAdjustmentTab({ teams = [], buildings = [], onCha
 
   return (
     <div className="space-y-4">
-      {/* Luật */}
-      <div className="flex gap-3 items-start rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
-        <Info size={18} className="shrink-0 mt-0.5 text-blue-700 dark:text-blue-300" />
-        <div>
-          <strong className="font-semibold">Ca bị ghi Vắng mặt</strong> khi quá{' '}
-          <strong className="font-semibold">
-            {checkInWindowMinutes != null ? `${checkInWindowMinutes} phút` : 'khung nhận ca'}
-          </strong>{' '}
-          sau giờ bắt đầu mà bảo vệ chưa nhận ca (tham số{' '}
-          <span className="font-mono text-xs">GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES</span>). Quản lý chỉ chuyển được sang{' '}
-          <strong className="font-semibold">Đang trực</strong> khi ca chưa kết thúc và tài khoản bảo vệ còn hoạt động.
-          Mọi lần điều chỉnh đều ghi nhật ký kiểm toán.
-        </div>
-      </div>
-
       {toast && (
         <div
           role="status"
