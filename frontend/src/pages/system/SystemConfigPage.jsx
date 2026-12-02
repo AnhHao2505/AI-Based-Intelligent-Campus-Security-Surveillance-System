@@ -59,7 +59,10 @@ const CONFIG_SUBGROUPS = {
 		{ title: "Bảo vệ xử lý sự cố", prefixes: ["GUARD_INCIDENT_"] },
 		{ title: "Ca trực bảo vệ", prefixes: ["GUARD_SHIFT_"] },
 		{ title: "Chế độ sự kiện", prefixes: ["EVENT_MODE_"] },
-		{ title: "Nhật ký & Lưu trữ sự cố", prefixes: ["ENTRY_LOG_", "INCIDENT_IMAGE_"] },
+		{
+			title: "Nhật ký & Lưu trữ sự cố",
+			prefixes: ["ENTRY_LOG_", "INCIDENT_IMAGE_", "INCIDENT_DEAD_LETTER_"],
+		},
 		{ title: "Tra cứu thành viên", prefixes: ["SECURITY_MEMBER_LOOKUP_"] },
 		{ title: "Lý do thao tác", prefixes: ["REASON_"] },
 		// V121: thời hạn token xem video ghi hình / live có chú thích

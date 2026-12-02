@@ -124,7 +124,9 @@ public enum ConfigKey {
     INCIDENT_IMAGE_RETENTION_DAYS("INCIDENT_IMAGE_RETENTION_DAYS", "90"),
     DELETED_USER_FACE_RETENTION_DAYS("DELETED_USER_FACE_RETENTION_DAYS", "30"),
     // V158: giới hạn khoảng ngày tối đa khi tạo báo cáo an ninh (ngày)
-    REPORT_MAX_RANGE_DAYS("REPORT_MAX_RANGE_DAYS", "366");
+    REPORT_MAX_RANGE_DAYS("REPORT_MAX_RANGE_DAYS", "366"),
+    // V161: thời hạn lưu tin MQTT sự cố lỗi (dead-letter) đã được ADMIN xem (ngày)
+    INCIDENT_DEAD_LETTER_RETENTION_DAYS("INCIDENT_DEAD_LETTER_RETENTION_DAYS", "30");
 
     private final String key;
     private final String defaultValue;
