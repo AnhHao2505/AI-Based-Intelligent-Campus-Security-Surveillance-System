@@ -122,7 +122,9 @@ public enum ConfigKey {
     INCIDENT_CLAIM_MAX_CONCURRENT("INCIDENT_CLAIM_MAX_CONCURRENT", "1"),
     // V156: thời hạn lưu trữ ảnh bằng chứng sự cố và ảnh khuôn mặt của tài khoản đã xóa mềm (ngày)
     INCIDENT_IMAGE_RETENTION_DAYS("INCIDENT_IMAGE_RETENTION_DAYS", "90"),
-    DELETED_USER_FACE_RETENTION_DAYS("DELETED_USER_FACE_RETENTION_DAYS", "30");
+    DELETED_USER_FACE_RETENTION_DAYS("DELETED_USER_FACE_RETENTION_DAYS", "30"),
+    // V158: giới hạn khoảng ngày tối đa khi tạo báo cáo an ninh (ngày)
+    REPORT_MAX_RANGE_DAYS("REPORT_MAX_RANGE_DAYS", "366");
 
     private final String key;
     private final String defaultValue;
