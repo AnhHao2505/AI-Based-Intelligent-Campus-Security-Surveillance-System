@@ -1,11 +1,35 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import '../constants/api_endpoints.dart';
 import '../utils/storage_helper.dart';
 
 class ApiClient {
   late final Dio dio;
 
-  ApiClient() {
+  /// Thông báo khi phiên không còn hiệu lực (dùng cho cả lỗi 401 hiển thị và màn đăng nhập).
+  static const String sessionExpiredMessage = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+
+  /// Endpoint xác thực trả 401 vì sai thông tin đăng nhập / link, không phải vì phiên hết hạn.
+  static const List<String> _sessionlessAuthPaths = [
+    '/api/auth/login',
+    '/api/auth/google',
+    '/api/auth/send-reset-link',
+    '/api/auth/reset-password',
+    '/api/auth/password-policy',
+  ];
+
+  /// Gọi khi máy chủ từ chối token đang lưu (401). Gắn sau khi tạo (main.dart nối vào đăng xuất của AuthProvider).
+  Future<void> Function()? onUnauthorized;
+
+  /// Khoảng tối thiểu giữa hai lần [probeSession] (STOMP nối lại mỗi 4 s, không gọi /me theo nhịp đó).
+  static const Duration sessionProbeMinInterval = Duration(seconds: 30);
+
+  final Future<String?> Function() _tokenReader;
+  bool _unauthorizedInFlight = false;
+  DateTime? _lastSessionProbeAt;
+
+  ApiClient({Future<String?> Function()? tokenReader})
+      : _tokenReader = tokenReader ?? StorageHelper.getToken {
     dio = Dio(
       BaseOptions(
         baseUrl: ApiEndpoints.baseUrl,
@@ -25,7 +49,7 @@ class ApiClient {
           options.baseUrl = ApiEndpoints.baseUrl;
 
           // Inject Bearer token if available
-          final token = await StorageHelper.getToken();
+          final token = await _tokenReader();
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
           }
@@ -35,12 +59,60 @@ class ApiClient {
           response.data = unwrapApiResponseData(response.data);
           return handler.next(response);
         },
-        onError: (DioException error, handler) {
+        onError: (DioException error, handler) async {
+          await _notifyIfSessionRejected(error);
           return handler.next(error);
         },
       ),
     );
   }
+
+  /// 401 cho đúng token đang lưu (không phải endpoint đăng nhập) → gọi [onUnauthorized] một lần.
+  /// Mất mạng, timeout, 403, 5xx không đi qua đây. Không chờ đăng xuất xong để request lỗi trả về ngay.
+  Future<void> _notifyIfSessionRejected(DioException error) async {
+    if (error.response?.statusCode != 401) return;
+    final handler = onUnauthorized;
+    if (handler == null || _unauthorizedInFlight) return;
+
+    final request = error.requestOptions;
+    if (_isSessionlessAuthPath(request.uri.path)) return;
+    final sentAuth = request.headers['Authorization'];
+    if (sentAuth is! String || !sentAuth.startsWith('Bearer ')) return;
+
+    String? storedToken;
+    try {
+      storedToken = await _tokenReader();
+    } catch (_) {
+      return;
+    }
+    // Token đã đổi (đăng nhập lại) hoặc đã xoá (đã đăng xuất) thì 401 này là của phiên cũ
+    if (storedToken == null || storedToken.isEmpty || sentAuth != 'Bearer $storedToken') return;
+    if (_unauthorizedInFlight) return;
+
+    _unauthorizedInFlight = true;
+    debugPrint('[AUTH] Server rejected the current token (401 ${request.method} ${request.uri.path}), signing out');
+    Future<void>.sync(handler).catchError((Object e) {
+      debugPrint('[AUTH] Sign-out after 401 failed: $e');
+    }).whenComplete(() => _unauthorizedInFlight = false);
+  }
+
+  /// Hỏi REST xem token đang lưu còn hiệu lực không (GET /api/auth/me). Dùng khi STOMP bị máy chủ từ chối
+  /// mà không có request REST nào đang chạy: nếu /me trả 401 thì interceptor gọi [onUnauthorized] như mọi request.
+  /// Gọi dày hơn [minInterval] thì bỏ qua; lỗi mạng / 5xx bỏ qua, không đổi phiên.
+  Future<void> probeSession({Duration minInterval = sessionProbeMinInterval}) async {
+    final now = DateTime.now();
+    final last = _lastSessionProbeAt;
+    if (last != null && now.difference(last) < minInterval) return;
+    _lastSessionProbeAt = now;
+    try {
+      await dio.get(ApiEndpoints.me);
+    } catch (_) {
+      // Kết quả 401 đã được interceptor xử lý; lỗi khác giữ nguyên phiên
+    }
+  }
+
+  static bool _isSessionlessAuthPath(String path) =>
+      _sessionlessAuthPaths.any(path.endsWith);
 
   /// Unwrap the backend ApiResponse envelope while keeping compatibility with
   /// endpoints that still return a raw payload.
@@ -80,7 +152,7 @@ class ApiClient {
           return data;
         }
         if (error.response?.statusCode == 401) {
-          return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+          return sessionExpiredMessage;
         }
         if (error.response?.statusCode == 403) {
           return 'Bạn không có quyền thực hiện thao tác này.';

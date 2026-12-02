@@ -85,9 +85,22 @@ void main() async {
       providers: [
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
         ChangeNotifierProvider(
-          create: (_) =>
-              AuthProvider(apiClient, beforeClearAuth: sessionTeardown.call)
-                ..restoreSession(),
+          create: (_) {
+            final auth = AuthProvider(
+              apiClient,
+              beforeClearAuth: sessionTeardown.call,
+            );
+            // Máy chủ từ chối token đang lưu (401): đóng mọi màn đang mở rồi đăng xuất, AuthGate về màn đăng nhập
+            apiClient.onUnauthorized = () {
+              appNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+              return auth.expireSession();
+            };
+            // STOMP bị từ chối mà không có request REST nào → hỏi /me để đi chung đường 401 ở trên
+            stompService.onServerError = () {
+              apiClient.probeSession();
+            };
+            return auth..restoreSession();
+          },
         ),
         ChangeNotifierProvider.value(value: shiftProvider),
         ChangeNotifierProvider(create: (_) => MapProvider(apiClient)),

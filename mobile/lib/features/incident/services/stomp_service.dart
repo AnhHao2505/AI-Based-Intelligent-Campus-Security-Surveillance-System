@@ -45,6 +45,10 @@ class StompService {
   /// mất kết nối không tới được app, nơi nhận cần tải lại dữ liệu từ API (DEF-21).
   VoidCallback? onReconnected;
 
+  /// Máy chủ gửi frame ERROR (vd. từ chối CONNECT vì token không còn hiệu lực). Thư viện vẫn tự nối lại,
+  /// nên main.dart nối callback này vào ApiClient.probeSession để REST xác nhận 401 rồi đăng xuất.
+  VoidCallback? onServerError;
+
   /// Header gửi kèm STOMP CONNECT để backend phân biệt app mobile với web.
   static const Map<String, String> clientHeaders = {'client-type': 'mobile'};
 
@@ -235,6 +239,11 @@ class StompService {
           debugPrint('[STOMP] WebSocket error: $error');
           _isConnected = false;
           onConnectionChange?.call();
+        },
+        onStompError: (StompFrame frame) {
+          if (generation != _generation) return;
+          debugPrint('[STOMP] Server error frame: ${frame.headers['message']}');
+          onServerError?.call();
         },
         onDisconnect: (StompFrame frame) {
           if (generation != _generation) return;
