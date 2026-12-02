@@ -41,5 +41,9 @@ public interface GuardChatMessageRepository extends JpaRepository<GuardChatMessa
            "WHERE (s.id = :u1 AND r.id = :u2) OR (s.id = :u2 AND r.id = :u1) " +
            "ORDER BY m.createdAt DESC LIMIT 1")
     GuardChatMessage findLatestMessage(@Param("u1") UUID u1, @Param("u2") UUID u2);
+
+    @Query("SELECT CASE WHEN COUNT(m) > 0 THEN true ELSE false END FROM GuardChatMessage m " +
+           "WHERE m.imageUrl = :imageUrl AND (m.sender.id = :userId OR m.receiver.id = :userId)")
+    boolean existsChatImageForParticipant(@Param("imageUrl") String imageUrl, @Param("userId") UUID userId);
 }
 
