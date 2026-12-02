@@ -99,6 +99,21 @@ public class SecurityIncidentService {
     @Autowired(required = false)
     private AuditService auditService;
 
+    /** Tra họ tên khách theo guests.id (mã AI gửi cho khách). Inject qua field để không đổi constructor. */
+    @Autowired(required = false)
+    private com.fa26se040.icss.repository.GuestRepository guestRepository;
+
+    /** Hậu tố tên khách trong dữ liệu khuôn mặt backend cấp cho AI (AiSyncService: full_name || ' (Khách)'). */
+    private static final String GUEST_NAME_SUFFIX = " (Khách)";
+    private static final String UUID_REGEX =
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+    private static final java.util.regex.Pattern UUID_ONLY = java.util.regex.Pattern.compile(UUID_REGEX);
+    private static final java.util.regex.Pattern PARENTHESIZED_UUID =
+            java.util.regex.Pattern.compile("\\s*\\((" + UUID_REGEX + ")\\)");
+    /** Nhãn AI ghi cho khách: "Tên: Họ Tên (Khách)" (bản AI trước 30/11 có thêm "(<guests.id>)" phía sau). */
+    private static final java.util.regex.Pattern GUEST_LABEL =
+            java.util.regex.Pattern.compile("Tên:\\s*([^\\n()]+?)\\s*\\(Khách\\)");
+
     /** V129: loại sự kiện AI gửi khi nhận ra mặt sau khi đã chốt cảnh báo người lạ (không phải sự cố mới). */
     public static final String IDENTITY_UPDATE_EVENT = "IDENTITY_UPDATE";
     public static final String IDENTITY_AUTHORIZED = "AUTHORIZED";
@@ -282,7 +297,10 @@ public class SecurityIncidentService {
         String camCode = eventDto.getCameraCode() != null ? eventDto.getCameraCode() : "CAM-UNKNOWN";
         ExtractedPersonInfo extractedSubjectInfo = extractPersonInfo(cleanDetails);
         String extractedSubjectCode = subjectUserCodeOf(extractedSubjectInfo);
-        String extractedSubjectFullName = subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode);
+        // Khách không có trong bảng users nên parser không ra mã: lấy họ tên khách (không lưu mã nội bộ của khách)
+        String extractedSubjectFullName = extractedSubjectCode != null
+                ? subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode)
+                : guestSubjectFullNameOf(cleanDetails);
         if (extractedSubjectCode != null && !extractedSubjectCode.isBlank()
                 && ("UNAUTHORIZED_PERSON".equals(normalizedEventType) || "PERSON_INTRUSION".equals(normalizedEventType))) {
             int dedupMinutes = systemConfigService != null
@@ -736,7 +754,16 @@ public class SecurityIncidentService {
         String outcome = dto.getIdentityOutcome() != null ? dto.getIdentityOutcome().trim().toUpperCase() : "";
         String code = dto.getUserCode() != null && !dto.getUserCode().isBlank() ? dto.getUserCode().trim() : null;
         String name = dto.getUserName() != null && !dto.getUserName().isBlank() ? dto.getUserName().trim() : code;
-        String who = code != null ? name + " (" + code + ")" : "người trong khu vực";
+        // Khách mang mã nội bộ (guests.id): chỉ ghi họ tên vào ghi chú / thông báo, không ghi mã
+        String who;
+        if (code == null) {
+            who = "người trong khu vực";
+        } else if (isInternalId(code)) {
+            String guestName = !code.equals(name) ? name : guestFullNameById(code);
+            who = guestName != null ? guestName : "khách";
+        } else {
+            who = name + " (" + code + ")";
+        }
         Camera cam = incident.getArea() == null ? findCameraByCode(incident.getCameraCode()) : null;
         String areaName = incident.getArea() != null ? incident.getArea().getName()
                 : (cam != null && cam.getName() != null && !cam.getName().isBlank() ? cam.getName() : incident.getCameraCode());
@@ -797,7 +824,7 @@ public class SecurityIncidentService {
         payload.put("status", saved.getStatus().name());
         payload.put("outcome", saved.getOutcome().name());
         payload.put("resolutionCategory", saved.getResolutionCategory().name());
-        payload.put("resolutionNotes", saved.getResolutionNotes());
+        payload.put("resolutionNotes", hideInternalIds(saved.getResolutionNotes()));
         payload.put("resolvedById", null);
         payload.put("resolvedByName", null);
         payload.put("resolvedAt", saved.getResolvedAt());
@@ -871,6 +898,10 @@ public class SecurityIncidentService {
                     : userRepository.findByUserCodeAndDeletedAtIsNull(cleanCode)
                             .map(u -> truncate(u.getFullName(), 150))
                             .orElse(null);
+            if (resolvedFullName == null) {
+                // Khách không có trong bảng users: tra họ tên theo guests.id
+                resolvedFullName = guestFullNameById(cleanCode);
+            }
             if (resolvedFullName != null) {
                 incident.setSubjectFullName(resolvedFullName);
             }
@@ -887,8 +918,8 @@ public class SecurityIncidentService {
 
         Map<String, Object> payload = baseIdentityPayload(saved);
         payload.put("eventType", saved.getEventType());
-        payload.put("resolutionNotes", saved.getResolutionNotes());
-        payload.put("subjectUserCode", saved.getSubjectUserCode());
+        payload.put("resolutionNotes", hideInternalIds(saved.getResolutionNotes()));
+        payload.put("subjectUserCode", displaySubjectCode(saved.getSubjectUserCode()));
         payload.put("subjectFullName", saved.getSubjectFullName());
         if (saved.getImageUrl() != null) {
             payload.put("imageUrl", saved.getImageUrl());
@@ -970,6 +1001,63 @@ public class SecurityIncidentService {
             return null;
         }
         return truncate(info.fullName, 150);
+    }
+
+    /**
+     * Họ tên khách trong details của sự cố (khách không có trong bảng users nên extractPersonInfo không nhận ra).
+     * Có "(guests.id)" khớp khách trong DB (AI trước 30/11) -> lấy họ tên từ DB; không thì lấy nhãn "Tên: Họ Tên (Khách)"
+     * AI ghi theo dữ liệu khuôn mặt backend cấp. Chỉ trả "Họ Tên (Khách)", không trả mã nội bộ. Không phải khách -> null.
+     */
+    String guestSubjectFullNameOf(String details) {
+        if (details == null || details.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher idMatcher = PARENTHESIZED_UUID.matcher(details);
+        while (idMatcher.find()) {
+            String fromDb = guestFullNameById(idMatcher.group(1));
+            if (fromDb != null) {
+                return fromDb;
+            }
+        }
+        java.util.regex.Matcher label = GUEST_LABEL.matcher(details);
+        if (label.find() && !label.group(1).isBlank()) {
+            return truncate(label.group(1).trim() + GUEST_NAME_SUFFIX, 150);
+        }
+        return null;
+    }
+
+    /** "Họ Tên (Khách)" của khách theo guests.id; không phải UUID / không có khách / không tra được -> null. */
+    private String guestFullNameById(String code) {
+        if (guestRepository == null || !isInternalId(code)) {
+            return null;
+        }
+        try {
+            return guestRepository.findById(UUID.fromString(code.trim()))
+                    .map(com.fa26se040.icss.entity.Guest::getFullName)
+                    .filter(n -> !n.isBlank())
+                    .map(n -> truncate(n.trim() + GUEST_NAME_SUFFIX, 150))
+                    .orElse(null);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Mã nội bộ dạng UUID (khách: guests.id). Mã người dùng (SV-001, SE194249...) không có dạng này. */
+    private static boolean isInternalId(String code) {
+        return code != null && UUID_ONLY.matcher(code.trim()).matches();
+    }
+
+    /** Mã người hiển thị cho client: mã nội bộ dạng UUID (khách) -> null, client hiện họ tên. DB giữ nguyên. */
+    static String displaySubjectCode(String subjectUserCode) {
+        return isInternalId(subjectUserCode) ? null : subjectUserCode;
+    }
+
+    /** Bỏ "(UUID)" khỏi ghi chú khi trả cho client (sự cố cũ lưu kèm mã khách). Chỉ đổi phần hiển thị, DB giữ nguyên. */
+    static String hideInternalIds(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        return PARENTHESIZED_UUID.matcher(text).replaceAll("");
     }
 
     /** V93 (E2): tên người đã nhận sự cố, đọc thẳng từ DB; không đọc được -> null. */
@@ -1290,7 +1378,7 @@ public class SecurityIncidentService {
         updatePayload.put("status", saved.getStatus().name());
         updatePayload.put("outcome", saved.getOutcome().name());
         updatePayload.put("resolutionCategory", saved.getResolutionCategory().name());
-        updatePayload.put("resolutionNotes", saved.getResolutionNotes());
+        updatePayload.put("resolutionNotes", hideInternalIds(saved.getResolutionNotes()));
         updatePayload.put("resolvedById", guard.getId());
         updatePayload.put("resolvedByName", guard.getFullName());
         updatePayload.put("resolvedAt", saved.getResolvedAt());
@@ -1403,14 +1491,14 @@ public class SecurityIncidentService {
                 .resolvedAt(i.getResolvedAt())
                 .outcome(i.getOutcome())
                 .resolutionCategory(i.getResolutionCategory())
-                .resolutionNotes(i.getResolutionNotes())
+                .resolutionNotes(hideInternalIds(i.getResolutionNotes()))
                 .evidenceImageUrl(i.getEvidenceImageUrl())
                 .radioChannel("Kênh " + (i.getBuilding() != null ? i.getBuilding() : "Chính"))
                 .severity(i.getSeverity())
                 .dispatchStage(i.getDispatchStage())
                 .repeatCount(i.getRepeatCount() != null ? i.getRepeatCount() : 1)
                 .verificationStatus(i.getVerificationStatus())
-                .subjectUserCode(i.getSubjectUserCode())
+                .subjectUserCode(displaySubjectCode(i.getSubjectUserCode()))
                 .subjectFullName(i.getSubjectFullName())
                 .build();
     }
