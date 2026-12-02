@@ -299,6 +299,57 @@ class WebSocketAuthChannelInterceptorTest {
                 stomp(StompCommand.SUBSCRIBE, normalPrincipal, "/topic/security-alerts", null), channel));
     }
 
+    // ───────────── Phiên bản phiên đăng nhập (V160) ─────────────
+
+    @Test
+    @DisplayName("V160: CONNECT bằng token phát trước khi đổi / đặt lại mật khẩu -> lỗi; token mới (phiên bản mới) -> qua")
+    void connect_TokenIssuedBeforePasswordChange_Rejected_NewTokenAccepted() {
+        String oldToken = jwtTokenProvider.generateToken(guardA);
+        guardA.setTokenVersion(1); // DB sau khi đổi mật khẩu
+
+        assertThrows(MessagingException.class, () -> interceptor.preSend(
+                stomp(StompCommand.CONNECT, null, null, "Bearer " + oldToken), channel));
+
+        Principal principal = connectAs(guardA);
+        assertEquals("guard.a@fpt.edu.vn", principal.getName());
+    }
+
+    @Test
+    @DisplayName("V160: token không có claim phiên bản (phát trước V160) -> qua khi phiên bản DB là 0, lỗi khi đã tăng")
+    void connect_LegacyTokenWithoutVersionClaim() {
+        java.util.Date now = new java.util.Date();
+        String legacy = io.jsonwebtoken.Jwts.builder()
+                .subject(guardA.getId().toString())
+                .claim("email", guardA.getEmail())
+                .claim("role", guardA.getRole().name())
+                .issuedAt(now)
+                .expiration(new java.util.Date(now.getTime() + ONE_HOUR_MS))
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                        SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .compact();
+
+        guardA.setTokenVersion(0);
+        assertDoesNotThrow(() -> interceptor.preSend(
+                stomp(StompCommand.CONNECT, null, null, "Bearer " + legacy), channel));
+
+        guardA.setTokenVersion(1);
+        assertThrows(MessagingException.class, () -> interceptor.preSend(
+                stomp(StompCommand.CONNECT, null, null, "Bearer " + legacy), channel));
+    }
+
+    @Test
+    @DisplayName("V160: phiên STOMP đã CONNECT trước khi đổi mật khẩu không bị ngắt ngay (SUBSCRIBE vẫn qua), chỉ bị chặn khi CONNECT lại")
+    void openSession_NotCutAfterPasswordChange_OnlyReconnectBlocked() {
+        String oldToken = jwtTokenProvider.generateToken(guardA);
+        Principal principal = connectAs(guardA);
+        guardA.setTokenVersion(1);
+
+        assertDoesNotThrow(() -> interceptor.preSend(
+                stomp(StompCommand.SUBSCRIBE, principal, "/topic/security-alerts", null), channel));
+        assertThrows(MessagingException.class, () -> interceptor.preSend(
+                stomp(StompCommand.CONNECT, null, null, "Bearer " + oldToken), channel));
+    }
+
     // ───────────── SEND ─────────────
 
     @Test
