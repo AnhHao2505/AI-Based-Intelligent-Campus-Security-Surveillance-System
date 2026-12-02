@@ -67,8 +67,10 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     activeInstance = this;
     super.initState();
     _loadCurrentUser();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final incidentProvider = context.read<IncidentProvider>();
+      await incidentProvider.ensureClearedAlertsLoaded();
+      if (!mounted) return;
       if (!incidentProvider.isStompConnected) {
         incidentProvider.initStomp();
       }
@@ -143,10 +145,14 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     final Map<String, IncidentModel> merged = {};
 
     for (final inc in _historyIncidents) {
-      merged[inc.id] = inc;
+      if (!provider.isAlertCleared(inc.id)) {
+        merged[inc.id] = inc;
+      }
     }
     for (final inc in activeQueue) {
-      merged[inc.id] = inc;
+      if (!provider.isAlertCleared(inc.id)) {
+        merged[inc.id] = inc;
+      }
     }
     if (activeIncident != null) {
       merged[activeIncident.id] = activeIncident;
@@ -279,6 +285,57 @@ class _IncidentListScreenState extends State<IncidentListScreen>
           ],
         ),
         actions: [
+          if (incidentProvider.clearedCount > 0)
+            IconButton(
+              icon: const Icon(
+                Icons.restore_rounded,
+                color: AppColors.primaryLight,
+                size: 22,
+              ),
+              tooltip: 'Khôi phục cảnh báo đã ẩn',
+              onPressed: () async {
+                await incidentProvider.restoreClearedAlerts();
+                await _fetchIncidentsHistory();
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Đã khôi phục tất cả cảnh báo đã ẩn'),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
+          if (filteredList.any((i) => i.id != incidentProvider.activeIncident?.id))
+            IconButton(
+              icon: Icon(
+                Icons.cleaning_services_outlined,
+                color: AppColors.txtSecondary(context),
+                size: 20,
+              ),
+              tooltip: 'Dọn dẹp cảnh báo',
+              onPressed: () async {
+                final activeId = incidentProvider.activeIncident?.id;
+                final idsToClear = filteredList
+                    .where((i) => i.id != activeId)
+                    .map((i) => i.id)
+                    .toList();
+                if (idsToClear.isEmpty) return;
+                await incidentProvider.clearAlerts(idsToClear);
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Đã dọn dẹp ${idsToClear.length} cảnh báo'),
+                    action: SnackBarAction(
+                      label: 'Hoàn tác',
+                      onPressed: () async {
+                        await incidentProvider.restoreClearedAlerts();
+                        await _fetchIncidentsHistory();
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
           // Nút mở bản đồ
           IconButton(
             icon: const Icon(
@@ -321,7 +378,7 @@ class _IncidentListScreenState extends State<IncidentListScreen>
           await _fetchIncidentsHistory();
         },
         child: filteredList.isEmpty
-            ? _buildEmptyState()
+            ? _buildEmptyState(incidentProvider)
             : ListView.separated(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 itemCount: filteredList.length,
@@ -452,7 +509,7 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState(IncidentProvider incidentProvider) {
     String message = 'Không có sự cố nào trong mục này.';
     IconData icon = Icons.check_circle_outline_rounded;
     Color iconColor = const Color(0xFF10B981);
@@ -499,6 +556,19 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                   color: AppColors.txtSecondary(context),
                 ),
               ),
+              if (incidentProvider.clearedCount > 0) ...[
+                const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await incidentProvider.restoreClearedAlerts();
+                    await _fetchIncidentsHistory();
+                  },
+                  icon: const Icon(Icons.restore_rounded, size: 18),
+                  label: Text(
+                    'Khôi phục cảnh báo đã ẩn (${incidentProvider.clearedCount})',
+                  ),
+                ),
+              ],
             ],
           ),
         ),
