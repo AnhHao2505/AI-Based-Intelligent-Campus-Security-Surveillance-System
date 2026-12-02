@@ -22,7 +22,7 @@ const firstInitial = (fullName) => {
  * và form đổi mật khẩu. Chính sách mật khẩu lấy từ backend, không viết cứng.
  */
 export default function ProfilePage() {
-	const { user: storedUser } = useAuth();
+	const { user: storedUser, updateAccessToken } = useAuth();
 	const [profile, setProfile] = useState(storedUser);
 	const [policy, setPolicy] = useState(null);
 	const [form, setForm] = useState(EMPTY_FORM);
@@ -83,7 +83,9 @@ export default function ProfilePage() {
 
 		setSubmitting(true);
 		try {
-			await changePassword(form.currentPassword, form.newPassword);
+			const result = await changePassword(form.currentPassword, form.newPassword);
+			// Token cũ đã bị thu hồi: lưu ngay token mới để tab này không bị đăng xuất
+			updateAccessToken(result?.accessToken);
 			setForm(EMPTY_FORM);
 			setErrors({});
 			toast.success("Đổi mật khẩu thành công");

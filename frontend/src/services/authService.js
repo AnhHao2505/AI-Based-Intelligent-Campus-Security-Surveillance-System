@@ -39,6 +39,7 @@ export async function getCurrentUser() {
 /**
  * Người đang đăng nhập đổi mật khẩu của chính mình
  * PUT /api/auth/change-password (cần token; tài khoản lấy từ phiên, không gửi id)
+ * Thành công: mọi token cũ của tài khoản hết hiệu lực, trả { accessToken, tokenType, expiresIn } là token mới cho phiên này
  * Lỗi: 400 sai mật khẩu hiện tại / mật khẩu mới chưa đạt chính sách / trùng mật khẩu cũ,
  * 400 VALIDATION_ERROR (err.data.data theo từng ô), 429 đang bị khoá tạm do nhập sai nhiều lần
  * @param {string} currentPassword
@@ -46,6 +47,16 @@ export async function getCurrentUser() {
  */
 export async function changePassword(currentPassword, newPassword) {
   return apiPut('/api/auth/change-password', { currentPassword, newPassword });
+}
+
+/**
+ * Thay token đang lưu (sau khi đổi mật khẩu nhận token mới), giữ nguyên thông tin user
+ * @param {string} accessToken
+ */
+export function saveAccessToken(accessToken) {
+  if (accessToken) {
+    localStorage.setItem('accessToken', accessToken);
+  }
 }
 
 /**

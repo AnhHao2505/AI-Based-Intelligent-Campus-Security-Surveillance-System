@@ -108,6 +108,13 @@ export function AuthProvider({ children }) {
     return response;
   };
 
+  // Đổi mật khẩu: token cũ bị thu hồi, thay bằng token mới backend trả về để không bị đăng xuất
+  const updateAccessToken = useCallback((accessToken) => {
+    if (!accessToken) return;
+    authService.saveAccessToken(accessToken);
+    setToken(accessToken);
+  }, []);
+
   const hasRole = useCallback((allowedRoles) => {
     if (!user) return false;
     if (!allowedRoles || allowedRoles.length === 0) return true;
@@ -156,6 +163,7 @@ export function AuthProvider({ children }) {
     loginWithGoogleToken: loginWithGoogle,
     loginAsDemoRole,
     logout,
+    updateAccessToken,
     hasRole,
   };
 
