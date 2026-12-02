@@ -69,6 +69,13 @@ public class User {
     @Column(name = "login_locked_until", insertable = false, updatable = false)
     private OffsetDateTime loginLockedUntil;
 
+    /**
+     * V160: phiên bản phiên đăng nhập, gắn vào JWT (claim "tv"). Chỉ đọc qua JPA: tăng bằng UPDATE nguyên tử ở
+     * UserTokenVersionRepository khi đổi / đặt lại mật khẩu. Null (entity vừa tạo, chưa đọc lại từ DB) coi như 0.
+     */
+    @Column(name = "token_version", insertable = false, updatable = false)
+    private Integer tokenVersion;
+
     @PrePersist
     protected void onCreate() {
         if (createdAt == null) {

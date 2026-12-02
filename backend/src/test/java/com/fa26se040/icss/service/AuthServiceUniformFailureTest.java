@@ -6,6 +6,7 @@ import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.UnauthorizedException;
 import com.fa26se040.icss.repository.PasswordResetTokenRepository;
 import com.fa26se040.icss.repository.UserRepository;
+import com.fa26se040.icss.repository.UserTokenVersionRepository;
 import com.fa26se040.icss.security.GoogleTokenVerifier;
 import com.fa26se040.icss.security.JwtTokenProvider;
 import com.fa26se040.icss.security.LoginAttemptLimiter;
@@ -47,7 +48,8 @@ class AuthServiceUniformFailureTest {
         loginAttemptLimiter = mock(LoginAttemptLimiter.class);
         authService = new AuthService(userRepository, mock(GoogleTokenVerifier.class), mock(JwtTokenProvider.class),
                 passwordEncoder, mock(PasswordResetTokenRepository.class), mock(NotificationService.class),
-                mock(SystemConfigService.class), loginAttemptLimiter, mock(InAppNotificationService.class));
+                mock(SystemConfigService.class), loginAttemptLimiter, mock(InAppNotificationService.class),
+                mock(UserTokenVersionRepository.class));
         authService.initDummyPasswordHash();
     }
 

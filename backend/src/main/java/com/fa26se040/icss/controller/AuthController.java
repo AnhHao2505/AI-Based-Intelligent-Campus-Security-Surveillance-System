@@ -2,6 +2,7 @@ package com.fa26se040.icss.controller;
 
 import com.fa26se040.icss.dto.AuthResponse;
 import com.fa26se040.icss.dto.ChangePasswordRequest;
+import com.fa26se040.icss.dto.ChangePasswordResponse;
 import com.fa26se040.icss.dto.ForgotPasswordRequest;
 import com.fa26se040.icss.dto.GoogleLoginRequest;
 import com.fa26se040.icss.dto.LoginRequest;
@@ -89,12 +90,13 @@ public class AuthController {
     /**
      * Người đang đăng nhập (mọi role) đổi mật khẩu của chính mình. Chưa đăng nhập -> 401 (rule riêng ở SecurityConfig).
      * Tài khoản lấy từ phiên, không nhận id người dùng từ client.
+     * V160: mọi JWT cũ của tài khoản hết hiệu lực; response trả JWT mới để phiên hiện tại dùng tiếp.
      */
     @PutMapping("/change-password")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<ApiResponse<Void>> changePassword(@AuthenticationPrincipal String email,
+    public ResponseEntity<ApiResponse<ChangePasswordResponse>> changePassword(@AuthenticationPrincipal String email,
                                                             @Valid @RequestBody ChangePasswordRequest request) {
-        authService.changePassword(email, request);
-        return ResponseEntity.ok(ApiResponse.success("Đổi mật khẩu thành công"));
+        ChangePasswordResponse response = authService.changePassword(email, request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đổi mật khẩu thành công"));
     }
 }

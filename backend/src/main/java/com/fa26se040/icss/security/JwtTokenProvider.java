@@ -38,10 +38,31 @@ public class JwtTokenProvider {
                 .claim("email", user.getEmail())
                 .claim("role", user.getRole().name())
                 .claim("fullName", user.getFullName())
+                .claim(TOKEN_VERSION_CLAIM, versionOf(user))
                 .issuedAt(now)
                 .expiration(expiryDate)
                 .signWith(key)
                 .compact();
+    }
+
+    /** V160: claim phiên bản phiên đăng nhập (users.token_version lúc phát token). */
+    public static final String TOKEN_VERSION_CLAIM = "tv";
+
+    /** Phiên bản hiện tại của tài khoản; null (entity chưa đọc lại từ DB sau khi tạo) coi như 0 = giá trị mặc định của cột. */
+    public static int versionOf(User user) {
+        return user.getTokenVersion() != null ? user.getTokenVersion() : 0;
+    }
+
+    /**
+     * V160: phiên bản ghi trong token. Token phát trước V160 không có claim -> 0, để triển khai không đăng xuất mọi người
+     * (tài khoản chưa đổi mật khẩu lần nào có token_version = 0). Claim không phải số -> -1, không khớp phiên bản nào.
+     */
+    public int getTokenVersionFromToken(String token) {
+        Object value = getClaims(token).get(TOKEN_VERSION_CLAIM);
+        if (value == null) {
+            return 0;
+        }
+        return value instanceof Number number ? number.intValue() : -1;
     }
 
     public UUID getUserIdFromToken(String token) {
