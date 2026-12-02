@@ -94,6 +94,16 @@ public class AuthAuditRecorder {
                 account, null, new AuthAuditSnapshot(account.getEmail(), null, null, null), null, AuditActor.user(account));
     }
 
+    /**
+     * V159: người dùng đang đăng nhập tự đổi mật khẩu -> actor USER là chính tài khoản đó. Tham gia transaction của
+     * người gọi: ghi audit lỗi thì mật khẩu không đổi. Snapshot chỉ có e-mail, không có mật khẩu / hash.
+     */
+    @Transactional
+    public void passwordChanged(User account) {
+        auditService.record(AuditTargetType.AUTH, AuditAction.PASSWORD_CHANGED, account.getId().toString(), null,
+                account, null, new AuthAuditSnapshot(account.getEmail(), null, null, null), null, AuditActor.user(account));
+    }
+
     /** Đối tượng của dòng audit đăng nhập thất bại / khoá: target_id + e-mail được phép lưu + hash (nếu không khớp). */
     record Identity(String targetId, String email, String hash) {}
 

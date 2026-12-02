@@ -52,6 +52,14 @@ public class AuthService {
     /** PR-AU: một câu cho mọi lỗi token đặt lại mật khẩu (không hợp lệ, đã dùng, hết hạn, tài khoản khoá / không tồn tại). */
     public static final String RESET_LINK_INVALID_MESSAGE = "Liên kết không hợp lệ hoặc đã hết hạn.";
 
+    /** Đổi mật khẩu: sai mật khẩu hiện tại (kể cả tài khoản không có mật khẩu cục bộ). */
+    public static final String CURRENT_PASSWORD_INCORRECT_MESSAGE = "Mật khẩu hiện tại không đúng.";
+    /** Đổi mật khẩu: mật khẩu mới trùng mật khẩu hiện tại. */
+    public static final String NEW_PASSWORD_SAME_AS_CURRENT_MESSAGE = "Mật khẩu mới phải khác mật khẩu hiện tại.";
+    /** Đổi mật khẩu: tài khoản đang trong đợt khoá tạm (dùng chung bộ đếm với đăng nhập). */
+    public static final String CHANGE_PASSWORD_LOCKED_MESSAGE =
+            "Bạn đã nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau ít phút.";
+
     /** reference_type của thông báo ACCOUNT_LOCKED (reference_id = id tài khoản). */
     static final String REF_TYPE_USER = "USER";
 
@@ -207,6 +215,69 @@ public class AuthService {
             authAudit.passwordResetCompleted(user);
         }
         log.info("Password successfully reset for user: {}", user.getId());
+    }
+
+    /**
+     * Người đang đăng nhập tự đổi mật khẩu của chính mình (tài khoản lấy theo e-mail trong phiên, không nhận id từ client).
+     * <ol>
+     *   <li>luôn chạy passwordEncoder.matches đúng một lần; tài khoản không có mật khẩu cục bộ so với hash giả và luôn
+     *       coi như sai mật khẩu hiện tại (giống đăng nhập);</li>
+     *   <li>giữ một lượt thử trên CHUNG bộ đếm với đăng nhập (LoginAttemptLimiter, V114): đang khoá / hết lượt -> 429;</li>
+     *   <li>sai mật khẩu hiện tại -> đếm, đủ LOGIN_MAX_FAILED_ATTEMPTS thì khoá LOGIN_LOCK_MINUTES phút, ghi ACCOUNT_LOCKED
+     *       và báo chủ tài khoản + ADMIN như đăng nhập sai -> 400;</li>
+     *   <li>đúng -> xoá bộ đếm; mật khẩu mới phải đạt chính sách (validateNewPassword) và khác mật khẩu hiện tại -> 400;</li>
+     *   <li>lưu hash BCrypt, ghi audit PASSWORD_CHANGED cùng transaction (audit lỗi -> mật khẩu không đổi).</li>
+     * </ol>
+     * Lỗi 400 / 429 không rollback để bộ đếm vừa ghi được giữ lại. Không log mật khẩu hay hash. JWT đang dùng không bị
+     * thu hồi (hệ thống chưa có cơ chế thu hồi phiên).
+     */
+    @org.springframework.transaction.annotation.Transactional(noRollbackFor = {IllegalArgumentException.class,
+            com.fa26se040.icss.exception.RateLimitExceededException.class})
+    public void changePassword(String email, com.fa26se040.icss.dto.ChangePasswordRequest request) {
+        User user = email == null ? null : userRepository.findByEmailAndIsActiveTrue(email)
+                .filter(u -> u.getDeletedAt() == null)
+                .orElse(null);
+        if (user == null) {
+            throw new UnauthorizedException("User session is invalid or account is deactivated");
+        }
+        String currentPassword = request.currentPassword() != null ? request.currentPassword() : "";
+        String newPassword = request.newPassword() != null ? request.newPassword() : "";
+
+        boolean hasRealHash = user.getPassword() != null && !user.getPassword().isBlank();
+        String hash = hasRealHash ? user.getPassword().trim() : dummyPasswordHash;
+        boolean currentMatches = passwordEncoder.matches(currentPassword, hash) && hasRealHash;
+
+        java.util.OptionalInt attempt = loginAttemptLimiter.reserveAccountAttempt(user);
+        if (attempt.isEmpty()) {
+            log.warn("Password change rejected: account temporarily locked for userId={}", user.getId());
+            throw new com.fa26se040.icss.exception.RateLimitExceededException(CHANGE_PASSWORD_LOCKED_MESSAGE);
+        }
+        if (!currentMatches) {
+            boolean newlyLocked = loginAttemptLimiter.lockAccountIfThresholdReached(user, attempt.getAsInt());
+            log.warn("Password change rejected: {} for userId={}",
+                    hasRealHash ? "wrong current password" : "account has no local password", user.getId());
+            if (newlyLocked) {
+                auditAccountLocked(LoginAttemptLimiter.normalize(user.getEmail()), user);
+                notifyAccountLockedAfterCommit(user);
+            }
+            throw new IllegalArgumentException(CURRENT_PASSWORD_INCORRECT_MESSAGE);
+        }
+        if (!loginAttemptLimiter.resetAccountIfNotLocked(user)) {
+            log.warn("Password change rejected: account locked concurrently for userId={}", user.getId());
+            throw new com.fa26se040.icss.exception.RateLimitExceededException(CHANGE_PASSWORD_LOCKED_MESSAGE);
+        }
+
+        validateNewPassword(newPassword);
+        if (newPassword.equals(currentPassword)) {
+            throw new IllegalArgumentException(NEW_PASSWORD_SAME_AS_CURRENT_MESSAGE);
+        }
+
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        if (authAudit != null) {
+            authAudit.passwordChanged(user);
+        }
+        log.info("Password changed by the account owner, userId={}", user.getId());
     }
 
     /**

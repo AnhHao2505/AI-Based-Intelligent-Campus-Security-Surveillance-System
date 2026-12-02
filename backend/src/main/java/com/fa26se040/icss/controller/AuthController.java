@@ -1,6 +1,7 @@
 package com.fa26se040.icss.controller;
 
 import com.fa26se040.icss.dto.AuthResponse;
+import com.fa26se040.icss.dto.ChangePasswordRequest;
 import com.fa26se040.icss.dto.ForgotPasswordRequest;
 import com.fa26se040.icss.dto.GoogleLoginRequest;
 import com.fa26se040.icss.dto.LoginRequest;
@@ -16,6 +17,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -82,5 +84,17 @@ public class AuthController {
     public ResponseEntity<ApiResponse<UserInfo>> getCurrentUser(@AuthenticationPrincipal String email) {
         UserInfo userInfo = authService.fetchCurrentUser(email);
         return ResponseEntity.ok(ApiResponse.success(userInfo, "Lấy thông tin người dùng hiện tại thành công"));
+    }
+
+    /**
+     * Người đang đăng nhập (mọi role) đổi mật khẩu của chính mình. Chưa đăng nhập -> 401 (rule riêng ở SecurityConfig).
+     * Tài khoản lấy từ phiên, không nhận id người dùng từ client.
+     */
+    @PutMapping("/change-password")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<Void>> changePassword(@AuthenticationPrincipal String email,
+                                                            @Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(email, request);
+        return ResponseEntity.ok(ApiResponse.success("Đổi mật khẩu thành công"));
     }
 }
