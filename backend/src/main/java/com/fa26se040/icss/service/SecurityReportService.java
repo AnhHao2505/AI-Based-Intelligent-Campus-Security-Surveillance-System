@@ -46,6 +46,7 @@ public class SecurityReportService {
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String CAMPUS_NAME = "Đại học FPT - Cơ sở Tân Uyên";
     private static final int DEFAULT_MAX_RANGE_DAYS = 366;
+    private static final String UNKNOWN_SUBJECT_LABEL = "Người lạ / Chưa rõ";
 
     private final SecurityIncidentRepository securityIncidentRepository;
     private final AccessLogStatsQueryRepository accessLogStatsQueryRepository;
@@ -197,10 +198,10 @@ public class SecurityReportService {
                         getEventTypeLabel(inc.getEventType()),
                         inc.getSeverity() != null ? inc.getSeverity().name() : "MEDIUM",
                         getStatusLabel(inc.getStatus()),
-                        inc.getSubjectUserCode() != null ? inc.getSubjectUserCode() : "Người lạ / Chưa rõ",
+                        reportSubject(inc),
                         inc.getClaimedBy() != null ? inc.getClaimedBy().getFullName() : "—",
                         inc.getResolvedBy() != null ? inc.getResolvedBy().getFullName() : "—",
-                        inc.getResolutionNotes() != null ? inc.getResolutionNotes() : "—",
+                        inc.getResolutionNotes() != null ? SecurityIncidentService.hideInternalIds(inc.getResolutionNotes()) : "—",
                         inc.getResolutionCategory() != null ? getResolutionCategoryLabel(inc.getResolutionCategory().name()) : "—"
                 ))
                 .toList();
@@ -322,6 +323,24 @@ public class SecurityReportService {
             case "LOW" -> "Thấp";
             default -> sev;
         };
+    }
+
+    /**
+     * Cột "Đối tượng" của báo cáo (web và PDF), cùng quy tắc với API sự cố (PR #333): mã người dùng giữ nguyên; mã nội bộ
+     * của khách (guests.id, UUID) không in ra mà hiện họ tên đã nhận diện; không có gì -> "Người lạ / Chưa rõ".
+     * Chỉ đổi phần hiển thị, dữ liệu trong DB giữ nguyên.
+     */
+    private static String reportSubject(SecurityIncident inc) {
+        String code = SecurityIncidentService.displaySubjectCode(inc.getSubjectUserCode());
+        if (code != null && !code.isBlank()) {
+            return code;
+        }
+        String name = inc.getSubjectFullName();
+        // Tên chỉ là một UUID trần (không phải họ tên) thì cũng không in
+        if (name != null && !name.isBlank() && SecurityIncidentService.displaySubjectCode(name.trim()) != null) {
+            return SecurityIncidentService.hideInternalIds(name.trim());
+        }
+        return UNKNOWN_SUBJECT_LABEL;
     }
 
     private static String getEventTypeLabel(String eventType) {
