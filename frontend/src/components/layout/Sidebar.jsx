@@ -24,6 +24,7 @@ import {
 	Camera,
 	Film,
 	AlertTriangle,
+	FileText,
 } from "lucide-react";
 import { ROLES, ROLE_SHORT_LABELS } from "../../constants/roles";
 import { useTheme } from "../../context/ThemeContext";
@@ -175,6 +176,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 			items.push(
 				{ to: "/guard", label: "Trung tâm Giám sát", Icon: ShieldAlert },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
+				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 				{ to: "/notifications", label: "Thông báo", Icon: Bell, hasUnread: true },
 			);
 		}
@@ -191,6 +193,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
 				{ to: "/admin/access-history", label: "Lịch sử vào khu vực", Icon: History },
 				{ to: "/incidents", label: "Tra cứu sự cố", Icon: AlertTriangle },
+				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 			);
 		}
 

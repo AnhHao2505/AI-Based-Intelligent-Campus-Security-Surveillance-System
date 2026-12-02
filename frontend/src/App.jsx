@@ -516,7 +516,7 @@ function App() {
 							<Route
 								path="/admin/reports"
 								element={
-									<ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.FACILITY_MANAGER]}>
+									<ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.FACILITY_MANAGER, ROLES.GUARD]}>
 										<SecurityReportPage />
 									</ProtectedRoute>
 								}
