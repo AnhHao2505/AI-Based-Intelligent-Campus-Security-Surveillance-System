@@ -7,6 +7,7 @@ import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AccessResult;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.GuestVisitStatus;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentSeverity;
@@ -29,10 +30,11 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
- * Service tổng hợp báo cáo an ninh chuyên sâu cho Ban Quản trị (Admin) và Quản lý cơ sở (Facility Manager).
+ * Service tổng hợp báo cáo an ninh chuyên sâu cho Ban Quản trị (Admin), Quản lý cơ sở (Facility Manager) và Bảo vệ (Guard).
  * Chế độ read-only, tổng hợp dữ liệu sự cố, kiểm soát ra vào, ca trực bảo vệ, camera và lưu lượng khách.
  */
 @Slf4j
@@ -43,6 +45,7 @@ public class SecurityReportService {
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String CAMPUS_NAME = "Đại học FPT - Cơ sở Tân Uyên";
+    private static final int DEFAULT_MAX_RANGE_DAYS = 366;
 
     private final SecurityIncidentRepository securityIncidentRepository;
     private final AccessLogStatsQueryRepository accessLogStatsQueryRepository;
@@ -50,8 +53,10 @@ public class SecurityReportService {
     private final CameraRepository cameraRepository;
     private final GuestVisitRepository guestVisitRepository;
     private final UserRepository userRepository;
+    private final SystemConfigService systemConfigService;
 
     public SecurityReportSummaryDto generateReport(LocalDate startDate, LocalDate endDate, String userEmail) {
+        validateDateRange(startDate, endDate);
         log.info("Generating security surveillance report from [{}] to [{}] for user [{}]", startDate, endDate, userEmail);
 
         OffsetDateTime from = startDate.atStartOfDay(VN_ZONE).toOffsetDateTime();
@@ -362,6 +367,27 @@ public class SecurityReportService {
         if (res == null) return "—";
         // Nhãn từ AccessResult; tên cũ quy về mã mới (03/11: sai khung giờ tính như không có quyền)
         return res.canonical().getDescription();
+    }
+
+    private void validateDateRange(LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null) {
+            throw new IllegalArgumentException("Ngày bắt đầu và ngày kết thúc không được để trống");
+        }
+        if (startDate.isAfter(endDate)) {
+            throw new IllegalArgumentException("Ngày bắt đầu không được lớn hơn ngày kết thúc");
+        }
+        int maxDays = systemConfigService != null
+                ? systemConfigService.getIntWithinBounds(ConfigKey.REPORT_MAX_RANGE_DAYS)
+                : DEFAULT_MAX_RANGE_DAYS;
+        if (maxDays < 1) {
+            maxDays = DEFAULT_MAX_RANGE_DAYS;
+        }
+        long inclusiveDays = ChronoUnit.DAYS.between(startDate, endDate) + 1;
+        if (inclusiveDays > maxDays) {
+            throw new IllegalArgumentException(
+                    "Khoảng thời gian tạo báo cáo không được vượt quá " + maxDays + " ngày (đang chọn: " + inclusiveDays + " ngày)"
+            );
+        }
     }
 
     private static class GuardAggregate {
