@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.fa26se040.icss.dto.incident.IncidentEventDto;
+import com.fa26se040.icss.service.IncidentDeadLetterService;
 import com.fa26se040.icss.service.SecurityIncidentService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
@@ -47,13 +48,16 @@ class SecurityIncidentMqttConsumerTest {
     @Mock
     private SecurityIncidentService securityIncidentService;
 
+    @Mock
+    private IncidentDeadLetterService deadLetterService;
+
     private ObjectMapper objectMapper;
     private SecurityIncidentMqttConsumer mqttConsumer;
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        mqttConsumer = new SecurityIncidentMqttConsumer(securityIncidentService, objectMapper);
+        mqttConsumer = new SecurityIncidentMqttConsumer(securityIncidentService, objectMapper, deadLetterService);
     }
 
     @Test
@@ -267,6 +271,7 @@ class SecurityIncidentMqttConsumerTest {
                 assertThat(e.getFormattedMessage()).contains("Lỗi tạm").contains("EVT-RETRY-001").contains("broker sẽ gửi lại");
             });
             assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.ERROR);
+            verifyNoInteractions(deadLetterService);
         } finally {
             detachLogAppender(appender);
         }
@@ -316,17 +321,21 @@ class SecurityIncidentMqttConsumerTest {
             assertThat(appender.list).anyMatch(e -> e.getLevel() == Level.ERROR
                     && e.getFormattedMessage().contains("Lỗi xử lý sự kiện an ninh từ MQTT"));
             assertThat(appender.list).noneMatch(e -> e.getFormattedMessage().contains("broker sẽ gửi lại"));
+            // V157: lưu đúng 1 dead-letter kèm topic, payload, event_id và loại lỗi trước khi ack
+            verify(deadLetterService, times(1)).record(eq(TOPIC), eq(RETRY_JSON), eq("EVT-RETRY-001"),
+                    eq(failure.getClass().getSimpleName()), any(), any());
         } finally {
             detachLogAppender(appender);
         }
     }
 
     @Test
-    @DisplayName("10. Payload hỏng qua messageArrived -> không ném (paho PUBACK, broker không gửi lại), không gọi service")
+    @DisplayName("10. Payload hỏng qua messageArrived -> không ném (paho PUBACK, broker không gửi lại), không gọi service, lưu dead-letter")
     void malformedPayloadViaMessageArrived_notRethrown() {
         assertThatCode(() -> mqttConsumer.messageArrived(TOPIC, mqttMessage("{broken_json:"))).doesNotThrowAnyException();
 
         verify(securityIncidentService, never()).ingestIncident(any());
+        verify(deadLetterService, times(1)).record(eq(TOPIC), eq("{broken_json:"), isNull(), eq("JsonParseException"), any(), any());
     }
 
     @Test
@@ -337,5 +346,64 @@ class SecurityIncidentMqttConsumerTest {
                 .when(securityIncidentService).ingestIncident(any(IncidentEventDto.class));
 
         assertThatCode(() -> mqttConsumer.messageArrived(TOPIC, mqttMessage(DUPLICATE_JSON))).doesNotThrowAnyException();
+        verifyNoInteractions(deadLetterService);
+    }
+
+    // ---- V157: dead-letter cho lỗi vĩnh viễn ----
+
+    @ParameterizedTest(name = "payload [{0}]")
+    @ValueSource(strings = {"", "   ", "not-a-json", "null"})
+    @DisplayName("12. Payload rỗng / không phải JSON / JSON null -> không ném, không gọi service, lưu đúng 1 dead-letter")
+    void emptyOrNonJsonPayload_savedAsDeadLetter(String payload) {
+        assertThatCode(() -> mqttConsumer.messageArrived(TOPIC, mqttMessage(payload))).doesNotThrowAnyException();
+
+        verify(securityIncidentService, never()).ingestIncident(any());
+        verify(deadLetterService, times(1)).record(eq(TOPIC), eq(payload), isNull(), anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("13. Lưu dead-letter gặp lỗi DB tạm -> ném lại đúng lỗi đó (paho không PUBACK, broker gửi lại)")
+    void deadLetterSaveTransientFailure_rethrown() {
+        doThrow(new IllegalArgumentException("Không tìm thấy camera với mã: CAM_GATE_01"))
+                .when(securityIncidentService).ingestIncident(any(IncidentEventDto.class));
+        CannotCreateTransactionException saveFailure = dbDownAtBegin();
+        doThrow(saveFailure).when(deadLetterService).record(any(), any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> mqttConsumer.messageArrived(TOPIC, mqttMessage(RETRY_JSON))).isSameAs(saveFailure);
+    }
+
+    @Test
+    @DisplayName("14. Lưu dead-letter gặp lỗi khác (không phải lỗi tạm) -> chỉ log ERROR, không ném (tin bị ack)")
+    void deadLetterSaveOtherFailure_loggedOnly() {
+        doThrow(new IllegalArgumentException("Không tìm thấy camera với mã: CAM_GATE_01"))
+                .when(securityIncidentService).ingestIncident(any(IncidentEventDto.class));
+        doThrow(new IllegalStateException("Lỗi lạ khi lưu"))
+                .when(deadLetterService).record(any(), any(), any(), any(), any(), any());
+        ListAppender<ILoggingEvent> appender = attachLogAppender();
+        try {
+            assertThatCode(() -> mqttConsumer.messageArrived(TOPIC, mqttMessage(RETRY_JSON))).doesNotThrowAnyException();
+
+            assertThat(appender.list).anyMatch(e -> e.getLevel() == Level.ERROR
+                    && e.getFormattedMessage().contains("Không lưu được dead-letter")
+                    && e.getFormattedMessage().contains("EVT-RETRY-001"));
+        } finally {
+            detachLogAppender(appender);
+        }
+    }
+
+    @Test
+    @DisplayName("15. Lỗi tạm sau đó lưu dead-letter thành công: lỗi tạm không bao giờ vào dead-letter, kể cả khi lần gửi lại lỗi vĩnh viễn")
+    void transientThenPermanent_onlyPermanentAttemptSaved() {
+        doThrow(dbDownAtBegin())
+                .doThrow(new IllegalArgumentException("Không tìm thấy camera với mã: CAM_GATE_01"))
+                .when(securityIncidentService).ingestIncident(any(IncidentEventDto.class));
+
+        assertThatThrownBy(() -> mqttConsumer.messageArrived(TOPIC, mqttMessage(RETRY_JSON)))
+                .isInstanceOf(CannotCreateTransactionException.class);
+        verifyNoInteractions(deadLetterService);
+
+        assertThatCode(() -> mqttConsumer.messageArrived(TOPIC, mqttMessage(RETRY_JSON))).doesNotThrowAnyException();
+        verify(deadLetterService, times(1)).record(eq(TOPIC), eq(RETRY_JSON), eq("EVT-RETRY-001"),
+                eq("IllegalArgumentException"), eq("Không tìm thấy camera với mã: CAM_GATE_01"), any());
     }
 }

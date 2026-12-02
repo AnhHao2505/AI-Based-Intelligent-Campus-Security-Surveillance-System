@@ -105,6 +105,15 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "POST /api/cameras/{cameraCode}/annotated-stream-token"
     );
 
+    /**
+     * V157: dead-letter MQTT sự cố, không có body. Vai trò hợp lệ: GET (tham số đều tuỳ chọn) -> 200, PATCH với UUID ngẫu
+     * nhiên -> 404; chặn ở filter để vai trò bị cấm gửi tham số sai vẫn nhận 403.
+     */
+    private static final Set<String> INCIDENT_DEAD_LETTER_ENDPOINTS = Set.of(
+            "GET /api/incident-dead-letters",
+            "PATCH /api/incident-dead-letters/{id}/review"
+    );
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -170,7 +179,8 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
         Set<String> actual = RoleRestrictedEndpoints.RULES.stream()
                 .map(RoleRestrictedEndpointsAuthorizationTest::key)
                 .collect(Collectors.toSet());
-        Set<String> expected = Stream.of(BE01_ENDPOINTS, BE02_MULTIPART_ENDPOINTS, BE03_ENDPOINTS, CAMERA_MUTATION_ENDPOINTS)
+        Set<String> expected = Stream.of(BE01_ENDPOINTS, BE02_MULTIPART_ENDPOINTS, BE03_ENDPOINTS, CAMERA_MUTATION_ENDPOINTS,
+                        INCIDENT_DEAD_LETTER_ENDPOINTS)
                 .flatMap(Set::stream).collect(Collectors.toSet());
         assertEquals(21, BE01_ENDPOINTS.size());
         assertEquals(expected, actual);
@@ -197,7 +207,7 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             mockMvc.perform(jsonEmptyBody(rule).header("Authorization", bearer(role)))
                     .andExpect(status().isUnsupportedMediaType())
                     .andExpect(jsonPath("$.httpCode").value(415));
-        } else if (CAMERA_FLEXIBLE_BODY_ENDPOINTS.contains(endpoint)) {
+        } else if (CAMERA_FLEXIBLE_BODY_ENDPOINTS.contains(endpoint) || INCIDENT_DEAD_LETTER_ENDPOINTS.contains(endpoint)) {
             int status = mockMvc.perform(jsonEmptyBody(rule).header("Authorization", bearer(role)))
                     .andReturn().getResponse().getStatus();
             org.junit.jupiter.api.Assertions.assertTrue(

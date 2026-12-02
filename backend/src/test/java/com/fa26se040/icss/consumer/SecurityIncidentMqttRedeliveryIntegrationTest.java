@@ -113,6 +113,7 @@ class SecurityIncidentMqttRedeliveryIntegrationTest extends AbstractIntegrationT
         Object target = AopTestUtils.getUltimateTargetObject(incidentService);
         ReflectionTestUtils.setField(target, "aiServiceUrl", originalAiServiceUrl);
         jdbc.update("DELETE FROM security_incidents WHERE event_id LIKE ?", eventIdPrefix + "%");
+        jdbc.update("DELETE FROM incident_dead_letters WHERE event_id LIKE ?", eventIdPrefix + "%");
         jdbc.update("DELETE FROM camera_access_logs WHERE camera_code = ?", camera.getCameraCode());
         cameraRepository.deleteById(camera.getId());
         areaRepository.deleteById(area.getId());
@@ -171,15 +172,22 @@ class SecurityIncidentMqttRedeliveryIntegrationTest extends AbstractIntegrationT
         assertThatCode(() -> mqttConsumer.messageArrived(TOPIC, msg)).doesNotThrowAnyException();
         assertThat(countByEventId(eventId)).isEqualTo(1);
         assertThat(countEscalations(eventId)).isEqualTo(1);
+        // Lỗi tạm không vào dead-letter (V157)
+        assertThat(countDeadLetters(eventId)).isZero();
+    }
+
+    private int countDeadLetters(String eventId) {
+        return jdbc.queryForObject("SELECT count(*) FROM incident_dead_letters WHERE event_id = ?", Integer.class, eventId);
     }
 
     @Test
-    @DisplayName("Lỗi vĩnh viễn (camera không tồn tại) -> consumer không ném (paho PUBACK, broker không gửi lại), không tạo sự cố")
+    @DisplayName("Lỗi vĩnh viễn (camera không tồn tại) -> consumer không ném (paho PUBACK, broker không gửi lại), không tạo sự cố, lưu đúng 1 dead-letter")
     void permanentFailure_unknownCamera_notRethrownNoIncident() throws Exception {
         String eventId = eventIdPrefix + "-PERMANENT";
         MqttMessage msg = message(eventId, camera.getCameraCode() + "-KHONG-TON-TAI");
 
         assertThatCode(() -> mqttConsumer.messageArrived(TOPIC, msg)).doesNotThrowAnyException();
         assertThat(countByEventId(eventId)).isZero();
+        assertThat(countDeadLetters(eventId)).isEqualTo(1);
     }
 }
