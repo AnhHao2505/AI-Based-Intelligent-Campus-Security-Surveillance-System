@@ -279,4 +279,76 @@ class SecurityReportServiceTest {
                 LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31), null);
         assertThat(report).isNotNull();
     }
+
+    // ===== Không in mã nội bộ (UUID) của khách trong báo cáo (cùng quy tắc API sự cố, PR #333) =====
+
+    private static final UUID GUEST_ID = UUID.fromString("3b2f9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f");
+    private static final java.util.regex.Pattern ANY_UUID = java.util.regex.Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
+    private SecurityIncident incidentOf(String subjectCode, String subjectName, String notes) {
+        return SecurityIncident.builder()
+                .id(UUID.randomUUID())
+                .detectedAt(startDate.atTime(9, 0).atZone(VN_ZONE).toOffsetDateTime())
+                .cameraCode("CAM-01")
+                .building("Tòa Alpha")
+                .eventType("UNAUTHORIZED_PERSON")
+                .severity(IncidentSeverity.HIGH)
+                .status(IncidentStatus.NEW)
+                .subjectUserCode(subjectCode)
+                .subjectFullName(subjectName)
+                .resolutionNotes(notes)
+                .build();
+    }
+
+    private SecurityReportSummaryDto.ReportIncidentItemDto itemOf(SecurityReportSummaryDto report, SecurityIncident inc) {
+        return report.significantIncidents().stream()
+                .filter(i -> i.id().equals(inc.getId()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @Test
+    @DisplayName("generateReport - Sự cố khách: cột Đối tượng và ghi chú không chứa UUID; người dùng thường và người lạ giữ như cũ")
+    void generateReport_GuestInternalId_NotPrinted() {
+        // Khách cũ (IDENTITY_UPDATE trước PR #333): mã = guests.id, có họ tên, ghi chú tự đóng kèm "(UUID)"
+        SecurityIncident guestNamed = incidentOf(GUEST_ID.toString(), "Lê Thị Hoa (Khách)",
+                "Tự đóng: AI xác minh danh tính muộn, Lê Thị Hoa (Khách) (" + GUEST_ID + ") có quyền ra vào.");
+        // Khách cũ không có họ tên, ghi chú AI trước 30/11 kèm "(UUID)"
+        SecurityIncident guestUnnamed = incidentOf(GUEST_ID.toString(), null,
+                "Tên: Anh Hào (" + GUEST_ID + ")\nLý do: Ngoài giờ tiếp khách");
+        // Khách sau PR #333: không lưu mã, chỉ có họ tên
+        SecurityIncident guestNew = incidentOf(null, "Trần Văn Khách (Khách)",
+                "Tên: Trần Văn Khách (Khách)\nLý do: Ngoài giờ tiếp khách");
+        // Người dùng thường: mã và ghi chú giữ nguyên
+        SecurityIncident normalUser = incidentOf("SE194249", "Nguyễn Hoàng Minh",
+                "Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Cấp độ không đủ");
+        // Người lạ: không mã, không tên, không ghi chú
+        SecurityIncident stranger = incidentOf(null, null, null);
+        when(securityIncidentRepository.findIncidentsInPeriod(any(), any()))
+                .thenReturn(List.of(guestNamed, guestUnnamed, guestNew, normalUser, stranger));
+
+        SecurityReportSummaryDto report = securityReportService.generateReport(startDate, endDate, null);
+
+        assertThat(itemOf(report, guestNamed).subjectUserCode()).isEqualTo("Lê Thị Hoa (Khách)");
+        assertThat(itemOf(report, guestNamed).resolutionNotes())
+                .isEqualTo("Tự đóng: AI xác minh danh tính muộn, Lê Thị Hoa (Khách) có quyền ra vào.");
+        assertThat(itemOf(report, guestUnnamed).subjectUserCode()).isEqualTo("Người lạ / Chưa rõ");
+        assertThat(itemOf(report, guestUnnamed).resolutionNotes()).isEqualTo("Tên: Anh Hào\nLý do: Ngoài giờ tiếp khách");
+        assertThat(itemOf(report, guestNew).subjectUserCode()).isEqualTo("Trần Văn Khách (Khách)");
+        assertThat(itemOf(report, normalUser).subjectUserCode()).isEqualTo("SE194249");
+        assertThat(itemOf(report, normalUser).resolutionNotes())
+                .isEqualTo("Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Cấp độ không đủ");
+        assertThat(itemOf(report, stranger).subjectUserCode()).isEqualTo("Người lạ / Chưa rõ");
+        assertThat(itemOf(report, stranger).resolutionNotes()).isEqualTo("—");
+
+        // Không trường hiển thị nào (Đối tượng, ghi chú) của báo cáo còn UUID
+        assertThat(report.significantIncidents()).allSatisfy(item -> {
+            assertThat(ANY_UUID.matcher(item.subjectUserCode()).find()).isFalse();
+            assertThat(ANY_UUID.matcher(item.resolutionNotes()).find()).isFalse();
+        });
+        // DB giữ nguyên (entity không bị sửa)
+        assertThat(guestNamed.getSubjectUserCode()).isEqualTo(GUEST_ID.toString());
+        assertThat(guestNamed.getResolutionNotes()).contains(GUEST_ID.toString());
+    }
 }
