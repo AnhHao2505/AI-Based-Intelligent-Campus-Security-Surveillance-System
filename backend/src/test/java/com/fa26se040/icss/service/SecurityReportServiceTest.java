@@ -6,6 +6,7 @@ import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentResolutionCategory;
 import com.fa26se040.icss.enums.IncidentSeverity;
@@ -34,8 +35,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -59,6 +62,9 @@ class SecurityReportServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private SystemConfigService systemConfigService;
+
     @InjectMocks
     private SecurityReportService securityReportService;
 
@@ -70,6 +76,7 @@ class SecurityReportServiceTest {
     void setUp() {
         startDate = LocalDate.of(2026, 11, 1);
         endDate = LocalDate.of(2026, 11, 2);
+        lenient().when(systemConfigService.getIntWithinBounds(ConfigKey.REPORT_MAX_RANGE_DAYS)).thenReturn(366);
     }
 
     @Test
@@ -242,5 +249,34 @@ class SecurityReportServiceTest {
         assertThat(report.topIncidentAreas()).isEmpty();
         assertThat(report.topGuards()).isEmpty();
         assertThat(report.significantIncidents()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("generateReport - Từ chối khi startDate > endDate hoặc vượt quá số ngày tối đa")
+    void generateReport_InvalidDateRangeOrExceedsLimit_ThrowsIllegalArgumentException() {
+        assertThatThrownBy(() -> securityReportService.generateReport(
+                LocalDate.of(2026, 11, 5), LocalDate.of(2026, 11, 1), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Ngày bắt đầu");
+
+        assertThatThrownBy(() -> securityReportService.generateReport(
+                LocalDate.of(2025, 1, 1), LocalDate.of(2026, 1, 2), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("366");
+    }
+
+    @Test
+    @DisplayName("generateReport - Cho phép khoảng đúng bằng 366 ngày (giới hạn cấu hình)")
+    void generateReport_ExactlyMaxDays_Success() {
+        when(securityIncidentRepository.findIncidentsInPeriod(any(), any())).thenReturn(List.of());
+        when(accessLogStatsQueryRepository.countByDayAndResult(any(), any(), any())).thenReturn(List.of());
+        when(guardShiftRepository.findByShiftDateBetween(any(), any())).thenReturn(List.of());
+        when(cameraRepository.findAll()).thenReturn(List.of());
+        when(guestVisitRepository.countVisitsInPeriod(any(), any())).thenReturn(0L);
+        when(guestVisitRepository.countVisitsInPeriodWithStatuses(any(), any(), any())).thenReturn(0L);
+
+        SecurityReportSummaryDto report = securityReportService.generateReport(
+                LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31), null);
+        assertThat(report).isNotNull();
     }
 }

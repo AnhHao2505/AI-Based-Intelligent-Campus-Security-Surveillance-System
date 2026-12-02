@@ -29,7 +29,7 @@ public class ReportController {
     private final SecurityReportPdfService securityReportPdfService;
 
     @GetMapping("/security-summary")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER', 'GUARD')")
     public ResponseEntity<ApiResponse<SecurityReportSummaryDto>> getSecurityReportSummary(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
@@ -47,16 +47,12 @@ public class ReportController {
     }
 
     @GetMapping(value = "/download-pdf", produces = MediaType.APPLICATION_PDF_VALUE)
-    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER', 'GUARD')")
     public ResponseEntity<byte[]> downloadSecurityReportPdf(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             Authentication authentication
     ) {
-        if (startDate.isAfter(endDate)) {
-            return ResponseEntity.badRequest().build();
-        }
-
         String userEmail = authentication != null ? authentication.getName() : null;
         log.info("Generating native vector PDF report requested by [{}], range: [{} -> {}]", userEmail, startDate, endDate);
 

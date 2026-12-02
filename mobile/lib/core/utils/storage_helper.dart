@@ -65,4 +65,18 @@ class StorageHelper {
       ApiEndpoints.baseUrl = saved;
     }
   }
+
+  // Cleared Alert IDs (per user)
+  static Future<Set<String>> getClearedAlertIds(String userId) async {
+    if (userId.isEmpty) return <String>{};
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList('guard_cleared_alert_ids_$userId');
+    return list != null ? list.toSet() : <String>{};
+  }
+
+  static Future<void> saveClearedAlertIds(String userId, Set<String> ids) async {
+    if (userId.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('guard_cleared_alert_ids_$userId', ids.toList());
+  }
 }

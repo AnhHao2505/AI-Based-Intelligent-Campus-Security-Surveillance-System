@@ -7,6 +7,7 @@ import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.ResourceNotFoundException;
 import com.fa26se040.icss.exception.UnauthorizedException;
+import com.fa26se040.icss.repository.GuardChatMessageRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import com.fa26se040.icss.service.AuditService;
 import com.fa26se040.icss.service.MinioStorageService;
@@ -60,6 +61,7 @@ public class MediaController {
     private final MinioStorageService minioStorageService;
     private final AuditService auditService;
     private final UserRepository userRepository;
+    private final GuardChatMessageRepository guardChatMessageRepository;
 
     @GetMapping("/{bucket}/**")
     public ResponseEntity<InputStreamResource> getMedia(
@@ -78,6 +80,16 @@ public class MediaController {
         String bestMatchPattern = (String) request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         String objectName = new AntPathMatcher().extractPathWithinPattern(bestMatchPattern, fullPath);
         validateObjectName(objectName);
+
+        if (bucket.equals(minioStorageService.getChatBucket())) {
+            User actor = userRepository.findByEmail(authentication.getName())
+                    .orElseThrow(() -> new UnauthorizedException("Không tìm thấy thông tin người dùng"));
+            String expectedUrl = "/api/media/" + bucket + "/" + objectName;
+            if (!guardChatMessageRepository.existsChatImageForParticipant(expectedUrl, actor.getId())) {
+                log.warn("[MEDIA] Từ chối {} xem ảnh chat không thuộc về mình: {}", authentication.getName(), objectName);
+                throw new AccessDeniedException("Bạn không có quyền xem ảnh cuộc trò chuyện này");
+            }
+        }
 
         // B3: không tồn tại -> 404, body không chứa thông điệp lỗi MinIO
         Optional<StatObjectResponse> stat;

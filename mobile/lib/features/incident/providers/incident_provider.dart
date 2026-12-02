@@ -47,6 +47,13 @@ class IncidentProvider extends ChangeNotifier {
   /// Tổng số sự cố chưa xử lý trong hàng đợi
   int get pendingCount => _alertQueue.length;
 
+  /// Danh sách ID cảnh báo đã được bảo vệ dọn dẹp/ẩn tạm trên thiết bị
+  final Set<String> _clearedAlertIds = <String>{};
+  bool _clearedIdsLoaded = false;
+  Set<String> get clearedAlertIds => Set.unmodifiable(_clearedAlertIds);
+  int get clearedCount => _clearedAlertIds.length;
+  bool isAlertCleared(String id) => _clearedAlertIds.contains(id);
+
   /// Guard có đang xử lý 1 sự cố nào không
   bool get isHandlingIncident => _activeIncident != null;
 
@@ -158,10 +165,61 @@ class IncidentProvider extends ChangeNotifier {
     _clearOffers();
     _alertQueue.clear();
     _claimBlocked.clear();
+    _clearedAlertIds.clear();
+    _clearedIdsLoaded = false;
     _activeIncident = null;
     _peerClaimNotice = null;
     _errorMessage = null;
     notifyListeners();
+  }
+
+  Future<void> ensureClearedAlertsLoaded() async {
+    if (_clearedIdsLoaded) return;
+    final currentUser = await StorageHelper.getUser();
+    if (currentUser != null && currentUser.id.isNotEmpty) {
+      final saved = await StorageHelper.getClearedAlertIds(currentUser.id);
+      _clearedAlertIds
+        ..clear()
+        ..addAll(saved);
+    }
+    _clearedIdsLoaded = true;
+  }
+
+  Future<void> clearAlerts(Iterable<String> ids) async {
+    final idList = ids.where((id) => id.isNotEmpty).toList();
+    if (idList.isEmpty) return;
+    await ensureClearedAlertsLoaded();
+    _clearedAlertIds.addAll(idList);
+    _alertQueue.removeWhere((i) => _clearedAlertIds.contains(i.id));
+    for (final id in idList) {
+      LocalNotificationService.instance.cancelIncident(id);
+    }
+    final currentUser = await StorageHelper.getUser();
+    if (currentUser != null && currentUser.id.isNotEmpty) {
+      await StorageHelper.saveClearedAlertIds(currentUser.id, _clearedAlertIds);
+    }
+    notifyListeners();
+  }
+
+  Future<void> restoreClearedAlerts() async {
+    _clearedAlertIds.clear();
+    _clearedIdsLoaded = true;
+    final currentUser = await StorageHelper.getUser();
+    if (currentUser != null && currentUser.id.isNotEmpty) {
+      await StorageHelper.saveClearedAlertIds(currentUser.id, _clearedAlertIds);
+    }
+    notifyListeners();
+    await loadActiveIncidents();
+  }
+
+  Future<void> restoreSingleAlert(String id) async {
+    if (!_clearedAlertIds.remove(id)) return;
+    final currentUser = await StorageHelper.getUser();
+    if (currentUser != null && currentUser.id.isNotEmpty) {
+      await StorageHelper.saveClearedAlertIds(currentUser.id, _clearedAlertIds);
+    }
+    notifyListeners();
+    await loadActiveIncidents();
   }
 
   /// Lấy danh sách sự cố đang active từ backend khi mở app
@@ -171,6 +229,7 @@ class IncidentProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      await ensureClearedAlertsLoaded();
       final activeList = await incidentService.getActiveIncidents(building: building);
       final currentUser = await StorageHelper.getUser();
       final returnedIds = activeList.map((e) => e.id).toSet();
@@ -183,7 +242,7 @@ class IncidentProvider extends ChangeNotifier {
       for (final incident in activeList) {
         if (incident.isClaimed && currentUser != null && incident.claimedById == currentUser.id) {
           _activeIncident = incident;
-        } else if (incident.isNew) {
+        } else if (incident.isNew && !_clearedAlertIds.contains(incident.id)) {
           if (!_alertQueue.any((i) => i.id == incident.id)) {
             _alertQueue.add(incident);
           }
@@ -201,6 +260,9 @@ class IncidentProvider extends ChangeNotifier {
   // ═══════════════ STOMP EVENT HANDLERS ═══════════════
 
   void _onNewIncidentReceived(IncidentModel incident) {
+    if (_clearedAlertIds.contains(incident.id)) {
+      return;
+    }
     debugPrint('[IncidentProvider] received incident ${incident.id} (${incident.eventType}), '
         'lifecycle=${WidgetsBinding.instance.lifecycleState}');
     // K8: đã có trong hàng đợi thì cập nhật severity / dispatchStage trước khi bỏ qua bản trùng

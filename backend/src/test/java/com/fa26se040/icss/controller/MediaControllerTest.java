@@ -2,11 +2,13 @@ package com.fa26se040.icss.controller;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
 import com.fa26se040.icss.dto.audit.AuditActor;
+import com.fa26se040.icss.entity.GuardChatMessage;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.AuditWriteException;
+import com.fa26se040.icss.repository.GuardChatMessageRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import com.fa26se040.icss.security.JwtTokenProvider;
 import com.fa26se040.icss.service.AuditService;
@@ -59,6 +61,8 @@ class MediaControllerTest extends AbstractIntegrationTest {
     private MockMvc mockMvc;
     @Autowired
     private UserRepository userRepository;
+    @Autowired
+    private GuardChatMessageRepository guardChatMessageRepository;
     @Autowired
     private JwtTokenProvider jwtTokenProvider;
     @PersistenceContext
@@ -355,23 +359,39 @@ class MediaControllerTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("chat-media: GUARD và FACILITY_MANAGER xem được; ADMIN và NORMAL_USER bị 403")
+    @DisplayName("chat-media: chỉ thành viên cuộc chat (sender/receiver) xem được; người ngoài (kể cả GUARD khác), ADMIN và NORMAL_USER bị 403")
     void chatMedia_guardAndFmAllowed_adminAndNormalRejected() throws Exception {
         String chatBucket = "chat-media";
         String chatObj = guard.getId() + "/photo.jpg";
         when(minioStorageService.getChatBucket()).thenReturn(chatBucket);
 
-        givenObject(chatBucket, chatObj, "image/jpeg");
-        mockMvc.perform(getAs(guard, "/api/media/" + chatBucket + "/" + chatObj))
-                .andExpect(status().isOk())
-                .andExpect(content().bytes(IMAGE));
-        givenObject(chatBucket, chatObj, "image/jpeg");
-        mockMvc.perform(getAs(fm, "/api/media/" + chatBucket + "/" + chatObj))
-                .andExpect(status().isOk())
-                .andExpect(content().bytes(IMAGE));
-        mockMvc.perform(getAs(admin, "/api/media/" + chatBucket + "/" + chatObj))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(getAs(normalUser, "/api/media/" + chatBucket + "/" + chatObj))
-                .andExpect(status().isForbidden());
+        GuardChatMessage savedMsg = guardChatMessageRepository.save(GuardChatMessage.builder()
+                .sender(guard)
+                .receiver(fm)
+                .content("")
+                .imageUrl("/api/media/" + chatBucket + "/" + chatObj)
+                .isRead(false)
+                .build());
+        User otherGuard = saveUser("MDGD2", Role.GUARD);
+
+        try {
+            givenObject(chatBucket, chatObj, "image/jpeg");
+            mockMvc.perform(getAs(guard, "/api/media/" + chatBucket + "/" + chatObj))
+                    .andExpect(status().isOk())
+                    .andExpect(content().bytes(IMAGE));
+            givenObject(chatBucket, chatObj, "image/jpeg");
+            mockMvc.perform(getAs(fm, "/api/media/" + chatBucket + "/" + chatObj))
+                    .andExpect(status().isOk())
+                    .andExpect(content().bytes(IMAGE));
+            mockMvc.perform(getAs(otherGuard, "/api/media/" + chatBucket + "/" + chatObj))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(getAs(admin, "/api/media/" + chatBucket + "/" + chatObj))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(getAs(normalUser, "/api/media/" + chatBucket + "/" + chatObj))
+                    .andExpect(status().isForbidden());
+        } finally {
+            guardChatMessageRepository.deleteById(savedMsg.getId());
+            userRepository.deleteById(otherGuard.getId());
+        }
     }
 }
