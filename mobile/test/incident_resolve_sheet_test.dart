@@ -456,12 +456,17 @@ void main() {
         expect(categoryItems(tester), isNot(contains('FALSE_ALARM')));
         expect(categoryItems(tester), hasLength(5));
 
-        // Báo động giả / Nhầm: gợi ý sẵn FALSE_ALARM, danh sách đủ 6 mục
+        // Báo động giả / Nhầm: gợi ý sẵn FALSE_ALARM, danh sách chỉ còn 3 mục hợp lệ
         await tester.tap(find.text('Báo động giả / Nhầm'));
         await tester.pumpAndSettle();
         expect(categoryDropdown(tester).value, equals('FALSE_ALARM'));
-        expect(categoryItems(tester), contains('FALSE_ALARM'));
-        expect(categoryItems(tester), hasLength(6));
+        expect(
+          categoryItems(tester),
+          equals(['ESCORTED_OUT', 'FALSE_ALARM', 'OTHER']),
+        );
+        expect(categoryItems(tester), isNot(contains('REMINDED_DISPERSED')));
+        expect(categoryItems(tester), isNot(contains('REPORT_FILED')));
+        expect(categoryItems(tester), isNot(contains('DETAINED_ESCALATED')));
 
         // Quay lại Có sự cố: FALSE_ALARM không hợp lệ -> trống, hiện gợi ý, nút gửi bị khoá
         await tester.tap(find.text('Có sự cố (Xác thực)'));
@@ -491,12 +496,12 @@ void main() {
 
       await tester.tap(find.text('Báo động giả / Nhầm'));
       await tester.pumpAndSettle();
-      await chooseCategory(tester, 'Tạm giữ / Báo cấp trên');
-      expect(categoryDropdown(tester).value, equals('DETAINED_ESCALATED'));
+      await chooseCategory(tester, 'Áp tải ra khỏi khu vực');
+      expect(categoryDropdown(tester).value, equals('ESCORTED_OUT'));
 
       await tester.tap(find.text('Có sự cố (Xác thực)'));
       await tester.pumpAndSettle();
-      expect(categoryDropdown(tester).value, equals('DETAINED_ESCALATED'));
+      expect(categoryDropdown(tester).value, equals('ESCORTED_OUT'));
       expect(submitButton(tester).onPressed, isNotNull);
 
       provider.dispose();

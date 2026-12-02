@@ -31,6 +31,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
@@ -62,6 +65,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -407,41 +411,75 @@ class SecurityIncidentAfterCommitIntegrationTest extends AbstractIntegrationTest
         assertAlertedExactlyOnceAfterCommit(response);
     }
 
-    @Test
-    @DisplayName("POST /api/incidents/{id}/resolve với VERIFIED + FALSE_ALARM -> 400 INVALID_STATE, sự cố giữ CLAIMED")
-    void resolve_verifiedWithFalseAlarm_returns400() throws Exception {
-        claimingGuard = userRepository.save(User.builder()
-                .userCode("ACG-" + suffix)
-                .fullName("Bảo vệ đóng sự cố " + suffix)
-                .email("ac-guard-" + suffix + "@fpt.edu.vn")
-                .role(Role.GUARD)
-                .accessLevel(1)
-                .isActive(true)
-                .build());
-        SecurityIncident claimed = incidentRepository.saveAndFlush(SecurityIncident.builder()
-                .eventId(eventIdPrefix + "-RESOLVE")
-                .cameraCode(camera.getCameraCode())
-                .area(area)
-                .building("TOA_BETA")
-                .eventType("UNAUTHORIZED_PERSON")
-                .detectedAt(OffsetDateTime.now())
-                .status(IncidentStatus.CLAIMED)
-                .claimedBy(claimingGuard)
-                .claimedAt(OffsetDateTime.now())
-                .version(0)
-                .build());
-        String token = jwtTokenProvider.generateToken(claimingGuard);
+    private static Stream<Arguments> forbiddenResolutionPairs() {
+        return Stream.of(
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.FALSE_ALARM),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.AUTHORIZED_EXCEPTION),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.REMINDED_DISPERSED),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.REPORT_FILED),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.DETAINED_ESCALATED)
+        );
+    }
+
+    private static Stream<Arguments> allowedResolutionPairs() {
+        return Stream.of(
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.REMINDED_DISPERSED, "RESOLVED_VERIFIED"),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.ESCORTED_OUT, "RESOLVED_VERIFIED"),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.REPORT_FILED, "RESOLVED_VERIFIED"),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.DETAINED_ESCALATED, "RESOLVED_VERIFIED"),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.OTHER, "RESOLVED_VERIFIED"),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.FALSE_ALARM, "RESOLVED_DISMISSED"),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.AUTHORIZED_EXCEPTION, "RESOLVED_DISMISSED"),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.ESCORTED_OUT, "RESOLVED_DISMISSED"),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.OTHER, "RESOLVED_DISMISSED")
+        );
+    }
+
+    @ParameterizedTest(name = "POST /api/incidents/'{id}'/resolve với {0} + {1} -> 400 INVALID_STATE")
+    @MethodSource("forbiddenResolutionPairs")
+    @DisplayName("POST /api/incidents/{id}/resolve với tổ hợp mâu thuẫn -> 400 INVALID_STATE, sự cố giữ CLAIMED")
+    void resolve_forbiddenOutcomeAndCategory_returns400(
+            IncidentOutcome outcome,
+            IncidentResolutionCategory category
+    ) throws Exception {
+        User guard = persistGuard("RF-" + outcome.name() + "-" + category.name());
+        SecurityIncident claimed = persistIncident("RF-" + outcome.name() + "-" + category.name(), IncidentStatus.CLAIMED, guard);
+        String token = jwtTokenProvider.generateToken(guard);
 
         mockMvc.perform(post("/api/incidents/" + claimed.getId() + "/resolve")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"outcome\":\"VERIFIED\",\"resolutionCategory\":\"FALSE_ALARM\"}"))
+                        .content("{\"outcome\":\"" + outcome.name() + "\",\"resolutionCategory\":\"" + category.name() + "\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("INVALID_STATE"))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("VERIFIED + FALSE_ALARM")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(outcome.name() + " + " + category.name())));
 
-        assertThat(jdbc.queryForObject("SELECT status FROM security_incidents WHERE id = ?", String.class, claimed.getId()))
-                .isEqualTo("CLAIMED");
+        assertThat(dbStatus(claimed.getId())).isEqualTo("CLAIMED");
+        assertThat(updates).isEmpty();
+    }
+
+    @ParameterizedTest(name = "POST /api/incidents/'{id}'/resolve với {0} + {1} -> 200 {2}")
+    @MethodSource("allowedResolutionPairs")
+    @DisplayName("POST /api/incidents/{id}/resolve với tổ hợp hợp lệ -> 200 OK và đóng được sự cố")
+    void resolve_allowedOutcomeAndCategory_returns200(
+            IncidentOutcome outcome,
+            IncidentResolutionCategory category,
+            String expectedDbStatus
+    ) throws Exception {
+        User guard = persistGuard("RA-" + outcome.name() + "-" + category.name());
+        SecurityIncident claimed = persistIncident("RA-" + outcome.name() + "-" + category.name(), IncidentStatus.CLAIMED, guard);
+        String token = jwtTokenProvider.generateToken(guard);
+
+        mockMvc.perform(post("/api/incidents/" + claimed.getId() + "/resolve")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"" + outcome.name() + "\",\"resolutionCategory\":\"" + category.name() + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value(expectedDbStatus))
+                .andExpect(jsonPath("$.data.outcome").value(outcome.name()))
+                .andExpect(jsonPath("$.data.resolutionCategory").value(category.name()));
+
+        assertThat(dbStatus(claimed.getId())).isEqualTo(expectedDbStatus);
     }
 
     @Test

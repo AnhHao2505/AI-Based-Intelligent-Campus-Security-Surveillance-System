@@ -1,8 +1,10 @@
 /// Kết quả (outcome) và biện pháp xử lý (resolutionCategory) khi đóng sự cố.
 ///
 /// Giá trị khớp enum IncidentOutcome / IncidentResolutionCategory của backend. Quy tắc tổ hợp khớp kiểm tra trong
-/// SecurityIncidentService.resolveIncident: "Có sự cố" (VERIFIED) không đi kèm "Báo động giả / Nhầm lẫn"
-/// (FALSE_ALARM), backend trả 400. Đây là quy tắc duy nhất; thêm quy tắc mới thì sửa ở đây.
+/// SecurityIncidentService.resolveIncident (không hợp lệ -> backend trả 400):
+/// - VERIFIED: không đi kèm FALSE_ALARM, AUTHORIZED_EXCEPTION (báo động giả / có quyền thì không phải vi phạm).
+/// - DISMISSED: không đi kèm REMINDED_DISPERSED, REPORT_FILED, DETAINED_ESCALATED (đã phải can thiệp/xử lý vi phạm).
+///   Cố ý cho phép DISMISSED + ESCORTED_OUT (người vào nhầm khu) và DISMISSED + OTHER (xử lý khác khi bác bỏ).
 class IncidentResolutionRules {
   IncidentResolutionRules._();
 
@@ -20,9 +22,25 @@ class IncidentResolutionRules {
     'OTHER': 'Khác',
   };
 
+  static const Map<String, Set<String>> _allowedByOutcome = {
+    outcomeVerified: {
+      'REMINDED_DISPERSED',
+      'ESCORTED_OUT',
+      'REPORT_FILED',
+      'DETAINED_ESCALATED',
+      'OTHER',
+    },
+    outcomeDismissed: {
+      categoryFalseAlarm,
+      'AUTHORIZED_EXCEPTION',
+      'ESCORTED_OUT',
+      'OTHER',
+    },
+  };
+
   /// [category] có được đi kèm [outcome] không.
   static bool isCategoryAllowed(String outcome, String category) =>
-      !(outcome == outcomeVerified && category == categoryFalseAlarm);
+      _allowedByOutcome[outcome]?.contains(category) ?? false;
 
   /// Các biện pháp hợp lệ với [outcome], giữ thứ tự của [categoryLabels].
   static List<String> allowedCategories(String outcome) => categoryLabels.keys

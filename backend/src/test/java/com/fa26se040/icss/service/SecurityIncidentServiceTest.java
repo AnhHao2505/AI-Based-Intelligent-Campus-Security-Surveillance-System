@@ -26,6 +26,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -51,6 +54,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -1188,28 +1192,97 @@ class SecurityIncidentServiceTest {
         assertEquals(0, captor.getValue().getGuardRecipientCount());
     }
 
-    @Test
-    @DisplayName("Đóng sự cố với VERIFIED + FALSE_ALARM -> IllegalStateException (400 INVALID_STATE), không lưu, không gửi")
-    void resolve_verifiedWithFalseAlarm_rejected() {
+    static Stream<Arguments> forbiddenResolutionPairs() {
+        return Stream.of(
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.FALSE_ALARM),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.AUTHORIZED_EXCEPTION),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.REMINDED_DISPERSED),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.REPORT_FILED),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.DETAINED_ESCALATED)
+        );
+    }
+
+    static Stream<Arguments> allowedResolutionPairs() {
+        return Stream.of(
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.REMINDED_DISPERSED),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.ESCORTED_OUT),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.REPORT_FILED),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.DETAINED_ESCALATED),
+                Arguments.of(IncidentOutcome.VERIFIED, IncidentResolutionCategory.OTHER),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.FALSE_ALARM),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.AUTHORIZED_EXCEPTION),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.ESCORTED_OUT),
+                Arguments.of(IncidentOutcome.DISMISSED, IncidentResolutionCategory.OTHER)
+        );
+    }
+
+    @ParameterizedTest(name = "{0} + {1} -> IllegalStateException (400 INVALID_STATE)")
+    @MethodSource("forbiddenResolutionPairs")
+    @DisplayName("Đóng sự cố với tổ hợp mâu thuẫn -> IllegalStateException (400 INVALID_STATE), không lưu, không gửi")
+    void resolve_forbiddenOutcomeAndCategory_rejected(
+            IncidentOutcome outcome,
+            IncidentResolutionCategory category
+    ) {
         incident.setStatus(IncidentStatus.CLAIMED);
         incident.setClaimedBy(guardUser);
         when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
         when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
 
         IncidentResolveRequest req = IncidentResolveRequest.builder()
-                .outcome(IncidentOutcome.VERIFIED)
-                .resolutionCategory(IncidentResolutionCategory.FALSE_ALARM)
+                .outcome(outcome)
+                .resolutionCategory(category)
                 .build();
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> incidentService.resolveIncident(incident.getId(), req, guardUser.getEmail()));
 
-        assertTrue(ex.getMessage().contains("VERIFIED + FALSE_ALARM"), ex.getMessage());
+        assertTrue(ex.getMessage().contains(outcome.name() + " + " + category.name()), ex.getMessage());
         // Không chứa "đã được xử lý" để controller trả 400 INVALID_STATE, không phải 409
         assertFalse(ex.getMessage().contains("đã được xử lý"), ex.getMessage());
         assertEquals(IncidentStatus.CLAIMED, incident.getStatus());
         verify(incidentRepository, never()).saveAndFlush(any());
         verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+    }
+
+    @ParameterizedTest(name = "{0} + {1} -> hợp lệ, đóng thành công")
+    @MethodSource("allowedResolutionPairs")
+    @DisplayName("Đóng sự cố với tổ hợp hợp lệ -> lưu thành công")
+    void resolve_allowedOutcomeAndCategory_succeeds(
+            IncidentOutcome outcome,
+            IncidentResolutionCategory category
+    ) {
+        incident.setStatus(IncidentStatus.CLAIMED);
+        incident.setClaimedBy(guardUser);
+        when(incidentRepository.findById(incident.getId())).thenReturn(Optional.of(incident));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(incidentRepository.saveAndFlush(any())).thenReturn(incident);
+
+        IncidentResolveRequest req = IncidentResolveRequest.builder()
+                .outcome(outcome)
+                .resolutionCategory(category)
+                .build();
+
+        IncidentDetailResponse result = incidentService.resolveIncident(incident.getId(), req, guardUser.getEmail());
+
+        assertNotNull(result);
+        IncidentStatus expectedStatus = outcome == IncidentOutcome.VERIFIED
+                ? IncidentStatus.RESOLVED_VERIFIED
+                : IncidentStatus.RESOLVED_DISMISSED;
+        assertEquals(expectedStatus, incident.getStatus());
+        assertEquals(outcome, incident.getOutcome());
+        assertEquals(category, incident.getResolutionCategory());
+        verify(incidentRepository, times(1)).saveAndFlush(incident);
+    }
+
+    @Test
+    @DisplayName("Bảng tổ hợp đóng sự cố phủ đủ toàn bộ cặp IncidentOutcome x IncidentResolutionCategory")
+    void resolutionRulesCoverAllEnumCombinations() {
+        long forbiddenCount = forbiddenResolutionPairs().count();
+        long allowedCount = allowedResolutionPairs().count();
+        assertEquals(
+                (long) IncidentOutcome.values().length * IncidentResolutionCategory.values().length,
+                forbiddenCount + allowedCount
+        );
     }
 
     // ===== Claim / resolve: /topic/incidents/updates chỉ gửi sau commit =====
