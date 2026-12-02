@@ -101,6 +101,8 @@ public class SecurityConfig {
                         // KT-01: form đặt lại mật khẩu (chưa đăng nhập) đọc chính sách mật khẩu; khai báo riêng để không
                         // phụ thuộc vào dòng /api/auth/** bên dưới nếu dòng đó bị thu hẹp sau này
                         .requestMatchers(HttpMethod.GET, "/api/auth/password-policy").permitAll()
+                        // Đổi mật khẩu cần đăng nhập: khai báo trước /api/auth/** để chưa đăng nhập nhận 401 từ entry point
+                        .requestMatchers("/api/auth/change-password").authenticated()
                         .requestMatchers("/api/auth/**").permitAll()
                         // Endpoint nội bộ AI → backend: không dùng JWT, InternalServiceKeyFilter kiểm header X-Service-Key
                         .requestMatchers("/api/access-control/check-entry", "/api/internal/**").permitAll()

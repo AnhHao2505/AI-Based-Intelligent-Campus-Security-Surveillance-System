@@ -302,6 +302,25 @@
   background: var(--theme-danger-bg);
 }
 
+/* Lối vào trang Hồ sơ cá nhân, cùng khuôn với nút đăng xuất */
+.headbar__profile-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 3.5px;
+  color: var(--theme-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.headbar__profile-btn:hover,
+.headbar__profile-btn--active {
+  background: var(--theme-bg-hover);
+  color: var(--theme-primary);
+}
+
 /* Row 2: Evenly Spaced Horizontal Navigation Links */
 .headbar__nav {
   display: flex;

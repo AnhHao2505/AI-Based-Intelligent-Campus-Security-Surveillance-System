@@ -40,6 +40,8 @@ public enum AuditAction {
     ACCOUNT_LOCKED,
     PASSWORD_RESET_REQUESTED,
     PASSWORD_RESET_COMPLETED,
+    // V159: người dùng đang đăng nhập tự đổi mật khẩu
+    PASSWORD_CHANGED,
     // V142: camera stream lifecycle
     STOP_STREAM,
     // V144: điểm danh ca trực bảo vệ

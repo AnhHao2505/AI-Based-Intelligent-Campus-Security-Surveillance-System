@@ -25,6 +25,7 @@ import {
 	Film,
 	AlertTriangle,
 	FileText,
+	UserRound,
 } from "lucide-react";
 import { ROLES, ROLE_SHORT_LABELS } from "../../constants/roles";
 import { useTheme } from "../../context/ThemeContext";
@@ -523,6 +524,16 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 										{ROLE_SHORT_LABELS[userRole] || "Người dùng"}
 									</span>
 								</div>
+								<NavLink
+									to="/profile"
+									className={({ isActive }) =>
+										`headbar__profile-btn ${isActive ? "headbar__profile-btn--active" : ""}`
+									}
+									title="Hồ sơ cá nhân"
+									aria-label="Hồ sơ cá nhân"
+								>
+									<UserRound size={15} />
+								</NavLink>
 								<button
 									type="button"
 									className="headbar__logout-btn"
