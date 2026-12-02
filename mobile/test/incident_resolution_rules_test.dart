@@ -5,92 +5,142 @@ void main() {
   const verified = IncidentResolutionRules.outcomeVerified;
   const dismissed = IncidentResolutionRules.outcomeDismissed;
   const falseAlarm = IncidentResolutionRules.categoryFalseAlarm;
-  final allCategories = IncidentResolutionRules.categoryLabels.keys.toList();
+  const authorizedException = 'AUTHORIZED_EXCEPTION';
+  final allMobileCategories =
+      IncidentResolutionRules.categoryLabels.keys.toList();
 
-  group(
-    'isCategoryAllowed (khớp backend: VERIFIED không đi với FALSE_ALARM)',
-    () {
-      test('VERIFIED + FALSE_ALARM không hợp lệ', () {
+  const verifiedAllowed = [
+    'REMINDED_DISPERSED',
+    'ESCORTED_OUT',
+    'REPORT_FILED',
+    'DETAINED_ESCALATED',
+    'OTHER',
+  ];
+  const verifiedForbidden = [falseAlarm, authorizedException];
+
+  const dismissedAllowed = [
+    'ESCORTED_OUT',
+    falseAlarm,
+    'OTHER',
+  ];
+  const dismissedAllowedWithBackendOnly = [
+    ...dismissedAllowed,
+    authorizedException,
+  ];
+  const dismissedForbidden = [
+    'REMINDED_DISPERSED',
+    'REPORT_FILED',
+    'DETAINED_ESCALATED',
+  ];
+
+  group('isCategoryAllowed (khớp quy tắc backend)', () {
+    test('VERIFIED từ chối FALSE_ALARM và AUTHORIZED_EXCEPTION', () {
+      for (final category in verifiedForbidden) {
         expect(
-          IncidentResolutionRules.isCategoryAllowed(verified, falseAlarm),
+          IncidentResolutionRules.isCategoryAllowed(verified, category),
           isFalse,
+          reason: 'VERIFIED + $category',
         );
-      });
+      }
+    });
 
-      test('VERIFIED đi được với mọi biện pháp còn lại', () {
-        for (final category in allCategories.where((c) => c != falseAlarm)) {
-          expect(
-            IncidentResolutionRules.isCategoryAllowed(verified, category),
-            isTrue,
-            reason: category,
-          );
-        }
-      });
+    test('VERIFIED cho phép 5 biện pháp vi phạm thật', () {
+      for (final category in verifiedAllowed) {
+        expect(
+          IncidentResolutionRules.isCategoryAllowed(verified, category),
+          isTrue,
+          reason: 'VERIFIED + $category',
+        );
+      }
+    });
 
-      test('DISMISSED đi được với mọi biện pháp (không tự thêm quy tắc)', () {
-        for (final category in allCategories) {
-          expect(
-            IncidentResolutionRules.isCategoryAllowed(dismissed, category),
-            isTrue,
-            reason: category,
-          );
-        }
-      });
-    },
-  );
+    test('DISMISSED từ chối REMINDED_DISPERSED, REPORT_FILED, DETAINED_ESCALATED', () {
+      for (final category in dismissedForbidden) {
+        expect(
+          IncidentResolutionRules.isCategoryAllowed(dismissed, category),
+          isFalse,
+          reason: 'DISMISSED + $category',
+        );
+      }
+    });
 
-  group('allowedCategories (lọc dropdown)', () {
-    test('VERIFIED: bỏ FALSE_ALARM, giữ thứ tự hiển thị', () {
+    test('DISMISSED cho phép FALSE_ALARM, AUTHORIZED_EXCEPTION, ESCORTED_OUT, OTHER', () {
+      for (final category in dismissedAllowedWithBackendOnly) {
+        expect(
+          IncidentResolutionRules.isCategoryAllowed(dismissed, category),
+          isTrue,
+          reason: 'DISMISSED + $category',
+        );
+      }
+    });
+  });
+
+  group('allowedCategories (lọc dropdown mobile 6 mục)', () {
+    test('VERIFIED: 5 biện pháp, giữ thứ tự hiển thị', () {
       expect(
         IncidentResolutionRules.allowedCategories(verified),
-        equals([
-          'REMINDED_DISPERSED',
-          'ESCORTED_OUT',
-          'REPORT_FILED',
-          'DETAINED_ESCALATED',
-          'OTHER',
-        ]),
+        equals(verifiedAllowed),
       );
     });
 
-    test('DISMISSED: đủ 6 biện pháp', () {
+    test('DISMISSED: 3 biện pháp hợp lệ trên mobile, giữ thứ tự hiển thị', () {
+      expect(allMobileCategories, hasLength(6));
       expect(
         IncidentResolutionRules.allowedCategories(dismissed),
-        equals(allCategories),
+        equals(dismissedAllowed),
       );
-      expect(allCategories, hasLength(6));
     });
   });
 
   group('categoryAfterOutcomeChange (đặt lại khi đổi kết quả)', () {
-    test('Đổi sang VERIFIED khi đang FALSE_ALARM -> trống', () {
-      expect(
-        IncidentResolutionRules.categoryAfterOutcomeChange(
-          verified,
-          falseAlarm,
-        ),
-        isNull,
-      );
+    test('Đổi sang VERIFIED khi biện pháp không hợp lệ -> trống', () {
+      for (final category in verifiedForbidden) {
+        expect(
+          IncidentResolutionRules.categoryAfterOutcomeChange(
+            verified,
+            category,
+          ),
+          isNull,
+          reason: category,
+        );
+      }
     });
 
     test('Đổi sang VERIFIED khi biện pháp còn hợp lệ -> giữ nguyên', () {
-      expect(
-        IncidentResolutionRules.categoryAfterOutcomeChange(
-          verified,
-          'ESCORTED_OUT',
-        ),
-        equals('ESCORTED_OUT'),
-      );
+      for (final category in verifiedAllowed) {
+        expect(
+          IncidentResolutionRules.categoryAfterOutcomeChange(
+            verified,
+            category,
+          ),
+          equals(category),
+          reason: category,
+        );
+      }
     });
 
-    test('Đổi sang DISMISSED -> giữ nguyên mọi biện pháp', () {
-      for (final category in allCategories) {
+    test('Đổi sang DISMISSED khi biện pháp không hợp lệ -> trống', () {
+      for (final category in dismissedForbidden) {
+        expect(
+          IncidentResolutionRules.categoryAfterOutcomeChange(
+            dismissed,
+            category,
+          ),
+          isNull,
+          reason: category,
+        );
+      }
+    });
+
+    test('Đổi sang DISMISSED khi biện pháp còn hợp lệ -> giữ nguyên', () {
+      for (final category in dismissedAllowedWithBackendOnly) {
         expect(
           IncidentResolutionRules.categoryAfterOutcomeChange(
             dismissed,
             category,
           ),
           equals(category),
+          reason: category,
         );
       }
     });

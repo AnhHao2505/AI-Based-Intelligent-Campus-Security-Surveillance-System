@@ -51,6 +51,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -102,6 +103,64 @@ public class SecurityIncidentService {
     public static final String IDENTITY_UPDATE_EVENT = "IDENTITY_UPDATE";
     public static final String IDENTITY_AUTHORIZED = "AUTHORIZED";
     public static final String IDENTITY_UNAUTHORIZED = "UNAUTHORIZED";
+
+    /**
+     * Bảng tổ hợp (kết quả, biện pháp) bị cấm khi đóng sự cố:
+     * - VERIFIED không đi với FALSE_ALARM hoặc AUTHORIZED_EXCEPTION (báo động giả / có quyền thì không phải vi phạm).
+     * - DISMISSED không đi với REMINDED_DISPERSED, REPORT_FILED hoặc DETAINED_ESCALATED (đã phải can thiệp/xử lý vi phạm).
+     *   Cố ý cho phép DISMISSED + ESCORTED_OUT (người vào nhầm khu, áp tải ra ngoài không tính vi phạm)
+     *   và DISMISSED + OTHER (xử lý khác khi bác bỏ).
+     */
+    private static final Map<IncidentOutcome, Set<IncidentResolutionCategory>> FORBIDDEN_RESOLUTION_CATEGORIES = Map.of(
+            IncidentOutcome.VERIFIED, EnumSet.of(
+                    IncidentResolutionCategory.FALSE_ALARM,
+                    IncidentResolutionCategory.AUTHORIZED_EXCEPTION
+            ),
+            IncidentOutcome.DISMISSED, EnumSet.of(
+                    IncidentResolutionCategory.REMINDED_DISPERSED,
+                    IncidentResolutionCategory.REPORT_FILED,
+                    IncidentResolutionCategory.DETAINED_ESCALATED
+            )
+    );
+
+    private static final Map<IncidentOutcome, String> OUTCOME_LABELS = Map.of(
+            IncidentOutcome.VERIFIED, "Có sự cố (Xác thực)",
+            IncidentOutcome.DISMISSED, "Báo động giả / Nhầm"
+    );
+
+    // Khớp nhãn hiển thị trên mobile (IncidentResolutionRules.categoryLabels); AUTHORIZED_EXCEPTION dùng nhãn báo cáo.
+    private static final Map<IncidentResolutionCategory, String> RESOLUTION_CATEGORY_LABELS = Map.of(
+            IncidentResolutionCategory.REMINDED_DISPERSED, "Nhắc nhở & giải tán",
+            IncidentResolutionCategory.ESCORTED_OUT, "Áp tải ra khỏi khu vực",
+            IncidentResolutionCategory.REPORT_FILED, "Lập biên bản vi phạm",
+            IncidentResolutionCategory.DETAINED_ESCALATED, "Tạm giữ / Báo cấp trên",
+            IncidentResolutionCategory.FALSE_ALARM, "Báo động giả / Nhầm lẫn",
+            IncidentResolutionCategory.AUTHORIZED_EXCEPTION, "Trường hợp ngoại lệ hợp lệ",
+            IncidentResolutionCategory.OTHER, "Khác"
+    );
+
+    static boolean isAllowed(IncidentOutcome outcome, IncidentResolutionCategory category) {
+        if (outcome == null || category == null) {
+            return false;
+        }
+        return !FORBIDDEN_RESOLUTION_CATEGORIES.getOrDefault(outcome, Set.of()).contains(category);
+    }
+
+    private static String incompatibleResolutionMessage(IncidentOutcome outcome, IncidentResolutionCategory category) {
+        String outcomeLabel = OUTCOME_LABELS.getOrDefault(outcome, outcome.name());
+        String categoryLabel = RESOLUTION_CATEGORY_LABELS.getOrDefault(category, category.name());
+        String guidance = outcome == IncidentOutcome.VERIFIED
+                ? "Nếu là báo động giả hoặc ngoại lệ hợp lệ, hãy chọn kết quả \"Báo động giả / Nhầm\"; nếu sự cố có thật, hãy chọn biện pháp xử lý khác."
+                : "Nếu sự cố có thật cần xử lý vi phạm, hãy chọn kết quả \"Có sự cố (Xác thực)\"; nếu là báo động giả / nhầm, hãy chọn biện pháp phù hợp.";
+        return String.format(
+                "Không thể đóng sự cố với kết quả \"%s\" và biện pháp \"%s\" (%s + %s). %s",
+                outcomeLabel,
+                categoryLabel,
+                outcome.name(),
+                category.name(),
+                guidance
+        );
+    }
 
     @org.springframework.beans.factory.annotation.Value("${ai.service.url:http://localhost:8000}")
     private String aiServiceUrl;
@@ -1187,12 +1246,14 @@ public class SecurityIncidentService {
             throw new AccessDeniedException("Bạn không phải người tiếp nhận sự cố này");
         }
 
-        // Validation 4: "có sự cố thật" (VERIFIED) mâu thuẫn với phân loại báo động giả (FALSE_ALARM) -> 400 INVALID_STATE
-        if (request.getOutcome() == IncidentOutcome.VERIFIED
-                && request.getResolutionCategory() == IncidentResolutionCategory.FALSE_ALARM) {
-            throw new IllegalStateException("Không thể đóng sự cố với kết quả \"Có sự cố (Xác thực)\" và biện pháp "
-                    + "\"Báo động giả / Nhầm lẫn\" (VERIFIED + FALSE_ALARM). Nếu là báo động giả, hãy chọn kết quả "
-                    + "\"Báo động giả / Nhầm\"; nếu sự cố có thật, hãy chọn biện pháp xử lý khác.");
+        // Validation 4: Kiểm tra kết quả (outcome) và biện pháp (resolutionCategory) không mâu thuẫn -> 400 INVALID_STATE
+        if (request.getOutcome() == null || request.getResolutionCategory() == null) {
+            throw new IllegalStateException("Kết quả và biện pháp xử lý không được để trống");
+        }
+        if (!isAllowed(request.getOutcome(), request.getResolutionCategory())) {
+            throw new IllegalStateException(
+                    incompatibleResolutionMessage(request.getOutcome(), request.getResolutionCategory())
+            );
         }
 
         SecurityIncidentAuditSnapshot oldSnap = SecurityIncidentAuditSnapshot.from(incident);
