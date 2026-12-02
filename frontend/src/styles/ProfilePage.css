@@ -1,0 +1,124 @@
+/* ==========================================================================
+   Profile Page (ProfilePage.css) — prefix .prf-*
+   Chỉ dùng token trong theme.css (light & dark mode)
+   ========================================================================== */
+
+.prf-container {
+  width: 100%;
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+  padding: var(--page-padding-y) var(--page-padding-x);
+  box-sizing: border-box;
+}
+
+.prf-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .prf-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.prf-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--theme-border);
+}
+
+.prf-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--brand-gradient);
+  color: var(--theme-on-brand);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.prf-identity__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.prf-identity__name {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--theme-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.prf-identity__role {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--theme-primary);
+}
+
+.prf-info {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prf-info__row {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 0.88rem;
+}
+
+.prf-info__row dt {
+  color: var(--theme-text-secondary);
+  font-weight: 500;
+}
+
+.prf-info__row dd {
+  margin: 0;
+  color: var(--theme-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.prf-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--theme-text-primary);
+}
+
+.prf-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.prf-form__error {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--theme-danger-border);
+  background: var(--theme-danger-bg);
+  color: var(--theme-danger-text);
+  font-size: 0.85rem;
+}
+
+.prf-form__actions {
+  display: flex;
+  justify-content: flex-end;
+}

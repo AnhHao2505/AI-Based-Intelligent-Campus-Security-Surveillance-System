@@ -1,4 +1,4 @@
-import { apiGet } from '../api/apiClient';
+import { apiGet, apiPut } from '../api/apiClient';
 import { getStoredUser, setStoredUser, clearStoredAuth } from '../utils/authStorage';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
@@ -34,6 +34,18 @@ export async function loginWithGoogle(idToken) {
  */
 export async function getCurrentUser() {
   return apiGet('/api/auth/me');
+}
+
+/**
+ * Người đang đăng nhập đổi mật khẩu của chính mình
+ * PUT /api/auth/change-password (cần token; tài khoản lấy từ phiên, không gửi id)
+ * Lỗi: 400 sai mật khẩu hiện tại / mật khẩu mới chưa đạt chính sách / trùng mật khẩu cũ,
+ * 400 VALIDATION_ERROR (err.data.data theo từng ô), 429 đang bị khoá tạm do nhập sai nhiều lần
+ * @param {string} currentPassword
+ * @param {string} newPassword
+ */
+export async function changePassword(currentPassword, newPassword) {
+  return apiPut('/api/auth/change-password', { currentPassword, newPassword });
 }
 
 /**
