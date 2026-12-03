@@ -5,7 +5,7 @@ void main() {
   const verified = IncidentResolutionRules.outcomeVerified;
   const dismissed = IncidentResolutionRules.outcomeDismissed;
   const falseAlarm = IncidentResolutionRules.categoryFalseAlarm;
-  const authorizedException = 'AUTHORIZED_EXCEPTION';
+  const authorizedException = IncidentResolutionRules.categoryAuthorizedException;
   final allMobileCategories =
       IncidentResolutionRules.categoryLabels.keys.toList();
 
@@ -21,11 +21,8 @@ void main() {
   const dismissedAllowed = [
     'ESCORTED_OUT',
     falseAlarm,
-    'OTHER',
-  ];
-  const dismissedAllowedWithBackendOnly = [
-    ...dismissedAllowed,
     authorizedException,
+    'OTHER',
   ];
   const dismissedForbidden = [
     'REMINDED_DISPERSED',
@@ -65,7 +62,7 @@ void main() {
     });
 
     test('DISMISSED cho phép FALSE_ALARM, AUTHORIZED_EXCEPTION, ESCORTED_OUT, OTHER', () {
-      for (final category in dismissedAllowedWithBackendOnly) {
+      for (final category in dismissedAllowed) {
         expect(
           IncidentResolutionRules.isCategoryAllowed(dismissed, category),
           isTrue,
@@ -75,7 +72,7 @@ void main() {
     });
   });
 
-  group('allowedCategories (lọc dropdown mobile 6 mục)', () {
+  group('allowedCategories (lọc dropdown mobile 7 mục)', () {
     test('VERIFIED: 5 biện pháp, giữ thứ tự hiển thị', () {
       expect(
         IncidentResolutionRules.allowedCategories(verified),
@@ -83,8 +80,8 @@ void main() {
       );
     });
 
-    test('DISMISSED: 3 biện pháp hợp lệ trên mobile, giữ thứ tự hiển thị', () {
-      expect(allMobileCategories, hasLength(6));
+    test('DISMISSED: 4 biện pháp hợp lệ trên mobile, giữ thứ tự hiển thị', () {
+      expect(allMobileCategories, hasLength(7));
       expect(
         IncidentResolutionRules.allowedCategories(dismissed),
         equals(dismissedAllowed),
@@ -133,7 +130,7 @@ void main() {
     });
 
     test('Đổi sang DISMISSED khi biện pháp còn hợp lệ -> giữ nguyên', () {
-      for (final category in dismissedAllowedWithBackendOnly) {
+      for (final category in dismissedAllowed) {
         expect(
           IncidentResolutionRules.categoryAfterOutcomeChange(
             dismissed,

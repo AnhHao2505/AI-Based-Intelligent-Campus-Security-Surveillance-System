@@ -53,5 +53,8 @@ public enum AuditAction {
     // V149: thao tác sự cố an ninh
     CLAIM,
     DECLINE,
-    RESOLVE
+    RESOLVE,
+    // V162: dead-letter MQTT sự cố: đánh dấu đã xem / dọn tin quá hạn
+    REVIEW,
+    PURGE
 }

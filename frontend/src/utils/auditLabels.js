@@ -5,6 +5,7 @@ export const SYSTEM_ACTOR_LABELS = {
 	EVENT_MODE_EXPIRY: "Tự động kết thúc sự kiện hết hạn",
 	EVENT_SCHEDULE_ACTIVATION: "Tự động kích hoạt lịch sự kiện",
 	GUEST_VISIT_JOB: "Tự động xử lý lượt khách",
+	INCIDENT_DEAD_LETTER_RETENTION: "Tự động dọn tin MQTT sự cố lỗi",
 	FINISH_ELAPSED_REQUESTS_JOB: "Tự động kết thúc đơn hết giờ",
 	AREA_TYPE_CHANGE: "Đổi loại khu vực",
 	AREA_DEACTIVATION: "Vô hiệu hoá khu vực",
@@ -84,6 +85,8 @@ export const TARGET_TYPE_LABELS = {
 	GUARD_SHIFT_REQUEST: "Đơn đổi ca / nghỉ phép",
 	// V149
 	SECURITY_INCIDENT: "Sự cố an ninh",
+	// V162
+	INCIDENT_DEAD_LETTER: "Tin MQTT sự cố lỗi",
 };
 
 // PR-AUDIT: lý do nội bộ của LOGIN_FAILED (chỉ ADMIN xem; người đăng nhập luôn nhận câu chung BR-AU-32)
@@ -170,6 +173,9 @@ export const getActionLabel = (targetType, action) => {
 	else if (action === "CLAIM") actionLabel = "Tiếp nhận xử lý";
 	else if (action === "DECLINE") actionLabel = "Từ chối lời mời";
 	else if (action === "RESOLVE") actionLabel = "Xử lý & đóng sự cố";
+	// V162
+	else if (action === "REVIEW") actionLabel = "Đánh dấu đã xem";
+	else if (action === "PURGE") actionLabel = "Dọn tin quá hạn";
 
 	if (targetType === "CAMERA") {
 		if (action === "DEACTIVATE") actionLabel = "Tắt camera";

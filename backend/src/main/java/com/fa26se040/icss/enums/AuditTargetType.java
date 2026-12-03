@@ -35,5 +35,7 @@ public enum AuditTargetType {
     GUARD_SHIFT,
     GUARD_SHIFT_REQUEST,
     // V149: sự cố an ninh (thao tác tiếp nhận, từ chối lời mời, xử lý đóng)
-    SECURITY_INCIDENT
+    SECURITY_INCIDENT,
+    // V162: tin MQTT sự cố lỗi (dead-letter): ADMIN đánh dấu đã xem, tác vụ dọn dẹp xoá tin quá hạn
+    INCIDENT_DEAD_LETTER
 }

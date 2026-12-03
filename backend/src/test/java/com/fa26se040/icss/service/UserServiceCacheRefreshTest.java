@@ -35,6 +35,9 @@ class UserServiceCacheRefreshTest {
     private UserRepository userRepository;
 
     @Mock
+    private com.fa26se040.icss.repository.UserTokenVersionRepository userTokenVersionRepository;
+
+    @Mock
     private PasswordEncoder passwordEncoder;
 
     @Mock
