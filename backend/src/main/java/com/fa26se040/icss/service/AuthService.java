@@ -15,6 +15,7 @@ import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.UnauthorizedException;
 import com.fa26se040.icss.repository.PasswordResetTokenRepository;
 import com.fa26se040.icss.repository.UserRepository;
+import com.fa26se040.icss.repository.UserTokenVersionRepository;
 import com.fa26se040.icss.security.GoogleTokenVerifier;
 import com.fa26se040.icss.security.JwtTokenProvider;
 import com.fa26se040.icss.security.LoginAttemptLimiter;
@@ -72,6 +73,8 @@ public class AuthService {
     private final SystemConfigService systemConfigService;
     private final LoginAttemptLimiter loginAttemptLimiter;
     private final InAppNotificationService inAppNotificationService;
+    /** V160: tăng phiên bản phiên đăng nhập khi đổi / đặt lại mật khẩu (thu hồi mọi JWT cũ). */
+    private final UserTokenVersionRepository userTokenVersionRepository;
 
     /**
      * PR-AU2 (R1): pool nền có sẵn (AsyncConfig, luồng "mail-"). Cảnh báo khoá tài khoản chạy trên pool này để phản hồi
@@ -207,6 +210,8 @@ public class AuthService {
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
+        // V160: mọi JWT phát trước đó hết hiệu lực; cùng transaction với mật khẩu mới
+        revokeIssuedTokens(user);
 
         token.setIsUsed(true);
         passwordResetTokenRepository.save(token);
@@ -228,12 +233,14 @@ public class AuthService {
      *   <li>đúng -> xoá bộ đếm; mật khẩu mới phải đạt chính sách (validateNewPassword) và khác mật khẩu hiện tại -> 400;</li>
      *   <li>lưu hash BCrypt, ghi audit PASSWORD_CHANGED cùng transaction (audit lỗi -> mật khẩu không đổi).</li>
      * </ol>
-     * Lỗi 400 / 429 không rollback để bộ đếm vừa ghi được giữ lại. Không log mật khẩu hay hash. JWT đang dùng không bị
-     * thu hồi (hệ thống chưa có cơ chế thu hồi phiên).
+     * Lỗi 400 / 429 không rollback để bộ đếm vừa ghi được giữ lại. Không log mật khẩu, hash hay token.
+     * V160: tăng phiên bản phiên đăng nhập cùng transaction -> mọi JWT cũ của tài khoản hết hiệu lực; trả JWT mới
+     * (phiên bản mới) để phiên đang đổi mật khẩu dùng tiếp.
      */
     @org.springframework.transaction.annotation.Transactional(noRollbackFor = {IllegalArgumentException.class,
             com.fa26se040.icss.exception.RateLimitExceededException.class})
-    public void changePassword(String email, com.fa26se040.icss.dto.ChangePasswordRequest request) {
+    public com.fa26se040.icss.dto.ChangePasswordResponse changePassword(String email,
+            com.fa26se040.icss.dto.ChangePasswordRequest request) {
         User user = email == null ? null : userRepository.findByEmailAndIsActiveTrue(email)
                 .filter(u -> u.getDeletedAt() == null)
                 .orElse(null);
@@ -274,10 +281,24 @@ public class AuthService {
 
         user.setPassword(passwordEncoder.encode(newPassword));
         userRepository.save(user);
+        revokeIssuedTokens(user);
         if (authAudit != null) {
             authAudit.passwordChanged(user);
         }
         log.info("Password changed by the account owner, userId={}", user.getId());
+        return new com.fa26se040.icss.dto.ChangePasswordResponse(
+                jwtTokenProvider.generateToken(user), "Bearer", jwtExpirationMs / 1000);
+    }
+
+    /**
+     * V160: tăng users.token_version bằng một câu UPDATE nguyên tử (trong transaction của người gọi) và ghi giá trị mới vào
+     * entity để token phát ngay sau đó mang đúng phiên bản. Cột không ghi qua save() (updatable = false) nên không bị ghi đè.
+     * Không còn dòng -> IllegalStateException, rollback cả việc đổi mật khẩu.
+     */
+    private void revokeIssuedTokens(User user) {
+        int newVersion = userTokenVersionRepository.increment(user.getId())
+                .orElseThrow(() -> new IllegalStateException("Account row missing while revoking tokens"));
+        user.setTokenVersion(newVersion);
     }
 
     /**

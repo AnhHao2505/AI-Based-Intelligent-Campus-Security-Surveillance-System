@@ -36,8 +36,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 // Tra user mỗi request: tài khoản đã xoá / vô hiệu hoá không còn dùng được token cũ,
                 // role lấy từ DB nên đổi role có hiệu lực ngay (không tin role trong token)
                 User user = email != null ? userRepository.findByEmail(email).orElse(null) : null;
+                // V160: token phát trước lần đổi / đặt lại mật khẩu gần nhất (sai phiên bản) xử lý như token không hợp lệ
                 if (user != null && user.getDeletedAt() == null && Boolean.TRUE.equals(user.getIsActive())
-                        && user.getRole() != null) {
+                        && user.getRole() != null
+                        && tokenProvider.getTokenVersionFromToken(jwt) == JwtTokenProvider.versionOf(user)) {
                     SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRole().name());
 
                     UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(

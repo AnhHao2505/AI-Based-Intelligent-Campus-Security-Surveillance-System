@@ -115,6 +115,12 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
                     accessor.getSessionId());
             return new MessagingException(message, "Token không hợp lệ hoặc đã hết hạn");
         });
+        // V160: token phát trước lần đổi / đặt lại mật khẩu gần nhất bị từ chối như token không hợp lệ.
+        // Chỉ kiểm ở CONNECT: phiên STOMP đã mở trước đó không bị ngắt, chỉ bị chặn khi kết nối lại.
+        if (jwtTokenProvider.getTokenVersionFromToken(token) != JwtTokenProvider.versionOf(user)) {
+            log.warn("STOMP CONNECT bị từ chối (session {}): token đã bị thu hồi (sai phiên bản)", accessor.getSessionId());
+            throw new MessagingException(message, "Token không hợp lệ hoặc đã hết hạn");
+        }
         return toAuthentication(user);
     }
 

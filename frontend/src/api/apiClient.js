@@ -212,8 +212,15 @@ function toApiUrl(path) {
   return path.startsWith('http') ? path : `${API_BASE_URL}${path.startsWith('/') ? '' : '/'}${path}`;
 }
 
-// 401: xoá phiên, về trang đăng nhập, ném lỗi có status
-function handleUnauthorized() {
+// 401: xoá phiên, về trang đăng nhập, ném lỗi có status.
+// Chỉ xoá khi token của request bị 401 vẫn là token đang lưu: đổi mật khẩu thu hồi token cũ và trả token mới (V160);
+// request gửi bằng token cũ ngay trước đó trả 401 về sau không được xoá mất phiên mới.
+function handleUnauthorized(tokenUsed) {
+  if ((localStorage.getItem('accessToken') || null) !== (tokenUsed || null)) {
+    const stale = new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    stale.status = 401;
+    throw stale;
+  }
   clearStoredAuth();
   if (window.location.pathname !== '/login') {
     window.location.href = '/login';
@@ -267,7 +274,7 @@ export async function apiFetch(path, options = {}) {
   }
 
   if (response.status === 401) {
-    handleUnauthorized();
+    handleUnauthorized(token);
   }
 
   if (response.status === 403) {
@@ -354,7 +361,7 @@ export async function apiFetchBlob(path) {
   }
 
   if (response.status === 401) {
-    handleUnauthorized();
+    handleUnauthorized(token);
   }
 
   if (!response.ok) {
