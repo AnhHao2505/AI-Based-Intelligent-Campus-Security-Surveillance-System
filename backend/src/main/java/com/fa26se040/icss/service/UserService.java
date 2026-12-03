@@ -80,6 +80,7 @@ public class UserService {
     private static final SecureRandom random = new SecureRandom();
 
     private final UserRepository userRepository;
+    private final com.fa26se040.icss.repository.UserTokenVersionRepository userTokenVersionRepository;
     private final PasswordEncoder passwordEncoder;
     private final FaceDataService faceDataService;
     private final MinioStorageService minioStorageService;
@@ -300,6 +301,10 @@ public class UserService {
         user.setIsActive(!user.getIsActive());
         user.setUpdatedAt(now);
         User updatedUser = userRepository.save(user);
+        if (deactivating) {
+            // V160: mọi JWT phát trước lúc vô hiệu hoá hết hiệu lực vĩnh viễn, kể cả khi kích hoạt lại sau đó (cùng transaction)
+            userTokenVersionRepository.increment(userId);
+        }
 
         // BR-RQ-SP-05 + BR-AP-24: chỉ chiều vô hiệu hoá huỷ đơn và thu hồi AP; kích hoạt lại KHÔNG khôi phục gì
         // PR-AUDIT (B3): DEACTIVATE / REACTIVATE + hệ quả, chung correlation với các audit huỷ đơn / thu hồi AP
@@ -345,6 +350,8 @@ public class UserService {
         user.setIsActive(false);
         user.setUpdatedAt(now);
         userRepository.save(user);
+        // V160: token phát trước lúc xoá không dùng lại được nếu tài khoản được khôi phục sau đó (cùng transaction)
+        userTokenVersionRepository.increment(userId);
 
         // BR-RQ-SP-05 + BR-AP-25: xoá tài khoản -> huỷ đơn người đó đứng tên và thu hồi AP (cùng transaction)
         // PR-AUDIT (B3): DELETE / USER_ACCOUNT + hệ quả, chung correlation
@@ -528,6 +535,8 @@ public class UserService {
                 accessRequestService.cancelActiveRequestsOfRequester(uid, AccessRequestService.REQUESTER_INACTIVE_CANCEL_REASON);
                 assignedPersonnelService.revokeAllOfUser(uid, actor, AreaAssignedPersonnelService.REVOKE_REASON_USER_DELETED, now);
             }
+            // V160: thu hồi JWT của các tài khoản bị gỡ (cùng transaction, trước khi câu UPDATE hàng loạt đánh dấu xoá)
+            userTokenVersionRepository.incrementAll(usersToDelete);
             deleted[0] = userRepository.softDeleteByImportBatchId(batchId);
             // PR-AUDIT (B3): DELETE / USER_IMPORT_BATCH + danh sách mã, chung correlation với các audit huỷ đơn / thu hồi AP
             recordBatchAudit(com.fa26se040.icss.enums.AuditAction.DELETE, batchId,
