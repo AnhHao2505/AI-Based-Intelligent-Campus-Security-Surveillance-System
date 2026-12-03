@@ -73,6 +73,8 @@ class CameraServiceTest {
     private com.fa26se040.icss.util.RtspHandshakeChecker rtspHandshakeChecker;
     @Mock
     private com.fa26se040.icss.config.AiServiceRestTemplate restTemplate;
+    @Mock
+    private AiFaceCacheRefreshNotifier aiFaceCacheRefreshNotifier;
 
     @InjectMocks
     private CameraService cameraService;
@@ -92,6 +94,7 @@ class CameraServiceTest {
                 .area(Area.builder().id(UUID.randomUUID()).name("Cổng chính").build())
                 .build();
         org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "defaultTimeoutMs", 10000);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "aiFaceCacheRefreshNotifier", aiFaceCacheRefreshNotifier);
     }
 
     @Test
@@ -669,5 +672,49 @@ class CameraServiceTest {
         assertEquals(10.8419, res.getMapLatitude());
         assertEquals("Tòa Epsilon", res.getMapBuilding());
         assertEquals(2, res.getMapFloorOrder());
+        verify(aiFaceCacheRefreshNotifier).notifyAfterCommit();
+    }
+
+    @Test
+    @DisplayName("Edit Camera: Đổi từ RESTRICTED_AREA sang CORRIDOR phải kích hoạt làm mới cache AI ngay sau commit")
+    void updateCamera_changeTypeToCorridor_notifiesAiCacheRefresh() {
+        Area oldArea = Area.builder()
+                .id(UUID.randomUUID())
+                .name("KT Điện")
+                .areaLevel(AreaLevel.CONFIDENTIAL)
+                .building("Tòa Alpha")
+                .floor("Tầng 1")
+                .isActive(true)
+                .build();
+        Camera existing = Camera.builder()
+                .id(testCameraId)
+                .name("Hành lang cam góc")
+                .cameraCode("CAM-006")
+                .status(CameraStatus.ACTIVE)
+                .cameraType(CameraType.RESTRICTED_AREA)
+                .area(oldArea)
+                .mapLongitude(106.8091)
+                .mapLatitude(10.8411)
+                .mapBuilding("Tòa Alpha")
+                .mapFloorOrder(1)
+                .build();
+
+        when(cameraRepository.findById(testCameraId)).thenReturn(Optional.of(existing));
+        when(cameraRepository.save(any(Camera.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        com.fa26se040.icss.dto.camera.UpdateCameraRequest req =
+                com.fa26se040.icss.dto.camera.UpdateCameraRequest.builder()
+                        .name("Hành lang cam góc")
+                        .cameraType(CameraType.CORRIDOR)
+                        .mapLongitude(106.8095)
+                        .mapLatitude(10.8415)
+                        .mapBuilding("Tòa Alpha")
+                        .mapFloorOrder(1)
+                        .build();
+
+        CameraDetailResponse res = cameraService.updateCamera(testCameraId, req);
+        assertEquals(CameraType.CORRIDOR, res.getCameraType());
+        assertNull(res.getAssignedArea());
+        verify(aiFaceCacheRefreshNotifier).notifyAfterCommit();
     }
 }
