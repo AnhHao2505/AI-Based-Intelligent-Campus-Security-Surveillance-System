@@ -1,0 +1,9 @@
+# Bổ sung cho máy edge (macOS) khi MediaMTX hỏi quyền xem luồng ở backend cloud qua HTTPS.
+# Image bluenviron/mediamtx không có bộ chứng chỉ gốc -> lỗi "x509: certificate signed by unknown authority" -> live báo 401.
+# Mount bộ chứng chỉ gốc của macOS vào chỗ Go đọc trên Linux. Chỉ dùng trên macOS (Linux/Windows đường dẫn khác).
+# Dùng: docker compose -f docker-compose.yml -f docker-compose.edge.yml up -d --force-recreate mediamtx
+# (scripts/edge/start-edge.sh đã gọi sẵn)
+services:
+  mediamtx:
+    volumes:
+      - /etc/ssl/cert.pem:/etc/ssl/certs/ca-certificates.crt:ro
