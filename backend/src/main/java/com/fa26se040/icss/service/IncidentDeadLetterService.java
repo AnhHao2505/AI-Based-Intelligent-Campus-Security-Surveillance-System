@@ -1,8 +1,12 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentDeadLetterAuditSnapshot;
+import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.incident.IncidentDeadLetterResponse;
 import com.fa26se040.icss.entity.IncidentDeadLetter;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.AuditAction;
+import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.IncidentDeadLetterStatus;
 import com.fa26se040.icss.exception.ResourceNotFoundException;
 import com.fa26se040.icss.repository.IncidentDeadLetterRepository;
@@ -70,6 +74,7 @@ public class IncidentDeadLetterService {
     private final IncidentDeadLetterRepository deadLetterRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
+    private final AuditService auditService;
 
     /**
      * Lưu một tin lỗi vĩnh viễn trong transaction riêng (REQUIRES_NEW): không dính rollback của ingest, và lưu xong là
@@ -145,17 +150,24 @@ public class IncidentDeadLetterService {
         return deadLetterRepository.findAll(spec, pageable).map(IncidentDeadLetterService::toResponse);
     }
 
-    /** Đánh dấu đã xem. Đã REVIEWED thì giữ nguyên người và thời điểm xem lần đầu. */
+    /**
+     * Đánh dấu đã xem. Đã REVIEWED thì giữ nguyên người và thời điểm xem lần đầu, và không ghi audit (không có gì thay đổi).
+     * Lần đầu: ghi một bản ghi audit REVIEW cùng transaction; ghi audit lỗi thì không đánh dấu được.
+     */
     @Transactional
     public IncidentDeadLetterResponse markReviewed(UUID id, String adminEmail) {
         IncidentDeadLetter deadLetter = deadLetterRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tin MQTT sự cố lỗi"));
         if (deadLetter.getStatus() != IncidentDeadLetterStatus.REVIEWED) {
             User admin = userRepository.findByEmail(adminEmail).orElse(null);
+            IncidentDeadLetterAuditSnapshot before = IncidentDeadLetterAuditSnapshot.from(deadLetter);
             deadLetter.setStatus(IncidentDeadLetterStatus.REVIEWED);
             deadLetter.setReviewedAt(OffsetDateTime.now());
             deadLetter.setReviewedBy(admin);
             deadLetter = deadLetterRepository.save(deadLetter);
+            auditService.record(AuditTargetType.INCIDENT_DEAD_LETTER, AuditAction.REVIEW, deadLetter.getId().toString(),
+                    null, null, before, IncidentDeadLetterAuditSnapshot.from(deadLetter), null,
+                    admin != null ? AuditActor.user(admin) : null);
         }
         return toResponse(deadLetter);
     }

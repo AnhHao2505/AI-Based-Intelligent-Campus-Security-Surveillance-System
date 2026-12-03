@@ -200,6 +200,7 @@ const TARGET_TYPE_OPTIONS_GUEST = [
 const TARGET_TYPE_OPTIONS_SECURITY = [
 	{ value: "FACE_PROFILE", label: "Ảnh khuôn mặt" },
 	{ value: "SECURITY_EVIDENCE", label: "Ảnh bằng chứng sự cố" },
+	{ value: "INCIDENT_DEAD_LETTER", label: "Tin MQTT sự cố lỗi" },
 ];
 
 // Đối tượng của phân hệ CAMERA — chỉ ADMIN được đọc (V142)

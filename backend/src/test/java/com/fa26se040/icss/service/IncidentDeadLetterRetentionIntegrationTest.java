@@ -100,4 +100,33 @@ class IncidentDeadLetterRetentionIntegrationTest extends AbstractIntegrationTest
         assertThat(existsInDb(reviewedRecently)).isTrue();
         assertThat(existsInDb(newVeryOld)).isTrue();
     }
+
+    private int purgeAuditCount() {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE target_type = 'INCIDENT_DEAD_LETTER' AND action = 'PURGE'",
+                Integer.class);
+        return n != null ? n : 0;
+    }
+
+    @Test
+    @DisplayName("V162: lần chạy có xoá ghi đúng 1 audit PURGE (SYSTEM, số bản ghi xoá khớp); lần chạy không còn gì để xoá không ghi thêm")
+    void purge_writesOneAuditPerRunThatDeleted() {
+        deadLetter(IncidentDeadLetterStatus.REVIEWED, now.minusDays(days + 10L), now.minusDays(days + 1L));
+        int before = purgeAuditCount();
+
+        int deleted = retentionService.purgeExpiredReviewed(now);
+
+        assertThat(deleted).isGreaterThanOrEqualTo(1);
+        assertThat(purgeAuditCount()).isEqualTo(before + 1);
+        Map<String, Object> row = jdbc.queryForMap("SELECT actor_type, actor_source, changed_by, "
+                + "(new_value->>'deletedCount')::int AS deleted_count, (new_value->>'retentionDays')::int AS retention_days "
+                + "FROM audit_logs WHERE target_type = 'INCIDENT_DEAD_LETTER' AND action = 'PURGE' ORDER BY changed_at DESC LIMIT 1");
+        assertThat(row.get("actor_type")).isEqualTo("SYSTEM");
+        assertThat(row.get("actor_source")).isEqualTo("INCIDENT_DEAD_LETTER_RETENTION");
+        assertThat(row.get("changed_by")).isNull();
+        assertThat(((Number) row.get("deleted_count")).intValue()).isEqualTo(deleted);
+        assertThat(((Number) row.get("retention_days")).intValue()).isEqualTo(days);
+
+        assertThat(retentionService.purgeExpiredReviewed(now)).isZero();
+        assertThat(purgeAuditCount()).isEqualTo(before + 1);
+    }
 }

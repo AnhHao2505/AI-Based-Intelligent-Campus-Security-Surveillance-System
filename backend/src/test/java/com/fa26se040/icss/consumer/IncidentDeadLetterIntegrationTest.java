@@ -260,6 +260,15 @@ class IncidentDeadLetterIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("REVIEWED"))
                 .andExpect(jsonPath("$.data.reviewedById").value(admin.getId().toString()))
                 .andExpect(jsonPath("$.data.reviewedAt").isNotEmpty());
+        // V162: đánh dấu lần đầu ghi đúng 1 audit REVIEW (người thao tác, id dead-letter); đánh dấu lại không ghi thêm
+        mockMvc.perform(patch(BASE + "/" + id + "/review").header("Authorization", bearer(admin)))
+                .andExpect(status().isOk());
+        List<Map<String, Object>> reviewAudits = jdbc.queryForList(
+                "SELECT changed_by, actor_type FROM audit_logs WHERE target_type = 'INCIDENT_DEAD_LETTER' "
+                        + "AND action = 'REVIEW' AND target_id = ?", id);
+        assertThat(reviewAudits).hasSize(1);
+        assertThat(reviewAudits.get(0).get("changed_by").toString()).isEqualTo(admin.getId().toString());
+        assertThat(reviewAudits.get(0).get("actor_type")).isEqualTo("USER");
 
         mockMvc.perform(get(BASE).header("Authorization", bearer(admin))
                         .param("status", "NEW").param("from", from).param("to", to).param("size", "100"))
