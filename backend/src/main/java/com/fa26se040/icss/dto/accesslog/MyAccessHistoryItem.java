@@ -2,6 +2,7 @@ package com.fa26se040.icss.dto.accesslog;
 
 import com.fa26se040.icss.entity.CameraAccessLog;
 import com.fa26se040.icss.enums.AccessResult;
+import com.fa26se040.icss.service.CameraAccessLogService;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -29,7 +30,7 @@ public record MyAccessHistoryItem(
                 log.getCameraCode(),
                 log.getAccessResult(),
                 log.getAccessResult() != null ? log.getAccessResult().getDescription() : null,
-                log.getReasonDetails()
+                CameraAccessLogService.stripRoiEntryPrefix(log.getReasonDetails())
         );
     }
 }

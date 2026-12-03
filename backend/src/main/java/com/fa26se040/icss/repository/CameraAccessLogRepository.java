@@ -1,5 +1,6 @@
 package com.fa26se040.icss.repository;
 
+import com.fa26se040.icss.dto.accesslog.AccessAreaOption;
 import com.fa26se040.icss.entity.CameraAccessLog;
 import com.fa26se040.icss.enums.AccessResult;
 import org.springframework.data.domain.Page;
@@ -14,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Repository
@@ -57,4 +59,10 @@ public interface CameraAccessLogRepository extends JpaRepository<CameraAccessLog
     @Modifying
     @Query("DELETE FROM CameraAccessLog l WHERE l.loggedAt < :cutoff")
     int deleteByLoggedAtBefore(@Param("cutoff") OffsetDateTime cutoff);
+
+    @Query("SELECT DISTINCT new com.fa26se040.icss.dto.accesslog.AccessAreaOption(a.id, a.name) " +
+           "FROM CameraAccessLog l JOIN l.area a " +
+           "WHERE l.user.id = :userId AND a.deletedAt IS NULL " +
+           "ORDER BY a.name ASC")
+    List<AccessAreaOption> findDistinctAreaOptionsByUserId(@Param("userId") UUID userId);
 }

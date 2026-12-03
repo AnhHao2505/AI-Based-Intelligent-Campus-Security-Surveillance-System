@@ -34,6 +34,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -41,6 +42,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class CameraAccessLogService {
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final Pattern ROI_PREFIX_PATTERN = Pattern.compile("\\[VÀO ROI:[^\\]]*]\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SYSTEM_TAG_PATTERN = Pattern.compile("\\[[A-Z0-9_]+]\\s*");
 
     private final CameraAccessLogRepository cameraAccessLogRepository;
     private final AreaRepository areaRepository;
@@ -54,8 +57,10 @@ public class CameraAccessLogService {
     @PersistenceContext
     private EntityManager entityManager;
 
-    // Bộ nhớ đệm in-memory Debounce (Key: cameraCode:userCode -> Expire Epoch Seconds)
+    // Bộ nhớ đệm in-memory Debounce (Key: cameraCode:userCode[:outcome][:ENTRY] -> Expire Epoch Seconds)
     private final Map<String, Long> debounceCache = new ConcurrentHashMap<>();
+    // Khoá theo (cameraCode:userCode) để tránh race condition khi 2 luồng AI gọi ghi log cùng mili-giây
+    private final Map<String, Object> debounceLocks = new ConcurrentHashMap<>();
 
     /**
      * Ghi nhận lượt quét ra vào từ camera (có cơ chế debounce chống spam, số giây đọc từ ENTRY_LOG_DEBOUNCE_SECONDS).
@@ -92,19 +97,22 @@ public class CameraAccessLogService {
         String baseKey = cameraCode + ":" + userCode + ":" + outcome;
         String cacheKey = isRoiEntry ? baseKey + ":ENTRY" : baseKey;
         long nowEpoch = effectiveAt.toEpochSecond();
-        Long lastSeen = debounceCache.get(cacheKey);
         int debounceSeconds = systemConfigService.getInt(ConfigKey.ENTRY_LOG_DEBOUNCE_SECONDS);
-        if (lastSeen != null && (nowEpoch - lastSeen) < debounceSeconds) {
-            log.info("Debounce: Bỏ qua ghi log trùng lặp cho [{}] tại [{}] ({}) trong vòng {}s", userCode, cameraCode, outcome, debounceSeconds);
-            return null;
+        Object lock = debounceLocks.computeIfAbsent(cameraCode + ":" + userCode, k -> new Object());
+        synchronized (lock) {
+            Long lastSeen = debounceCache.get(cacheKey);
+            if (lastSeen != null && (nowEpoch - lastSeen) < debounceSeconds) {
+                log.info("Debounce: Bỏ qua ghi log trùng lặp cho [{}] tại [{}] ({}) trong vòng {}s", userCode, cameraCode, outcome, debounceSeconds);
+                return null;
+            }
+            debounceCache.put(baseKey, nowEpoch);
+            if (isRoiEntry) {
+                debounceCache.put(baseKey + ":ENTRY", nowEpoch);
+            }
+            String oppositeKey = cameraCode + ":" + userCode + ":" + oppositeOutcome;
+            debounceCache.remove(oppositeKey);
+            debounceCache.remove(oppositeKey + ":ENTRY");
         }
-        debounceCache.put(baseKey, nowEpoch);
-        if (isRoiEntry) {
-            debounceCache.put(baseKey + ":ENTRY", nowEpoch);
-        }
-        String oppositeKey = cameraCode + ":" + userCode + ":" + oppositeOutcome;
-        debounceCache.remove(oppositeKey);
-        debounceCache.remove(oppositeKey + ":ENTRY");
         log.info("Recording access log for camera [{}], user [{}]", cameraCode, userCode);
 
         if (transactionManager != null) {
@@ -162,10 +170,7 @@ public class CameraAccessLogService {
         // 3. Phân loại kết quả theo 5 nhóm chuẩn Ma trận
         AccessResult result = classifyResult(entryResponse, at, userExists, isGuard);
 
-        String reasonDetails = entryResponse.getReason();
-        if (reasonDetails != null) {
-            reasonDetails = reasonDetails.replaceAll("\\[[A-Z0-9_]+\\]\\s*", "").trim();
-        }
+        String reasonDetails = stripRoiEntryPrefix(entryResponse.getReason());
 
         // 3b. Chuẩn hóa danh tính khi là Người lạ (UNKNOWN_PERSON) hoặc Đột nhập ngoài giờ của người lạ
         // Giữ nguyên mã AI quét được (userCode) để phục vụ truy vết điều tra; chỉ ẩn thông tin user entity và đặt tên chuẩn hoá
@@ -362,5 +367,17 @@ public class CameraAccessLogService {
 
     public void clearDebounceCache() {
         debounceCache.clear();
+    }
+
+    /**
+     * Loại bỏ các tiền tố kỹ thuật dư thừa ([VÀO ROI: ...], [UNAUTHORIZED_PERSON], ...) khỏi lý do hiển thị.
+     */
+    public static String stripRoiEntryPrefix(String rawReason) {
+        if (rawReason == null) {
+            return null;
+        }
+        String cleaned = ROI_PREFIX_PATTERN.matcher(rawReason).replaceAll("");
+        cleaned = SYSTEM_TAG_PATTERN.matcher(cleaned).replaceAll("");
+        return cleaned.trim();
     }
 }

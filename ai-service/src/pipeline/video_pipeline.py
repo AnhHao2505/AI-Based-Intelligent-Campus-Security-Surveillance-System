@@ -113,6 +113,9 @@ class VideoPipeline:
         self.suspicious_motion_gap_tolerance: float = float(getattr(settings, "SUSPICIOUS_MOTION_GAP_TOLERANCE", 0.6))
         self._pending_access_checks = set()
         self._pending_checks_lock = threading.Lock()
+        self._invalidated_users_lock = threading.Lock()
+        self._invalidated_user_codes = set()
+        self._invalidate_all_users = False
         self.heartbeat_interval_seconds: float = float(getattr(settings, "MOTION_GATING_HEARTBEAT_SECONDS", 4.0))
 
         # Khởi tạo các module tích hợp
@@ -321,6 +324,22 @@ class VideoPipeline:
             with self._pending_checks_lock:
                 self._pending_access_checks.discard(f"{self.camera_code}:{user_code}")
 
+    def invalidate_access_for_users(self, user_codes: Optional[List[str]] = None) -> int:
+        """Xoá cache quyền và đánh dấu track đang hoạt động cần hỏi lại Backend ngay ở frame kế tiếp."""
+        cleared = 0
+        if self.face_matcher and hasattr(self.face_matcher, "invalidate_access_cache"):
+            cleared = self.face_matcher.invalidate_access_cache(user_codes)
+        with self._invalidated_users_lock:
+            if not user_codes:
+                self._invalidate_all_users = True
+                self._invalidated_user_codes.clear()
+            else:
+                for code in user_codes:
+                    c = str(code or "").strip()
+                    if c:
+                        self._invalidated_user_codes.add(c)
+        return cleared
+
     def _async_record_roi_access(
         self,
         user_code: str,
@@ -374,11 +393,11 @@ class VideoPipeline:
         except Exception as e:
             logger.warning(f"[VideoPipeline] Lỗi khi ghi nhận ROI access cho {user_code}: {e}")
 
-    def _resolve_access_for_person(self, track_id: int, face_info, user_code: str, roi_label: str):
+    def _resolve_access_for_person(self, track_id: int, face_info, user_code: str, roi_label: str) -> bool:
         if not self.face_matcher:
             face_info.is_authorized = True
             face_info.access_checked = True
-            return
+            return False
 
         cached = self.face_matcher.get_cached_access(self.camera_code, user_code)
         if cached is not None:
@@ -391,7 +410,7 @@ class VideoPipeline:
             starts_at = getattr(cached, "starts_at", None) if hasattr(cached, "starts_at") else (cached[6] if len(cached) >= 7 else None)
             ver_status = getattr(cached, "verification_status", None) if hasattr(cached, "verification_status") else None
             self._apply_access_decision(face_info, is_allowed, access_reason, area_name, access_source, deny_reason, track_id=track_id, expires_at=expires_at, starts_at=starts_at, verification_status=ver_status)
-            return
+            return False
 
         cache_key = f"{self.camera_code}:{user_code}"
         should_submit = False
@@ -399,10 +418,13 @@ class VideoPipeline:
             if cache_key not in self._pending_access_checks:
                 self._pending_access_checks.add(cache_key)
                 should_submit = True
+        submitted = False
         if should_submit:
             if self.access_executor and not getattr(self.access_executor, "_shutdown", False):
                 self.access_executor.submit(self._async_resolve_camera_access, track_id, user_code, roi_label)
+                submitted = True
         face_info.access_checked = False
+        return submitted
 
     def set_roi_polygon(self, polygon: List[Point]):
         """Cập nhật tọa độ vùng cấm ROI (đơn lẻ, tương thích ngược)"""
@@ -1121,6 +1143,7 @@ class VideoPipeline:
         # ------------------------------------------------------------------
         # 3. QUÉT KHUÔN MẶT TRÊN TỪNG NGƯỜI (SCRFD + ARCFACE)
         # ------------------------------------------------------------------
+        submitted_access_checks_this_frame = set()
         for track_id, bbox in detected_tracks:
             if track_id < 0:
                 continue
@@ -1182,12 +1205,13 @@ class VideoPipeline:
 
                 # Nếu người này trước đó ở ngoài ROI, nay bước chân vào ROI:
                 if in_roi and not getattr(existing.face_info, "access_checked", False):
-                    self._resolve_access_for_person(
+                    if self._resolve_access_for_person(
                         track_id,
                         existing.face_info,
                         existing.face_info.matched_code,
                         roi_label or "Vùng giám sát"
-                    )
+                    ):
+                        submitted_access_checks_this_frame.add(existing.face_info.matched_code)
 
                 # Điểm 8: Kiểm tra điều kiện Re-verification / Face Quality Upgrade
                 if is_parent_inherited or self._is_reverify_due(existing, current_time):
@@ -1434,12 +1458,13 @@ class VideoPipeline:
                             # CHỈ kiểm tra thẩm quyền và ghi nhận truy cập khi đã thực sự bước chân vào vùng ROI!
                             if in_roi:
                                 if not identity_switched:
-                                    self._resolve_access_for_person(
+                                    if self._resolve_access_for_person(
                                         track_id,
                                         face_result,
                                         code,
                                         roi_label or "Vùng giám sát"
-                                    )
+                                    ):
+                                        submitted_access_checks_this_frame.add(code)
                             else:
                                 # Người dùng đang ở ngoài vùng ROI:
                                 cached_decision = self.face_matcher.get_cached_access(self.camera_code, code) if self.face_matcher else None
@@ -1494,6 +1519,27 @@ class VideoPipeline:
         # ------------------------------------------------------------------
         # 4. PHÂN TÍCH XÂM NHẬP VÙNG CẤM (FRAME ANALYSIS ENGINE)
         # ------------------------------------------------------------------
+        invalidate_all = False
+        invalidated_codes = set()
+        with self._invalidated_users_lock:
+            if self._invalidate_all_users or self._invalidated_user_codes:
+                invalidate_all = self._invalidate_all_users
+                invalidated_codes = set(self._invalidated_user_codes)
+                self._invalidate_all_users = False
+                self._invalidated_user_codes.clear()
+        if invalidate_all or invalidated_codes:
+            for track in self.analysis_engine.active_tracks.values():
+                f_info = getattr(track, "face_info", None)
+                matched = getattr(f_info, "matched_code", None) if f_info else None
+                if track.face_detected and matched and (invalidate_all or matched in invalidated_codes):
+                    if getattr(track, "has_entered_roi", False):
+                        track.expires_at = current_time
+                        f_info.expires_at = current_time
+                    elif getattr(f_info, "access_checked", False):
+                        f_info.access_checked = False
+                        f_info.expires_at = None
+                        f_info.starts_at = None
+
         is_public = bool(self.face_matcher and self.face_matcher.is_camera_public(self.camera_code) is True)
         cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
         active_persons, alerts, roi_events = self.analysis_engine.process_frame(
@@ -1609,6 +1655,12 @@ class VideoPipeline:
             log_executor = getattr(self, "access_log_executor", None) or self.access_executor
             for ev in roi_events:
                 if ev.get("direction") == "EXIT":
+                    continue
+                if (
+                    ev.get("direction") == "ENTRY"
+                    and not ev.get("force_recheck", False)
+                    and ev.get("user_code") in submitted_access_checks_this_frame
+                ):
                     continue
                 if log_executor and not getattr(log_executor, "_shutdown", False):
                     log_executor.submit(

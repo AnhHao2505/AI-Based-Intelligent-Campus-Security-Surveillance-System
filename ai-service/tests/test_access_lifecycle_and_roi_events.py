@@ -166,3 +166,44 @@ def test_g4_3_process_single_frame_unknown_does_not_call_backend(*_mocks):
     assert p.face_info.is_authorized is False
     assert p.face_info.access_reason == "Người lạ chưa xác thực"
     assert p.face_info.access_checked is True
+
+
+@_with_patches
+def test_no_roi_cold_cache_sends_single_check_with_full_frame_label(*_mocks):
+    """
+    Khi camera chưa vẽ ROI (giám sát toàn khung hình) và cache quyền chưa có:
+    - process_frame chỉ gửi đúng 1 cuộc gọi check_camera_access tới Backend (không gửi đúp 2 luồng)
+    - Nhãn ROI thống nhất là "Toàn khung hình"
+    """
+    pipeline = VideoPipeline(camera_code="CAM-005", enable_motion_gating=False)
+    pipeline.roi_polygon = None
+    pipeline.roi_polygons = []
+
+    matcher = pipeline.face_matcher
+    matcher.get_cached_access.return_value = None
+    matcher.get_camera_area_name.return_value = "Phòng Họp"
+    matcher.is_camera_public.return_value = False
+    matcher.check_camera_access.return_value = (
+        False,
+        "[VÀO ROI: Toàn khung hình] Cấp độ truy cập không đủ",
+        "Phòng Họp",
+        "NONE",
+        "INSUFFICIENT_ACCESS_LEVEL",
+    )
+
+    pipeline.human_detector.detect_and_track.return_value = [(1, BoundingBox(100.0, 100.0, 260.0, 480.0))]
+    pipeline.face_detector.detect_best_face_in_crop.return_value = FaceDetectionResult(
+        bbox=BoundingBox(140.0, 120.0, 210.0, 190.0), score=0.95
+    )
+    matcher.match_face.return_value = ("SE194249", "Nguyễn Hoàng Minh", 0.90, True, "NORMAL_USER")
+
+    pipeline.process_frame(FRAME, current_time=1.0)
+    # Chờ executor chạy xong các task async được submit trong frame
+    if pipeline.access_executor:
+        pipeline.access_executor.shutdown(wait=True)
+    if getattr(pipeline, "access_log_executor", None) and pipeline.access_log_executor is not pipeline.access_executor:
+        pipeline.access_log_executor.shutdown(wait=True)
+
+    assert matcher.check_camera_access.call_count == 1
+    call = matcher.check_camera_access.call_args
+    assert call.kwargs.get("roi_label") == "Toàn khung hình"

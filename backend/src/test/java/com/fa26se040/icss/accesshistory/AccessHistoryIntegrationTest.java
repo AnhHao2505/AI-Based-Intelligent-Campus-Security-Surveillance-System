@@ -90,8 +90,8 @@ class AccessHistoryIntegrationTest extends AbstractIntegrationTest {
         s1AllowedA = log(student1, areaA, AccessResult.AUTHORIZED_PERSON, now.minusHours(1));
         s1DeniedB = log(student1, areaB, AccessResult.UNAUTHORIZED_PERSON, now.minusHours(2));
         s2DeniedA = log(student2, areaA, AccessResult.UNAUTHORIZED_PERSON, now.minusMinutes(30));
-        // Ngoài khoảng mặc định 7 ngày
-        s1OldA = log(student1, areaA, AccessResult.ACCESS_OUT_OF_TIME, now.minusDays(10));
+        // Ngoài khoảng mặc định 7 ngày (lượt hợp lệ cũ để kiểm chứng lọc khoảng ngày ở cả /my và API tổng)
+        s1OldA = log(student1, areaA, AccessResult.AUTHORIZED_PERSON, now.minusDays(10));
     }
 
     private User user(String tag, Role role) {
@@ -222,26 +222,26 @@ class AccessHistoryIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ API tổng + lọc
 
     @Test
-    @DisplayName("FM lọc theo khu vực: chỉ log của khu đó, mọi người; có mã + họ tên, không có cấp truy cập")
+    @DisplayName("FM lọc theo khu vực: chỉ trả các lượt truy cập hợp lệ của khu đó, có mã + họ tên, không có cấp truy cập")
     void fm_filterByArea() throws Exception {
         MvcResult r = call(get("/api/access-history").param("areaId", areaA.getId().toString()), fm);
 
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
-        assertThat(ids(r)).containsExactlyInAnyOrder(id(s1AllowedA), id(s2DeniedA));
+        assertThat(ids(r)).containsExactly(id(s1AllowedA));
         JsonNode first = json(r).path("data").path("content").get(0);
-        assertThat(first.path("id").asText()).isEqualTo(id(s2DeniedA)); // mới nhất trước
-        assertThat(first.path("userCode").asText()).isEqualTo(student2.getUserCode());
-        assertThat(first.path("fullName").asText()).isEqualTo(student2.getFullName());
+        assertThat(first.path("id").asText()).isEqualTo(id(s1AllowedA));
+        assertThat(first.path("userCode").asText()).isEqualTo(student1.getUserCode());
+        assertThat(first.path("fullName").asText()).isEqualTo(student1.getFullName());
         assertThat(first.has("userAccessLevel")).isFalse();
     }
 
     @Test
-    @DisplayName("FM lọc theo kết quả + khu vực")
+    @DisplayName("API tổng luôn khóa kết quả hợp lệ ngay cả khi client truyền accessResult bị từ chối")
     void fm_filterByResult() throws Exception {
         MvcResult denied = call(get("/api/access-history")
                 .param("areaId", areaA.getId().toString())
                 .param("accessResult", "UNAUTHORIZED_PERSON"), fm);
-        assertThat(ids(denied)).containsExactly(id(s2DeniedA));
+        assertThat(ids(denied)).containsExactly(id(s1AllowedA));
 
         MvcResult allowed = call(get("/api/access-history")
                 .param("areaId", areaA.getId().toString())
@@ -250,10 +250,10 @@ class AccessHistoryIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("FM lọc theo thời gian: mặc định 7 ngày bỏ log 10 ngày trước; khoảng tuỳ chọn lấy đúng log trong khoảng")
+    @DisplayName("FM lọc theo thời gian: mặc định 7 ngày bỏ log 10 ngày trước; khoảng tuỳ chọn lấy đúng log hợp lệ trong khoảng")
     void fm_filterByTime() throws Exception {
         MvcResult def = call(get("/api/access-history").param("userCode", student1.getUserCode()), fm);
-        assertThat(ids(def)).containsExactlyInAnyOrder(id(s1AllowedA), id(s1DeniedB));
+        assertThat(ids(def)).containsExactly(id(s1AllowedA));
 
         MvcResult old = call(get("/api/access-history")
                 .param("userCode", student1.getUserCode().toLowerCase())
@@ -266,6 +266,6 @@ class AccessHistoryIntegrationTest extends AbstractIntegrationTest {
                 .param("from", now.minusMinutes(90).toString())
                 .param("to", now.toString()), admin);
         assertThat(window.getResponse().getStatus()).isEqualTo(200);
-        assertThat(ids(window)).containsExactlyInAnyOrder(id(s1AllowedA), id(s2DeniedA));
+        assertThat(ids(window)).containsExactly(id(s1AllowedA));
     }
 }

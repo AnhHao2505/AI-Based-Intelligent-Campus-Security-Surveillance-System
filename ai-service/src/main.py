@@ -748,6 +748,27 @@ async def refresh_faces_cache():
     return {"success": bool(success), "pipelines_refreshed": 1 if success else 0}
 
 
+class AccessCacheInvalidateRequest(BaseModel):
+    user_codes: Optional[List[str]] = None
+
+
+@app.post("/api/v1/access/invalidate-cache", dependencies=[Depends(require_service_key)])
+async def invalidate_access_cache_api(req: Optional[AccessCacheInvalidateRequest] = None):
+    """
+    Xoá access_cache và yêu cầu recheck ngay các track đang theo dõi khi đơn truy cập / quyền bị thu hồi hoặc cập nhật.
+    """
+    from .integration.edge_agent import invalidate_access_on_pipelines
+    user_codes = req.user_codes if req is not None else None
+    with active_workers_lock:
+        workers = list(active_workers.values())
+    res = invalidate_access_on_pipelines(user_codes, default_pipeline, workers)
+    logger.info(
+        f"🔄 [AccessCache] Đã xoá access_cache qua HTTP (user_codes={user_codes or 'ALL'}, "
+        f"pipelines={res['pipelines_updated']}, entries_cleared={res['entries_cleared']})."
+    )
+    return {"success": True, **res}
+
+
 class StreamStartRequest(BaseModel):
     camera_code: str
     rtsp_url: str

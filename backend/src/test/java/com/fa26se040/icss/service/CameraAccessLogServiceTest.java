@@ -28,6 +28,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -685,5 +689,52 @@ class CameraAccessLogServiceTest {
         assertEquals(AccessResult.PERSON_INTRUSION,
                 cameraAccessLogService.classifyResult(allowedBy(AccessSource.NONE), vn(23, 30), true, false));
         verify(systemConfigService, never()).getNightAllowedAccessSources();
+    }
+
+    @Test
+    @DisplayName("Debounce đồng thời: 2 luồng gọi recordAccessLog [VÀO ROI] cùng mili-giây -> chỉ ghi đúng 1 bản ghi")
+    void testRecordAccessLog_ConcurrentRoiEntryCalls_OnlyOnePersisted() throws Exception {
+        OffsetDateTime t0 = OffsetDateTime.of(2026, 12, 3, 15, 35, 1, 0, ZoneOffset.ofHours(7));
+        when(areaRepository.findById(areaId)).thenReturn(Optional.of(area));
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("SE170123")).thenReturn(Optional.of(user));
+        when(cameraAccessLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        CheckCameraEntryResponse fullFrameEntry = CheckCameraEntryResponse.builder()
+                .allowed(false)
+                .source(AccessSource.NONE)
+                .reason("[VÀO ROI: Toàn khung hình] Cấp độ truy cập không đủ")
+                .cameraCode("CAM-005")
+                .areaId(areaId)
+                .userCode("SE170123")
+                .build();
+        CheckCameraEntryResponse zoneEntry = CheckCameraEntryResponse.builder()
+                .allowed(false)
+                .source(AccessSource.NONE)
+                .reason("[VÀO ROI: Vùng giám sát] Cấp độ truy cập không đủ")
+                .cameraCode("CAM-005")
+                .areaId(areaId)
+                .userCode("SE170123")
+                .build();
+
+        CountDownLatch startGate = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<CameraAccessLogResponse> f1 = pool.submit(() -> {
+                startGate.await();
+                return cameraAccessLogService.recordAccessLog(fullFrameEntry, t0);
+            });
+            Future<CameraAccessLogResponse> f2 = pool.submit(() -> {
+                startGate.await();
+                return cameraAccessLogService.recordAccessLog(zoneEntry, t0.plusNanos(1_500_000));
+            });
+            startGate.countDown();
+            CameraAccessLogResponse r1 = f1.get();
+            CameraAccessLogResponse r2 = f2.get();
+            long savedCount = Arrays.asList(r1, r2).stream().filter(java.util.Objects::nonNull).count();
+            assertEquals(1L, savedCount);
+            verify(cameraAccessLogRepository, times(1)).save(any());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

@@ -32,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -45,6 +46,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import com.fa26se040.icss.dto.guard.BulkClearShiftsRequest;
@@ -132,6 +134,11 @@ public class GuardScheduleService {
         LocalDate effectiveEndDate = request.getEndDate() != null ? request.getEndDate() : request.getStartDate().plusDays(6);
         if (effectiveEndDate.isBefore(request.getStartDate())) {
             throw new IllegalArgumentException("Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu");
+        }
+        LocalDateTime nowLocal = LocalDateTime.now(VN_ZONE);
+        LocalDate today = nowLocal.toLocalDate();
+        if (request.getStartDate().isBefore(today)) {
+            throw new IllegalArgumentException("Không thể tạo lịch trực cho đội với ngày bắt đầu trong quá khứ");
         }
 
         List<User> guards = new ArrayList<>();
@@ -298,7 +305,13 @@ public class GuardScheduleService {
             }
         }
 
-        // Xóa các ca SCHEDULED cũ của các bảo vệ tham gia trong khoảng thời gian này để tránh đè chéo/xung đột khi gán lại lịch
+        if (!hasUpcomingWizardSlot(request.getStartDate(), effectiveEndDate, nowLocal,
+                nMorning, nAfternoon, nNight, customSunday, suM, suA, suN)) {
+            throw new IllegalArgumentException(
+                    "Không thể tạo lịch trực vì toàn bộ ca trong khoảng thời gian đã chọn đều đã qua giờ bắt đầu ca");
+        }
+
+        // Xóa các ca SCHEDULED chưa diễn ra của các bảo vệ tham gia trong khoảng thời gian này để tránh đè chéo/xung đột khi gán lại lịch
         List<UUID> guardUserIds = guards.stream().map(User::getId).collect(Collectors.toList());
         List<GuardShift> existingScheduledShifts = shiftRepository.findShifts(
                 request.getStartDate(),
@@ -308,6 +321,7 @@ public class GuardScheduleService {
                 ShiftStatus.SCHEDULED
         ).stream()
         .filter(s -> s.getGuard() != null && guardUserIds.contains(s.getGuard().getId()))
+        .filter(s -> !isShiftStartPast(s.getShiftDate(), s.getStartTime(), nowLocal))
         .collect(Collectors.toList());
 
         if (!existingScheduledShifts.isEmpty()) {
@@ -411,6 +425,22 @@ public class GuardScheduleService {
                 })
                 .collect(Collectors.toList());
 
+        Map<UUID, ShiftType> existingTodayShiftByGuard = new HashMap<>();
+        if (request.getStartDate().equals(today)) {
+            Set<UUID> deletedIds = existingScheduledShifts.stream()
+                    .map(GuardShift::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            for (GuardShift s : shiftRepository.findByShiftDate(today)) {
+                if (s.getStatus() != ShiftStatus.CANCELLED
+                        && s.getGuard() != null
+                        && guardUserIds.contains(s.getGuard().getId())
+                        && (s.getId() == null || !deletedIds.contains(s.getId()))) {
+                    existingTodayShiftByGuard.putIfAbsent(s.getGuard().getId(), s.getShiftType());
+                }
+            }
+        }
+
         List<GuardShift> createdShifts = new ArrayList<>();
         LocalDate currentDate = request.getStartDate();
         int dayIndex = 0;
@@ -422,7 +452,20 @@ public class GuardScheduleService {
             int dayAfternoon = (isSunday && customSunday && suA != null) ? suA : nAfternoon;
             int dayNight = (isSunday && customSunday && suN != null) ? suN : nNight;
 
-            int totalDayDemand = dayMorning + dayAfternoon + dayNight;
+            if (currentDate.equals(today) && !existingTodayShiftByGuard.isEmpty()) {
+                for (GuardScheduleState state : guardStates) {
+                    ShiftType existingToday = existingTodayShiftByGuard.get(state.guard.getId());
+                    if (existingToday != null) {
+                        state.todayShift = existingToday;
+                    }
+                }
+            }
+
+            int mRem = isShiftStartPast(currentDate, shiftTimes(ShiftType.SHIFT_MORNING)[0], nowLocal) ? 0 : dayMorning;
+            int aRem = isShiftStartPast(currentDate, shiftTimes(ShiftType.SHIFT_AFTERNOON)[0], nowLocal) ? 0 : dayAfternoon;
+            int nRem = isShiftStartPast(currentDate, shiftTimes(ShiftType.SHIFT_NIGHT)[0], nowLocal) ? 0 : dayNight;
+
+            int totalDayDemand = mRem + aRem + nRem;
             int numRestingToday = Math.max(0, m - totalDayDemand);
 
             // 1. Chọn trước các nhân viên ĐƯỢC NGHỈ trong ngày hôm nay:
@@ -472,9 +515,6 @@ public class GuardScheduleService {
 
             // 3. Đan xen các ca trực (M, A, N, M, A, N...) để phân bổ người nghỉ đều vào Sáng, Chiều, Đêm
             List<ShiftType> daySlots = new ArrayList<>();
-            int mRem = dayMorning;
-            int aRem = dayAfternoon;
-            int nRem = dayNight;
             while (mRem > 0 || aRem > 0 || nRem > 0) {
                 if (mRem > 0) { daySlots.add(ShiftType.SHIFT_MORNING); mRem--; }
                 if (aRem > 0) { daySlots.add(ShiftType.SHIFT_AFTERNOON); aRem--; }
@@ -545,24 +585,9 @@ public class GuardScheduleService {
                 chosen.recordShift(shiftType);
                 User guard = chosen.guard;
 
-                LocalTime startTime;
-                LocalTime endTime;
-                switch (shiftType) {
-                    case SHIFT_MORNING:
-                        startTime = LocalTime.of(6, 0);
-                        endTime = LocalTime.of(14, 0);
-                        break;
-                    case SHIFT_AFTERNOON:
-                        startTime = LocalTime.of(14, 0);
-                        endTime = LocalTime.of(22, 0);
-                        break;
-                    case SHIFT_NIGHT:
-                        startTime = LocalTime.of(22, 0);
-                        endTime = LocalTime.of(6, 0);
-                        break;
-                    default:
-                        continue;
-                }
+                LocalTime[] times = shiftTimes(shiftType);
+                LocalTime startTime = times[0];
+                LocalTime endTime = times[1];
 
                 boolean exists = shiftRepository.existsByGuardIdAndShiftDateAndStartTime(
                         guard.getId(), currentDate, startTime
@@ -651,6 +676,10 @@ public class GuardScheduleService {
 
         if (guard.getRole() != Role.GUARD) {
             throw new IllegalArgumentException("Tài khoản được gán phải có vai trò GUARD");
+        }
+
+        if (isShiftStartPast(request.getShiftDate(), request.getStartTime(), LocalDateTime.now(VN_ZONE))) {
+            throw new IllegalArgumentException("Không thể tạo ca trực cho ngày hoặc khung giờ đã qua");
         }
 
         if (shiftRepository.existsByGuardIdAndShiftDateAndStartTime(
@@ -1601,5 +1630,51 @@ public class GuardScheduleService {
                 .notes(s.getNotes())
                 .isOvertime(s.getIsOvertime())
                 .build();
+    }
+
+    /** Giờ bắt đầu và kết thúc chuẩn của một loại ca trực. */
+    private static LocalTime[] shiftTimes(ShiftType shiftType) {
+        return switch (shiftType) {
+            case SHIFT_MORNING -> new LocalTime[]{LocalTime.of(6, 0), LocalTime.of(14, 0)};
+            case SHIFT_AFTERNOON -> new LocalTime[]{LocalTime.of(14, 0), LocalTime.of(22, 0)};
+            case SHIFT_NIGHT -> new LocalTime[]{LocalTime.of(22, 0), LocalTime.of(6, 0)};
+        };
+    }
+
+    /** Ca trực được coi là đã qua giờ nếu thời điểm bắt đầu ca không còn ở tương lai so với {@code nowLocal}. */
+    private static boolean isShiftStartPast(LocalDate shiftDate, LocalTime startTime, LocalDateTime nowLocal) {
+        if (shiftDate == null || startTime == null) {
+            return false;
+        }
+        return !LocalDateTime.of(shiftDate, startTime).isAfter(nowLocal);
+    }
+
+    /** Kiểm tra trong [startDate, endDate] có ít nhất một slot ca được yêu cầu chưa qua giờ bắt đầu. */
+    private static boolean hasUpcomingWizardSlot(
+            LocalDate startDate,
+            LocalDate endDate,
+            LocalDateTime nowLocal,
+            int nMorning,
+            int nAfternoon,
+            int nNight,
+            boolean customSunday,
+            Integer suM,
+            Integer suA,
+            Integer suN
+    ) {
+        LocalDate d = startDate;
+        while (!d.isAfter(endDate)) {
+            boolean isSunday = d.getDayOfWeek() == DayOfWeek.SUNDAY;
+            int dayM = (isSunday && customSunday && suM != null) ? suM : nMorning;
+            int dayA = (isSunday && customSunday && suA != null) ? suA : nAfternoon;
+            int dayN = (isSunday && customSunday && suN != null) ? suN : nNight;
+            if ((dayM > 0 && !isShiftStartPast(d, shiftTimes(ShiftType.SHIFT_MORNING)[0], nowLocal))
+                    || (dayA > 0 && !isShiftStartPast(d, shiftTimes(ShiftType.SHIFT_AFTERNOON)[0], nowLocal))
+                    || (dayN > 0 && !isShiftStartPast(d, shiftTimes(ShiftType.SHIFT_NIGHT)[0], nowLocal))) {
+                return true;
+            }
+            d = d.plusDays(1);
+        }
+        return false;
     }
 }

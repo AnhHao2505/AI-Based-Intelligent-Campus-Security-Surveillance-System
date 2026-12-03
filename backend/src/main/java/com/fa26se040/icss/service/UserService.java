@@ -98,6 +98,9 @@ public class UserService {
 
     // Báo AI Service làm mới kho khuôn mặt sau commit (dùng chung với luồng khách)
     private final AiFaceCacheRefreshNotifier aiFaceCacheRefreshNotifier;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiAccessCacheInvalidationNotifier aiAccessCacheInvalidationNotifier;
     // BE-06: độ dài mật khẩu tạm = max(12, PASSWORD_MIN_LENGTH)
     private final SystemConfigService systemConfigService;
     // Lọc theo lô ở màn Cấp truy cập: tên file và luồng của lô đọc từ audit IMPORT / USER_IMPORT_BATCH
@@ -430,6 +433,9 @@ public class UserService {
     void notifyAiServiceRefreshCache() {
         if (aiFaceCacheRefreshNotifier != null) {
             aiFaceCacheRefreshNotifier.notifyAfterCommit();
+        }
+        if (aiAccessCacheInvalidationNotifier != null) {
+            aiAccessCacheInvalidationNotifier.notifyAfterCommit(null);
         }
     }
 

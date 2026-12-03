@@ -48,6 +48,9 @@ public class AreaAssignedPersonnelService {
     private final AuditService auditService;
     private final SystemConfigService systemConfigService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiAccessCacheInvalidationNotifier aiAccessCacheInvalidationNotifier;
+
     @Transactional(readOnly = true)
     public List<AssignedPersonnelResponse> getByArea(UUID areaId, AssignedPersonnelStatus status) {
         // Cho phép xem lịch sử cả khi khu vực đã ngừng hoạt động
@@ -147,6 +150,10 @@ public class AreaAssignedPersonnelService {
                 actor
         );
 
+        if (aiAccessCacheInvalidationNotifier != null && user.getUserCode() != null) {
+            aiAccessCacheInvalidationNotifier.notifyAfterCommit(List.of(user.getUserCode()));
+        }
+
         return mapToResponse(saved, now);
     }
 
@@ -213,6 +220,10 @@ public class AreaAssignedPersonnelService {
                 actor
         );
 
+        if (aiAccessCacheInvalidationNotifier != null && saved.getUser() != null && saved.getUser().getUserCode() != null) {
+            aiAccessCacheInvalidationNotifier.notifyAfterCommit(List.of(saved.getUser().getUserCode()));
+        }
+
         return mapToResponse(saved, now);
     }
 
@@ -250,6 +261,9 @@ public class AreaAssignedPersonnelService {
         }
         if (!aps.isEmpty()) {
             log.info("Revoked {} assigned personnel records of user {} by {}: {}", aps.size(), userId, actor.getEmail(), reason);
+            if (aiAccessCacheInvalidationNotifier != null && aps.get(0).getUser() != null && aps.get(0).getUser().getUserCode() != null) {
+                aiAccessCacheInvalidationNotifier.notifyAfterCommit(List.of(aps.get(0).getUser().getUserCode()));
+            }
         }
         return aps.size();
     }
