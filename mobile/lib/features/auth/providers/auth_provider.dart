@@ -13,6 +13,8 @@ class AuthProvider with ChangeNotifier {
   bool _isLoading = false;
   String? _errorMessage;
   bool _isInitialized = false;
+  String? _sessionNotice;
+  Future<void>? _expiring;
 
   /// Dọn phiên bảo vệ (STOMP, foreground service, sự cố, ca) trước khi xoá token — xem GuardSessionTeardown.
   final Future<void> Function()? beforeClearAuth;
@@ -24,6 +26,13 @@ class AuthProvider with ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   bool get isInitialized => _isInitialized;
+
+  /// Lấy (và xoá) thông báo cần hiện ở màn đăng nhập sau khi phiên bị máy chủ từ chối.
+  String? consumeSessionNotice() {
+    final notice = _sessionNotice;
+    _sessionNotice = null;
+    return notice;
+  }
 
   // Restore session on app launch
   Future<void> restoreSession() async {
@@ -42,6 +51,11 @@ class AuthProvider with ChangeNotifier {
           if (res.data != null) {
             _user = UserModel.fromJson(res.data);
             await StorageHelper.saveUser(_user!);
+          }
+        } on DioException catch (e) {
+          // 401: máy chủ không nhận token này nữa → đăng xuất. Lỗi khác (mất mạng, 5xx): giữ phiên offline
+          if (e.response?.statusCode == 401) {
+            await expireSession();
           }
         } catch (_) {
           // Token might be offline or temporary network issue; keep offline session
@@ -116,6 +130,7 @@ class AuthProvider with ChangeNotifier {
 
         _user = loggedInUser;
         _errorMessage = null;
+        _sessionNotice = null;
         _isLoading = false;
         notifyListeners();
         return true;
@@ -137,8 +152,19 @@ class AuthProvider with ChangeNotifier {
     return false;
   }
 
+  /// Máy chủ từ chối token đang dùng (401): đăng xuất như bấm nút, kèm thông báo cho màn đăng nhập.
+  /// Nhiều nơi gọi cùng lúc (interceptor, restoreSession) thì chỉ đăng xuất một lần.
+  Future<void> expireSession() {
+    final running = _expiring;
+    if (running != null) return running;
+    if (_user == null) return Future<void>.value();
+    final future = logout(notice: ApiClient.sessionExpiredMessage);
+    _expiring = future;
+    return future.whenComplete(() => _expiring = null);
+  }
+
   // Logout
-  Future<void> logout() async {
+  Future<void> logout({String? notice}) async {
     _isLoading = true;
     notifyListeners();
 
@@ -156,6 +182,7 @@ class AuthProvider with ChangeNotifier {
     await LocalNotificationService.instance.cancelAll();
     _user = null;
     _errorMessage = null;
+    _sessionNotice = notice;
     _isLoading = false;
     notifyListeners();
   }
