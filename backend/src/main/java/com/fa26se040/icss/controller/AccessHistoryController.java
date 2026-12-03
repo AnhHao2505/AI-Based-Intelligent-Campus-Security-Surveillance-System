@@ -1,5 +1,6 @@
 package com.fa26se040.icss.controller;
 
+import com.fa26se040.icss.dto.accesslog.AccessAreaOption;
 import com.fa26se040.icss.dto.accesslog.AccessHistoryItem;
 import com.fa26se040.icss.dto.accesslog.MyAccessHistoryItem;
 import com.fa26se040.icss.dto.common.ApiResponse;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -33,14 +35,27 @@ public class AccessHistoryController {
     @GetMapping("/my")
     @PreAuthorize("hasAnyRole('NORMAL_USER', 'FACILITY_MANAGER', 'ADMIN')")
     public ResponseEntity<ApiResponse<Page<MyAccessHistoryItem>>> getMyHistory(
+            @RequestParam(required = false) UUID areaId,
+            @RequestParam(required = false) AccessResult accessResult,
+            @RequestParam(required = false) String search,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             Authentication authentication
     ) {
-        Page<MyAccessHistoryItem> result = accessHistoryService.getMyHistory(authentication.getName(), from, to, page, size);
+        Page<MyAccessHistoryItem> result = accessHistoryService.getMyHistory(
+                authentication.getName(), areaId, accessResult, search, from, to, page, size);
         return ResponseEntity.ok(ApiResponse.success(result, "Lấy lịch sử ra vào thành công"));
+    }
+
+    /** Danh sách khu vực xuất hiện trong lịch sử của chính người dùng để làm dropdown lọc. */
+    @GetMapping("/my/area-options")
+    @PreAuthorize("hasAnyRole('NORMAL_USER', 'FACILITY_MANAGER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<List<AccessAreaOption>>> getMyAreaOptions(Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.success(
+                accessHistoryService.getMyAreaOptions(authentication.getName()),
+                "Lấy danh sách khu vực thành công"));
     }
 
     /** Lịch sử toàn hệ thống, lọc theo khu vực, camera, mã người, kết quả, khoảng thời gian. */

@@ -28,11 +28,14 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -358,8 +361,8 @@ class GuardScheduleServiceTest {
     @Test
     @DisplayName("Tự động sinh ca từ Wizard - Phân bổ công bằng đều 5 ca/tuần cho 12 bảo vệ (tổng 60 ca)")
     void testGenerateShiftsFromWizard_FairLoadBalancing() {
-        LocalDate startDate = LocalDate.of(2026, 9, 28); // Monday
-        LocalDate endDate = LocalDate.of(2026, 10, 4);   // Sunday
+        LocalDate startDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate endDate = startDate.plusDays(6);   // Sunday
 
         List<User> guards = new java.util.ArrayList<>();
         List<UUID> guardIds = new java.util.ArrayList<>();
@@ -416,8 +419,8 @@ class GuardScheduleServiceTest {
     @Test
     @DisplayName("Tự động sinh ca - Đảm bảo ca Đêm luôn có người trực thay (người nghỉ hôm nay không bị dồn hết vào sáng mai)")
     void testGenerateShiftsFromWizard_NightShiftHasAvailableSubstitutes() {
-        LocalDate startDate = LocalDate.of(2026, 9, 28); // Monday
-        LocalDate endDate = LocalDate.of(2026, 10, 4);   // Sunday
+        LocalDate startDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate endDate = startDate.plusDays(6);   // Sunday
 
         // 15 guards (tương đương Đội 2)
         List<User> guards = new java.util.ArrayList<>();
@@ -688,7 +691,7 @@ class GuardScheduleServiceTest {
                 .thenReturn(AuditActor.system("GUARD_SCHEDULE_SERVICE"));
 
         UUID shiftId = UUID.randomUUID();
-        LocalDate date = LocalDate.of(2026, 11, 26);
+        LocalDate date = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1);
         GuardShiftCreateRequest createReq = GuardShiftCreateRequest.builder()
                 .guardId(guardUser.getId())
                 .shiftDate(date)
@@ -896,5 +899,121 @@ class GuardScheduleServiceTest {
         assertEquals(OffsetDateTime.of(nextDay, LocalTime.of(6, 0), vnOffset), overnightShift.getCheckOutAt());
         assertEquals("[Hệ thống tự đóng ca do quá hạn check-out]", overnightShift.getNotes());
         verify(shiftRepository).save(overnightShift);
+    }
+
+    @Test
+    @DisplayName("createShift từ chối khi ngày trực ở trong quá khứ hoặc đã qua giờ bắt đầu ca")
+    void testCreateShift_PastDateOrPastStartTime_Throws() {
+        LocalDateTime nowVn = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        when(userRepository.findById(guardUser.getId())).thenReturn(Optional.of(guardUser));
+
+        GuardShiftCreateRequest pastDateReq = GuardShiftCreateRequest.builder()
+                .guardId(guardUser.getId())
+                .shiftDate(nowVn.toLocalDate().minusDays(1))
+                .shiftType(ShiftType.SHIFT_NIGHT)
+                .startTime(LocalTime.of(22, 0))
+                .endTime(LocalTime.of(6, 0))
+                .build();
+
+        IllegalArgumentException pastDateEx = assertThrows(IllegalArgumentException.class,
+                () -> guardScheduleService.createShift(pastDateReq));
+        assertTrue(pastDateEx.getMessage().contains("đã qua"));
+
+        LocalDateTime tenMinutesAgo = nowVn.minusMinutes(10);
+        GuardShiftCreateRequest pastTimeReq = GuardShiftCreateRequest.builder()
+                .guardId(guardUser.getId())
+                .shiftDate(tenMinutesAgo.toLocalDate())
+                .shiftType(ShiftType.SHIFT_MORNING)
+                .startTime(tenMinutesAgo.toLocalTime())
+                .endTime(tenMinutesAgo.plusHours(8).toLocalTime())
+                .build();
+
+        IllegalArgumentException pastTimeEx = assertThrows(IllegalArgumentException.class,
+                () -> guardScheduleService.createShift(pastTimeReq));
+        assertTrue(pastTimeEx.getMessage().contains("đã qua"));
+        verify(shiftRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("generateShiftsFromWizard từ chối khi ngày bắt đầu trong quá khứ hoặc mọi ca đều đã qua giờ")
+    void testGenerateShiftsFromWizard_PastDateOrAllSlotsPast_Throws() {
+        LocalDateTime nowVn = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalDate today = nowVn.toLocalDate();
+
+        com.fa26se040.icss.dto.guard.WizardGenerateShiftsRequest pastStartReq =
+                com.fa26se040.icss.dto.guard.WizardGenerateShiftsRequest.builder()
+                        .startDate(today.minusDays(1))
+                        .endDate(today.plusDays(2))
+                        .memberGuardIds(List.of(guardUser.getId()))
+                        .morningDemand(2)
+                        .afternoonDemand(2)
+                        .nightDemand(2)
+                        .build();
+
+        IllegalArgumentException pastStartEx = assertThrows(IllegalArgumentException.class,
+                () -> guardScheduleService.generateShiftsFromWizard(pastStartReq));
+        assertTrue(pastStartEx.getMessage().contains("quá khứ"));
+
+        // Nếu hiện tại đã qua 06:00 (ca sáng hôm nay), chọn chỉ hôm nay với mình nhu cầu ca sáng -> phải từ chối
+        if (!nowVn.toLocalTime().isBefore(LocalTime.of(6, 0))) {
+            when(userRepository.findAllById(List.of(guardUser.getId()))).thenReturn(List.of(guardUser));
+            com.fa26se040.icss.dto.guard.WizardGenerateShiftsRequest allPastReq =
+                    com.fa26se040.icss.dto.guard.WizardGenerateShiftsRequest.builder()
+                            .startDate(today)
+                            .endDate(today)
+                            .memberGuardIds(List.of(guardUser.getId()))
+                            .morningDemand(2)
+                            .afternoonDemand(0)
+                            .nightDemand(0)
+                            .build();
+
+            IllegalArgumentException allPastEx = assertThrows(IllegalArgumentException.class,
+                    () -> guardScheduleService.generateShiftsFromWizard(allPastReq));
+            assertTrue(allPastEx.getMessage().contains("đã qua giờ bắt đầu"));
+        }
+        verify(shiftRepository, never()).deleteAll(any());
+        verify(shiftRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("generateShiftsFromWizard bắt đầu từ hôm nay bỏ qua các ca hôm nay đã qua giờ bắt đầu")
+    void testGenerateShiftsFromWizard_StartingToday_SkipsPastSlotsOnToday() {
+        LocalDateTime nowVn = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalDate today = nowVn.toLocalDate();
+        LocalDate tomorrow = today.plusDays(1);
+
+        List<User> guards = new java.util.ArrayList<>();
+        List<UUID> guardIds = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID gId = UUID.randomUUID();
+            guardIds.add(gId);
+            guards.add(User.builder()
+                    .id(gId)
+                    .fullName("Guard " + i)
+                    .email("guard" + i + "@fpt.edu.vn")
+                    .role(Role.GUARD)
+                    .build());
+        }
+
+        when(userRepository.findAllById(guardIds)).thenReturn(guards);
+        when(shiftRepository.save(any(GuardShift.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        com.fa26se040.icss.dto.guard.WizardGenerateShiftsRequest request =
+                com.fa26se040.icss.dto.guard.WizardGenerateShiftsRequest.builder()
+                        .startDate(today)
+                        .endDate(tomorrow)
+                        .memberGuardIds(guardIds)
+                        .morningDemand(2)
+                        .afternoonDemand(2)
+                        .nightDemand(2)
+                        .hasSundayCustom(false)
+                        .build();
+
+        List<GuardShiftDto> created = guardScheduleService.generateShiftsFromWizard(request);
+        assertFalse(created.isEmpty());
+        for (GuardShiftDto dto : created) {
+            assertTrue(LocalDateTime.of(dto.getShiftDate(), dto.getStartTime()).isAfter(nowVn),
+                    "Không được sinh ca có giờ bắt đầu <= hiện tại: " + dto.getShiftDate() + " " + dto.getStartTime());
+        }
     }
 }

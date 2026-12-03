@@ -15,7 +15,7 @@ createRoot(document.getElementById('root')).render(
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <App />
-          <Toaster position="top-right" richColors closeButton />
+          <Toaster position="bottom-left" richColors closeButton />
         </BrowserRouter>
       </QueryClientProvider>
     </ErrorBoundary>

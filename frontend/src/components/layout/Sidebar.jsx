@@ -23,7 +23,6 @@ import {
 	UserPlus,
 	Camera,
 	Film,
-	AlertTriangle,
 	FileText,
 	UserRound,
 } from "lucide-react";
@@ -182,41 +181,34 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 			);
 		}
 
-		if (isAdmin) {
-			items.push(
-				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
-			);
-		}
-
-		if (isFacilityManager || isAdmin) {
-			items.push(
-				{ to: "/admin/areas", label: "Quản lý khuôn viên", Icon: MapPin },
-				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
-				{ to: "/admin/access-history", label: "Lịch sử vào khu vực", Icon: History },
-				{ to: "/incidents", label: "Tra cứu sự cố", Icon: AlertTriangle },
-				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
-			);
-		}
-
 		if (isFacilityManager) {
 			items.push(
-				{ to: "/guest-visits", label: "Khách của tôi", Icon: UserPlus },
-				{ to: "/notifications", label: "Thông báo", Icon: Bell, hasUnread: true },
 				{ to: "/admin/access-requests", label: "Phê duyệt yêu cầu", Icon: ClipboardCheck },
+				{ to: "/admin/areas", label: "Quản lý khuôn viên", Icon: MapPin },
+				{ to: "/admin/access-history", label: "Lịch sử vào khu vực và sự cố", Icon: History },
 				{ to: "/admin/guard-teams", label: "Quản lý Đội bảo vệ", Icon: CalendarClock },
+				{ to: "/notifications", label: "Thông báo", Icon: Bell, hasUnread: true },
 				{ to: "/fm/access-levels", label: "Cấp truy cập người dùng", Icon: ShieldCheck },
+				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
+				{ to: "/guest-visits", label: "Khách của tôi", Icon: UserPlus },
+				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 				{ to: "/admin/audit-logs", label: "Nhật ký kiểm toán", Icon: History },
 			);
 		}
 
 		if (isAdmin) {
 			items.push(
-				{ to: "/notifications", label: "Thông báo", Icon: Bell, hasUnread: true },
+				{ to: "/admin/areas", label: "Quản lý khuôn viên", Icon: MapPin },
 				{ to: "/admin/accounts", label: "Quản lý tài khoản", Icon: Users },
+				{ to: "/admin/access-history", label: "Lịch sử vào khu vực và sự cố", Icon: History },
+				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
+				{ to: "/notifications", label: "Thông báo", Icon: Bell, hasUnread: true },
+				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
+				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
 				{ to: "/admin/guest-photos", label: "Ảnh khách", Icon: Camera },
-				{ to: "/admin/audit-logs", label: "Nhật ký kiểm toán", Icon: History },
 				{ to: "/admin/system-configurations", label: "Cấu hình hệ thống", Icon: Sliders },
 				{ to: "/admin/reason-catalogs", label: "Danh mục lý do", Icon: Tag },
+				{ to: "/admin/audit-logs", label: "Nhật ký kiểm toán", Icon: History },
 			);
 		}
 

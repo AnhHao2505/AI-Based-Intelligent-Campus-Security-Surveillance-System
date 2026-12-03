@@ -58,7 +58,7 @@ public class CameraAccessLogResponse {
                 .colorCode(log.getAccessResult() != null ? log.getAccessResult().getColorCode() : null)
                 .accessSource(log.getAccessSource())
                 .sourceReferenceId(log.getSourceReferenceId())
-                .reasonDetails(log.getReasonDetails())
+                .reasonDetails(com.fa26se040.icss.service.CameraAccessLogService.stripRoiEntryPrefix(log.getReasonDetails()))
                 .loggedAt(log.getLoggedAt())
                 .build();
     }

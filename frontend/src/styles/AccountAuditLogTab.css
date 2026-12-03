@@ -104,7 +104,8 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	padding: 12px 4px;
+	padding: 12px 16px;
+	border-top: 1px solid var(--theme-border);
 	color: var(--theme-text-secondary);
 	font-size: 13px;
 }
@@ -112,4 +113,104 @@
 .aal-container .pagination-actions {
 	display: flex;
 	gap: 8px;
+}
+
+/* Card & Table — khớp với AuditLogPage.css (vốn scope dưới .audit-log-page) */
+.aal-container .section-card {
+	background: var(--theme-bg-surface);
+	border: 1px solid var(--theme-border);
+	border-radius: 6px;
+	box-shadow: var(--theme-card-shadow, 0 1px 3px rgba(0, 0, 0, 0.05));
+	overflow: hidden;
+}
+
+.aal-container .table-wrapper {
+	width: 100%;
+	overflow-x: auto;
+}
+
+.aal-container .data-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+}
+
+.aal-container .data-table th {
+	text-align: left;
+	padding: 12px 16px;
+	background: var(--theme-bg-page);
+	color: var(--theme-text-secondary);
+	font-weight: 600;
+	font-size: 11px;
+	letter-spacing: 0.5px;
+	text-transform: uppercase;
+	border-bottom: 1px solid var(--theme-border);
+	white-space: nowrap;
+}
+
+.aal-container .data-table td {
+	padding: 12px 16px;
+	border-bottom: 1px solid var(--theme-border);
+	color: var(--theme-text-primary);
+	font-size: 13px;
+	line-height: 1.45;
+	vertical-align: top;
+}
+
+.aal-container .data-table th:first-child,
+.aal-container .data-table td:first-child,
+.aal-container .data-table th:last-child,
+.aal-container .data-table td:last-child {
+	white-space: nowrap;
+}
+
+.aal-container .data-table tr:hover td {
+	background: var(--brand-subtle);
+}
+
+.aal-container .data-table tr:last-child td {
+	border-bottom: none;
+}
+
+.aal-container .flex-col-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	align-items: flex-start;
+}
+
+.aal-container .font-semibold {
+	font-weight: 600;
+	color: var(--theme-text-primary);
+	font-size: 13px;
+}
+
+.aal-container .text-muted {
+	color: var(--theme-text-muted);
+	font-size: 12px;
+}
+
+.aal-container .text-muted-wrap {
+	color: var(--theme-text-muted);
+	white-space: normal;
+	line-height: 1.4;
+	font-size: 12px;
+	word-break: break-word;
+}
+
+.aal-container .audit-detail-rules {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	font-size: 12px;
+	line-height: 1.45;
+	min-width: 240px;
+}
+
+.aal-container .audit-detail-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 6px;
+	line-height: 1.45;
 }

@@ -7,10 +7,10 @@ import AccessResultBadge from "../../components/accessHistory/AccessResultBadge"
 import { searchAccessHistory } from "../../services/accessHistoryService";
 import { getAreas } from "../../services/areaService";
 import {
-	ACCESS_RESULT_OPTIONS,
 	dateRangeError,
 	defaultDateRange,
 	placeholderUserCodeLabel,
+	stripRoiEntryPrefix,
 	toRangeParams,
 } from "../../utils/accessHistoryHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
@@ -18,17 +18,25 @@ import { formatDateTime } from "../../utils/formatDateTime";
 const PAGE_SIZE = 20;
 
 /**
- * Lịch sử ra vào toàn hệ thống (FACILITY_MANAGER, ADMIN) — GET /api/access-history.
- * Lọc theo khu vực, mã người dùng, kết quả, khoảng ngày. GUARD xem theo camera ở tab Nhật ký của camera.
+ * Tab Truy cập hợp lệ toàn hệ thống (FACILITY_MANAGER, ADMIN) — GET /api/access-history.
+ * Chỉ hiển thị các lượt hợp lệ; lọc theo khu vực, mã người dùng, khoảng ngày.
  */
-export default function AccessHistoryAdminPage() {
-	const [areaOptions, setAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
-	const [areaId, setAreaId] = useState("");
+export default function AccessHistoryAdminPage({
+	embedded = false,
+	areaOptions: externalAreaOptions,
+	sharedFilters,
+}) {
+	const [localAreaOptions, setLocalAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
+	const [localAreaId, setLocalAreaId] = useState("");
 	const [userCodeInput, setUserCodeInput] = useState("");
 	const [userCode, setUserCode] = useState("");
-	const [accessResult, setAccessResult] = useState("");
-	const [fromDate, setFromDate] = useState(() => defaultDateRange().from);
-	const [toDate, setToDate] = useState(() => defaultDateRange().to);
+	const [localFromDate, setLocalFromDate] = useState(() => defaultDateRange().from);
+	const [localToDate, setLocalToDate] = useState(() => defaultDateRange().to);
+
+	const areaOptions = externalAreaOptions ?? localAreaOptions;
+	const areaId = sharedFilters ? sharedFilters.areaId : localAreaId;
+	const fromDate = sharedFilters ? sharedFilters.fromDate : localFromDate;
+	const toDate = sharedFilters ? sharedFilters.toDate : localToDate;
 
 	const [logs, setLogs] = useState([]);
 	const [page, setPage] = useState(0);
@@ -40,11 +48,12 @@ export default function AccessHistoryAdminPage() {
 	const rangeError = dateRangeError(fromDate, toDate);
 
 	useEffect(() => {
+		if (externalAreaOptions) return;
 		const fetchAreas = async () => {
 			try {
-				const res = await getAreas({ size: 100 });
+				const res = await getAreas({ size: 200 });
 				const areas = res?.content || [];
-				setAreaOptions([
+				setLocalAreaOptions([
 					{ value: "", label: "Tất cả khu vực" },
 					...areas.map((a) => ({ value: a.id, label: a.name })),
 				]);
@@ -53,7 +62,7 @@ export default function AccessHistoryAdminPage() {
 			}
 		};
 		fetchAreas();
-	}, []);
+	}, [externalAreaOptions]);
 
 	// Gõ mã người dùng: chờ 400ms rồi mới lọc
 	useEffect(() => {
@@ -72,7 +81,7 @@ export default function AccessHistoryAdminPage() {
 			const res = await searchAccessHistory({
 				areaId,
 				userCode,
-				accessResult,
+				accessResult: "AUTHORIZED_PERSON",
 				...toRangeParams(fromDate, toDate),
 				page,
 				size: PAGE_SIZE,
@@ -81,30 +90,49 @@ export default function AccessHistoryAdminPage() {
 			setTotalPages(res?.totalPages || 0);
 			setTotalElements(res?.totalElements || 0);
 		} catch (err) {
-			setError(err?.message || "Không tải được lịch sử vào khu vực");
+			setError(err?.message || "Không tải được lịch sử truy cập hợp lệ");
 			setLogs([]);
 		} finally {
 			setLoading(false);
 		}
-	}, [areaId, userCode, accessResult, fromDate, toDate, page, rangeError]);
+	}, [areaId, userCode, fromDate, toDate, page, rangeError]);
 
 	useEffect(() => {
 		loadLogs();
 	}, [loadLogs]);
 
-	const onFilter = (setter) => (e) => {
-		setter(e.target.value);
+	const handleAreaChange = (e) => {
+		const val = e.target.value;
+		if (sharedFilters) sharedFilters.setAreaId(val);
+		else setLocalAreaId(val);
+		setPage(0);
+	};
+
+	const handleFromChange = (e) => {
+		const val = e.target.value;
+		if (sharedFilters) sharedFilters.setFromDate(val);
+		else setLocalFromDate(val);
+		setPage(0);
+	};
+
+	const handleToChange = (e) => {
+		const val = e.target.value;
+		if (sharedFilters) sharedFilters.setToDate(val);
+		else setLocalToDate(val);
 		setPage(0);
 	};
 
 	const resetFilters = () => {
-		const range = defaultDateRange();
-		setAreaId("");
+		if (sharedFilters) {
+			sharedFilters.resetShared();
+		} else {
+			const range = defaultDateRange();
+			setLocalAreaId("");
+			setLocalFromDate(range.from);
+			setLocalToDate(range.to);
+		}
 		setUserCodeInput("");
 		setUserCode("");
-		setAccessResult("");
-		setFromDate(range.from);
-		setToDate(range.to);
 		setPage(0);
 	};
 
@@ -133,21 +161,21 @@ export default function AccessHistoryAdminPage() {
 		{ key: "areaName", title: "Khu vực", render: (v) => v || "—" },
 		{ key: "cameraCode", title: "Camera", isCode: true, width: "130px" },
 		{ key: "accessResult", title: "Kết quả", width: "130px", render: (v) => <AccessResultBadge result={v} /> },
-		{ key: "reasonDetails", title: "Lý do", render: (v) => <span className="ahp-muted">{v || "—"}</span> },
+		{ key: "reasonDetails", title: "Lý do", render: (v) => <span className="ahp-muted">{stripRoiEntryPrefix(v) || "—"}</span> },
 	];
 
 	const renderBody = () => {
 		if (rangeError) {
 			return <EmptyState icon={History} title="Khoảng ngày không hợp lệ" description={rangeError} />;
 		}
-		if (loading) return <LoadingState text="Đang tải lịch sử vào khu vực..." />;
+		if (loading) return <LoadingState text="Đang tải lịch sử truy cập hợp lệ..." />;
 		if (error) return <ErrorState message={error} onRetry={loadLogs} />;
 		if (logs.length === 0) {
 			return (
 				<EmptyState
 					icon={History}
-					title="Không có lượt vào nào"
-					description="Không có bản ghi khớp bộ lọc trong khoảng ngày đã chọn."
+					title="Không có lượt truy cập hợp lệ nào"
+					description="Không có bản ghi truy cập hợp lệ khớp bộ lọc trong khoảng ngày đã chọn."
 				/>
 			);
 		}
@@ -166,33 +194,38 @@ export default function AccessHistoryAdminPage() {
 		);
 	};
 
+	const panel = (
+		<>
+			<div className="ahp-toolbar">
+				<Select label="Khu vực" value={areaId} onChange={handleAreaChange} options={areaOptions} />
+				<Input
+					label="Mã người dùng"
+					value={userCodeInput}
+					onChange={(e) => setUserCodeInput(e.target.value)}
+					placeholder="VD: SV-001"
+					icon={Search}
+				/>
+				<Input label="Từ ngày" type="date" value={fromDate} onChange={handleFromChange} />
+				<Input label="Đến ngày" type="date" value={toDate} onChange={handleToChange} error={rangeError || undefined} />
+				<div className="ahp-toolbar__actions">
+					<Button variant="secondary" icon={RotateCcw} onClick={resetFilters}>
+						Đặt lại
+					</Button>
+				</div>
+			</div>
+			<div className="ahp-body">{renderBody()}</div>
+		</>
+	);
+
+	if (embedded) return panel;
+
 	return (
 		<div className="ahp-container">
 			<PageHeader
-				title="Lịch sử vào khu vực"
-				description="Các lượt camera nhận diện tại mọi khu vực, gồm cả lượt bị từ chối."
+				title="Truy cập hợp lệ"
+				description="Các lượt ra vào khu vực được hệ thống xác nhận hợp lệ."
 			/>
-			<div className="ahp-card">
-				<div className="ahp-toolbar">
-					<Select label="Khu vực" value={areaId} onChange={onFilter(setAreaId)} options={areaOptions} />
-					<Input
-						label="Mã người dùng"
-						value={userCodeInput}
-						onChange={(e) => setUserCodeInput(e.target.value)}
-						placeholder="VD: SV-001"
-						icon={Search}
-					/>
-					<Select label="Kết quả" value={accessResult} onChange={onFilter(setAccessResult)} options={ACCESS_RESULT_OPTIONS} />
-					<Input label="Từ ngày" type="date" value={fromDate} onChange={onFilter(setFromDate)} />
-					<Input label="Đến ngày" type="date" value={toDate} onChange={onFilter(setToDate)} error={rangeError || undefined} />
-					<div className="ahp-toolbar__actions">
-						<Button variant="secondary" icon={RotateCcw} onClick={resetFilters}>
-							Đặt lại
-						</Button>
-					</div>
-				</div>
-				<div className="ahp-body">{renderBody()}</div>
-			</div>
+			<div className="ahp-card">{panel}</div>
 		</div>
 	);
 }

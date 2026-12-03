@@ -619,7 +619,19 @@ export function SecuritySurveillancePage() {
 	const [statusNotification, setStatusNotification] = useState(null);
 	const [evidenceModalAlert, setEvidenceModalAlert] = useState(null);
 	const [evidenceModalTab, setEvidenceModalTab] = useState("image"); // "image" | "video"
+	const [isEvidenceImageZoomed, setIsEvidenceImageZoomed] = useState(false);
 	const evidencePlayerRef = useRef(null);
+	const formattedEvidenceImageUrl = useMemo(
+		() => formatEvidenceImageUrl(evidenceModalAlert?.imageUrl),
+		[evidenceModalAlert?.imageUrl],
+	);
+	const { url: resolvedEvidenceImageUrl } = useAuthorizedImage(
+		formattedEvidenceImageUrl,
+	);
+
+	useEffect(() => {
+		setIsEvidenceImageZoomed(false);
+	}, [evidenceModalAlert?.id, evidenceModalTab]);
 
 	const cameraAreaByCode = useMemo(() => {
 		const areaMap = {};
@@ -708,7 +720,9 @@ export function SecuritySurveillancePage() {
 	useEffect(() => {
 		const handleKeyDown = (e) => {
 			if (e.key === "Escape") {
-				if (isCategoryDropdownOpen) {
+				if (isEvidenceImageZoomed) {
+					setIsEvidenceImageZoomed(false);
+				} else if (isCategoryDropdownOpen) {
 					setIsCategoryDropdownOpen(false);
 				} else if (evidenceModalAlert) {
 					setEvidenceModalAlert(null);
@@ -733,7 +747,7 @@ export function SecuritySurveillancePage() {
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [isTheaterMode, evidenceModalAlert, evidenceModalTab, isCategoryDropdownOpen]);
+	}, [isTheaterMode, evidenceModalAlert, evidenceModalTab, isCategoryDropdownOpen, isEvidenceImageZoomed]);
 
 	// Đồng bộ class body.soc-theater-active để ẩn chat/menu nổi và khóa nền tối toàn màn hình
 	useEffect(() => {
@@ -2790,6 +2804,17 @@ export function SecuritySurveillancePage() {
 										alt="Ảnh bằng chứng vi phạm an ninh"
 										className="soc-evidence-full-img"
 									/>
+									{resolvedEvidenceImageUrl && (
+										<button
+											type="button"
+											className="soc-evidence-zoom-btn"
+											onClick={() => setIsEvidenceImageZoomed(true)}
+											title="Phóng to ảnh"
+											aria-label="Phóng to ảnh bằng chứng"
+										>
+											<Maximize2 size={16} />
+										</button>
+									)}
 								</div>
 							) : (
 								<div className="soc-evidence-video-container">
@@ -2960,39 +2985,33 @@ export function SecuritySurveillancePage() {
 										<span>Đã ghi nhận</span>
 									</span>
 								)}
-								<button
-									type="button"
-									className="btn-soc-download-clip"
-									onClick={() => {
-										if (evidenceModalTab !== "video") {
-											handleSwitchModalTab("video");
-											return;
-										}
-										const info = evidencePlayerRef.current?.getPlaybackInfo?.();
-										if (!info?.srcUrl) {
-											triggerNotification("Chưa có đoạn video phát lại để tải về.");
-											return;
-										}
-										const cam =
-											resolveCameraCodeLabel(evidenceModalAlert) || "camera";
-										const link = document.createElement("a");
-										link.href = info.srcUrl;
-										link.download = `evidence-${cam}-${info.anchorMs || Date.now()}.mp4`;
-										link.target = "_blank";
-										link.rel = "noopener noreferrer";
-										document.body.appendChild(link);
-										link.click();
-										document.body.removeChild(link);
-									}}
-									title={
-										evidenceModalTab === "video"
-											? "Tải đoạn video đang phát lại"
-											: "Chuyển sang tab Video để tải clip"
-									}
-								>
-									<Download size={13} />
-									<span>Tải clip</span>
-								</button>
+								{evidenceModalTab === "image" && (
+									<button
+										type="button"
+										className="btn-soc-download-clip"
+										disabled={!resolvedEvidenceImageUrl}
+										onClick={() => {
+											if (!resolvedEvidenceImageUrl) {
+												triggerNotification(
+													"Ảnh bằng chứng chưa sẵn sàng để tải xuống.",
+												);
+												return;
+											}
+											const cam =
+												resolveCameraCodeLabel(evidenceModalAlert) || "camera";
+											const link = document.createElement("a");
+											link.href = resolvedEvidenceImageUrl;
+											link.download = `evidence-${cam}-${Date.now()}.jpg`;
+											document.body.appendChild(link);
+											link.click();
+											document.body.removeChild(link);
+										}}
+										title="Tải ảnh bằng chứng"
+									>
+										<Download size={13} />
+										<span>Tải ảnh</span>
+									</button>
+								)}
 								{evidenceModalTab === "video" && (
 									<button
 										type="button"
@@ -3066,6 +3085,33 @@ export function SecuritySurveillancePage() {
 							</div>
 						</div>
 					</div>
+				</div>
+			)}
+
+			{/* Lightbox phóng to ảnh bằng chứng */}
+			{isEvidenceImageZoomed && resolvedEvidenceImageUrl && (
+				<div
+					className="soc-evidence-lightbox-backdrop"
+					onClick={() => setIsEvidenceImageZoomed(false)}
+					role="dialog"
+					aria-modal="true"
+					aria-label="Xem phóng to ảnh bằng chứng"
+				>
+					<button
+						type="button"
+						className="soc-evidence-lightbox-close"
+						onClick={() => setIsEvidenceImageZoomed(false)}
+						title="Thu nhỏ (ESC)"
+						aria-label="Đóng xem phóng to"
+					>
+						<X size={20} />
+					</button>
+					<img
+						src={resolvedEvidenceImageUrl}
+						alt="Ảnh bằng chứng phóng to"
+						className="soc-evidence-lightbox-img"
+						onClick={(e) => e.stopPropagation()}
+					/>
 				</div>
 			)}
 		</div>

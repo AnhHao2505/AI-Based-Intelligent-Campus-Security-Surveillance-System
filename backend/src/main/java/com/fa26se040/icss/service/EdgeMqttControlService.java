@@ -52,6 +52,7 @@ public class EdgeMqttControlService {
     public static final String TOPIC_CMD_INCIDENT_STOP = "campus/edge/cmd/incident-stop";
     public static final String TOPIC_CMD_CLOUD_RELAY = "campus/edge/cmd/cloud-relay";
     public static final String TOPIC_EVENTS_FACES = "campus/edge/events/faces";
+    public static final String TOPIC_EVENTS_ACCESS = "campus/edge/events/access";
 
     private final ObjectMapper objectMapper;
     private final String internalServiceKey;
@@ -232,6 +233,14 @@ public class EdgeMqttControlService {
                 "timestamp", System.currentTimeMillis()
         );
         publishInternal(TOPIC_EVENTS_FACES, evt, false);
+    }
+
+    public void publishAccessCacheInvalidate(java.util.Collection<String> userCodes) {
+        Map<String, Object> evt = new HashMap<>();
+        evt.put("action", "INVALIDATE_ACCESS");
+        evt.put("user_codes", userCodes != null ? java.util.List.copyOf(userCodes) : java.util.List.of());
+        evt.put("timestamp", System.currentTimeMillis());
+        publishInternal(TOPIC_EVENTS_ACCESS, evt, false);
     }
 
     private void publishInternal(String topic, Object body, boolean retained) {

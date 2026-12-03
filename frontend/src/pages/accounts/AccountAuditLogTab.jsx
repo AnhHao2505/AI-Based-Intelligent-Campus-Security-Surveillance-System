@@ -307,7 +307,8 @@ export default function AccountAuditLogTab({ subjectUser, onClearSubjectUser, in
 				</div>
 			)}
 
-			<div className="audit-filter-bar">
+			<div className="section-card">
+				<div className="audit-filter-bar">
 				<div className="aal-filter-row">
 					<div className="aal-chip-group" role="group" aria-label="Nhóm nhật ký">
 						{ACCOUNT_LOG_GROUPS.map((g) => (
@@ -510,6 +511,7 @@ export default function AccountAuditLogTab({ subjectUser, onClearSubjectUser, in
 					)}
 				</>
 			)}
+			</div>
 		</div>
 	);
 }

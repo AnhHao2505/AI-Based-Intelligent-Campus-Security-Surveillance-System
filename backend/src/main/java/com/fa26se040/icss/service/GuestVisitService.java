@@ -52,6 +52,9 @@ public class GuestVisitService {
     private final ObjectProvider<InAppNotificationService> notificationServiceProvider;
     // L3: huỷ lượt đã duyệt / thu hồi -> báo AI nạp lại kho khuôn mặt sau commit
     private final AiFaceCacheRefreshNotifier aiFaceCacheRefreshNotifier;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiAccessCacheInvalidationNotifier aiAccessCacheInvalidationNotifier;
     private final GuestPhotoService photoService;
 
     // ================================================================== tạo (BR-GV-01..06, 14..17)
@@ -345,6 +348,7 @@ public class GuestVisitService {
                 deleteAllBiometrics(visit, now, actor, "Lượt khách bị huỷ");
             }
             aiFaceCacheRefreshNotifier.notifyAfterCommit();
+            notifyGuestAccessInvalidated(visit);
         }
         return toResponse(visit);
     }
@@ -422,6 +426,9 @@ public class GuestVisitService {
                 .anyMatch(g -> g.getBiometricStatus() == GuestBiometricStatus.PHOTO_READY)) {
             aiFaceCacheRefreshNotifier.notifyAfterCommit();
         }
+        if (decision == GuestVisitStatus.APPROVED) {
+            notifyGuestAccessInvalidated(visit);
+        }
         // Host gắn ảnh ngay khi tạo lượt: chỉ lượt tạo trước thay đổi này (còn khách chưa có ảnh) mới cần nhắc.
         // Người gắn / thay ảnh là host (ADMIN không gắn ảnh nữa) -> nhắc host, mở Chi tiết lượt để gắn trước giờ bắt đầu
         long missingPhotos = visit.getGuests().stream()
@@ -482,6 +489,7 @@ public class GuestVisitService {
         // BR-GV-13, BR-194 (BR-GV-27): thu hồi -> hết quyền ngay (check-entry trả VISIT_NOT_ACTIVE, AI bỏ khách khỏi kho khuôn mặt);
         // ảnh + embedding giữ thêm GUEST_FACE_RETENTION_HOURS kể từ revokedAt rồi job mới xoá
         aiFaceCacheRefreshNotifier.notifyAfterCommit();
+        notifyGuestAccessInvalidated(visit);
         User host = visit.getHost();
         notifyAfterCommit(visit.getId(), NotificationType.GUEST_VISIT_REVOKED, "Lượt khách bị thu hồi",
                 "Lượt khách vào " + areaNames(visit) + " (" + InAppNotificationService.formatTimeRange(visit.getStartTime(), visit.getEndTime())
@@ -691,5 +699,19 @@ public class GuestVisitService {
             return null;
         }
         return !v.getCancelledBy().getId().equals(v.getHost().getId());
+    }
+
+    private void notifyGuestAccessInvalidated(GuestVisit visit) {
+        if (aiAccessCacheInvalidationNotifier == null || visit == null || visit.getGuests() == null) {
+            return;
+        }
+        List<String> guestCodes = visit.getGuests().stream()
+                .map(Guest::getId)
+                .filter(java.util.Objects::nonNull)
+                .map(gid -> "GUEST-" + gid)
+                .toList();
+        if (!guestCodes.isEmpty()) {
+            aiAccessCacheInvalidationNotifier.notifyAfterCommit(guestCodes);
+        }
     }
 }

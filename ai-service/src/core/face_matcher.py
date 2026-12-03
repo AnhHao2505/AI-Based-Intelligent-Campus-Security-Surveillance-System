@@ -271,6 +271,26 @@ class FaceMatcher:
                     return AccessCheckResult(allowed, reason, area_name, source, deny_reason, expires_at=cached_expires_at, starts_at=cached_starts_at)
         return None
 
+    def invalidate_access_cache(self, user_codes: Optional[List[str]] = None) -> int:
+        """Xoá access_cache trong RAM theo danh sách user_code (hoặc xoá toàn bộ nếu None/rỗng)."""
+        with self._access_cache_lock:
+            if not user_codes:
+                removed = len(self.access_cache)
+                self.access_cache.clear()
+                return removed
+            targets = {str(c).strip() for c in user_codes if c and str(c).strip()}
+            if not targets:
+                removed = len(self.access_cache)
+                self.access_cache.clear()
+                return removed
+            keys_to_remove = [
+                k for k in self.access_cache
+                if (k.split(":", 1)[1] if ":" in k else k) in targets
+            ]
+            for k in keys_to_remove:
+                del self.access_cache[k]
+            return len(keys_to_remove)
+
     def check_camera_access(
         self,
         camera_code: str,

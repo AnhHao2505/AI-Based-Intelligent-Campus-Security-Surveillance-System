@@ -104,7 +104,7 @@ class GuardShiftBuildingServiceTest {
     void testCreateShift_DefaultBuildingFromTeam() {
         GuardShiftCreateRequest request = GuardShiftCreateRequest.builder()
                 .guardId(guardAlpha.getId())
-                .shiftDate(LocalDate.now())
+                .shiftDate(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1))
                 .shiftType(ShiftType.SHIFT_MORNING)
                 .startTime(LocalTime.of(6, 0))
                 .endTime(LocalTime.of(14, 0))
@@ -133,7 +133,7 @@ class GuardShiftBuildingServiceTest {
     void testCreateShift_CrossBuildingWithoutConfirmation_Throws() {
         GuardShiftCreateRequest request = GuardShiftCreateRequest.builder()
                 .guardId(guardAlpha.getId())
-                .shiftDate(LocalDate.now())
+                .shiftDate(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1))
                 .shiftType(ShiftType.SHIFT_MORNING)
                 .startTime(LocalTime.of(6, 0))
                 .endTime(LocalTime.of(14, 0))
@@ -155,7 +155,7 @@ class GuardShiftBuildingServiceTest {
     void testCreateShift_CrossBuildingWithConfirmation_Success() {
         GuardShiftCreateRequest request = GuardShiftCreateRequest.builder()
                 .guardId(guardAlpha.getId())
-                .shiftDate(LocalDate.now())
+                .shiftDate(LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1))
                 .shiftType(ShiftType.SHIFT_MORNING)
                 .startTime(LocalTime.of(6, 0))
                 .endTime(LocalTime.of(14, 0))

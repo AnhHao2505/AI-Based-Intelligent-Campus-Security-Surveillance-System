@@ -1037,6 +1037,8 @@ class FrameAnalysisEngine:
             else:
                 in_roi = True
 
+            active_roi_label = "Vùng giám sát" if active_pixel_polys else "Toàn khung hình"
+
             # Theo dõi chuyển trạng thái ra vào vùng ROI
             if in_roi:
                 person.has_entered_roi = True
@@ -1045,7 +1047,7 @@ class FrameAnalysisEngine:
 
             if in_roi and not person.was_in_roi:
                 person.roi_enter_time = current_time
-                person.entered_roi_label = matched_label or "Vùng giám sát"
+                person.entered_roi_label = matched_label or active_roi_label
                 person.roi_entry_logged = False
                 # Nếu đã hết cooldown thì cho phép cảnh báo lại khi tái xâm nhập
                 last_unauth_t = self.track_last_unauthorized_alert_time.get(person.track_id, 0.0)
@@ -1057,7 +1059,7 @@ class FrameAnalysisEngine:
             elif not in_roi and person.was_in_roi:
                 roi_enter_t = person.roi_enter_time if person.roi_enter_time is not None else current_time
                 duration = max(0.0, current_time - roi_enter_t)
-                exit_label = person.entered_roi_label or "Vùng giám sát"
+                exit_label = person.entered_roi_label or active_roi_label
                 exit_code = person.face_info.matched_code if (person.face_detected and person.face_info and person.face_info.matched_code) else "UNKNOWN"
                 # Không ghi log và không tạo sự kiện ra vào khi rời khỏi ROI
                 # Early Exit Fail-Secure: Kẻ gian chạy vội qua ROI vào phòng khi chưa kịp xác thực danh tính
@@ -1089,7 +1091,7 @@ class FrameAnalysisEngine:
                     if entry_code:
                         roi_access_events.append({
                             "user_code": entry_code,
-                            "roi_label": person.entered_roi_label or matched_label or "Vùng giám sát",
+                            "roi_label": person.entered_roi_label or matched_label or active_roi_label,
                             "direction": "ENTRY",
                             "duration": 0.0
                         })
@@ -1101,7 +1103,7 @@ class FrameAnalysisEngine:
                     ):
                         roi_access_events.append({
                             "user_code": "UNKNOWN",
-                            "roi_label": person.entered_roi_label or matched_label or "Vùng giám sát",
+                            "roi_label": person.entered_roi_label or matched_label or active_roi_label,
                             "direction": "ENTRY",
                             "duration": 0.0
                         })
@@ -1112,7 +1114,7 @@ class FrameAnalysisEngine:
                     # ghi mã người thật). Bản ghi UNKNOWN cũ giữ nguyên trong nhật ký ra vào.
                     roi_access_events.append({
                         "user_code": person.face_info.matched_code,
-                        "roi_label": person.entered_roi_label or matched_label or "Vùng giám sát",
+                        "roi_label": person.entered_roi_label or matched_label or active_roi_label,
                         "direction": "ENTRY",
                         "duration": 0.0
                     })
@@ -1143,7 +1145,7 @@ class FrameAnalysisEngine:
                     # Mốc starts_at / expires_at: chỉ hỏi lại backend; kết quả về thì các nhánh bên dưới tự xét màu và
                     # cảnh báo theo face_info.is_authorized (mất quyền -> cooldown đã được xoá để cảnh báo phát ngay).
                     self._check_access_window_timers(
-                        person, current_time, person.entered_roi_label or matched_label or "Vùng giám sát", roi_access_events
+                        person, current_time, person.entered_roi_label or matched_label or active_roi_label, roi_access_events
                     )
                     self._consume_window_recheck_result(person, after_hours, camera_code, current_time)
 
@@ -1312,7 +1314,7 @@ class FrameAnalysisEngine:
                     # bên dưới xét lại ngay trong frame này (có quyền -> AUTHORIZED; mất quyền -> UNAUTHORIZED/INTRUSION + cảnh báo
                     # với lý do backend trả).
                     self._check_access_window_timers(
-                        person, current_time, person.entered_roi_label or "Vùng giám sát", roi_access_events
+                        person, current_time, person.entered_roi_label or active_roi_label, roi_access_events
                     )
                     if self._consume_window_recheck_result(person, after_hours, camera_code, current_time):
                         self._set_security_display_state(person, "VERIFYING", camera_code, "Kết quả xét lại quyền theo mốc thời gian")
@@ -1328,7 +1330,7 @@ class FrameAnalysisEngine:
                                     person.alert_unauthorized_sent = False
                                     person.alert_unknown_sent = False
                                     self._emit_authorized_identity_update(
-                                        person, camera_code, generated_alerts, {"label": person.entered_roi_label or "Vùng giám sát"}
+                                        person, camera_code, generated_alerts, {"label": person.entered_roi_label or active_roi_label}
                                     )
                                 else:
                                     matched_code = person.face_info.matched_code
@@ -1369,7 +1371,7 @@ class FrameAnalysisEngine:
                                             self._absorb_late_identity(person, matched_code, camera_code)
                                             self._emit_identity_update(
                                                 person, "UNAUTHORIZED", camera_code, generated_alerts, detail_msg,
-                                                {"label": person.entered_roi_label or "Vùng giám sát"}
+                                                {"label": person.entered_roi_label or active_roi_label}
                                             )
                                         else:
                                             alert = SecurityAlertEvent(
@@ -1378,7 +1380,7 @@ class FrameAnalysisEngine:
                                                 track_id=person.track_id,
                                                 confidence=person.bbox.confidence,
                                                 details=detail_msg,
-                                                location={"label": person.entered_roi_label or "Vùng giám sát"},
+                                                location={"label": person.entered_roi_label or active_roi_label},
                                                 verification_status=ver_status,
                                             )
                                             generated_alerts.append(alert)

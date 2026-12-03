@@ -2,7 +2,7 @@ import { ShieldCheck, ShieldAlert, Clock, UserX, AlertTriangle } from "lucide-re
 
 /**
  * 5 nhóm kết quả nhật ký ra vào (enum AccessResult của backend) — nhãn NGẮN (badge / bộ lọc) + icon dùng chung cho
- * tab nhật ký camera (CameraAccessLogsTab) và các trang lịch sử ra vào. Nhãn đầy đủ: AccessResult.description.
+ * các trang lịch sử ra vào và tra cứu sự cố. Nhãn đầy đủ: AccessResult.description.
  */
 export const ACCESS_RESULT_META = {
 	// 5 Tag Chuẩn hóa toàn hệ thống
@@ -53,6 +53,68 @@ export const PLACEHOLDER_USER_CODE_LABELS = {
 export function placeholderUserCodeLabel(userCode) {
 	if (typeof userCode !== "string") return null;
 	return PLACEHOLDER_USER_CODE_LABELS[userCode.trim().toUpperCase()] || null;
+}
+
+const ROI_PREFIX_RE = /\[VÀO ROI:[^\]]*\]\s*/gi;
+
+/**
+ * Loại bỏ các nhãn tiền tố kỹ thuật dư thừa ([VÀO ROI: ...]) khỏi chuỗi lý do hiển thị.
+ */
+export function stripRoiEntryPrefix(reason) {
+	if (typeof reason !== "string") return "";
+	return reason.replace(ROI_PREFIX_RE, "").trim();
+}
+
+const INCIDENT_NOTE_LABEL_RE = /(?:^|[\n,])\s*(Tên|Người|Lý do|Vị trí)\s*:\s*/gi;
+const INCIDENT_INLINE_MARKER_RE = /\s+(?=(?:Tên|Người|Lý do|Vị trí)\s*:)/gi;
+
+/**
+ * Tách chuỗi resolutionNotes (log AI có nhãn Tên / Người / Lý do / Vị trí và/hoặc ghi chú bảo vệ)
+ * thành các phần có cấu trúc để tránh lặp tên/vị trí vốn đã có ở cột bảng.
+ */
+export function parseIncidentNotes(rawNotes) {
+	if (typeof rawNotes !== "string" || !rawNotes.trim()) {
+		return { subject: null, reason: null, location: null, extraLines: [], raw: "" };
+	}
+	const raw = stripRoiEntryPrefix(rawNotes.trim());
+	const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+
+	let subject = null;
+	let reason = null;
+	let location = null;
+	const extraLines = [];
+
+	for (const line of lines) {
+		const cleanedLine = line.replace(/^\[[A-Z0-9_]+\]\s*/, "").trim();
+		if (!cleanedLine) continue;
+
+		const expanded = cleanedLine.replace(INCIDENT_INLINE_MARKER_RE, "\n");
+		const segments = expanded.split("\n").map((s) => s.trim()).filter(Boolean);
+		let matchedTagInLine = false;
+
+		for (const seg of segments) {
+			INCIDENT_NOTE_LABEL_RE.lastIndex = 0;
+			const match = INCIDENT_NOTE_LABEL_RE.exec(seg);
+			if (!match) {
+				if (matchedTagInLine) continue;
+				extraLines.push(seg);
+				continue;
+			}
+			matchedTagInLine = true;
+			const key = match[1].toLowerCase();
+			const value = seg.slice(match[0].length).replace(/,\s*$/, "").trim();
+			if (!value) continue;
+			if (key === "tên" || key === "người") {
+				subject = subject || value;
+			} else if (key === "lý do") {
+				reason = reason || value;
+			} else if (key === "vị trí") {
+				location = location || value;
+			}
+		}
+	}
+
+	return { subject, reason, location, extraLines, raw };
 }
 
 /** 5 kết quả chuẩn dùng cho bộ lọc */

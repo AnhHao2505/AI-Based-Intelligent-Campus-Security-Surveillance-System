@@ -4,13 +4,17 @@
    ========================================================================== */
 
 .ahp-container {
-  animation: ahpFadeIn 0.25s ease-out;
+  animation: ahpFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   /* UI-1 A4: khuôn trang dùng chung */
   width: 100%;
   max-width: var(--page-max-width);
   margin: 0 auto;
   padding: var(--page-padding-y) var(--page-padding-x);
   box-sizing: border-box;
+}
+
+.ahp-tabs-bar {
+  margin-bottom: 16px;
 }
 
 @keyframes ahpFadeIn {
@@ -84,4 +88,44 @@
 .ahp-person__name {
   font-size: 12px;
   color: var(--theme-text-secondary);
+}
+
+/* Cột Ghi chú / Người xử lý (tab Tra cứu sự cố) */
+.ahp-note {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.45;
+}
+
+.ahp-note__row {
+  font-size: 13px;
+  color: var(--theme-text-primary);
+}
+
+.ahp-note__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+}
+
+.ahp-note__value {
+  color: var(--theme-text-primary);
+  font-weight: 500;
+}
+
+.ahp-note__extra {
+  font-size: 13px;
+  color: var(--theme-text-primary);
+  white-space: pre-line;
+}
+
+.ahp-note__handler {
+  font-size: 12px;
+  color: var(--theme-text-secondary);
+}
+
+.ahp-note__handler-name {
+  color: var(--theme-text-primary);
+  font-weight: 500;
 }

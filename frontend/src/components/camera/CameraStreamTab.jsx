@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
 	HelpCircle,
 	CheckCircle2,
@@ -46,6 +46,35 @@ export default function CameraStreamTab({
 	const [showPlainPreviewPassword, setShowPlainPreviewPassword] =
 		useState(false);
 	const [copiedPreview, setCopiedPreview] = useState(false);
+	const [isDraggingPreview, setIsDraggingPreview] = useState(false);
+	const previewScrollRef = useRef(null);
+
+	const handlePreviewWheel = (e) => {
+		const el = previewScrollRef.current;
+		if (!el || el.scrollWidth <= el.clientWidth) return;
+		if (e.deltaY !== 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+			el.scrollLeft += e.deltaY;
+		}
+	};
+
+	const handlePreviewMouseDown = (e) => {
+		const el = previewScrollRef.current;
+		if (!el || el.scrollWidth <= el.clientWidth || e.button !== 0) return;
+		const startX = e.clientX;
+		const startScrollLeft = el.scrollLeft;
+		setIsDraggingPreview(true);
+
+		const onMouseMove = (moveEvent) => {
+			el.scrollLeft = startScrollLeft - (moveEvent.clientX - startX);
+		};
+		const onMouseUp = () => {
+			setIsDraggingPreview(false);
+			window.removeEventListener("mousemove", onMouseMove);
+			window.removeEventListener("mouseup", onMouseUp);
+		};
+		window.addEventListener("mousemove", onMouseMove);
+		window.addEventListener("mouseup", onMouseUp);
+	};
 
 	const pathHasCredentials = CREDENTIALS_IN_URL.test(
 		streamForm.mainStreamPath || "",
@@ -289,17 +318,20 @@ export default function CameraStreamTab({
 					</div>
 
 					<div className="stream-preview-input-wrap">
-						<input
-							type="text"
-							readOnly
-							value={
-								previewRtspUrl ||
-								"rtsp://[tài_khoản[:mật_khẩu]@]địa_chỉ_ip[:cổng][/đường_dẫn]"
-							}
-							className={`stream-preview-input ${!previewRtspUrl ? "stream-preview-input--placeholder" : ""}`}
-							placeholder="Nhập IP/Host bên trên để xem trước URL"
+						<div
+							ref={previewScrollRef}
+							tabIndex={0}
+							role="textbox"
+							aria-readonly="true"
 							aria-label="URL luồng RTSP xem trước tự động ghép"
-						/>
+							title={previewRtspUrl || undefined}
+							onWheel={handlePreviewWheel}
+							onMouseDown={handlePreviewMouseDown}
+							className={`stream-preview-scroll ${!previewRtspUrl ? "stream-preview-input--placeholder" : ""} ${isDraggingPreview ? "is-dragging" : ""}`}
+						>
+							{previewRtspUrl ||
+								"rtsp://[tài_khoản[:mật_khẩu]@]địa_chỉ_ip[:cổng][/đường_dẫn]"}
+						</div>
 						{previewRtspUrl && (
 							<div className="stream-preview-actions">
 								{(streamForm.credentialRef ||

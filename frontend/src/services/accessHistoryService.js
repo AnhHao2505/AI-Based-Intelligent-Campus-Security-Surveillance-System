@@ -18,10 +18,19 @@ function buildQuery(params) {
 /**
  * Lịch sử ra vào của chính người đang đăng nhập (NORMAL_USER, FACILITY_MANAGER, ADMIN).
  * Người được xác định từ token — không có tham số để xem người khác.
- * @param {{from?: string, to?: string, page?: number, size?: number}} params
+ * @param {{areaId?: string, accessResult?: string, search?: string, from?: string, to?: string, page?: number, size?: number}} params
  */
-export async function getMyAccessHistory({ from, to, page = 0, size = 20 } = {}) {
-  return apiGet(`/api/access-history/my?${buildQuery({ from, to, page, size })}`);
+export async function getMyAccessHistory({
+  areaId, accessResult, search, from, to, page = 0, size = 20,
+} = {}) {
+  return apiGet(`/api/access-history/my?${buildQuery({ areaId, accessResult, search, from, to, page, size })}`);
+}
+
+/**
+ * Danh sách khu vực xuất hiện trong lịch sử ra vào của chính người dùng.
+ */
+export async function getMyAccessAreaOptions() {
+  return apiGet('/api/access-history/my/area-options');
 }
 
 /**

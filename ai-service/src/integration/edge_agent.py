@@ -9,7 +9,7 @@ import threading
 import subprocess
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional, Dict, Any, Callable, List
+from typing import Optional, Dict, Any, Callable, List, Iterable
 
 import cv2
 import numpy as np
@@ -67,6 +67,7 @@ class EdgeMqttAgent:
         "campus/edge/cmd/incident-stop",
         "campus/edge/cmd/cloud-relay",
         "campus/edge/events/faces",
+        "campus/edge/events/access",
         "campus/edge/rpc/request",
     ]
 
@@ -234,6 +235,8 @@ class EdgeMqttAgent:
                 self._handle_cloud_relay(data)
             elif topic == "campus/edge/events/faces":
                 self._handle_face_cache_refresh()
+            elif topic == "campus/edge/events/access":
+                self._handle_access_cache_invalidate(data)
             elif topic == "campus/edge/rpc/request":
                 self._handle_rpc_request(data)
         except Exception as e:
@@ -509,6 +512,17 @@ class EdgeMqttAgent:
         success = get_shared_face_cache().refresh_cache()
         logger.info(f"🔄 [EdgeAgent] Đã làm mới Shared Face Cache qua MQTT (kết quả: {success}).")
 
+    def _handle_access_cache_invalidate(self, data: Dict[str, Any]):
+        user_codes = data.get("user_codes")
+        default_pipe = self.default_pipeline_getter() if callable(self.default_pipeline_getter) else None
+        with self._lock:
+            workers = list(self.active_workers.values())
+        res = invalidate_access_on_pipelines(user_codes, default_pipe, workers)
+        logger.info(
+            f"🔄 [EdgeAgent] Đã xoá access_cache qua MQTT (user_codes={user_codes or 'ALL'}, "
+            f"pipelines={res['pipelines_updated']}, entries_cleared={res['entries_cleared']})."
+        )
+
     # ------------------------------------------------------------------
     # 3. SYNCHRONOUS RPC REQUEST -> REPLY HANDLERS
     # ------------------------------------------------------------------
@@ -724,3 +738,26 @@ class EdgeMqttAgent:
                 "embedding_front": vector_512,
             },
         }
+
+
+def invalidate_access_on_pipelines(
+    user_codes: Optional[List[str]],
+    default_pipeline: Any,
+    workers: Iterable[Any],
+) -> Dict[str, int]:
+    """Xoá access_cache và đánh dấu recheck track trên default_pipeline cùng toàn bộ worker đang chạy."""
+    pipelines = []
+    seen_ids = set()
+    candidates = [default_pipeline] + [getattr(w, "pipeline", None) for w in (workers or [])]
+    for pipe in candidates:
+        if pipe is not None and id(pipe) not in seen_ids:
+            seen_ids.add(id(pipe))
+            pipelines.append(pipe)
+
+    entries_cleared = 0
+    for pipe in pipelines:
+        if hasattr(pipe, "invalidate_access_for_users"):
+            entries_cleared += int(pipe.invalidate_access_for_users(user_codes) or 0)
+        elif getattr(pipe, "face_matcher", None) and hasattr(pipe.face_matcher, "invalidate_access_cache"):
+            entries_cleared += int(pipe.face_matcher.invalidate_access_cache(user_codes) or 0)
+    return {"pipelines_updated": len(pipelines), "entries_cleared": entries_cleared}

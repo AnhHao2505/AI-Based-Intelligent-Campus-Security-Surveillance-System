@@ -82,6 +82,9 @@ public class AccessRequestService {
     // BR-AL-30: khoá dòng users của người tham gia đơn (đọc lại cấp mới nhất sau khi khoá)
     private final jakarta.persistence.EntityManager entityManager;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiAccessCacheInvalidationNotifier aiAccessCacheInvalidationNotifier;
+
     @Transactional
     public AccessRequestResponse createIndividualRequest(IndividualAccessRequestCreateRequest request, String actorEmail) {
         log.info("Creating individual access request by user: {}", actorEmail);
@@ -633,6 +636,10 @@ public class AccessRequestService {
                 log.error("Failed to send review notification for request {}", updated.getId(), e);
             }
 
+            if (reviewRequest.status() == RequestStatus.APPROVED) {
+                notifyAiAccessCacheInvalidated(updated);
+            }
+
             return mapToResponse(updated);
         }
 
@@ -904,8 +911,10 @@ public class AccessRequestService {
                 requesterId, List.of(RequestStatus.PENDING, RequestStatus.APPROVED), now);
 
         List<SystemCancelledNotice> notices = new ArrayList<>();
+        Set<String> invalidatedUserCodes = new LinkedHashSet<>();
         int cancelled = 0;
         for (AccessRequest r : candidates) {
+            RequestStatus previousStatus = r.getStatus();
             AccessRequestSnapshot before = AccessRequestSnapshot.from(r);
             int updated = accessRequestRepository.cancelBySystemIfStatus(
                     r.getId(), r.getStatus(), RequestStatus.CANCELLED, com.fa26se040.icss.enums.CancelSource.SYSTEM, reason, now);
@@ -919,6 +928,9 @@ public class AccessRequestService {
             r.setCancelledBy(null);
             r.setCancelReason(reason);
             r.setUpdatedAt(now);
+            if (previousStatus == RequestStatus.APPROVED) {
+                collectParticipantCodes(r, invalidatedUserCodes);
+            }
             auditService.record(
                     AuditTargetType.ACCESS_REQUEST,
                     AuditAction.CANCEL,
@@ -951,6 +963,9 @@ public class AccessRequestService {
         }
         if (cancelled > 0) {
             log.info("Cancelled {} active access requests of requester {} ({})", cancelled, requesterId, REQUESTER_DEACTIVATION_SOURCE);
+        }
+        if (!invalidatedUserCodes.isEmpty() && aiAccessCacheInvalidationNotifier != null) {
+            aiAccessCacheInvalidationNotifier.notifyAfterCommit(invalidatedUserCodes);
         }
         runAfterCommit(() -> notices.forEach(this::sendSystemCancelledNotice));
         return cancelled;
@@ -1107,6 +1122,8 @@ public class AccessRequestService {
                 log.error("Failed to send finish notification for request {}", updated.getId(), e);
             }
 
+            notifyAiAccessCacheInvalidated(updated);
+
             return mapToResponse(updated);
         }
 
@@ -1189,6 +1206,8 @@ public class AccessRequestService {
             } catch (Exception e) {
                 log.error("Failed to send staff-cancel notification for request {}", updated.getId(), e);
             }
+
+            notifyAiAccessCacheInvalidated(updated);
 
             return mapToResponse(updated);
         }
@@ -1377,5 +1396,32 @@ public class AccessRequestService {
                 finishedByTime ? FINISH_REASON_ELAPSED : ar.getFinishReason(),
                 ar.getFinishedBy() != null ? ar.getFinishedBy().getFullName() : null
         );
+    }
+
+    private void notifyAiAccessCacheInvalidated(AccessRequest request) {
+        if (aiAccessCacheInvalidationNotifier == null || request == null) {
+            return;
+        }
+        Set<String> codes = new LinkedHashSet<>();
+        collectParticipantCodes(request, codes);
+        if (!codes.isEmpty()) {
+            aiAccessCacheInvalidationNotifier.notifyAfterCommit(codes);
+        }
+    }
+
+    private static void collectParticipantCodes(AccessRequest request, Set<String> out) {
+        if (request == null) {
+            return;
+        }
+        if (request.getRequester() != null && request.getRequester().getUserCode() != null) {
+            out.add(request.getRequester().getUserCode());
+        }
+        if (request.getMembers() != null) {
+            for (var member : request.getMembers()) {
+                if (member.getUser() != null && member.getUser().getUserCode() != null) {
+                    out.add(member.getUser().getUserCode());
+                }
+            }
+        }
     }
 }
