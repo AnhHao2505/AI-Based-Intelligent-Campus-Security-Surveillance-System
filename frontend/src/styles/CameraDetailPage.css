@@ -2100,6 +2100,7 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
    ========================================================================== */
 .stream-preview-container {
   margin-top: 0.5rem;
+  min-width: 0;
   background: var(--theme-bg-surface-elevated);
   border: 1px dashed var(--theme-border-hover);
   border-radius: 6px;
@@ -2145,40 +2146,71 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   position: relative;
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px 4px 12px;
+  background: var(--theme-bg-page);
+  border: 1px solid var(--theme-border);
+  border-radius: 4px;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.stream-preview-input {
-  width: 100%;
-  padding: 0.75rem 5.5rem 0.75rem 1rem !important;
-  font-family: 'JetBrains Mono', 'Consolas', monospace !important;
-  font-size: 0.85rem !important;
-  color: #38bdf8 !important;
-  background: var(--theme-bg-page) !important;
-  border: 1px solid var(--theme-border) !important;
-  border-radius: 4px !important;
+.stream-preview-input-wrap:focus-within {
+  border-color: var(--brand-blue);
+  box-shadow: 0 0 0 2px var(--brand-glow);
+}
+
+.stream-preview-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  padding: 6px 2px;
+  font-family: 'JetBrains Mono', 'Consolas', monospace;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #38bdf8;
   outline: none;
-  text-overflow: ellipsis;
-  user-select: all;
-  transition: border-color 0.2s;
+  cursor: grab;
+  scrollbar-width: thin;
+  scrollbar-color: var(--theme-border-hover) transparent;
 }
 
-.stream-preview-input:focus {
-  border-color: var(--brand-blue) !important;
-  box-shadow: 0 0 0 2px var(--brand-glow) !important;
+.stream-preview-scroll.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.stream-preview-scroll::-webkit-scrollbar {
+  height: 5px;
+}
+
+.stream-preview-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stream-preview-scroll::-webkit-scrollbar-thumb {
+  background: var(--theme-border-hover);
+  border-radius: 999px;
+}
+
+.stream-preview-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--theme-text-muted);
 }
 
 .stream-preview-input--placeholder {
   color: var(--theme-text-muted) !important;
   font-style: italic;
   opacity: 0.75;
+  cursor: default;
 }
 
 .stream-preview-actions {
-  position: absolute;
-  right: 6px;
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .stream-preview-btn {

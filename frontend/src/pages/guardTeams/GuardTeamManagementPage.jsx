@@ -77,6 +77,21 @@ const formatLocalDate = (date) => {
   return `${year}-${month}-${day}`;
 };
 
+const isShiftSlotStartPast = (dateStr, shiftType, now = new Date()) => {
+  if (!dateStr) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const cfg = SHIFT_TYPES[shiftType] || SHIFT_TYPES.SHIFT_MORNING;
+  const [sh, sm] = cfg.startTime.split(':').map(Number);
+  if (![y, m, d, sh, sm].every(Number.isFinite)) return false;
+  const shiftStart = new Date(y, m - 1, d, sh, sm, 0, 0);
+  return now.getTime() >= shiftStart.getTime();
+};
+
+const getFirstAvailableShiftType = (dateStr, now = new Date()) => {
+  const order = ['SHIFT_MORNING', 'SHIFT_AFTERNOON', 'SHIFT_NIGHT'];
+  return order.find((type) => !isShiftSlotStartPast(dateStr, type, now)) || null;
+};
+
 export default function GuardTeamManagementPage() {
   // Navigation Tabs: 'SCHEDULE' | 'TEAMS' | 'REQUESTS'
   const [activeTab, setActiveTab] = useState('SCHEDULE');
@@ -103,6 +118,9 @@ export default function GuardTeamManagementPage() {
   const [editingShift, setEditingShift] = useState(null);
   // Shift modal state for guard & home building
   const [shiftModalGuardId, setShiftModalGuardId] = useState('');
+  const [shiftModalDate, setShiftModalDate] = useState('');
+  const [shiftModalType, setShiftModalType] = useState('SHIFT_MORNING');
+  const [shiftModalError, setShiftModalError] = useState(null);
   const [isCreateTeamModalOpen, setIsCreateTeamModalOpen] = useState(false);
   const [showBulkClearModal, setShowBulkClearModal] = useState(false);
   const [bulkClearScope, setBulkClearScope] = useState('ALL');
@@ -466,9 +484,21 @@ export default function GuardTeamManagementPage() {
   useEffect(() => {
     if (showShiftModal) {
       const gId = editingShift?.guardId || editingShift?.guard?.id || '';
+      const initialDate = editingShift?.shiftDate || formatLocalDate(new Date());
+      const initialType = editingShift?.id
+        ? (editingShift.shiftType || 'SHIFT_MORNING')
+        : (editingShift?.shiftType && !isShiftSlotStartPast(initialDate, editingShift.shiftType)
+            ? editingShift.shiftType
+            : (getFirstAvailableShiftType(initialDate) || 'SHIFT_MORNING'));
       setShiftModalGuardId(gId);
+      setShiftModalDate(initialDate);
+      setShiftModalType(initialType);
+      setShiftModalError(null);
     } else {
       setShiftModalGuardId('');
+      setShiftModalDate('');
+      setShiftModalType('SHIFT_MORNING');
+      setShiftModalError(null);
     }
   }, [showShiftModal, editingShift]);
 
@@ -982,25 +1012,30 @@ export default function GuardTeamManagementPage() {
                 );
               })}
 
-              {/* Khi ngày này chưa có ca: hiển thị nút Phân ca nhanh khi hover */}
-              {guardDayShifts.length === 0 && (
-                <button
-                  onClick={() => {
-                    setEditingShift({
-                      guardId: guard.id,
-                      shiftDate: dateStr,
-                      shiftType: 'SHIFT_MORNING',
-                      startTime: '06:00',
-                      endTime: '14:00'
-                    });
-                    setShowShiftModal(true);
-                  }}
-                  className="slot-quick-add-btn"
-                  title="Thêm ca trực nhanh cho ngày này"
-                >
-                  <Plus size={13} /> Phân ca
-                </button>
-              )}
+              {/* Khi ngày này chưa có ca và còn ít nhất 1 ca chưa qua giờ: hiển thị nút Phân ca nhanh khi hover */}
+              {guardDayShifts.length === 0 && (() => {
+                const firstAvailableType = getFirstAvailableShiftType(dateStr);
+                if (!firstAvailableType) return null;
+                const firstCfg = SHIFT_TYPES[firstAvailableType];
+                return (
+                  <button
+                    onClick={() => {
+                      setEditingShift({
+                        guardId: guard.id,
+                        shiftDate: dateStr,
+                        shiftType: firstAvailableType,
+                        startTime: firstCfg.startTime,
+                        endTime: firstCfg.endTime
+                      });
+                      setShowShiftModal(true);
+                    }}
+                    className="slot-quick-add-btn"
+                    title="Thêm ca trực nhanh cho ngày này"
+                  >
+                    <Plus size={13} /> Phân ca
+                  </button>
+                );
+              })()}
             </div>
           </td>
         );
@@ -1512,26 +1547,26 @@ export default function GuardTeamManagementPage() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                setShiftModalError(null);
                 const form = e.target;
-                const shiftType = form.shiftType.value;
-                let startTime = '06:00';
-                let endTime = '14:00';
-                if (shiftType === 'SHIFT_AFTERNOON') {
-                  startTime = '14:00';
-                  endTime = '22:00';
-                } else if (shiftType === 'SHIFT_NIGHT') {
-                  startTime = '22:00';
-                  endTime = '06:00';
+                const isEdit = Boolean(editingShift && editingShift.id);
+                const shiftDateVal = shiftModalDate || form.shiftDate.value;
+                const shiftType = shiftModalType || form.shiftType.value;
+                const cfg = SHIFT_TYPES[shiftType] || SHIFT_TYPES.SHIFT_MORNING;
+
+                if (!isEdit && isShiftSlotStartPast(shiftDateVal, shiftType)) {
+                  setShiftModalError('Không thể tạo ca trực cho ngày hoặc khung giờ đã qua.');
+                  return;
                 }
 
                 const finalBuildingId = guardHomeBuilding?.id || editingShift?.buildingId || null;
 
                 const payload = {
                   guardId: shiftModalGuardId || form.guardId.value,
-                  shiftDate: form.shiftDate.value,
+                  shiftDate: shiftDateVal,
                   shiftType: shiftType,
-                  startTime: startTime,
-                  endTime: endTime,
+                  startTime: cfg.startTime,
+                  endTime: cfg.endTime,
                   buildingId: finalBuildingId,
                   crossBuilding: false,
                   crossBuildingReason: null,
@@ -1541,7 +1576,7 @@ export default function GuardTeamManagementPage() {
                 };
 
                 try {
-                  if (editingShift && editingShift.id) {
+                  if (isEdit) {
                     await guardScheduleApi.updateShift(editingShift.id, payload);
                   } else {
                     await guardScheduleApi.createShift(payload);
@@ -1550,11 +1585,17 @@ export default function GuardTeamManagementPage() {
                   setEditingShift(null);
                   fetchData();
                 } catch (err) {
-                  alert(err.message || 'Lỗi lưu ca trực');
+                  setShiftModalError(err.message || 'Lỗi lưu ca trực');
                 }
               }}
             >
               <div className="schedule-modal__body">
+                {shiftModalError && (
+                  <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                    <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                    <span>{shiftModalError}</span>
+                  </div>
+                )}
                 <div className="schedule-form-group">
                   <label className="schedule-form-label">
                     <span>Nhân Viên Bảo Vệ</span>
@@ -1591,7 +1632,19 @@ export default function GuardTeamManagementPage() {
                     <input
                       type="date"
                       name="shiftDate"
-                      defaultValue={editingShift ? editingShift.shiftDate : todayStr}
+                      min={!(editingShift && editingShift.id) ? todayStr : undefined}
+                      value={shiftModalDate}
+                      onChange={(e) => {
+                        const newDate = e.target.value;
+                        setShiftModalDate(newDate);
+                        setShiftModalError(null);
+                        if (!(editingShift && editingShift.id) && isShiftSlotStartPast(newDate, shiftModalType)) {
+                          const nextAvailable = getFirstAvailableShiftType(newDate);
+                          if (nextAvailable) {
+                            setShiftModalType(nextAvailable);
+                          }
+                        }
+                      }}
                       required
                       className="schedule-form-input"
                     />
@@ -1603,12 +1656,20 @@ export default function GuardTeamManagementPage() {
                     </label>
                     <Select
                       name="shiftType"
-                      defaultValue={editingShift ? editingShift.shiftType : 'SHIFT_MORNING'}
-                      options={[
-                        { value: 'SHIFT_MORNING', label: 'Ca Sáng (06:00 - 14:00)' },
-                        { value: 'SHIFT_AFTERNOON', label: 'Ca Chiều (14:00 - 22:00)' },
-                        { value: 'SHIFT_NIGHT', label: 'Ca Đêm (22:00 - 06:00)' },
-                      ]}
+                      value={shiftModalType}
+                      onChange={(e) => {
+                        setShiftModalType(e.target.value);
+                        setShiftModalError(null);
+                      }}
+                      options={['SHIFT_MORNING', 'SHIFT_AFTERNOON', 'SHIFT_NIGHT'].map((type) => {
+                        const cfg = SHIFT_TYPES[type];
+                        const past = !(editingShift && editingShift.id) && isShiftSlotStartPast(shiftModalDate, type);
+                        return {
+                          value: type,
+                          label: past ? `${cfg.label} (${cfg.time}) — Đã qua giờ` : `${cfg.label} (${cfg.time})`,
+                          disabled: past,
+                        };
+                      })}
                     />
                   </div>
                 </div>
@@ -1670,7 +1731,8 @@ export default function GuardTeamManagementPage() {
                 </button>
                 <button
                   type="submit"
-                  className="schedule-btn-modal schedule-btn-modal--submit"
+                  disabled={!(editingShift && editingShift.id) && isShiftSlotStartPast(shiftModalDate, shiftModalType)}
+                  className="schedule-btn-modal schedule-btn-modal--submit disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Lưu Ca Trực
                 </button>

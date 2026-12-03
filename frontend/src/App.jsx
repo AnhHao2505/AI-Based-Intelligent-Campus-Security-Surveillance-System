@@ -23,7 +23,7 @@ import ApprovalPage from "./pages/approvals/ApprovalPage";
 import GuestVisitPage from "./pages/guestVisit/GuestVisitPage";
 import GuestPhotoPage from "./pages/guestVisit/GuestPhotoPage";
 import AccessHistoryPage from "./pages/accessHistory/AccessHistoryPage";
-import AccessHistoryAdminPage from "./pages/accessHistory/AccessHistoryAdminPage";
+import AccessAndIncidentHistoryPage from "./pages/accessHistory/AccessAndIncidentHistoryPage";
 import EventManagementPage from "./pages/events/EventManagementPage";
 import NotificationsPage from "./pages/notifications/NotificationsPage";
 import ManageAccountPage from "./pages/accounts/ManageAccountPage";
@@ -36,7 +36,6 @@ import AuditLogPage from "./pages/accessControl/AuditLogPage";
 import AccessLevelsRedirect from "./pages/accessControl/AccessLevelsRedirect";
 import RecordingPage from "./pages/cameras/RecordingPage";
 import SecurityReportPage from "./pages/reports/SecurityReportPage";
-import IncidentHistoryPage from "./pages/incidents/IncidentHistoryPage";
 import ProfilePage from "./pages/profile/ProfilePage";
 import DemoModeBanner from "./components/common/DemoModeBanner";
 
@@ -57,8 +56,8 @@ const ROUTE_TITLES = {
 	"/guard": "Trung tâm Giám sát",
 	"/access-requests": "Yêu cầu truy cập",
 	"/access-history": "Lịch sử vào khu vực của tôi",
-	"/admin/access-history": "Lịch sử vào khu vực",
-	"/incidents": "Tra cứu sự cố",
+	"/admin/access-history": "Lịch sử vào khu vực và sự cố",
+	"/incidents": "Lịch sử vào khu vực và sự cố",
 	"/notifications": "Thông báo",
 	"/profile": "Hồ sơ cá nhân",
 	"/admin/access-requests": "Phê duyệt yêu cầu",
@@ -393,7 +392,7 @@ function App() {
 								path="/admin/access-history"
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.FACILITY_MANAGER, ROLES.ADMIN]}>
-										<AccessHistoryAdminPage />
+										<AccessAndIncidentHistoryPage />
 									</ProtectedRoute>
 								}
 							/>
@@ -402,7 +401,7 @@ function App() {
 								path="/incidents"
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.FACILITY_MANAGER]}>
-										<IncidentHistoryPage />
+										<Navigate to="/admin/access-history?tab=incidents" replace />
 									</ProtectedRoute>
 								}
 							/>

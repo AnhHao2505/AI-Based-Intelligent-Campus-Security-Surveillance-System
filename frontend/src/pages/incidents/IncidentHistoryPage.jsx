@@ -8,6 +8,7 @@ import { incidentApi } from "../../api/incidentApi";
 import {
 	dateRangeError,
 	defaultDateRange,
+	parseIncidentNotes,
 	placeholderUserCodeLabel,
 	toRangeParams,
 } from "../../utils/accessHistoryHelpers";
@@ -42,15 +43,24 @@ const STATUS_BADGE_META = {
  * Tra cứu sự cố an ninh toàn hệ thống (ADMIN, FACILITY_MANAGER, GUARD) — GET /api/incidents/search.
  * Lọc theo khu vực, từ khóa người / camera, loại sự cố, trạng thái và khoảng ngày (cùng bố cục Lịch sử vào khu vực).
  */
-export default function IncidentHistoryPage() {
-	const [areaOptions, setAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
-	const [areaId, setAreaId] = useState("");
+export default function IncidentHistoryPage({
+	embedded = false,
+	areaOptions: externalAreaOptions,
+	sharedFilters,
+}) {
+	const [localAreaOptions, setLocalAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
+	const [localAreaId, setLocalAreaId] = useState("");
 	const [searchInput, setSearchInput] = useState("");
 	const [search, setSearch] = useState("");
 	const [eventType, setEventType] = useState("");
 	const [status, setStatus] = useState("");
-	const [fromDate, setFromDate] = useState(() => defaultDateRange().from);
-	const [toDate, setToDate] = useState(() => defaultDateRange().to);
+	const [localFromDate, setLocalFromDate] = useState(() => defaultDateRange().from);
+	const [localToDate, setLocalToDate] = useState(() => defaultDateRange().to);
+
+	const areaOptions = externalAreaOptions ?? localAreaOptions;
+	const areaId = sharedFilters ? sharedFilters.areaId : localAreaId;
+	const fromDate = sharedFilters ? sharedFilters.fromDate : localFromDate;
+	const toDate = sharedFilters ? sharedFilters.toDate : localToDate;
 
 	const [incidents, setIncidents] = useState([]);
 	const [page, setPage] = useState(0);
@@ -62,11 +72,12 @@ export default function IncidentHistoryPage() {
 	const rangeError = dateRangeError(fromDate, toDate);
 
 	useEffect(() => {
+		if (externalAreaOptions) return;
 		const fetchAreas = async () => {
 			try {
 				const areas = await incidentApi.getAreaOptions();
 				const list = Array.isArray(areas) ? areas : [];
-				setAreaOptions([
+				setLocalAreaOptions([
 					{ value: "", label: "Tất cả khu vực" },
 					...list.map((a) => ({ value: a.id, label: a.name })),
 				]);
@@ -75,7 +86,7 @@ export default function IncidentHistoryPage() {
 			}
 		};
 		fetchAreas();
-	}, []);
+	}, [externalAreaOptions]);
 
 	// Gõ từ khóa tìm kiếm: chờ 400ms rồi mới gọi API
 	useEffect(() => {
@@ -120,15 +131,40 @@ export default function IncidentHistoryPage() {
 		setPage(0);
 	};
 
+	const handleAreaChange = (e) => {
+		const val = e.target.value;
+		if (sharedFilters) sharedFilters.setAreaId(val);
+		else setLocalAreaId(val);
+		setPage(0);
+	};
+
+	const handleFromChange = (e) => {
+		const val = e.target.value;
+		if (sharedFilters) sharedFilters.setFromDate(val);
+		else setLocalFromDate(val);
+		setPage(0);
+	};
+
+	const handleToChange = (e) => {
+		const val = e.target.value;
+		if (sharedFilters) sharedFilters.setToDate(val);
+		else setLocalToDate(val);
+		setPage(0);
+	};
+
 	const resetFilters = () => {
-		const range = defaultDateRange();
-		setAreaId("");
+		if (sharedFilters) {
+			sharedFilters.resetShared();
+		} else {
+			const range = defaultDateRange();
+			setLocalAreaId("");
+			setLocalFromDate(range.from);
+			setLocalToDate(range.to);
+		}
 		setSearchInput("");
 		setSearch("");
 		setEventType("");
 		setStatus("");
-		setFromDate(range.from);
-		setToDate(range.to);
 		setPage(0);
 	};
 
@@ -186,12 +222,36 @@ export default function IncidentHistoryPage() {
 			key: "resolutionNotes",
 			title: "Ghi chú / Người xử lý",
 			render: (v, record) => {
+				const parsed = parseIncidentNotes(v);
 				const handler = record.resolvedByName || record.claimedByName;
+				const fallbackLocation = !record.areaName && parsed.location ? parsed.location : null;
+				const hasPrimary = Boolean(parsed.reason || parsed.extraLines.length > 0 || fallbackLocation);
+
 				return (
-					<span className="ahp-person">
-						<span className="ahp-muted">{v || "—"}</span>
-						{handler && <span className="ahp-person__name">Xử lý: {handler}</span>}
-					</span>
+					<div className="ahp-note" title={v || undefined}>
+						{parsed.reason && (
+							<span className="ahp-note__row">
+								<span className="ahp-note__label">Lý do:</span>{" "}
+								<span className="ahp-note__value">{parsed.reason}</span>
+							</span>
+						)}
+						{parsed.extraLines.length > 0 && (
+							<span className="ahp-note__extra">{parsed.extraLines.join("\n")}</span>
+						)}
+						{fallbackLocation && (
+							<span className="ahp-note__row">
+								<span className="ahp-note__label">Vị trí:</span>{" "}
+								<span className="ahp-note__value">{fallbackLocation}</span>
+							</span>
+						)}
+						{!hasPrimary && !handler && <span className="ahp-muted">—</span>}
+						{handler && (
+							<span className="ahp-note__handler">
+								<span className="ahp-note__label">Xử lý:</span>{" "}
+								<span className="ahp-note__handler-name">{handler}</span>
+							</span>
+						)}
+					</div>
 				);
 			},
 		},
@@ -227,34 +287,40 @@ export default function IncidentHistoryPage() {
 		);
 	};
 
+	const panel = (
+		<>
+			<div className="ahp-toolbar">
+				<Select label="Khu vực" value={areaId} onChange={handleAreaChange} options={areaOptions} />
+				<Input
+					label="Người / Camera"
+					value={searchInput}
+					onChange={(e) => setSearchInput(e.target.value)}
+					placeholder="Mã, họ tên hoặc camera..."
+					icon={Search}
+				/>
+				<Select label="Loại sự cố" value={eventType} onChange={onFilter(setEventType)} options={INCIDENT_TYPE_OPTIONS} />
+				<Select label="Trạng thái" value={status} onChange={onFilter(setStatus)} options={INCIDENT_STATUS_OPTIONS} />
+				<Input label="Từ ngày" type="date" value={fromDate} onChange={handleFromChange} />
+				<Input label="Đến ngày" type="date" value={toDate} onChange={handleToChange} error={rangeError || undefined} />
+				<div className="ahp-toolbar__actions">
+					<Button variant="secondary" icon={RotateCcw} onClick={resetFilters}>
+						Đặt lại
+					</Button>
+				</div>
+			</div>
+			<div className="ahp-body">{renderBody()}</div>
+		</>
+	);
+
+	if (embedded) return panel;
+
 	return (
 		<div className="ahp-container">
 			<PageHeader
 				title="Tra cứu sự cố"
 				description="Tìm kiếm lịch sử sự cố an ninh theo người, khu vực, loại cảnh báo và khoảng thời gian."
 			/>
-			<div className="ahp-card">
-				<div className="ahp-toolbar">
-					<Select label="Khu vực" value={areaId} onChange={onFilter(setAreaId)} options={areaOptions} />
-					<Input
-						label="Người / Camera"
-						value={searchInput}
-						onChange={(e) => setSearchInput(e.target.value)}
-						placeholder="Mã, họ tên hoặc camera..."
-						icon={Search}
-					/>
-					<Select label="Loại sự cố" value={eventType} onChange={onFilter(setEventType)} options={INCIDENT_TYPE_OPTIONS} />
-					<Select label="Trạng thái" value={status} onChange={onFilter(setStatus)} options={INCIDENT_STATUS_OPTIONS} />
-					<Input label="Từ ngày" type="date" value={fromDate} onChange={onFilter(setFromDate)} />
-					<Input label="Đến ngày" type="date" value={toDate} onChange={onFilter(setToDate)} error={rangeError || undefined} />
-					<div className="ahp-toolbar__actions">
-						<Button variant="secondary" icon={RotateCcw} onClick={resetFilters}>
-							Đặt lại
-						</Button>
-					</div>
-				</div>
-				<div className="ahp-body">{renderBody()}</div>
-			</div>
+			<div className="ahp-card">{panel}</div>
 		</div>
 	);
 }

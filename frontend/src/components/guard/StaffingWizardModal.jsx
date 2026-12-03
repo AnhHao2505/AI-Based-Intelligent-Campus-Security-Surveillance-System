@@ -10,6 +10,46 @@ import {
 import { guardScheduleApi } from '../../api/guardScheduleApi';
 import Select from '../ui/Select';
 
+const formatLocalYMD = (d) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dt = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dt}`;
+};
+
+const parseLocalYMD = (str) => {
+  const [y, m, d] = String(str || '').split('-').map(Number);
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
+};
+
+const isWizardSlotPast = (dateStr, startHour, startMin = 0, now = new Date()) => {
+  const d = parseLocalYMD(dateStr);
+  d.setHours(startHour, startMin, 0, 0);
+  return now.getTime() >= d.getTime();
+};
+
+const hasAnyUpcomingWizardShift = (startStr, endStr, demands, now = new Date()) => {
+  if (!startStr || !endStr || endStr < startStr) return false;
+  const cursor = parseLocalYMD(startStr);
+  const end = parseLocalYMD(endStr);
+  while (cursor <= end) {
+    const dateStr = formatLocalYMD(cursor);
+    const isSunday = cursor.getDay() === 0;
+    const m = isSunday && demands.hasSundayCustom ? demands.sundayMorningDemand : demands.weekdayMorningDemand;
+    const a = isSunday && demands.hasSundayCustom ? demands.sundayAfternoonDemand : demands.weekdayAfternoonDemand;
+    const n = isSunday && demands.hasSundayCustom ? demands.sundayNightDemand : demands.weekdayNightDemand;
+    if (
+      (m > 0 && !isWizardSlotPast(dateStr, 6, 0, now)) ||
+      (a > 0 && !isWizardSlotPast(dateStr, 14, 0, now)) ||
+      (n > 0 && !isWizardSlotPast(dateStr, 22, 0, now))
+    ) {
+      return true;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return false;
+};
+
 export default function StaffingWizardModal({
   isOpen,
   onClose,
@@ -69,6 +109,8 @@ export default function StaffingWizardModal({
     }
   }, [availableBuildings, building]);
 
+  const todayStr = formatLocalYMD(new Date());
+
   // Helper tính ngày Thứ 2 & CN tuần này, tuần tới
   const thisMondayStr = useMemo(() => {
     const d = currentWeekMonday ? new Date(currentWeekMonday) : new Date();
@@ -76,54 +118,74 @@ export default function StaffingWizardModal({
     const diffToMon = d.getDate() - (day === 0 ? 6 : day - 1);
     const mon = new Date(d);
     mon.setDate(diffToMon);
-    const y = mon.getFullYear();
-    const m = String(mon.getMonth() + 1).padStart(2, '0');
-    const dt = String(mon.getDate()).padStart(2, '0');
-    return `${y}-${m}-${dt}`;
+    return formatLocalYMD(mon);
   }, [currentWeekMonday]);
 
   const thisSundayStr = useMemo(() => {
-    const d = new Date(thisMondayStr);
+    const d = parseLocalYMD(thisMondayStr);
     d.setDate(d.getDate() + 6);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const dt = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${dt}`;
+    return formatLocalYMD(d);
   }, [thisMondayStr]);
 
+  const effectiveThisWeekStart = todayStr > thisMondayStr ? todayStr : thisMondayStr;
+
   const nextMondayStr = useMemo(() => {
-    const d = new Date(thisMondayStr);
+    const d = parseLocalYMD(thisMondayStr);
     d.setDate(d.getDate() + 7);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const dt = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${dt}`;
+    return formatLocalYMD(d);
   }, [thisMondayStr]);
 
   const nextSundayStr = useMemo(() => {
-    const d = new Date(nextMondayStr);
+    const d = parseLocalYMD(nextMondayStr);
     d.setDate(d.getDate() + 6);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const dt = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${dt}`;
+    return formatLocalYMD(d);
   }, [nextMondayStr]);
+
+  const currentDemands = useMemo(() => ({
+    weekdayMorningDemand,
+    weekdayAfternoonDemand,
+    weekdayNightDemand,
+    hasSundayCustom,
+    sundayMorningDemand,
+    sundayAfternoonDemand,
+    sundayNightDemand,
+  }), [
+    weekdayMorningDemand,
+    weekdayAfternoonDemand,
+    weekdayNightDemand,
+    hasSundayCustom,
+    sundayMorningDemand,
+    sundayAfternoonDemand,
+    sundayNightDemand,
+  ]);
+
+  const canUseThisWeek = useMemo(() => {
+    return (
+      effectiveThisWeekStart <= thisSundayStr &&
+      hasAnyUpcomingWizardShift(effectiveThisWeekStart, thisSundayStr, currentDemands)
+    );
+  }, [effectiveThisWeekStart, thisSundayStr, currentDemands]);
 
   useEffect(() => {
     if (isOpen) {
       setError(null);
       setResult(null);
 
-      // Gán ngày mặc định là Thứ 2 tuần này tới Chủ Nhật tuần này
-      setStartDate(thisMondayStr);
-      setEndDate(thisSundayStr);
-
       const targetId = defaultTeamId || (teams.length > 0 ? teams[0].id : '');
       if (targetId) {
         handleSelectTeam(targetId);
       }
+
+      // Mặc định từ hôm nay đến Chủ Nhật tuần này (nếu tuần này còn ca chưa qua giờ), ngược lại chọn tuần tới
+      if (effectiveThisWeekStart <= thisSundayStr) {
+        setStartDate(effectiveThisWeekStart);
+        setEndDate(thisSundayStr);
+      } else {
+        setStartDate(nextMondayStr);
+        setEndDate(nextSundayStr);
+      }
     }
-  }, [isOpen, defaultTeamId, teams, thisMondayStr, thisSundayStr]);
+  }, [isOpen, defaultTeamId, teams, effectiveThisWeekStart, thisSundayStr, nextMondayStr, nextSundayStr]);
 
   const activeTeam = useMemo(() => {
     return teams.find((t) => t.id === selectedTeamId) || null;
@@ -212,6 +274,14 @@ export default function StaffingWizardModal({
     }
     if (endDate < startDate) {
       setError('Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu');
+      return;
+    }
+    if (startDate < todayStr) {
+      setError('Không thể tạo lịch trực cho đội với ngày bắt đầu trong quá khứ');
+      return;
+    }
+    if (!hasAnyUpcomingWizardShift(startDate, endDate, currentDemands)) {
+      setError('Không thể tạo lịch trực vì toàn bộ ca trong khoảng thời gian đã chọn đều đã qua giờ bắt đầu ca');
       return;
     }
 
@@ -428,6 +498,7 @@ export default function StaffingWizardModal({
                     <input
                       type="date"
                       value={startDate}
+                      min={todayStr}
                       onChange={(e) => handleStartDateChange(e.target.value)}
                       required
                       className="w-full h-11 px-4 py-2 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f37021] shadow-xs transition"
@@ -440,7 +511,7 @@ export default function StaffingWizardModal({
                     <input
                       type="date"
                       value={endDate}
-                      min={startDate}
+                      min={startDate && startDate >= todayStr ? startDate : todayStr}
                       onChange={(e) => setEndDate(e.target.value)}
                       required
                       className="w-full h-11 px-4 py-2 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f37021] shadow-xs transition"
@@ -453,12 +524,14 @@ export default function StaffingWizardModal({
                     <span className="text-xs text-slate-400 font-medium">Chọn nhanh:</span>
                     <button
                       type="button"
+                      disabled={!canUseThisWeek}
+                      title={!canUseThisWeek ? 'Tất cả các ca trong tuần này đã qua giờ bắt đầu' : undefined}
                       onClick={() => {
-                        setStartDate(thisMondayStr);
+                        setStartDate(effectiveThisWeekStart);
                         setEndDate(thisSundayStr);
                       }}
-                      className={`text-xs px-3.5 py-1.5 rounded-lg font-semibold border transition shadow-xs ${
-                        startDate === thisMondayStr && endDate === thisSundayStr
+                      className={`text-xs px-3.5 py-1.5 rounded-lg font-semibold border transition shadow-xs disabled:opacity-45 disabled:cursor-not-allowed ${
+                        startDate === effectiveThisWeekStart && endDate === thisSundayStr
                           ? 'bg-orange-50 dark:bg-orange-950/60 text-[#f37021] dark:text-orange-400 border-orange-300 dark:border-orange-800 font-bold'
                           : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                       }`}

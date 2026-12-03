@@ -14,6 +14,8 @@ import {
 	HelpCircle,
 	Cpu,
 	UserPlus,
+	Search,
+	X,
 } from "lucide-react";
 import {
 	getSystemConfigs,
@@ -115,6 +117,27 @@ function formatConfigDisplayValue(raw, options) {
 	return tokens.map((token) => labelMap.get(token) || token).join(", ");
 }
 
+/** Chuẩn hoá chuỗi tìm kiếm: chữ thường, bỏ dấu tiếng Việt. */
+function normalizeSearchText(value) {
+	return String(value || "")
+		.toLowerCase()
+		.replace(/đ/g, "d")
+		.normalize("NFD")
+		.replace(/[\u0300-\u036f]/g, "");
+}
+
+/** Kiểm tra một tham số cấu hình có khớp từ khoá tìm kiếm không. */
+function matchesConfigSearch(cfg, normalizedQuery) {
+	if (!normalizedQuery) return true;
+	const optionLabels = Array.isArray(cfg.options)
+		? cfg.options.map((opt) => `${opt.label || ""} ${opt.value || ""}`).join(" ")
+		: "";
+	const haystack = normalizeSearchText(
+		`${cfg.configKey || ""} ${cfg.description || ""} ${cfg.tooltip || ""} ${optionLabels}`,
+	);
+	return haystack.includes(normalizedQuery);
+}
+
 export default function SystemConfigPage() {
 	const navigate = useNavigate();
 	const reasonLimits = useReasonLimits();
@@ -129,6 +152,7 @@ export default function SystemConfigPage() {
 
 	// Tab state: active groupKey (no 'ALL' tab)
 	const [activeTab, setActiveTab] = useState("");
+	const [searchQuery, setSearchQuery] = useState("");
 
 	// History modal state
 	const [historyModalOpen, setHistoryModalOpen] = useState(false);
@@ -333,6 +357,27 @@ export default function SystemConfigPage() {
 		return acc;
 	}, {});
 
+	const normalizedSearch = normalizeSearchText(searchQuery.trim());
+	const filteredGroupedConfigs = Object.entries(groupedConfigs).reduce(
+		(acc, [groupKey, items]) => {
+			acc[groupKey] = normalizedSearch
+				? items.filter((cfg) => matchesConfigSearch(cfg, normalizedSearch))
+				: items;
+			return acc;
+		},
+		{},
+	);
+	const totalMatches = Object.values(filteredGroupedConfigs).reduce(
+		(sum, items) => sum + items.length,
+		0,
+	);
+	const effectiveTab =
+		normalizedSearch && !(filteredGroupedConfigs[activeTab]?.length > 0)
+			? Object.keys(groupedConfigs).find(
+					(groupKey) => filteredGroupedConfigs[groupKey]?.length > 0,
+				) || activeTab
+			: activeTab;
+
 	// UI-AUDIT #33: tab nhiều tham số chia nhóm con theo tiền tố khoá (chỉ hiển thị, không đổi config_group).
 	// Nhóm khai báo trước đứng trước; khoá không khớp tiền tố nào vào nhóm "Khác" ở cuối.
 	const splitIntoSubgroups = (groupKey, items) => {
@@ -505,25 +550,66 @@ export default function SystemConfigPage() {
 				<EmptyState title="Chưa có tham số cấu hình nào" />
 			) : (
 				<>
-					{/* Tabs Navigation (No 'ALL' tab) */}
-					<div className="syscfg-tabs-nav">
-						{Object.entries(groupedConfigs).map(([groupKey, groupItems]) => (
-							<button
-								key={groupKey}
-								type="button"
-								className={`syscfg-tab-btn ${activeTab === groupKey ? "syscfg-tab-btn--active" : ""}`}
-								onClick={() => setActiveTab(groupKey)}
-							>
-								{getGroupIcon(groupKey)}
-								<span>{getGroupTitle(groupKey)}</span>
-								<span className="syscfg-tab-badge">{groupItems.length}</span>
-							</button>
-						))}
+					{/* Search Bar */}
+					<div className="syscfg-search-bar">
+						<div className="syscfg-search-input-wrap">
+							<Search size={16} className="syscfg-search-icon" aria-hidden="true" />
+							<input
+								type="text"
+								className="syscfg-search-input"
+								placeholder="Tìm tham số theo tên, mã cấu hình hoặc mô tả..."
+								aria-label="Tìm kiếm tham số cấu hình"
+								value={searchQuery}
+								onChange={(e) => setSearchQuery(e.target.value)}
+							/>
+							{searchQuery && (
+								<button
+									type="button"
+									className="syscfg-search-clear"
+									aria-label="Xoá từ khoá tìm kiếm"
+									onClick={() => setSearchQuery("")}
+								>
+									<X size={15} />
+								</button>
+							)}
+						</div>
+						{normalizedSearch && (
+							<span className="syscfg-search-count">
+								Tìm thấy <strong>{totalMatches}</strong> tham số
+							</span>
+						)}
 					</div>
 
+					{/* Tabs Navigation (No 'ALL' tab) */}
+					<div className="syscfg-tabs-nav">
+						{Object.entries(groupedConfigs).map(([groupKey]) => {
+							const count = filteredGroupedConfigs[groupKey]?.length ?? 0;
+							const isEmptyMatch = Boolean(normalizedSearch) && count === 0;
+							return (
+								<button
+									key={groupKey}
+									type="button"
+									className={`syscfg-tab-btn ${effectiveTab === groupKey ? "syscfg-tab-btn--active" : ""} ${isEmptyMatch ? "syscfg-tab-btn--empty" : ""}`}
+									onClick={() => setActiveTab(groupKey)}
+								>
+									{getGroupIcon(groupKey)}
+									<span>{getGroupTitle(groupKey)}</span>
+									<span className="syscfg-tab-badge">{count}</span>
+								</button>
+							);
+						})}
+					</div>
+
+					{normalizedSearch && totalMatches === 0 ? (
+						<EmptyState
+							icon={Search}
+							title="Không tìm thấy tham số phù hợp"
+							description="Thử từ khoá khác hoặc xoá ô tìm kiếm để xem toàn bộ cấu hình."
+						/>
+					) : (
 					<div className="syscfg-groups">
-						{Object.entries(groupedConfigs)
-							.filter(([groupKey]) => activeTab === groupKey)
+						{Object.entries(filteredGroupedConfigs)
+							.filter(([groupKey]) => effectiveTab === groupKey)
 							.map(([groupKey, groupItems]) => (
 								<section
 									key={groupKey}
@@ -873,6 +959,7 @@ export default function SystemConfigPage() {
 								</section>
 							))}
 					</div>
+					)}
 				</>
 			)}
 

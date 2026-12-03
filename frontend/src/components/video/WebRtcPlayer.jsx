@@ -224,11 +224,6 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 		},
 		getVideoElement: () =>
 			mode === "playback" ? dvrVideoRef.current : videoRef.current,
-		getPlaybackInfo: () => ({
-			mode,
-			srcUrl: dvrPlayback.srcUrl || "",
-			anchorMs: dvrPlayback.anchorMs || 0,
-		}),
 		getStatus: () => (mode === "playback" ? "playback" : status),
 		isTrackingActive: () => showTracking,
 		toggleTracking: (val) =>
