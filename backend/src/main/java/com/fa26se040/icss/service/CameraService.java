@@ -65,6 +65,15 @@ public class CameraService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CameraHealthAlertService cameraHealthAlertService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiFaceCacheRefreshNotifier aiFaceCacheRefreshNotifier;
+
+    private void notifyAiCacheRefreshAfterCommit() {
+        if (aiFaceCacheRefreshNotifier != null) {
+            aiFaceCacheRefreshNotifier.notifyAfterCommit();
+        }
+    }
+
     // === Camera CRUD ===
 
     public CameraDetailResponse createCamera(CreateCameraRequest request) {
@@ -122,6 +131,7 @@ public class CameraService {
         );
 
         Camera saved = cameraRepository.save(camera);
+        notifyAiCacheRefreshAfterCommit();
         return mapToDetailResponse(saved);
     }
 
@@ -455,6 +465,7 @@ public class CameraService {
         }
 
         Camera saved = cameraRepository.save(camera);
+        notifyAiCacheRefreshAfterCommit();
         return mapToDetailResponse(saved);
     }
 
@@ -573,6 +584,7 @@ public class CameraService {
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
 
         Camera saved = cameraRepository.save(camera);
+        notifyAiCacheRefreshAfterCommit();
         Camera effective = saved != null ? saved : camera;
         if (cameraHealthAlertService != null) {
             cameraHealthAlertService.markPlannedStop(effective);
@@ -605,6 +617,7 @@ public class CameraService {
         camera.setDeletedAt(OffsetDateTime.now());
 
         Camera saved = cameraRepository.save(camera);
+        notifyAiCacheRefreshAfterCommit();
         Camera effective = saved != null ? saved : camera;
         if (cameraHealthAlertService != null) {
             cameraHealthAlertService.markPlannedStop(effective);
@@ -644,6 +657,7 @@ public class CameraService {
         camera.setDeletedAt(null);
 
         Camera saved = cameraRepository.save(camera);
+        notifyAiCacheRefreshAfterCommit();
         cameraStreamConfigurationRepository.findByCameraId(id).ifPresent(cfg -> {
             if (hasActiveRtspConflict(id, cfg.getHost(), cfg.getPort(), cfg.getMainStreamPath())) {
                 log.warn("Gỡ cấu hình RTSP cũ của camera [{}] khi kích hoạt lại vì endpoint [{}:{}{}] đã được camera khác sử dụng",

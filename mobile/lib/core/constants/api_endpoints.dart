@@ -2,8 +2,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 class ApiEndpoints {
-  // Candidate URLs for automatic discovery (USB adb reverse, LAN Wi-Fi, emulator, web)
+  static const String deployedBaseUrl =
+      'https://ai-based-intelligent-campus-security-surveillanc-production.up.railway.app';
+
+  // Candidate URLs for automatic discovery (deployed Railway, USB adb reverse, LAN Wi-Fi, emulator, web)
   static const List<String> candidateBaseUrls = [
+    deployedBaseUrl,
     'http://127.0.0.1:8080',
     'http://localhost:8080',
     'http://192.168.1.6:8080',
@@ -12,11 +16,8 @@ class ApiEndpoints {
   ];
 
   // Default base URL:
-  // - Android with adb reverse or local: 127.0.0.1:8080
-  // - Web / Desktop: localhost:8080
-  static String defaultBaseUrl = kIsWeb
-      ? 'http://localhost:8080'
-      : (Platform.isAndroid ? 'http://127.0.0.1:8080' : 'http://localhost:8080');
+  // - Deployed Railway backend by default
+  static String defaultBaseUrl = deployedBaseUrl;
 
   static String baseUrl = defaultBaseUrl;
 

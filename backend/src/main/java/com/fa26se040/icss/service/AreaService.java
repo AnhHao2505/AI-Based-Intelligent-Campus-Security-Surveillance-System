@@ -68,6 +68,15 @@ public class AreaService {
     // EV-N7 / EV-N8 (V115): khung ban đêm AI_AFTER_HOUR_START–AI_AFTER_HOUR_END, logic dùng chung
     private final com.fa26se040.icss.util.AfterHoursWindow afterHoursWindow;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiFaceCacheRefreshNotifier aiFaceCacheRefreshNotifier;
+
+    private void notifyAiCacheRefreshAfterCommit() {
+        if (aiFaceCacheRefreshNotifier != null) {
+            aiFaceCacheRefreshNotifier.notifyAfterCommit();
+        }
+    }
+
     /** EV-N8: nguồn audit SYSTEM khi ADMIN đổi giờ ban đêm làm cắt / huỷ lịch, cắt / tắt sự kiện đang mở. */
     public static final String AFTER_HOURS_CHANGE_SOURCE = "AFTER_HOURS_CONFIG_CHANGE";
     /** EV-N8: lý do ghi vào lịch / audit / thông báo. */
@@ -1011,6 +1020,7 @@ public class AreaService {
                             actor
                     );
                 }
+                notifyAiCacheRefreshAfterCommit();
             }
             return mapToAreaResponse(savedArea);
         } catch (DataIntegrityViolationException ex) {

@@ -173,3 +173,33 @@ def test_shared_face_cache_db_fallback_queries_left_join_for_corridor():
     executed_sqls = " ".join(str(call.args[0]) for call in mock_cur.execute.call_args_list)
     assert "LEFT JOIN areas" in executed_sqls
     assert "CORRIDOR" in executed_sqls
+
+
+def test_camera_switches_between_restricted_and_corridor_during_daytime():
+    """
+    Khi camera đổi từ RESTRICTED_AREA -> CORRIDOR/PUBLIC_AREA trong giờ ban ngày,
+    pipeline phải ngủ đông ngay khi cache cập nhật is_camera_public=True;
+    và khi đổi ngược lại về RESTRICTED_AREA (is_camera_public=False), cờ _is_daytime_sleeping phải reset về False.
+    """
+    pipeline = _make_mocked_pipeline("CAM-006", is_public=False)
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    day_ts = _ts(11)
+
+    pipeline.process_frame(frame, current_time=day_ts)
+    assert pipeline._is_daytime_sleeping is False
+    assert pipeline.motion_detector.detect.call_count == 1
+
+    # Đổi sang CORRIDOR / PUBLIC_AREA sau khi refresh cache
+    pipeline.face_matcher.is_camera_public.return_value = True
+    out_frame, persons, alerts = pipeline.process_frame(frame, current_time=day_ts + 1.0, need_annotated=True)
+    assert pipeline._is_daytime_sleeping is True
+    assert persons == []
+    assert alerts == []
+    assert out_frame is not None
+    assert pipeline.motion_detector.detect.call_count == 1
+
+    # Đổi ngược lại về RESTRICTED_AREA -> đánh thức AI & reset _is_daytime_sleeping
+    pipeline.face_matcher.is_camera_public.return_value = False
+    pipeline.process_frame(frame, current_time=day_ts + 2.0)
+    assert pipeline._is_daytime_sleeping is False
+    assert pipeline.motion_detector.detect.call_count == 2
