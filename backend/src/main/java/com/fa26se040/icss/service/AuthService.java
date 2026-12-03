@@ -53,8 +53,11 @@ public class AuthService {
     /** PR-AU: một câu cho mọi lỗi token đặt lại mật khẩu (không hợp lệ, đã dùng, hết hạn, tài khoản khoá / không tồn tại). */
     public static final String RESET_LINK_INVALID_MESSAGE = "Liên kết không hợp lệ hoặc đã hết hạn.";
 
-    /** Đổi mật khẩu: sai mật khẩu hiện tại (kể cả tài khoản không có mật khẩu cục bộ). */
+    /** Đổi mật khẩu: sai mật khẩu hiện tại. */
     public static final String CURRENT_PASSWORD_INCORRECT_MESSAGE = "Mật khẩu hiện tại không đúng.";
+    /** Đổi mật khẩu: tài khoản chưa có mật khẩu cục bộ (chỉ đăng nhập bằng Google). Đặt mật khẩu qua luồng "Quên mật khẩu". */
+    public static final String NO_LOCAL_PASSWORD_MESSAGE =
+            "Tài khoản này đăng nhập bằng Google và chưa có mật khẩu. Để đặt mật khẩu, hãy dùng \"Quên mật khẩu?\" ở màn hình đăng nhập.";
     /** Đổi mật khẩu: mật khẩu mới trùng mật khẩu hiện tại. */
     public static final String NEW_PASSWORD_SAME_AS_CURRENT_MESSAGE = "Mật khẩu mới phải khác mật khẩu hiện tại.";
     /** Đổi mật khẩu: tài khoản đang trong đợt khoá tạm (dùng chung bộ đếm với đăng nhập). */
@@ -225,8 +228,9 @@ public class AuthService {
     /**
      * Người đang đăng nhập tự đổi mật khẩu của chính mình (tài khoản lấy theo e-mail trong phiên, không nhận id từ client).
      * <ol>
-     *   <li>luôn chạy passwordEncoder.matches đúng một lần; tài khoản không có mật khẩu cục bộ so với hash giả và luôn
-     *       coi như sai mật khẩu hiện tại (giống đăng nhập);</li>
+     *   <li>tài khoản không có mật khẩu cục bộ (chỉ đăng nhập Google) -> 400 mã NO_LOCAL_PASSWORD ngay, không so mật khẩu,
+     *       không đếm vào bộ đếm khoá, không audit, không đổi token_version (đặt mật khẩu qua "Quên mật khẩu");</li>
+     *   <li>chạy passwordEncoder.matches đúng một lần với mật khẩu hiện tại;</li>
      *   <li>giữ một lượt thử trên CHUNG bộ đếm với đăng nhập (LoginAttemptLimiter, V114): đang khoá / hết lượt -> 429;</li>
      *   <li>sai mật khẩu hiện tại -> đếm, đủ LOGIN_MAX_FAILED_ATTEMPTS thì khoá LOGIN_LOCK_MINUTES phút, ghi ACCOUNT_LOCKED
      *       và báo chủ tài khoản + ADMIN như đăng nhập sai -> 400;</li>
@@ -250,9 +254,13 @@ public class AuthService {
         String currentPassword = request.currentPassword() != null ? request.currentPassword() : "";
         String newPassword = request.newPassword() != null ? request.newPassword() : "";
 
-        boolean hasRealHash = user.getPassword() != null && !user.getPassword().isBlank();
-        String hash = hasRealHash ? user.getPassword().trim() : dummyPasswordHash;
-        boolean currentMatches = passwordEncoder.matches(currentPassword, hash) && hasRealHash;
+        // Chưa có mật khẩu cục bộ: không phải lần nhập sai, nên không giữ lượt / đếm / khoá (không khoá lây sang đăng nhập Google).
+        // Endpoint đã yêu cầu đăng nhập và chỉ nói về chính tài khoản của người gọi nên không lộ thông tin tài khoản khác.
+        if (user.getPassword() == null || user.getPassword().isBlank()) {
+            log.warn("Password change rejected: account has no local password, userId={}", user.getId());
+            throw new com.fa26se040.icss.exception.NoLocalPasswordException(NO_LOCAL_PASSWORD_MESSAGE);
+        }
+        boolean currentMatches = passwordEncoder.matches(currentPassword, user.getPassword().trim());
 
         java.util.OptionalInt attempt = loginAttemptLimiter.reserveAccountAttempt(user);
         if (attempt.isEmpty()) {
@@ -261,8 +269,7 @@ public class AuthService {
         }
         if (!currentMatches) {
             boolean newlyLocked = loginAttemptLimiter.lockAccountIfThresholdReached(user, attempt.getAsInt());
-            log.warn("Password change rejected: {} for userId={}",
-                    hasRealHash ? "wrong current password" : "account has no local password", user.getId());
+            log.warn("Password change rejected: wrong current password for userId={}", user.getId());
             if (newlyLocked) {
                 auditAccountLocked(LoginAttemptLimiter.normalize(user.getEmail()), user);
                 notifyAccountLockedAfterCommit(user);

@@ -9,6 +9,7 @@ import com.fa26se040.icss.service.AuthService;
 import com.fa26se040.icss.service.NotificationService;
 import com.fa26se040.icss.service.SystemConfigService;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
@@ -33,6 +34,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
@@ -248,16 +250,44 @@ class ChangePasswordIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Tài khoản không có mật khẩu cục bộ: từ chối như sai mật khẩu hiện tại, không đặt được mật khẩu")
-    void accountWithoutLocalPassword_rejectedAsWrongPassword() throws Exception {
+    @DisplayName("Tài khoản không có mật khẩu cục bộ: luôn 400 NO_LOCAL_PASSWORD, không đếm / khoá / audit, đăng nhập Google vẫn được")
+    void accountWithoutLocalPassword_rejectedWithOwnCode_neverCounted() throws Exception {
         User user = newUserWithHash(Role.NORMAL_USER, null);
+        int attempts = systemConfigService.getInt(ConfigKey.LOGIN_MAX_FAILED_ATTEMPTS) + 2;
 
-        MvcResult empty = change(user, "anything1", validNewPassword());
+        for (int i = 0; i < attempts; i++) {
+            MvcResult r = change(user, "anything1", validNewPassword());
+            assertThat(r.getResponse().getStatus()).isEqualTo(400);
+            assertThat(json(r).path("errorCode").asText()).isEqualTo("NO_LOCAL_PASSWORD");
+            assertThat(json(r).path("message").asText()).isEqualTo(AuthService.NO_LOCAL_PASSWORD_MESSAGE);
+        }
 
-        assertThat(empty.getResponse().getStatus()).isEqualTo(400);
-        assertThat(json(empty).path("message").asText()).isEqualTo(AuthService.CURRENT_PASSWORD_INCORRECT_MESSAGE);
         assertThat(storedHash(user)).isNull();
         assertThat(passwordChangedAudits(user)).isEmpty();
+        Integer failed = jdbc.queryForObject("SELECT failed_login_count FROM users WHERE id = ?", Integer.class, user.getId());
+        assertThat(failed).isZero();
+        Integer lockedUntil = jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE id = ? AND login_locked_until IS NOT NULL",
+                Integer.class, user.getId());
+        assertThat(lockedUntil).isZero();
+        Integer lockedRows = jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE target_type = 'AUTH' "
+                + "AND action = 'ACCOUNT_LOCKED' AND target_id = ?", Integer.class, user.getId().toString());
+        assertThat(lockedRows).isZero();
+        Integer tokenVersion = jdbc.queryForObject("SELECT token_version FROM users WHERE id = ?", Integer.class, user.getId());
+        assertThat(tokenVersion).isZero();
+
+        GoogleIdToken.Payload payload = new GoogleIdToken.Payload();
+        payload.setEmail(user.getEmail());
+        payload.setEmailVerified(true);
+        when(googleTokenVerifier.verify("tok-google-only")).thenReturn(payload);
+        String ip = "10.62." + ThreadLocalRandom.current().nextInt(256) + "." + (1 + ThreadLocalRandom.current().nextInt(254));
+        int googleStatus = mockMvc.perform(post("/api/auth/google").with(r -> {
+                            r.setRemoteAddr(ip);
+                            return r;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"tok-google-only\"}"))
+                .andReturn().getResponse().getStatus();
+        assertThat(googleStatus).isEqualTo(200);
     }
 
     @Test

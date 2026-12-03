@@ -93,6 +93,10 @@ export default function ProfilePage() {
 			const body = err?.data;
 			if (body?.errorCode === "VALIDATION_ERROR" && body?.data && typeof body.data === "object") {
 				setErrors({ currentPassword: body.data.currentPassword, newPassword: body.data.newPassword });
+			} else if (body?.errorCode === "NO_LOCAL_PASSWORD") {
+				// Tài khoản chỉ đăng nhập Google, chưa có mật khẩu: không phải nhập sai mật khẩu hiện tại
+				setErrors({});
+				setFormError(body.message || err.message);
 			} else {
 				setFormError(err?.message || "Đổi mật khẩu thất bại");
 			}

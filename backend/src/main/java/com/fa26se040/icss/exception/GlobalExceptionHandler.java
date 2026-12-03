@@ -150,6 +150,16 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
     }
 
+    /** Đổi mật khẩu của tài khoản chưa có mật khẩu cục bộ: 400 kèm mã lỗi riêng để FE hiện đúng thông báo. */
+    @ExceptionHandler(NoLocalPasswordException.class)
+    public ResponseEntity<ApiResponse<Object>> handleNoLocalPassword(NoLocalPasswordException ex) {
+        ApiResponse<Object> body = ApiResponse.error(
+                HttpStatus.BAD_REQUEST.value(), NoLocalPasswordException.ERROR_CODE, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
+    }
+
     @ExceptionHandler(RateLimitExceededException.class)
     public ResponseEntity<ApiResponse<Object>> handleRateLimitExceeded(RateLimitExceededException ex) {
         return buildResponse(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
