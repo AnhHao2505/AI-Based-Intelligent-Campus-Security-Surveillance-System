@@ -101,7 +101,11 @@ class IncidentDeadLetterIntegrationTest extends AbstractIntegrationTest {
     @AfterEach
     void cleanUp() {
         jdbc.update("DELETE FROM incident_dead_letters WHERE topic = ?", topic);
-        createdUsers.forEach(user -> userRepository.deleteById(user.getId()));
+        // Nhật ký kiểm toán không xoá được và giữ FK changed_by tới người thao tác (audit REVIEW), nên chỉ vô hiệu hoá user
+        createdUsers.forEach(user -> userRepository.findById(user.getId()).ifPresent(u -> {
+            u.setIsActive(false);
+            userRepository.save(u);
+        }));
         createdUsers.clear();
     }
 
