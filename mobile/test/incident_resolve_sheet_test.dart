@@ -456,13 +456,13 @@ void main() {
         expect(categoryItems(tester), isNot(contains('FALSE_ALARM')));
         expect(categoryItems(tester), hasLength(5));
 
-        // Báo động giả / Nhầm: gợi ý sẵn FALSE_ALARM, danh sách chỉ còn 3 mục hợp lệ
+        // Báo động giả / Nhầm: gợi ý sẵn FALSE_ALARM, danh sách chỉ còn 4 mục hợp lệ
         await tester.tap(find.text('Báo động giả / Nhầm'));
         await tester.pumpAndSettle();
         expect(categoryDropdown(tester).value, equals('FALSE_ALARM'));
         expect(
           categoryItems(tester),
-          equals(['ESCORTED_OUT', 'FALSE_ALARM', 'OTHER']),
+          equals(['ESCORTED_OUT', 'FALSE_ALARM', 'AUTHORIZED_EXCEPTION', 'OTHER']),
         );
         expect(categoryItems(tester), isNot(contains('REMINDED_DISPERSED')));
         expect(categoryItems(tester), isNot(contains('REPORT_FILED')));
@@ -484,6 +484,38 @@ void main() {
         await tester.pumpAndSettle();
         expect(service.lastOutcome, equals('VERIFIED'));
         expect(service.lastCategory, equals('ESCORTED_OUT'));
+
+        provider.dispose();
+      },
+    );
+
+    testWidgets(
+      'Báo động giả / Nhầm + "Trường hợp ngoại lệ hợp lệ": chọn được và gửi đúng DISMISSED + AUTHORIZED_EXCEPTION',
+      (tester) async {
+        await openSheet(tester);
+
+        // Có sự cố: không có mục ngoại lệ hợp lệ
+        expect(categoryItems(tester), isNot(contains('AUTHORIZED_EXCEPTION')));
+
+        await tester.tap(find.text('Báo động giả / Nhầm'));
+        await tester.pumpAndSettle();
+        await chooseCategory(tester, 'Trường hợp ngoại lệ hợp lệ');
+        expect(categoryDropdown(tester).value, equals('AUTHORIZED_EXCEPTION'));
+        expect(submitButton(tester).onPressed, isNotNull);
+
+        // Về Có sự cố: ngoại lệ hợp lệ không còn hợp lệ -> trống, nút gửi bị khoá
+        await tester.tap(find.text('Có sự cố (Xác thực)'));
+        await tester.pumpAndSettle();
+        expect(categoryDropdown(tester).value, isNull);
+        expect(submitButton(tester).onPressed, isNull);
+
+        await tester.tap(find.text('Báo động giả / Nhầm'));
+        await tester.pumpAndSettle();
+        await chooseCategory(tester, 'Trường hợp ngoại lệ hợp lệ');
+        await tester.tap(find.text('Xử lý xong'));
+        await tester.pumpAndSettle();
+        expect(service.lastOutcome, equals('DISMISSED'));
+        expect(service.lastCategory, equals('AUTHORIZED_EXCEPTION'));
 
         provider.dispose();
       },

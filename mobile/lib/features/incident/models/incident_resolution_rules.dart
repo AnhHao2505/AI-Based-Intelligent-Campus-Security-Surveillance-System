@@ -4,13 +4,15 @@
 /// SecurityIncidentService.resolveIncident (không hợp lệ -> backend trả 400):
 /// - VERIFIED: không đi kèm FALSE_ALARM, AUTHORIZED_EXCEPTION (báo động giả / có quyền thì không phải vi phạm).
 /// - DISMISSED: không đi kèm REMINDED_DISPERSED, REPORT_FILED, DETAINED_ESCALATED (đã phải can thiệp/xử lý vi phạm).
-///   Cố ý cho phép DISMISSED + ESCORTED_OUT (người vào nhầm khu) và DISMISSED + OTHER (xử lý khác khi bác bỏ).
+///   Cố ý cho phép DISMISSED + ESCORTED_OUT (người vào nhầm khu), DISMISSED + AUTHORIZED_EXCEPTION (người có quyền, ví dụ
+///   được cho vào ngoài đơn) và DISMISSED + OTHER (xử lý khác khi bác bỏ).
 class IncidentResolutionRules {
   IncidentResolutionRules._();
 
   static const String outcomeVerified = 'VERIFIED';
   static const String outcomeDismissed = 'DISMISSED';
   static const String categoryFalseAlarm = 'FALSE_ALARM';
+  static const String categoryAuthorizedException = 'AUTHORIZED_EXCEPTION';
 
   /// Biện pháp bảo vệ chọn được trên mobile, theo thứ tự hiển thị.
   static const Map<String, String> categoryLabels = {
@@ -19,6 +21,7 @@ class IncidentResolutionRules {
     'REPORT_FILED': 'Lập biên bản vi phạm',
     'DETAINED_ESCALATED': 'Tạm giữ / Báo cấp trên',
     categoryFalseAlarm: 'Báo động giả / Nhầm lẫn',
+    categoryAuthorizedException: 'Trường hợp ngoại lệ hợp lệ',
     'OTHER': 'Khác',
   };
 
@@ -32,7 +35,7 @@ class IncidentResolutionRules {
     },
     outcomeDismissed: {
       categoryFalseAlarm,
-      'AUTHORIZED_EXCEPTION',
+      categoryAuthorizedException,
       'ESCORTED_OUT',
       'OTHER',
     },
