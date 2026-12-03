@@ -876,6 +876,13 @@ class VideoPipeline:
                     f"☀️➡️🌙 [VideoPipeline:{self.camera_code}] Vào khung giờ ngoài giờ -> "
                     f"Đánh thức toàn bộ pipeline AI (tắt ngủ đông ban ngày)"
                 )
+        elif not is_public and getattr(self, "_is_daytime_sleeping", False):
+            self._is_daytime_sleeping = False
+            self._last_heartbeat_time = current_time
+            logger.info(
+                f"🔄 [VideoPipeline:{self.camera_code}] Camera chuyển sang khu vực hạn chế -> "
+                f"Đánh thức toàn bộ pipeline AI (tắt ngủ đông ban ngày)"
+            )
 
         early_alerts: List[SecurityAlertEvent] = []
         h, w = frame.shape[:2]
