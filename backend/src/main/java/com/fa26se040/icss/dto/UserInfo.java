@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Data
@@ -19,4 +20,6 @@ public class UserInfo {
     private String userCode;
     // B-04: cấp truy cập hiện tại (FE dùng để giải thích điều kiện mời khách); null ở nơi không điền
     private Integer accessLevel;
+    // Ngày thêm vào hệ thống (trang Hồ sơ cá nhân); chỉ điền ở GET /api/auth/me, null ở nơi không điền
+    private OffsetDateTime createdAt;
 }
