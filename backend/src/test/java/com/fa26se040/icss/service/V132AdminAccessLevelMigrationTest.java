@@ -94,9 +94,9 @@ class V132AdminAccessLevelMigrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("T1 (V132): sau Flyway trên DB test, AD-001 ở cấp 3; audit V132 của AD-001 (nếu có) là 1 dòng SYSTEM, cũ khác 3 -> mới 3")
+    @DisplayName("T1 (V132): sau Flyway trên DB test, AD001/AD-001 ở cấp 3; audit V132 của admin khởi tạo (nếu có) là 1 dòng SYSTEM, cũ khác 3 -> mới 3")
     void afterFlyway_seedAdminIsLevel3() {
-        Map<String, Object> ad = jdbc.queryForMap("SELECT id, role, access_level FROM users WHERE user_code = 'AD-001'");
+        Map<String, Object> ad = jdbc.queryForMap("SELECT id, role, access_level FROM users WHERE user_code IN ('AD-001', 'AD001') LIMIT 1");
         assertEquals("ADMIN", ad.get("role"));
         assertEquals(3, ((Number) ad.get("access_level")).intValue(), "AD-001 phải ở cấp 3 sau V132");
 

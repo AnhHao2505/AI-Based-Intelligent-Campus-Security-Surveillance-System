@@ -7,6 +7,7 @@ import com.fa26se040.icss.config.WebSocketSessionRegistry;
 import com.fa26se040.icss.dto.BulkImportResponse;
 import com.fa26se040.icss.dto.FaceDataResponseDto;
 import com.fa26se040.icss.dto.UserInfo;
+import com.fa26se040.icss.dto.user.NextStaffCodeResponse;
 import com.fa26se040.icss.dto.user.StaffAccountCreateRequest;
 import com.fa26se040.icss.dto.user.StaffAccountCreateResponse;
 import com.fa26se040.icss.dto.user.UserListResponse;
@@ -216,6 +217,57 @@ public class UserService {
             log.error("DB Transaction failed for userCode {}. Uploaded face image is removed after rollback.", normUserCode, e);
             throw e;
         }
+    }
+
+    @Transactional(readOnly = true)
+    public NextStaffCodeResponse getNextStaffCode(Role role) {
+        String prefix;
+        if (role == Role.FACILITY_MANAGER) {
+            prefix = "FM";
+        } else if (role == Role.GUARD) {
+            prefix = "SO";
+        } else {
+            throw new IllegalArgumentException("Vai trò không hợp lệ. Chỉ hỗ trợ FACILITY_MANAGER hoặc GUARD");
+        }
+
+        List<String> existingCodes = userRepository.findActiveUserCodesByPrefix(prefix);
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+                "^" + java.util.regex.Pattern.quote(prefix) + "-?(\\d+)$",
+                java.util.regex.Pattern.CASE_INSENSITIVE
+        );
+        int maxInRange = 0;
+        Set<Integer> usedInRange = new HashSet<>();
+        if (existingCodes != null) {
+            for (String code : existingCodes) {
+                if (code == null) continue;
+                java.util.regex.Matcher matcher = pattern.matcher(code.trim());
+                if (!matcher.matches()) continue;
+                try {
+                    int num = Integer.parseInt(matcher.group(1));
+                    if (num >= 1 && num <= 999) {
+                        usedInRange.add(num);
+                        if (num > maxInRange) {
+                            maxInRange = num;
+                        }
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Số quá lớn vượt Integer -> bỏ qua khỏi dải 3 chữ số
+                }
+            }
+        }
+
+        int next = maxInRange < 999 ? maxInRange + 1 : 999;
+        if (maxInRange >= 999) {
+            for (int candidate = 1; candidate <= 999; candidate++) {
+                if (!usedInRange.contains(candidate)) {
+                    next = candidate;
+                    break;
+                }
+            }
+        }
+
+        String suggestedNumber = String.format("%03d", next);
+        return new NextStaffCodeResponse(prefix, suggestedNumber, prefix + suggestedNumber);
     }
 
     @Transactional(readOnly = true)
@@ -757,7 +809,7 @@ public class UserService {
                     "      <c r=\"D1\" t=\"inlineStr\"><is><t>role</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"2\">\n" +
-                    "      <c r=\"A2\" t=\"inlineStr\"><is><t>NV001</t></is></c>\n" +
+                    "      <c r=\"A2\" t=\"inlineStr\"><is><t>SO001</t></is></c>\n" +
                     "      <c r=\"B2\" t=\"inlineStr\"><is><t>Nguyễn Văn An</t></is></c>\n" +
                     "      <c r=\"C2\" t=\"inlineStr\"><is><t>nva@fpt.edu.vn</t></is></c>\n" +
                     "      <c r=\"D2\" t=\"inlineStr\"><is><t>GUARD</t></is></c>\n" +
@@ -769,13 +821,13 @@ public class UserService {
                     "      <c r=\"D3\" t=\"inlineStr\"><is><t>FACILITY_MANAGER</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"4\">\n" +
-                    "      <c r=\"A4\" t=\"inlineStr\"><is><t>OG001</t></is></c>\n" +
+                    "      <c r=\"A4\" t=\"inlineStr\"><is><t>SO002</t></is></c>\n" +
                     "      <c r=\"B4\" t=\"inlineStr\"><is><t>Lê Hoàng Cường</t></is></c>\n" +
                     "      <c r=\"C4\" t=\"inlineStr\"><is><t>lhc@fpt.edu.vn</t></is></c>\n" +
                     "      <c r=\"D4\" t=\"inlineStr\"><is><t>GUARD</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"5\">\n" +
-                    "      <c r=\"A5\" t=\"inlineStr\"><is><t>AD001</t></is></c>\n" +
+                    "      <c r=\"A5\" t=\"inlineStr\"><is><t>FM002</t></is></c>\n" +
                     "      <c r=\"B5\" t=\"inlineStr\"><is><t>Phạm Minh Đức</t></is></c>\n" +
                     "      <c r=\"C5\" t=\"inlineStr\"><is><t>pmd@fpt.edu.vn</t></is></c>\n" +
                     "      <c r=\"D5\" t=\"inlineStr\"><is><t>FACILITY_MANAGER</t></is></c>\n" +
