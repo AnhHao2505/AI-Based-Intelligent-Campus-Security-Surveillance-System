@@ -321,6 +321,7 @@ const cleanIncidentMessage = (
 	eventType = "",
 	areaName = "",
 	cameraCode = "",
+	legacyCamName = "",
 ) => {
 	const cleanLocStr = (str) => {
 		if (!str) return str;
@@ -335,6 +336,16 @@ const cleanIncidentMessage = (
 		);
 	};
 	const preferredAreaLoc = cleanLocStr(areaName || "");
+	const legacyNorm = cleanLocStr(legacyCamName || "").toLowerCase();
+	const shouldReplaceLegacyLoc = (cleaned) => {
+		if (!preferredAreaLoc) return false;
+		if (isGenericOrRoiLocation(cleaned)) return true;
+		if (legacyNorm && cleaned.toLowerCase() === legacyNorm) return true;
+		if (preferredAreaLoc === "Hành lang" && /^hành\s*lang\b/i.test(cleaned)) {
+			return true;
+		}
+		return false;
+	};
 
 	if (!msg) {
 		const loc = cleanLocStr(
@@ -360,7 +371,7 @@ const cleanIncidentMessage = (
 		);
 		formatted = formatted.replace(/Vị trí:\s*([^\n]+)/i, (_, loc) => {
 			const cleaned = cleanLocStr(loc);
-			if (isGenericOrRoiLocation(cleaned)) {
+			if (shouldReplaceLegacyLoc(cleaned) || isGenericOrRoiLocation(cleaned)) {
 				const fallback =
 					preferredAreaLoc ||
 					(cameraCode ? `Khu vực camera ${cameraCode}` : "Khu vực giám sát");
@@ -655,15 +666,9 @@ export function SecuritySurveillancePage() {
 		const titleMap = {};
 		for (const cam of cameraList) {
 			if (!cam.code) continue;
-			const rawName = String(cam.name || "").trim();
-			const codeLabel = resolveCameraCodeLabel(cam);
-			const isMismatchedCode =
-				Boolean(rawName) &&
-				Boolean(codeLabel) &&
-				/^CAM[-_]\d+[A-Z0-9-]*$/i.test(rawName) &&
-				rawName.toUpperCase() !== codeLabel.toUpperCase();
-			if (rawName && !isMismatchedCode) {
-				titleMap[cam.code] = rawName;
+			const tileTitle = formatCameraTileTitle(cam);
+			if (tileTitle && tileTitle !== "Camera giám sát") {
+				titleMap[cam.code] = tileTitle;
 			}
 		}
 		return titleMap;
@@ -1056,8 +1061,9 @@ export function SecuritySurveillancePage() {
 			cameraName:
 				incident.areaName ||
 				incident.area_name ||
-				incident.cameraName ||
-				"Khu vực camera",
+				(String(incident.cameraType || "").toUpperCase() === "CORRIDOR"
+					? "Hành lang"
+					: "Khu vực camera"),
 			rawCameraName: incident.cameraName || incident.camera_name || "",
 			areaName: incident.areaName || incident.area_name || "",
 			building: incident.building || "",
@@ -1399,7 +1405,11 @@ export function SecuritySurveillancePage() {
 							cameraCode: rawCamCode.toUpperCase(),
 							camCodeClean,
 							cameraName:
-								incident.areaName || incident.cameraName || "Khu vực camera",
+								incident.areaName ||
+								incident.area_name ||
+								(String(incident.cameraType || "").toUpperCase() === "CORRIDOR"
+									? "Hành lang"
+									: "Khu vực camera"),
 							rawCameraName: incident.cameraName || incident.camera_name || "",
 							areaName: incident.areaName || incident.area_name || "",
 							building: incident.building || "",
@@ -2100,7 +2110,7 @@ export function SecuritySurveillancePage() {
 											<WebRtcPlayer
 												streamPath={camera.code}
 												cameraCode={camera.cameraCode}
-												cameraName={camera.name}
+												cameraName={formatCameraTileTitle(camera)}
 												displayLabel={formatCameraTileTitle(camera)}
 												floorCode={formatShortFloorCode(camera)}
 												cameraSubLabel={formatCameraSubLabel(camera)}
@@ -2581,14 +2591,15 @@ export function SecuritySurveillancePage() {
 
 												{renderIncidentDetails(
 													enrichIncidentMessageLocation(
-														cameraAreaByCode[alert.camCodeClean]
-															? cleanIncidentMessage(
-																	alert.message,
-																	alert.eventType,
-																	cameraAreaByCode[alert.camCodeClean],
-																	alert.cameraCode,
-																)
-															: alert.message,
+														cleanIncidentMessage(
+															alert.message,
+															alert.eventType,
+															cameraTitleByCode[alert.camCodeClean] ||
+																cameraAreaByCode[alert.camCodeClean] ||
+																"",
+															alert.cameraCode,
+															alert.rawCameraName,
+														),
 														formatCameraLocationSubtitle(alert) ||
 															cameraLocationByCode[alert.camCodeClean] ||
 															"",
@@ -2604,11 +2615,9 @@ export function SecuritySurveillancePage() {
 															const camCodeLabel =
 																formatIncidentCameraLabel(alert);
 															const areaLabel =
+																cameraTitleByCode[alert.camCodeClean] ||
 																cameraAreaByCode[alert.camCodeClean] ||
-																(alert.cameraName &&
-																alert.cameraName !== "Khu vực camera"
-																	? alert.cameraName
-																	: "");
+																"";
 															return (
 																<button
 																	type="button"
@@ -2824,14 +2833,13 @@ export function SecuritySurveillancePage() {
 										streamPath={evidenceModalAlert.camCodeClean || ""}
 										cameraCode={evidenceModalAlert.cameraCode || ""}
 										cameraName={
-											evidenceModalAlert.cameraName || "Camera hiện trường"
+											cameraTitleByCode[evidenceModalAlert.camCodeClean] ||
+											"Camera hiện trường"
 										}
 										displayLabel={
+											cameraTitleByCode[evidenceModalAlert.camCodeClean] ||
 											cameraAreaByCode[evidenceModalAlert.camCodeClean] ||
-											(evidenceModalAlert.cameraName &&
-											evidenceModalAlert.cameraName !== "Khu vực camera"
-												? evidenceModalAlert.cameraName
-												: "Camera hiện trường")
+											"Camera hiện trường"
 										}
 										cameraSubLabel={formatIncidentCameraLabel(
 											evidenceModalAlert,
@@ -2874,17 +2882,8 @@ export function SecuritySurveillancePage() {
 								{(() => {
 									const codeLabel =
 										formatIncidentCameraLabel(evidenceModalAlert);
-									const fallbackRawName = String(
-										evidenceModalAlert.rawCameraName || "",
-									).trim();
-									const isMismatchedFallbackCode =
-										Boolean(fallbackRawName) &&
-										Boolean(codeLabel) &&
-										/^CAM[-_]\d+[A-Z0-9-]*$/i.test(fallbackRawName) &&
-										fallbackRawName.toUpperCase() !== codeLabel.toUpperCase();
 									const camTitle =
-										cameraTitleByCode[evidenceModalAlert.camCodeClean] ||
-										(!isMismatchedFallbackCode ? fallbackRawName : "");
+										cameraTitleByCode[evidenceModalAlert.camCodeClean] || "";
 									const hasDistinctCamTitle =
 										Boolean(camTitle) &&
 										camTitle !== "Camera giám sát" &&

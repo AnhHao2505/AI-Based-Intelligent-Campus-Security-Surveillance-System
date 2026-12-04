@@ -51,15 +51,10 @@ function isMismatchedCameraCodeName(rawName, codeLabel) {
 export function formatCameraTileTitle(cam) {
 	if (!cam || typeof cam !== "object") return "Camera giám sát";
 	const areaName = String(cam.areaName || "").trim();
-	const rawName = String(cam.name || "").trim();
 	const codeLabel = resolveCameraCodeLabel(cam);
-	const safeName = isMismatchedCameraCodeName(rawName, codeLabel) ? "" : rawName;
-	if (areaName && safeName) {
-		return areaName.toLowerCase() === safeName.toLowerCase()
-			? areaName
-			: `${areaName} · ${safeName}`;
-	}
-	return areaName || safeName || codeLabel || "Camera giám sát";
+	if (areaName) return areaName;
+	if (isCorridorCamera(cam)) return "Hành lang";
+	return codeLabel || "Camera giám sát";
 }
 
 export function formatShortFloorCode(cam) {
@@ -78,10 +73,8 @@ export function formatShortFloorCode(cam) {
 export function formatCameraRoomName(cam) {
 	if (!cam || typeof cam !== "object") return "Camera";
 	const areaName = String(cam.areaName || "").trim();
-	const rawCamName = String(cam.name || "").trim();
 	const codeLabel = resolveCameraCodeLabel(cam);
-	const safeName = isMismatchedCameraCodeName(rawCamName, codeLabel) ? "" : rawCamName;
-	const base = areaName || safeName || codeLabel || "Camera";
+	const base = areaName || (isCorridorCamera(cam) ? "Hành lang" : "") || codeLabel || "Camera";
 	const cleaned = base
 		.replace(/\s*(?:·|-)?\s*(?:Tầng\s*(?:Trệt|\d+)|T\d+)\s*$/i, "")
 		.trim();

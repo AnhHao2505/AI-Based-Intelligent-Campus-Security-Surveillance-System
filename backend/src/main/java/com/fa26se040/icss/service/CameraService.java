@@ -914,6 +914,23 @@ public class CameraService {
 
     // === Helpers & Mapping ===
 
+    public String previewNextCameraCode() {
+        Optional<Camera> latestCamera = cameraRepository.findTopByCameraCodeStartingWithOrderByCameraCodeDesc("CAM-");
+        if (latestCamera.isEmpty()) {
+            return "CAM-001";
+        }
+        String lastCode = latestCamera.get().getCameraCode();
+        if (lastCode != null && lastCode.length() > 4 && lastCode.startsWith("CAM-")) {
+            try {
+                int nextNumber = Integer.parseInt(lastCode.substring(4)) + 1;
+                return String.format("CAM-%03d", nextNumber);
+            } catch (NumberFormatException e) {
+                log.warn("Failed to parse numeric part of camera code for preview: {}", lastCode);
+            }
+        }
+        return "CAM-001";
+    }
+
     private String generateCameraCode() {
         try {
             Long nextSeq = cameraRepository.getNextCameraCodeSequence();

@@ -59,13 +59,20 @@ export default function RoiEditorModal({
 		if (!isOpen) return undefined;
 		const wrapper = canvasWrapperRef.current;
 		if (!wrapper) return undefined;
-		const ratio = imgDimensions.width > 0 && imgDimensions.height > 0
-			? imgDimensions.width / imgDimensions.height
-			: 16 / 9;
+		const ratio =
+			imgDimensions.width > 0 && imgDimensions.height > 0
+				? imgDimensions.width / imgDimensions.height
+				: 16 / 9;
 		const recompute = () => {
 			const cs = window.getComputedStyle(wrapper);
-			const availW = wrapper.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-			const availH = wrapper.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+			const availW =
+				wrapper.clientWidth -
+				parseFloat(cs.paddingLeft) -
+				parseFloat(cs.paddingRight);
+			const availH =
+				wrapper.clientHeight -
+				parseFloat(cs.paddingTop) -
+				parseFloat(cs.paddingBottom);
 			if (availW <= 0 || availH <= 0) return;
 			let w = availW;
 			let h = w / ratio;
@@ -75,7 +82,9 @@ export default function RoiEditorModal({
 			}
 			const next = { width: Math.floor(w), height: Math.floor(h) };
 			setFitSize((prev) =>
-				prev && prev.width === next.width && prev.height === next.height ? prev : next,
+				prev && prev.width === next.width && prev.height === next.height
+					? prev
+					: next,
 			);
 		};
 		recompute();
@@ -577,14 +586,22 @@ export default function RoiEditorModal({
 						</div>
 
 						{/* Snapshot Canvas Container */}
-						<div className="roi-canvas-wrapper" ref={canvasWrapperRef}>
+						<div
+							className="roi-canvas-wrapper"
+							ref={canvasWrapperRef}
+						>
 							<div
 								className={`roi-viewport ${fitSize ? "roi-viewport--fitted" : ""}`}
 								style={{
 									position: "relative",
 									display: "inline-block",
 									lineHeight: 0,
-									...(fitSize ? { width: `${fitSize.width}px`, height: `${fitSize.height}px` } : {}),
+									...(fitSize
+										? {
+												width: `${fitSize.width}px`,
+												height: `${fitSize.height}px`,
+											}
+										: {}),
 								}}
 							>
 								{imageSrc ? (
@@ -827,11 +844,8 @@ export default function RoiEditorModal({
 									{polygons.length === 0 ? (
 										<div className="roi-empty-state">
 											<p className="roi-empty-state-title">
-												Chưa có vùng phát hiện xâm nhập (đang giám sát toàn khung hình).
+												Chưa có vùng phát hiện xâm nhập.
 											</p>
-											<span className="roi-empty-state-hint">
-												Có thể lưu với 0 vùng hoặc vẽ tối đa 10 vùng khoanh cụ thể.
-											</span>
 										</div>
 									) : (
 										polygons.map((poly, idx) => {
@@ -867,7 +881,8 @@ export default function RoiEditorModal({
 															)}
 															{isTooLarge && (
 																<div className="roi-area-warning">
-																	Phủ &gt; {MAX_RECOMMENDED_AREA_PERCENT}%, dễ báo giả
+																	Phủ &gt; {MAX_RECOMMENDED_AREA_PERCENT}%, dễ
+																	báo giả
 																</div>
 															)}
 														</div>

@@ -200,7 +200,13 @@ export default function IncidentHistoryPage({
 		{
 			key: "areaName",
 			title: "Khu vực",
-			render: (v, record) => v || record.cameraName || record.building || "—",
+			render: (v, record) =>
+				v ||
+				(String(record.cameraType || "").toUpperCase() === "CORRIDOR"
+					? "Hành lang"
+					: "") ||
+				record.building ||
+				"—",
 		},
 		{ key: "cameraCode", title: "Camera", isCode: true, width: "130px" },
 		{

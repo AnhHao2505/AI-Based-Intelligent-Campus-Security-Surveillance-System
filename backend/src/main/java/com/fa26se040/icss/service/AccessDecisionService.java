@@ -781,9 +781,7 @@ public class AccessDecisionService {
             String roiLabel,
             String eventDirection
     ) {
-        String corridorName = (camera.getName() != null && !camera.getName().isBlank())
-                ? camera.getName().trim()
-                : "Hành lang";
+        String corridorName = "Hành lang";
         boolean isExit = eventDirection != null && eventDirection.equalsIgnoreCase("EXIT");
         if (isExit) {
             return new CameraEntryEvaluation(CheckCameraEntryResponse.builder()

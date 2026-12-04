@@ -88,6 +88,12 @@ public class CameraController {
         return ResponseEntity.ok(ApiResponse.success(cameraService.getAllActiveSimple(), "Lấy danh sách camera hoạt động thành công"));
     }
 
+    @GetMapping("/next-code")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<String>> getNextCameraCode() {
+        return ResponseEntity.ok(ApiResponse.success(cameraService.previewNextCameraCode(), "Lấy mã camera dự kiến thành công"));
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<CameraDetailResponse>> getDetail(@PathVariable UUID id) {

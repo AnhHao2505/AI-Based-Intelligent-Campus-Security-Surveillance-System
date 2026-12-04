@@ -673,7 +673,7 @@ export default function AuditLogPage() {
 					{(code || name) && (
 						<div className="audit-detail-row">
 							<span className="audit-row-label">Camera:</span>
-							<strong>{[code, name].filter(Boolean).join(" – ")}</strong>
+							<strong>{code || name}</strong>
 						</div>
 					)}
 					{oldCam.cameraType !== newCam.cameraType && (

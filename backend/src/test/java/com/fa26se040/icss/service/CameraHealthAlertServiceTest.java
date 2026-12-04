@@ -163,7 +163,7 @@ class CameraHealthAlertServiceTest {
         );
         assertEquals(4, recipientsCaptor.getValue().size());
         assertEquals(
-                "Camera Góc cửa chính (CAM-001) tại Phòng Server (Tòa Alpha · Tầng 2) đã mất kết nối lúc 10:00.",
+                "Camera CAM-001 tại Phòng Server (Tòa Alpha · Tầng 2) đã mất kết nối lúc 10:00.",
                 msgCaptor.getValue()
         );
 

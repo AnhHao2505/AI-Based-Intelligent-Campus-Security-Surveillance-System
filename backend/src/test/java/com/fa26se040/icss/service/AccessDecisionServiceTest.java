@@ -1625,7 +1625,7 @@ class AccessDecisionServiceTest {
 
         var guardAllowed = accessDecisionService.checkCameraEntry("CAM-CORR-01", "BV001", nightAt);
         assertTrue(guardAllowed.isAllowed());
-        assertEquals("Hành lang Cánh Đông Tầng 1", guardAllowed.getAreaName());
+        assertEquals("Hành lang", guardAllowed.getAreaName());
         assertNull(guardAllowed.getAreaId());
         assertTrue(guardAllowed.getReason().contains("đang trong ca trực"));
 

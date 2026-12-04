@@ -168,7 +168,7 @@ export default function CameraGeneralTab({
 			<div className="cam-general-read">
 				<div className="cam-general-read__top">
 					<span className="cam-general-read__section-title">
-						Thông tin định danh & vị trí
+						Thông tin vị trí
 					</span>
 					{isAdmin && (
 						<button
@@ -193,9 +193,7 @@ export default function CameraGeneralTab({
 					</div>
 
 					<div className="cam-general-read__item">
-						<span className="cam-general-read__label">
-							Loại vị trí & Chế độ AI
-						</span>
+						<span className="cam-general-read__label">Chế độ AI</span>
 						<div className="cam-general-read__value-row">
 							<span
 								className={`cam-type-badge cam-type-badge--${activeCameraType.toLowerCase()}`}
@@ -214,7 +212,7 @@ export default function CameraGeneralTab({
 							<div className="cam-general-read__area-box">
 								<div className="cam-general-read__area-main">
 									<span className="cam-general-read__value-primary">
-										Hành lang chung (Không gán phòng)
+										Hành lang chung
 									</span>
 								</div>
 								{areaLocationSubtitle && (
@@ -297,14 +295,20 @@ export default function CameraGeneralTab({
 		>
 			<div className="cam-general-edit__top">
 				<span className="cam-general-read__section-title">
-					Chỉnh sửa vị trí camera ({camera?.cameraCode || "—"})
+					Chỉnh sửa vị trí
 				</span>
 			</div>
 
-			<div className="form-grid">
-				<div className="form-group col-span-2">
-					<label>Loại vị trí & Chế độ AI (Tự động theo ghim bản đồ)</label>
-					<div className="cam-general-read__value-row" style={{ marginTop: "4px" }}>
+			<div className="cam-edit-summary-grid">
+				<div className="cam-edit-summary-cell">
+					<span className="cam-edit-summary-cell__label">Mã camera</span>
+					<span className="cam-general-read__code-pill">
+						{camera?.cameraCode || "—"}
+					</span>
+				</div>
+				<div className="cam-edit-summary-cell">
+					<span className="cam-edit-summary-cell__label">Chế độ AI</span>
+					<div className="cam-general-read__value-row">
 						<span
 							className={`cam-type-badge cam-type-badge--${activeCameraType.toLowerCase()}`}
 						>
@@ -313,153 +317,106 @@ export default function CameraGeneralTab({
 						</span>
 					</div>
 				</div>
+			</div>
 
-				{!isCorridorType ? (
-					<div className="form-group col-span-2">
-						<label
-							style={{
-								display: "flex",
-								alignItems: "center",
-								gap: "0.4rem",
-							}}
-						>
-							<MapPin
-								size={15}
-								className="text-blue"
-							/>
-							<span>
-								Khu vực phụ trách (
-								{activeCameraType === "PUBLIC_AREA"
-									? "Cấp 1 · Công khai"
-									: "Cấp 2 & 3 · Hạn chế"}
-								) *
+			<div className="form-grid">
+				<div className="form-group col-span-2">
+					<label>{isCorridorType ? "Vị trí hành lang" : "Khu vực & Vị trí ghim"}</label>
+					<div className="cam-edit-location-card">
+						<div className="cam-edit-location-card__head">
+							<span className="cam-edit-location-card__title">
+								{isCorridorType
+									? "Hành lang chung"
+									: selectedArea
+										? selectedArea.name
+										: "Chưa chọn phòng phụ trách"}
 							</span>
-						</label>
+							{!isCorridorType && selectedLevelCfg && (
+								<span
+									className={`level-badge ${selectedLevelCfg.badgeClass || ""}`}
+								>
+									{selectedLevelCfg.badgeLabel || selectedLevelCfg.name}
+								</span>
+							)}
+						</div>
 
-						{selectedArea ? (
-							<div className="cam-map-target-card cam-map-target-card--selected">
-								<div className="cam-map-target-card__head">
-									<span className="cam-map-target-card__title">
-										{selectedArea.name}
-									</span>
-									{selectedLevelCfg && (
-										<span
-											className={`level-badge ${selectedLevelCfg.badgeClass || ""}`}
-										>
-											{selectedLevelCfg.badgeLabel || selectedLevelCfg.name}
-										</span>
-									)}
-								</div>
-								{areaLocationSubtitle && (
-									<div className="cam-map-target-card__meta">
-										<MapPin size={13} />
-										<span>{areaLocationSubtitle}</span>
-									</div>
-								)}
-							</div>
-						) : (
-							<div className="cam-map-target-card cam-map-target-card--empty">
-								<div className="cam-map-target-card__empty-title">
-									Chưa chọn phòng phụ trách
-								</div>
-								<div className="cam-map-target-card__empty-sub">
-									{canChangeLocationScope
-										? "Nhấp trực tiếp vào một phòng trên bản đồ 2D để chọn khu vực và đặt ghim."
-										: "Mở camera trên Bản đồ 2D để chọn lại khu vực."}
-								</div>
-							</div>
-						)}
+						<div className="cam-edit-location-card__sub">
+							<MapPin size={13} />
+							<span>
+								{areaLocationSubtitle ||
+									(isCorridorType
+										? "Nhấp sàn hành lang trên bản đồ 2D để chọn tầng"
+										: canChangeLocationScope
+											? "Nhấp vào phòng trên bản đồ 2D để chọn khu vực và đặt ghim"
+											: "Mở camera trên Bản đồ 2D để chọn lại khu vực")}
+							</span>
+						</div>
 
-						{showAreaExternalLink && (
-							<div style={{ marginTop: "8px" }}>
+						{showAreaExternalLink && !isCorridorType && (
+							<div>
 								<button
 									type="button"
 									onClick={() => navigate("/admin/areas")}
-									className="cam-pick-3d-btn"
+									className="cam-general-read__link-btn"
 								>
-									<ExternalLink size={14} />
+									<ExternalLink size={12} />
 									<span>Đến danh sách khu vực</span>
 								</button>
 							</div>
 						)}
+
+						{!canChangeLocationScope && isAdmin && (
+							<div
+								className="cam-map-card__hint"
+								style={{ color: "#b45309" }}
+							>
+								Mở camera trên <strong>Bản đồ 2D</strong> để đổi khu vực hoặc loại vị trí.
+							</div>
+						)}
+
+						{onPickLocationOnMap && isAdmin && (
+							<div className="cam-edit-location-card__footer">
+								<button
+									type="button"
+									className={`cam-pick-3d-btn cam-map-card__pick-btn ${isPickingLocationOnMap ? "cam-pick-3d-btn--active" : ""}`}
+									onClick={onPickLocationOnMap}
+								>
+									<MapPin size={14} />
+									<span>
+										{isPickingLocationOnMap
+											? "Đang chờ chọn trên bản đồ 2D..."
+											: "Đổi vị trí trên bản đồ"}
+									</span>
+								</button>
+
+								{requiresNewPinOnMap ? (
+									<p
+										className="cam-map-card__empty"
+										style={{ color: "#b45309", fontWeight: 500, margin: 0 }}
+									>
+										Cần đặt ghim mới trên bản đồ 2D trước khi lưu.
+									</p>
+								) : hasLocationScopeChanged && hasUpdatedPinInEdit ? (
+									<div
+										className="cam-map-card__hint"
+										style={{ color: "#15803d", fontWeight: 500 }}
+									>
+										Đã cập nhật ghim mới — bấm <strong>Lưu thông tin</strong> để hoàn tất.
+									</div>
+								) : !mapPlacement ? (
+									<p className="cam-map-card__empty" style={{ margin: 0 }}>
+										Chưa đặt ghim trên bản đồ.
+									</p>
+								) : (
+									<div className="cam-map-card__hint">
+										Kéo icon trên bản đồ để dời vị trí.
+									</div>
+								)}
+							</div>
+						)}
 					</div>
-				) : (
-					<div className="form-group col-span-2">
-						<label>Tòa nhà & Tầng hành lang</label>
-						<div className="cam-corridor-location-box">
-							<MapPin size={14} />
-							<span>
-								{areaLocationSubtitle ||
-									"Ghim vị trí trên sàn hành lang bản đồ 2D để xác định tòa & tầng"}
-							</span>
-						</div>
-					</div>
-				)}
+				</div>
 			</div>
-
-			{!canChangeLocationScope && isAdmin && (
-				<div
-					className="cam-map-card__hint"
-					style={{ marginBottom: "10px", color: "#b45309" }}
-				>
-					Để đổi khu vực hoặc loại vị trí, vui lòng mở camera trên{" "}
-					<strong>Bản đồ 2D (Quản lý Khu vực)</strong> để ghim lại vị trí mới.
-				</div>
-			)}
-
-			{onPickLocationOnMap && isAdmin && (
-				<div className="cam-map-card">
-					<button
-						type="button"
-						className={`cam-pick-3d-btn cam-map-card__pick-btn ${isPickingLocationOnMap ? "cam-pick-3d-btn--active" : ""}`}
-						onClick={onPickLocationOnMap}
-					>
-						<MapPin size={14} />
-						<span>
-							{isPickingLocationOnMap
-								? isCorridorType
-									? "Đang chờ nhấp hành lang trên bản đồ 2D..."
-									: "Đang chờ nhấp phòng trên bản đồ 2D..."
-								: isCorridorType
-									? mapPlacement
-										? "Đặt lại vị trí hành lang trên bản đồ"
-										: "Chọn vị trí hành lang trên bản đồ"
-									: "Chọn phòng & vị trí ghim trên bản đồ"}
-						</span>
-					</button>
-
-					{requiresNewPinOnMap ? (
-						<p
-							className="cam-map-card__empty"
-							style={{ color: "#b45309", fontWeight: 500 }}
-						>
-							Bạn đã thay đổi khu vực / loại vị trí. Bắt buộc click chọn vị trí
-							ghim mới trên bản đồ 2D trước khi lưu.
-						</p>
-					) : hasLocationScopeChanged && hasUpdatedPinInEdit ? (
-						<div
-							className="cam-map-card__hint"
-							style={{ marginTop: "6px", color: "#15803d", fontWeight: 500 }}
-						>
-							Đã ghim vị trí mới cho khu vực đã chọn — bấm{" "}
-							<strong>Lưu thông tin</strong> để hoàn tất.
-						</div>
-					) : !mapPlacement ? (
-						<p className="cam-map-card__empty">
-							Chưa ghim trên bản đồ. Bấm nút hoặc chấm trên bản đồ để ghim.
-						</p>
-					) : (
-						<div
-							className="cam-map-card__hint"
-							style={{ marginTop: "6px" }}
-						>
-							Đã ghim vị trí (
-							{areaLocationSubtitle || mapPlacement.building || "Khuôn viên"}).
-							Kéo icon trên bản đồ để dời.
-						</div>
-					)}
-				</div>
-			)}
 
 			{isAdmin && (
 				<div className="form-actions cam-general-edit__actions">

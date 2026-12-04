@@ -72,6 +72,10 @@ export function fetchCameraDetail(id) {
 	return request(`/api/cameras/${id}`);
 }
 
+export function fetchNextCameraCode() {
+	return request("/api/cameras/next-code");
+}
+
 export function createCamera(data) {
 	return request("/api/cameras", {
 		method: "POST",

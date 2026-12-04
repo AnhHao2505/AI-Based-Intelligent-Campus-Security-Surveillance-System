@@ -43,7 +43,10 @@ import {
 	validateAreaName,
 } from "../../utils/areaHelpers";
 import { createArea, updateArea } from "../../services/areaService";
-import { createCamera } from "../../services/cameraService";
+import {
+	createCamera,
+	fetchNextCameraCode,
+} from "../../services/cameraService";
 import "../../styles/cameraShared.css";
 import {
 	DEFAULT_BUILDINGS_META,
@@ -257,6 +260,7 @@ export default function CampusMapView({
 	const [createCamPinDraft, setCreateCamPinDraft] = useState(null); // { lng, lat, building, floorOrder }
 	const [creatingCamLoading, setCreatingCamLoading] = useState(false);
 	const [createCamError, setCreateCamError] = useState(null);
+	const [predictedCamCode, setPredictedCamCode] = useState("");
 
 	useEffect(() => {
 		const refreshGeometry = () => setGeometryStore(loadGeometryStore());
@@ -980,10 +984,18 @@ export default function CampusMapView({
 			prevIsCreatingCamRef.current = false;
 			setCreateCamPinDraft(null);
 			setCreateCamError(null);
+			setPredictedCamCode("");
 			return;
 		}
 		if (prevIsCreatingCamRef.current) return;
 		prevIsCreatingCamRef.current = true;
+		fetchNextCameraCode()
+			.then((code) => {
+				if (typeof code === "string" && code.trim()) {
+					setPredictedCamCode(code.trim());
+				}
+			})
+			.catch(() => setPredictedCamCode(""));
 
 		let initialType = "RESTRICTED_AREA";
 		let initialArea = null;
@@ -1038,7 +1050,13 @@ export default function CampusMapView({
 			skipNextAreaFlyRef.current = false;
 			return;
 		}
-		if (isCreatingArea || isCreatingCamera || isEditingCoords || pickingCameraLocation) return;
+		if (
+			isCreatingArea ||
+			isCreatingCamera ||
+			isEditingCoords ||
+			pickingCameraLocation
+		)
+			return;
 		const area = areas.find((a) => a.id === selectedAreaId);
 		if (!area) return;
 		const matchedBld = DEFAULT_BUILDINGS_META.find((b) =>
@@ -1084,7 +1102,13 @@ export default function CampusMapView({
 			skipNextCameraFlyRef.current = false;
 			return;
 		}
-		if (isCreatingArea || isCreatingCamera || isEditingCoords || pickingCameraLocation) return;
+		if (
+			isCreatingArea ||
+			isCreatingCamera ||
+			isEditingCoords ||
+			pickingCameraLocation
+		)
+			return;
 		const cam = cameras.find((c) => c.id === selectedCameraId);
 		if (!cam) return;
 
@@ -2473,7 +2497,7 @@ export default function CampusMapView({
 							<span className="campus-draw-bar__sep">·</span>
 							<span className="campus-draw-bar__hint">
 								{allowRoomSwitchOnMapPick
-									? "Nhấp phòng hoặc sàn hành lang để tự động nhận diện loại & đặt ghim · Esc để hủy"
+									? "Nhấp phòng hoặc sàn hành lang · Esc để hủy"
 									: "Nhấn vào phòng được gán để ghim · Esc để hủy"}
 							</span>
 						</div>
@@ -2939,7 +2963,21 @@ export default function CampusMapView({
 					) : isCreatingCamera ? (
 						<div className="campus-rail-card campus-rail-card--create">
 							<div className="campus-rail-header">
-								<span className="campus-rail-title">Thêm camera mới</span>
+								<div
+									style={{
+										display: "flex",
+										alignItems: "center",
+										gap: "8px",
+										flexWrap: "wrap",
+									}}
+								>
+									<span className="campus-rail-title">Thêm camera mới</span>
+									{predictedCamCode && (
+										<span className="cam-predicted-code-pill">
+											Mã camera dự kiến: <strong>{predictedCamCode}</strong>
+										</span>
+									)}
+								</div>
 								<button
 									type="button"
 									className="campus-rail-close-btn"
@@ -2964,9 +3002,10 @@ export default function CampusMapView({
 							<div className="campus-create-form-body">
 								<div className="area-form-group">
 									<label className="area-form-label">
-										1. Vị trí ghim trên bản đồ 2D *
+										Vị trí trên bản đồ 2D *
 									</label>
-									{createCamPinDraft && createCamForm.cameraType === "CORRIDOR" ? (
+									{createCamPinDraft &&
+									createCamForm.cameraType === "CORRIDOR" ? (
 										<div className="cam-map-target-card cam-map-target-card--selected">
 											<div className="cam-map-target-card__head">
 												<span className="cam-map-target-card__title">
@@ -2984,10 +3023,7 @@ export default function CampusMapView({
 											</div>
 											<div className="cam-map-target-card__pin cam-map-target-card__pin--ok">
 												<Crosshair size={13} />
-												<span>Đã đặt ghim trên sàn hành lang</span>
-											</div>
-											<div className="cam-map-target-card__hint">
-												Nhấp vị trí hành lang khác hoặc nhấp vào phòng bất kỳ để đổi vị trí.
+												<span>Đã đặt ghim</span>
 											</div>
 										</div>
 									) : createCamSelectedArea ? (
@@ -3018,9 +3054,7 @@ export default function CampusMapView({
 														<MapPin size={13} />
 														<span>
 															{createCamSelectedArea.building} ·{" "}
-															{flOrder === 0
-																? "Tầng Trệt"
-																: `Tầng ${flOrder}`}
+															{flOrder === 0 ? "Tầng Trệt" : `Tầng ${flOrder}`}
 														</span>
 													</div>
 													<div
@@ -3031,16 +3065,11 @@ export default function CampusMapView({
 														}`}
 													>
 														<Crosshair size={13} />
-														{createCamPinDraft ? (
-															<span>Đã đặt ghim</span>
-														) : (
-															<span>
-																Nhấp vào bên trong phòng này trên bản đồ 2D để đặt ghim
-															</span>
-														)}
-													</div>
-													<div className="cam-map-target-card__hint">
-														Nhấp vị trí khác trong phòng để dời ghim, hoặc nhấp phòng / hành lang khác trên bản đồ để đổi.
+														<span>
+															{createCamPinDraft
+																? "Đã đặt ghim"
+																: "Nhấp vào phòng trên bản đồ để đặt ghim"}
+														</span>
 													</div>
 												</div>
 											);
@@ -3052,24 +3081,40 @@ export default function CampusMapView({
 												className="cam-map-target-card__empty-icon"
 											/>
 											<div className="cam-map-target-card__empty-title">
-												Nhấp vào phòng hoặc sàn hành lang trên bản đồ 2D
+												Chọn vị trí trên bản đồ 2D
 											</div>
 											<div className="cam-map-target-card__empty-sub">
-												Hệ thống tự động chọn khu vực, nhận diện chế độ AI và đặt ghim ngay tại điểm nhấp. Mã camera sẽ được tự động sinh.
+												Nhấp vào phòng hoặc sàn hành lang để gán khu vực và đặt
+												ghim.
 											</div>
 										</div>
 									)}
 								</div>
 
 								<div className="area-form-group">
-									<label className="area-form-label">
-										2. Loại vị trí & Chế độ AI (Tự động xác định)
-									</label>
+									<label className="area-form-label">Chế độ AI</label>
 									{(() => {
 										if (!createCamPinDraft) {
 											return (
-												<div className="cam-type-rule-callout">
-													Chờ chọn vị trí ghim trên bản đồ 2D để tự động xác định chế độ AI.
+												<div className="cam-ai-rules-card">
+													<div className="cam-ai-rules-card__row">
+														<span>Phòng hạn chế (Cấp 2 & 3)</span>
+														<span className="cam-ai-rules-card__tag cam-ai-rules-card__tag--247">
+															AI 24/7
+														</span>
+													</div>
+													<div className="cam-ai-rules-card__row">
+														<span>Phòng công cộng (Cấp 1)</span>
+														<span className="cam-ai-rules-card__tag">
+															AI giờ giới nghiêm
+														</span>
+													</div>
+													<div className="cam-ai-rules-card__row">
+														<span>Hành lang chung</span>
+														<span className="cam-ai-rules-card__tag">
+															AI giờ giới nghiêm
+														</span>
+													</div>
 												</div>
 											);
 										}
@@ -3085,58 +3130,28 @@ export default function CampusMapView({
 													: Route;
 										return (
 											<div
-												className="cam-type-rule-callout"
+												className="cam-ai-mode-summary"
 												data-cam-type={activeOpt.value}
 											>
-												<div
-													style={{
-														display: "flex",
-														alignItems: "center",
-														gap: "6px",
-														fontWeight: 700,
-														marginBottom: "4px",
-													}}
-												>
-													<TypeIcon size={14} />
-													<span>{activeOpt.badgeLabel}</span>
+												<div className="cam-ai-mode-summary__head">
+													<span className="cam-ai-mode-summary__type">
+														<TypeIcon size={14} />
+														<span>{activeOpt.label}</span>
+													</span>
+													<span className="cam-ai-mode-summary__badge">
+														{activeOpt.badgeLabel}
+													</span>
 												</div>
-												<div>{activeOpt.description}</div>
+												<div className="cam-ai-mode-summary__desc">
+													{activeOpt.description}
+												</div>
 											</div>
 										);
 									})()}
 								</div>
-
-								<div className="cam-create-checklist">
-									<div className="cam-create-checklist__title">
-										Kiểm tra trước khi tạo
-									</div>
-									<div
-										className={`cam-create-checklist__item ${
-											createCamPinDraft &&
-											(createCamForm.cameraType === "CORRIDOR" ||
-												createCamForm.areaId)
-												? "cam-create-checklist__item--done"
-												: ""
-										}`}
-									>
-										<Check size={13} />
-										<span>
-											{createCamPinDraft
-												? createCamForm.cameraType === "CORRIDOR"
-													? `Hành lang · ${createCamPinDraft.building} · ${createCamPinDraft.floorOrder === 0 ? "Tầng Trệt" : `Tầng ${createCamPinDraft.floorOrder}`}`
-													: `Đã chọn ${createCamSelectedArea?.name || "khu vực"} & đặt ghim`
-												: "Nhấp chọn phòng hoặc sàn hành lang trên bản đồ 2D"}
-										</span>
-									</div>
-								</div>
 							</div>
 
 							<div className="campus-rail-footer">
-								{isCreateCamIncomplete && (
-									<p className="cam-create-readiness-hint">
-										Nhấp chọn vị trí ghim trên bản đồ 2D để hoàn tất
-									</p>
-								)}
 								<button
 									type="button"
 									className={`area-btn-modal area-btn-modal--submit ${

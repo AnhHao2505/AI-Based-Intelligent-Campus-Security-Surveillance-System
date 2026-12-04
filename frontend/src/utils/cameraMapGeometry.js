@@ -212,7 +212,11 @@ export function buildCameraMapPinGeoJson({
 			properties: {
 				cameraId: cam.id,
 				cameraCode: cam.cameraCode || "",
-				cameraName: cam.cameraName || cam.name || "",
+				cameraName:
+					cam.areaName ||
+					(String(cam.cameraType || "").toUpperCase() === "CORRIDOR"
+						? "Hành lang"
+						: cam.cameraCode || ""),
 				statusKey,
 				isSelected: isSelected ? 1 : 0,
 				pinElevation,
@@ -244,7 +248,7 @@ export function buildCameraMapPinGeoJson({
 			properties: {
 				cameraId: "__draft_create_pin__",
 				cameraCode: "MỚI",
-				cameraName: draftPin.name || "Camera mới",
+				cameraName: draftPin.areaName || draftPin.cameraCode || "Camera mới",
 				statusKey: "ok",
 				isSelected: 1,
 				pinElevation,

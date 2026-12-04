@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { X, Loader } from "lucide-react";
-import { createCamera } from "../services/cameraService";
+import { createCamera, fetchNextCameraCode } from "../services/cameraService";
 import { getAllAreas } from "../services/areaService";
 import {
 	extractAreaLevelKey,
@@ -27,6 +27,7 @@ export default function CameraCreateModal({
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState(null);
 	const [availableAreas, setAvailableAreas] = useState([]);
+	const [predictedCode, setPredictedCode] = useState("");
 	const [placeOnMapAfterCreate, setPlaceOnMapAfterCreate] = useState(true);
 	const [formData, setFormData] = useState({
 		cameraType: "RESTRICTED_AREA",
@@ -45,6 +46,13 @@ export default function CameraCreateModal({
 			});
 			setPlaceOnMapAfterCreate(true);
 			setError(null);
+			fetchNextCameraCode()
+				.then((code) => {
+					if (typeof code === "string" && code.trim()) {
+						setPredictedCode(code.trim());
+					}
+				})
+				.catch(() => setPredictedCode(""));
 			getAllAreas({ isActive: true })
 				.then((list) => {
 					const items = Array.isArray(list) ? list : [];
@@ -146,7 +154,14 @@ export default function CameraCreateModal({
 		<div className="modal-overlay">
 			<div className="modal-container">
 				<div className="modal-header">
-					<h2>Thêm camera mới</h2>
+					<div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+						<h2>Thêm camera mới</h2>
+						{predictedCode && (
+							<span className="cam-predicted-code-pill">
+								Mã camera dự kiến: <strong>{predictedCode}</strong>
+							</span>
+						)}
+					</div>
 					<button
 						className="modal-close"
 						onClick={onClose}
