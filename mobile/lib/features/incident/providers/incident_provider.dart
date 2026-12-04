@@ -38,7 +38,8 @@ class IncidentProvider extends ChangeNotifier {
   List<IncidentModel> get alertQueue => List.unmodifiable(_alertQueue);
 
   /// Cảnh báo đầu hàng đợi đang hiển thị
-  IncidentModel? get currentAlert => _alertQueue.isNotEmpty ? _alertQueue.first : null;
+  IncidentModel? get currentAlert =>
+      _alertQueue.isNotEmpty ? _alertQueue.first : null;
 
   /// Incident mà guard hiện tại đang xử lý (đã claim)
   IncidentModel? _activeIncident;
@@ -83,7 +84,8 @@ class IncidentProvider extends ChangeNotifier {
   static const String notOnShiftCode = 'INCIDENT_CLAIM_NOT_ON_SHIFT';
   static const String subjectConflictCode = 'INCIDENT_CLAIM_SUBJECT_CONFLICT';
   static const String claimLimitCode = 'INCIDENT_CLAIM_LIMIT_REACHED';
-  static const String notOnShiftMessage = 'Bạn không trong ca trực nên không thể nhận sự cố này';
+  static const String notOnShiftMessage =
+      'Bạn không trong ca trực nên không thể nhận sự cố này';
   static const String subjectConflictMessage =
       'Bạn là người bị camera nhận diện trong sự cố này nên không thể tự nhận xử lý';
   static const String claimLimitMessage =
@@ -101,7 +103,8 @@ class IncidentProvider extends ChangeNotifier {
   List<IncidentOfferModel> get offers =>
       _offers.values.toList()..sort((a, b) => a.deadline.compareTo(b.deadline));
 
-  IncidentOfferModel? get currentOffer => offers.isNotEmpty ? offers.first : null;
+  IncidentOfferModel? get currentOffer =>
+      offers.isNotEmpty ? offers.first : null;
 
   bool hasOfferFor(String incidentId) => _offers.containsKey(incidentId);
 
@@ -109,10 +112,13 @@ class IncidentProvider extends ChangeNotifier {
   /// dispatchStage null (backend cũ) = BROADCAST → không khoá.
   bool isClaimLockedFor(IncidentModel incident) =>
       _claimBlocked.containsKey(incident.id) ||
-      (incident.isNew && incident.isOfferPhase && !_offers.containsKey(incident.id));
+      (incident.isNew &&
+          incident.isOfferPhase &&
+          !_offers.containsKey(incident.id));
 
   /// Lý do khoá nút nhận của sự cố: không trong ca / là người bị nhận diện, còn lại là đang mời bảo vệ khác.
-  String claimLockMessageFor(IncidentModel incident) => _claimBlocked[incident.id] ?? notOfferedMessage;
+  String claimLockMessageFor(IncidentModel incident) =>
+      _claimBlocked[incident.id] ?? notOfferedMessage;
 
   bool _isDeclineLoading = false;
   bool get isDeclineLoading => _isDeclineLoading;
@@ -140,7 +146,9 @@ class IncidentProvider extends ChangeNotifier {
     LocalNotificationService.instance.requestPermission();
     final currentUser = await StorageHelper.getUser();
     if (session != _stompSession) {
-      debugPrint('[STOMP] initStomp cancelled: disconnected while reading user');
+      debugPrint(
+        '[STOMP] initStomp cancelled: disconnected while reading user',
+      );
       return;
     }
     stompService.connect(
@@ -230,17 +238,22 @@ class IncidentProvider extends ChangeNotifier {
 
     try {
       await ensureClearedAlertsLoaded();
-      final activeList = await incidentService.getActiveIncidents(building: building);
+      final activeList = await incidentService.getActiveIncidents(
+        building: building,
+      );
       final currentUser = await StorageHelper.getUser();
       final returnedIds = activeList.map((e) => e.id).toSet();
 
       _alertQueue.removeWhere((i) => !returnedIds.contains(i.id));
-      if (_activeIncident != null && !returnedIds.contains(_activeIncident!.id)) {
+      if (_activeIncident != null &&
+          !returnedIds.contains(_activeIncident!.id)) {
         _activeIncident = null;
       }
 
       for (final incident in activeList) {
-        if (incident.isClaimed && currentUser != null && incident.claimedById == currentUser.id) {
+        if (incident.isClaimed &&
+            currentUser != null &&
+            incident.claimedById == currentUser.id) {
           _activeIncident = incident;
         } else if (incident.isNew && !_clearedAlertIds.contains(incident.id)) {
           if (!_alertQueue.any((i) => i.id == incident.id)) {
@@ -263,14 +276,20 @@ class IncidentProvider extends ChangeNotifier {
     if (_clearedAlertIds.contains(incident.id)) {
       return;
     }
-    debugPrint('[IncidentProvider] received incident ${incident.id} (${incident.eventType}), '
-        'lifecycle=${WidgetsBinding.instance.lifecycleState}');
+    debugPrint(
+      '[IncidentProvider] received incident ${incident.id} (${incident.eventType}), '
+      'lifecycle=${WidgetsBinding.instance.lifecycleState}',
+    );
     // K8: đã có trong hàng đợi thì cập nhật severity / dispatchStage trước khi bỏ qua bản trùng
     // (vd. cảnh báo broadcast tới sau khi bảo vệ đã thấy sự cố lúc STEP1).
     final existingIdx = _alertQueue.indexWhere((i) => i.id == incident.id);
     if (existingIdx >= 0) {
       final wasOfferPhase = _alertQueue[existingIdx].isOfferPhase;
-      if (_mergeDispatchInfo(existingIdx, incident.severity, incident.dispatchStage)) {
+      if (_mergeDispatchInfo(
+        existingIdx,
+        incident.severity,
+        incident.dispatchStage,
+      )) {
         // STEP1 → BROADCAST: bảo vệ này giờ mới nhận được, báo như sự cố mới
         if (wasOfferPhase && !_alertQueue[existingIdx].isOfferPhase) {
           _showSystemNotification(_alertQueue[existingIdx]);
@@ -315,7 +334,8 @@ class IncidentProvider extends ChangeNotifier {
     final parts = <String>[
       incident.eventTypeDisplay,
       incident.areaName ?? 'Khu vực chưa rõ',
-      if (incident.detectedAt != null) DateFormat('HH:mm').format(incident.detectedAt!.toLocal()),
+      if (incident.detectedAt != null)
+        DateFormat('HH:mm').format(incident.detectedAt!.toLocal()),
     ];
     await LocalNotificationService.instance.showIncident(
       incidentId: incident.id,
@@ -345,18 +365,20 @@ class IncidentProvider extends ChangeNotifier {
 
     final cameraCode = (alert['cameraCode'] ?? '').toString().trim();
     final cameraName = (alert['cameraName'] ?? '').toString().trim();
-    final camLabel = cameraName.isNotEmpty &&
+    final camLabel =
+        cameraName.isNotEmpty &&
             cameraCode.isNotEmpty &&
             cameraName.toUpperCase() != cameraCode.toUpperCase()
         ? '$cameraName ($cameraCode)'
         : (cameraName.isNotEmpty
-            ? cameraName
-            : (cameraCode.isNotEmpty ? cameraCode : 'Camera'));
+              ? cameraName
+              : (cameraCode.isNotEmpty ? cameraCode : 'Camera'));
 
     final areaName = (alert['areaName'] ?? '').toString().trim();
     final building = (alert['building'] ?? '').toString().trim();
     final floor = (alert['floor'] ?? '').toString().trim();
-    final offlineRaw = alert['offlineSince']?.toString() ?? alert['timestamp']?.toString();
+    final offlineRaw =
+        alert['offlineSince']?.toString() ?? alert['timestamp']?.toString();
     String? timeText;
     if (offlineRaw != null && offlineRaw.isNotEmpty) {
       final parsed = DateTime.tryParse(offlineRaw);
@@ -370,7 +392,7 @@ class IncidentProvider extends ChangeNotifier {
       if (areaName.isNotEmpty) areaName,
       if (building.isNotEmpty) building,
       if (floor.isNotEmpty) floor,
-      if (timeText != null) timeText,
+      ?timeText,
     ];
 
     await LocalNotificationService.instance.showCameraOffline(
@@ -388,8 +410,10 @@ class IncidentProvider extends ChangeNotifier {
     // V129: AI xác minh danh tính muộn -> backend cập nhật / tự đóng sự cố cũ và gửi kèm identityNotice.
     // Chỉ báo cho bảo vệ đang thấy sự cố (trong hàng đợi hoặc đang xử lý); hiện câu báo, không rung, không còi.
     final identityNotice = update['identityNotice']?.toString();
-    final identityRelevant = identityNotice != null &&
-        (_alertQueue.any((i) => i.id == incidentId) || _activeIncident?.id == incidentId);
+    final identityRelevant =
+        identityNotice != null &&
+        (_alertQueue.any((i) => i.id == incidentId) ||
+            _activeIncident?.id == incidentId);
     _applyIdentityFields(incidentId, update);
     final currentUser = await StorageHelper.getUser();
 
@@ -414,7 +438,13 @@ class IncidentProvider extends ChangeNotifier {
           dispatchStage?.toUpperCase() == 'STEP1' &&
           _activeIncident?.id != incidentId) {
         // Bảo vệ không được mời: chỉ thêm vào danh sách (nút claim bị khoá), không rung, không thông báo
-        _alertQueue.add(IncidentModel.fromJson({...update, 'id': incidentId, 'status': 'NEW'}));
+        _alertQueue.add(
+          IncidentModel.fromJson({
+            ...update,
+            'id': incidentId,
+            'status': 'NEW',
+          }),
+        );
         _sortQueue();
         notifyListeners();
       }
@@ -423,11 +453,14 @@ class IncidentProvider extends ChangeNotifier {
     // 1. Nếu có người khác Claim
     if (newStatus == 'CLAIMED') {
       final claimantId = update['claimedById']?.toString();
-      final claimantName = update['claimedByName']?.toString() ?? 'Đồng đội khác';
+      final claimantName =
+          update['claimedByName']?.toString() ?? 'Đồng đội khác';
 
       // Nếu không phải chính guard này
       if (currentUser == null || claimantId != currentUser.id) {
-        final removedCount = _alertQueue.where((i) => i.id == incidentId).length;
+        final removedCount = _alertQueue
+            .where((i) => i.id == incidentId)
+            .length;
         if (removedCount > 0) {
           _alertQueue.removeWhere((i) => i.id == incidentId);
           _peerClaimNotice = 'Sự cố đã được $claimantName tiếp nhận.';
@@ -457,7 +490,9 @@ class IncidentProvider extends ChangeNotifier {
     final eventType = update['eventType']?.toString();
     final notes = update['resolutionNotes']?.toString();
     final imageUrl = update['imageUrl']?.toString();
-    if (update['identityUpdate'] != true || (eventType == null && notes == null && imageUrl == null)) return;
+    if (update['identityUpdate'] != true ||
+        (eventType == null && notes == null && imageUrl == null))
+      return;
     final idx = _alertQueue.indexWhere((i) => i.id == incidentId);
     if (idx >= 0) {
       _alertQueue[idx] = _alertQueue[idx].copyWith(
@@ -516,7 +551,9 @@ class IncidentProvider extends ChangeNotifier {
       final idx = _alertQueue.indexWhere((i) => i.id == incidentId);
       final currentUser = await StorageHelper.getUser();
       // Bản ghi đang nằm ở vị trí idx sau khi chờ getUser (có thể không còn là sự cố vừa nhận)
-      final atIdx = (idx >= 0 && idx < _alertQueue.length) ? _alertQueue[idx] : null;
+      final atIdx = (idx >= 0 && idx < _alertQueue.length)
+          ? _alertQueue[idx]
+          : null;
       final offer = _offers[incidentId];
       _removeOffer(incidentId);
 
@@ -551,18 +588,29 @@ class IncidentProvider extends ChangeNotifier {
       // hoặc sắp xếp lại. Tìm lại theo incidentId: sự cố vừa nhận phải là active (CLAIMED) và không còn sót trong
       // hàng đợi; sự cố bị lấy nhầm ở vị trí idx được trả lại hàng đợi. Sự cố vẫn còn trong hàng đợi (idx không còn
       // hợp lệ vì hàng đợi ngắn đi) → lấy dữ liệu từ hàng đợi thay cho bản tạm CAM-ACTIVE.
-      if (_activeIncident?.id != incidentId || _alertQueue.any((i) => i.id == incidentId)) {
+      if (_activeIncident?.id != incidentId ||
+          _alertQueue.any((i) => i.id == incidentId)) {
         final latestIdx = _alertQueue.indexWhere((i) => i.id == incidentId);
-        final source = latestIdx >= 0 ? _alertQueue[latestIdx] : offer?.toIncident();
-        _activeIncident = (source ??
-                IncidentModel(id: incidentId, cameraCode: 'CAM-ACTIVE', eventType: 'SECURITY_ALERT', status: 'NEW'))
-            .copyWith(
-          status: 'CLAIMED',
-          claimedById: currentUser?.id,
-          claimedByName: currentUser?.fullName,
-          claimedAt: DateTime.now(),
-        );
-        if (atIdx != null && atIdx.id != incidentId && !_alertQueue.any((i) => i.id == atIdx.id)) {
+        final source = latestIdx >= 0
+            ? _alertQueue[latestIdx]
+            : offer?.toIncident();
+        _activeIncident =
+            (source ??
+                    IncidentModel(
+                      id: incidentId,
+                      cameraCode: 'CAM-ACTIVE',
+                      eventType: 'SECURITY_ALERT',
+                      status: 'NEW',
+                    ))
+                .copyWith(
+                  status: 'CLAIMED',
+                  claimedById: currentUser?.id,
+                  claimedByName: currentUser?.fullName,
+                  claimedAt: DateTime.now(),
+                );
+        if (atIdx != null &&
+            atIdx.id != incidentId &&
+            !_alertQueue.any((i) => i.id == atIdx.id)) {
           _alertQueue.add(atIdx);
           _sortQueue();
         }
@@ -577,7 +625,8 @@ class IncidentProvider extends ChangeNotifier {
         // K8: gỡ lời mời; message server nếu có, không có thì "Đã có người nhận"
         _removeOffer(incidentId);
         _errorMessage = conflictMessageFrom(e.response?.data);
-      } else if (e.response?.statusCode == 403 && isNotOfferedError(e.response?.data)) {
+      } else if (e.response?.statusCode == 403 &&
+          isNotOfferedError(e.response?.data)) {
         // 403 INCIDENT_NOT_OFFERED: sự cố đang ở STEP1 và bảo vệ này không (còn) được mời → khoá nút claim
         _removeOffer(incidentId);
         final idx = _alertQueue.indexWhere((i) => i.id == incidentId);
@@ -585,10 +634,14 @@ class IncidentProvider extends ChangeNotifier {
           _alertQueue[idx] = _alertQueue[idx].copyWith(dispatchStage: 'STEP1');
         }
         _errorMessage = notOfferedMessage;
-      } else if (e.response?.statusCode == 403 && claimNotAllowedCode(e.response?.data) != null) {
+      } else if (e.response?.statusCode == 403 &&
+          claimNotAllowedCode(e.response?.data) != null) {
         // 403 G3–G5: hiện message backend; NOT_ON_SHIFT / SUBJECT_CONFLICT khoá nút nhận của sự cố này
         final code = claimNotAllowedCode(e.response?.data)!;
-        final message = serverMessageOr(e.response?.data, claimNotAllowedFallback(code));
+        final message = serverMessageOr(
+          e.response?.data,
+          claimNotAllowedFallback(code),
+        );
         if (code != claimLimitCode) {
           _claimBlocked[incidentId] = message;
         }
@@ -620,7 +673,10 @@ class IncidentProvider extends ChangeNotifier {
     if (body is! Map) return null;
     for (final key in const ['errorCode', 'code']) {
       final value = body[key]?.toString();
-      if (value == notOnShiftCode || value == subjectConflictCode || value == claimLimitCode) return value;
+      if (value == notOnShiftCode ||
+          value == subjectConflictCode ||
+          value == claimLimitCode)
+        return value;
     }
     return null;
   }
@@ -753,7 +809,10 @@ class IncidentProvider extends ChangeNotifier {
   void _removeOffer(String incidentId, {String? offerId}) {
     final current = _offers[incidentId];
     if (current == null) return;
-    if (offerId != null && current.offerId != null && offerId != current.offerId) return;
+    if (offerId != null &&
+        current.offerId != null &&
+        offerId != current.offerId)
+      return;
     _offers.remove(incidentId);
     _offerTimers.remove(incidentId)?.cancel();
     LocalNotificationService.instance.cancelIncident(incidentId);
@@ -773,17 +832,23 @@ class IncidentProvider extends ChangeNotifier {
     final current = _alertQueue[idx];
     final newSeverity = severity ?? current.severity;
     final newStage = dispatchStage ?? current.dispatchStage;
-    if (newSeverity == current.severity && newStage == current.dispatchStage) return false;
+    if (newSeverity == current.severity && newStage == current.dispatchStage)
+      return false;
     // Không sắp xếp ở đây để idx của nơi gọi còn đúng; nơi gọi tự gọi _sortQueue()
-    _alertQueue[idx] = current.copyWith(severity: newSeverity, dispatchStage: newStage);
+    _alertQueue[idx] = current.copyWith(
+      severity: newSeverity,
+      dispatchStage: newStage,
+    );
     return true;
   }
 
   @visibleForTesting
-  void receiveIncidentForTest(IncidentModel incident) => _onNewIncidentReceived(incident);
+  void receiveIncidentForTest(IncidentModel incident) =>
+      _onNewIncidentReceived(incident);
 
   @visibleForTesting
-  void receiveUpdateForTest(Map<String, dynamic> update) => _onIncidentUpdateReceived(update);
+  void receiveUpdateForTest(Map<String, dynamic> update) =>
+      _onIncidentUpdateReceived(update);
 
   /// Guard hoàn tất xử lý sự cố (Submit resolution)
   Future<bool> resolveIncident({
