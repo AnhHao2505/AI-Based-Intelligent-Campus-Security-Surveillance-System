@@ -840,7 +840,7 @@ export default function AccessRequestPage() {
 							<div className="arp-member-lookup">
 								<MemberCodeCombobox
 									id="arp-member-code"
-									placeholder="Nhập mã số thành viên (vd: SV-002, GV-001...) hoặc bấm ↓"
+									placeholder="Nhập mã số thành viên (vd: SV002, GV001...) hoặc bấm ↓"
 									value={memberCodeInput}
 									onChange={(text) => {
 										setMemberCodeInput(text);

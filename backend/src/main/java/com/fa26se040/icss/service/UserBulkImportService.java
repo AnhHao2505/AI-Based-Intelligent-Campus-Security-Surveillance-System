@@ -47,6 +47,9 @@ public class UserBulkImportService {
             Role.GUARD
     );
 
+    private static final java.util.regex.Pattern FM_STAFF_CODE_PATTERN = java.util.regex.Pattern.compile("^FM\\d{3}$");
+    private static final java.util.regex.Pattern SO_STAFF_CODE_PATTERN = java.util.regex.Pattern.compile("^SO\\d{3}$");
+
     private static final String DATA_FOR_RANDOM_STRING = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_=+";
     private final SecureRandom random = new SecureRandom();
 
@@ -386,6 +389,21 @@ public class UserBulkImportService {
                         continue;
                     }
 
+                    String staffCodeFormatError = validateStaffCodeFormatForRole(userCode, targetRole);
+                    if (staffCodeFormatError != null) {
+                        failureCount++;
+                        rowResults.add(BulkImportRowResult.builder()
+                                .rowIndex(rowIndex)
+                                .userCode(userCode)
+                                .fullName(fullName)
+                                .email(email)
+                                .role(targetRole.name())
+                                .status("FAILED")
+                                .errorMessage(staffCodeFormatError)
+                                .build());
+                        continue;
+                    }
+
                     List<String> inDuplicateErrors = new ArrayList<>();
                     if (!userCode.isBlank() && codeCountsInFile.getOrDefault(userCode, 0) > 1) {
                         inDuplicateErrors.add("Mã người dùng bị trùng lặp trong file import");
@@ -444,6 +462,19 @@ public class UserBulkImportService {
             restoreCorrelation(previousCorrelation);
             cleanupTempZip(tempZip);
         }
+    }
+
+    private static String validateStaffCodeFormatForRole(String userCode, Role role) {
+        if (userCode == null || userCode.isBlank()) {
+            return null;
+        }
+        if (role == Role.FACILITY_MANAGER && !FM_STAFF_CODE_PATTERN.matcher(userCode).matches()) {
+            return "Mã cán bộ Quản lý cơ sở vật chất phải có định dạng FM + 3 chữ số (ví dụ: FM001)";
+        }
+        if (role == Role.GUARD && !SO_STAFF_CODE_PATTERN.matcher(userCode).matches()) {
+            return "Mã cán bộ Bảo vệ phải có định dạng SO + 3 chữ số (ví dụ: SO001)";
+        }
+        return null;
     }
 
     /**

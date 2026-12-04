@@ -20,6 +20,14 @@ export async function getUsers(params = {}) {
 }
 
 /**
+ * Lấy gợi ý mã cán bộ tiếp theo theo vai trò (FM001, SO001...)
+ * GET /api/users/staff-accounts/next-code?role=...
+ */
+export async function getNextStaffCode(role) {
+  return apiGet(`/api/users/staff-accounts/next-code?role=${encodeURIComponent(role)}`);
+}
+
+/**
  * Tạo tài khoản cán bộ/nhân viên thủ công kèm ảnh khuôn mặt (ADMIN)
  * POST /api/users/staff-accounts (multipart/form-data)
  */

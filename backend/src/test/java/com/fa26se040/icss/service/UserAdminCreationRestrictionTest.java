@@ -163,4 +163,78 @@ class UserAdminCreationRestrictionTest {
                 "Lỗi của dòng phải nêu rõ không chấp nhận vai trò ADMIN: " + row.getErrorMessage()
         );
     }
+
+    @Test
+    @DisplayName("Bulk import cán bộ từ chối mã sai định dạng FM+3 số hoặc SO+3 số")
+    void bulkImportStaffUsers_WhenCodeFormatInvalidForRole_RejectsWithFailedStatus() throws Exception {
+        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
+
+        String csvContent = "user_code,full_name,email,role\n" +
+                "FM-001,Quản lý có gạch,fm1@fpt.edu.vn,FACILITY_MANAGER\n" +
+                "SEC001,Bảo vệ mã cũ,sec1@fpt.edu.vn,GUARD\n" +
+                "SO12,Bảo vệ thiếu số,so12@fpt.edu.vn,GUARD\n";
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            zos.putNextEntry(new ZipEntry("metadata.csv"));
+            zos.write(csvContent.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+
+        MockMultipartFile zipFile = new MockMultipartFile(
+                "file", "staff.zip", "application/zip", baos.toByteArray()
+        );
+
+        BulkImportResponse resp = realBulkImportService.bulkImportStaffUsers(zipFile);
+
+        assertEquals(3, resp.getTotalRows());
+        assertEquals(0, resp.getSuccessCount());
+        assertEquals(3, resp.getFailureCount());
+        assertTrue(resp.getResults().get(0).getErrorMessage().contains("FM + 3 chữ số"));
+        assertTrue(resp.getResults().get(1).getErrorMessage().contains("SO + 3 chữ số"));
+        assertTrue(resp.getResults().get(2).getErrorMessage().contains("SO + 3 chữ số"));
+        verifyNoInteractions(userBulkImportHelper);
+    }
+
+    @Test
+    @DisplayName("Bulk import cán bộ chấp nhận mã viết liền FM001 và SO001")
+    void bulkImportStaffUsers_WhenCodeMatchesRolePrefix_DelegatesToHelper() throws Exception {
+        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
+        when(userBulkImportHelper.processSingleRow(
+                anyInt(), anyString(), anyString(), anyString(), any(Role.class),
+                any(UUID.class), any(), anyString(), anyString()
+        )).thenAnswer(inv -> BulkImportRowResult.builder()
+                .rowIndex(inv.getArgument(0))
+                .userCode(inv.getArgument(1))
+                .fullName(inv.getArgument(2))
+                .email(inv.getArgument(3))
+                .role(((Role) inv.getArgument(4)).name())
+                .status("SUCCESS")
+                .build());
+
+        String csvContent = "user_code,full_name,email,role\n" +
+                "FM001,Nguyễn Văn A,fm001@fpt.edu.vn,FACILITY_MANAGER\n" +
+                "SO001,Trần Văn B,so001@fpt.edu.vn,GUARD\n";
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            zos.putNextEntry(new ZipEntry("metadata.csv"));
+            zos.write(csvContent.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+
+        MockMultipartFile zipFile = new MockMultipartFile(
+                "file", "staff.zip", "application/zip", baos.toByteArray()
+        );
+
+        BulkImportResponse resp = realBulkImportService.bulkImportStaffUsers(zipFile);
+
+        assertEquals(2, resp.getTotalRows());
+        assertEquals(2, resp.getSuccessCount());
+        assertEquals(0, resp.getFailureCount());
+        verify(userBulkImportHelper, times(2)).processSingleRow(
+                anyInt(), anyString(), anyString(), anyString(), any(Role.class),
+                any(UUID.class), any(), anyString(), anyString()
+        );
+    }
 }
