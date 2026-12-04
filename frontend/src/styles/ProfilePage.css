@@ -103,6 +103,12 @@
   color: var(--theme-text-primary);
 }
 
+.prf-section-desc {
+  margin: -6px 0 14px;
+  font-size: 0.85rem;
+  color: var(--theme-text-secondary);
+}
+
 .prf-form {
   display: flex;
   flex-direction: column;
@@ -121,4 +127,5 @@
 .prf-form__actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
 }

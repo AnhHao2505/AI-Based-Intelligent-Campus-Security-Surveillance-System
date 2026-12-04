@@ -562,6 +562,7 @@ public class AuthService {
                 .role(user.getRole().name())
                 .userCode(user.getUserCode())
                 .accessLevel(user.getAccessLevel())
+                .createdAt(user.getCreatedAt())
                 .build();
     }
 }
