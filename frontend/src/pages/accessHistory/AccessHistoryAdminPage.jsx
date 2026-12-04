@@ -202,7 +202,7 @@ export default function AccessHistoryAdminPage({
 					label="Mã người dùng"
 					value={userCodeInput}
 					onChange={(e) => setUserCodeInput(e.target.value)}
-					placeholder="VD: SV-001"
+					placeholder="VD: SV001"
 					icon={Search}
 				/>
 				<Input label="Từ ngày" type="date" value={fromDate} onChange={handleFromChange} />
