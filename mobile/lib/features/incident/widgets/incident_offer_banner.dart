@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../models/incident_offer_model.dart';
 import '../providers/incident_provider.dart';
+import '../../shift/providers/shift_provider.dart';
 
 /// Banner "Bạn được mời xử lý" cho lời mời bước 1 (INCIDENT_OFFER).
 ///
@@ -93,6 +94,7 @@ class _IncidentOfferBannerState extends State<IncidentOfferBanner> {
     final remaining = offer.remaining(DateTime.now());
     final moreCount = provider.offers.length - 1;
     final busy = provider.isClaimLoading || provider.isDeclineLoading;
+    final canClaimByShift = ShiftProvider.canClaimInContext(context);
 
     return Positioned(
       left: 12,
@@ -219,7 +221,9 @@ class _IncidentOfferBannerState extends State<IncidentOfferBanner> {
                   Expanded(
                     flex: 3,
                     child: ElevatedButton.icon(
-                      onPressed: busy ? null : () => _claim(provider, offer),
+                      onPressed: (busy || !canClaimByShift)
+                          ? null
+                          : () => _claim(provider, offer),
                       icon: provider.isClaimLoading
                           ? const SizedBox(
                               width: 16,
@@ -243,6 +247,8 @@ class _IncidentOfferBannerState extends State<IncidentOfferBanner> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: severityColor,
                         foregroundColor: Colors.white,
+                        disabledBackgroundColor: const Color(0xFF475569),
+                        disabledForegroundColor: Colors.white60,
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(4),

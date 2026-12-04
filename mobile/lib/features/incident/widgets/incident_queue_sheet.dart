@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../models/incident_model.dart';
 import '../providers/incident_provider.dart';
+import '../../shift/providers/shift_provider.dart';
 import '../../../core/widgets/authorized_network_image.dart';
 
 class IncidentQueueSheet extends StatelessWidget {
@@ -165,6 +166,7 @@ class IncidentQueueSheet extends StatelessWidget {
                     final item = queue[index];
                     final color = _getSeverityColor(item.severityLevel);
                     final isClaimLocked = provider.isClaimLockedFor(item);
+                    final canClaimByShift = ShiftProvider.canClaimInContext(context);
 
                     return Container(
                       padding: const EdgeInsets.all(14),
@@ -361,6 +363,8 @@ class IncidentQueueSheet extends StatelessWidget {
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: const Color(0xFF2563EB),
                                     foregroundColor: Colors.white,
+                                    disabledBackgroundColor: const Color(0xFF475569),
+                                    disabledForegroundColor: Colors.white60,
                                     padding: const EdgeInsets.symmetric(
                                       vertical: 8,
                                     ),
@@ -369,23 +373,12 @@ class IncidentQueueSheet extends StatelessWidget {
                                     ),
                                     elevation: 2,
                                   ),
-                                  onPressed: () {
-                                    // K8: đang mời bảo vệ khác (STEP1) → không claim, báo lý do
-                                    if (isClaimLocked) {
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            provider.claimLockMessageFor(item),
-                                          ),
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    Navigator.pop(context);
-                                    onClaim(item);
-                                  },
+                                  onPressed: (isClaimLocked || !canClaimByShift)
+                                      ? null
+                                      : () {
+                                          Navigator.pop(context);
+                                          onClaim(item);
+                                        },
                                   icon: const Icon(
                                     Icons.navigation_rounded,
                                     size: 15,
@@ -402,7 +395,7 @@ class IncidentQueueSheet extends StatelessWidget {
                             ],
                           ),
                           // K8: nhãn khoá (đang mời bảo vệ khác; G3/G4: không trong ca / là người bị nhận diện)
-                          if (isClaimLocked)
+                          if (isClaimLocked || !canClaimByShift)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
                               child: Row(
@@ -415,7 +408,9 @@ class IncidentQueueSheet extends StatelessWidget {
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      provider.claimLockMessageFor(item),
+                                      isClaimLocked
+                                          ? provider.claimLockMessageFor(item)
+                                          : 'Cần nhận ca trực để tiếp nhận sự cố',
                                       style: const TextStyle(
                                         fontSize: 11.5,
                                         color: Color(0xFF94A3B8),

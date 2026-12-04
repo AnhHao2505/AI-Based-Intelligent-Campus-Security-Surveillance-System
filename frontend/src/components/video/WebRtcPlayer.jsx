@@ -18,7 +18,9 @@ import {
 	Info,
 } from "lucide-react";
 import {
+	buildDirectDvrStreamUrl,
 	buildDvrStreamUrl,
+	fetchDirectDvrSegments,
 	fetchDvrSegments,
 	getAnnotatedStreamToken,
 	toggleCloudRelay,
@@ -41,7 +43,43 @@ import "../../styles/WebRtcPlayer.css";
 const ENV_CLOUD_WHEP_BASE = import.meta.env.VITE_CLOUD_WHEP_BASE_URL || "";
 const ENV_MEDIAMTX_WHEP_BASE =
 	import.meta.env.VITE_MEDIAMTX_WHEP_BASE_URL || "";
+const ENV_MEDIAMTX_PLAYBACK_BASE =
+	import.meta.env.VITE_MEDIAMTX_PLAYBACK_URL || "";
 const ENV_AI_STREAM_BASE = import.meta.env.VITE_AI_STREAM_BASE_URL || "";
+
+/**
+ * Suy ra URL MediaMTX Playback (:9996) cục bộ khi Backend chạy trên Cloud không gọi được về 127.0.0.1:9996.
+ */
+function resolveDirectPlaybackBase(hostProp) {
+	if (ENV_MEDIAMTX_PLAYBACK_BASE) {
+		return ENV_MEDIAMTX_PLAYBACK_BASE.trim().replace(/\/+$/, "");
+	}
+	const rawBase = (
+		ENV_CLOUD_WHEP_BASE ||
+		ENV_MEDIAMTX_WHEP_BASE ||
+		hostProp ||
+		"localhost:8889"
+	)
+		.trim()
+		.replace(/\/+$/, "");
+	if (!rawBase) return null;
+
+	const withProto = /^https?:\/\//i.test(rawBase) ? rawBase : `http://${rawBase}`;
+	try {
+		const parsed = new URL(withProto);
+		const isLoopback = /^(localhost|127\.0\.0\.1)$/i.test(parsed.hostname);
+		if (!isLoopback && parsed.protocol === "https:") {
+			return null;
+		}
+		parsed.port = "9996";
+		parsed.pathname = "";
+		parsed.search = "";
+		parsed.hash = "";
+		return parsed.toString().replace(/\/+$/, "");
+	} catch {
+		return null;
+	}
+}
 
 /**
  * Chuẩn hóa URL WHEP hỗ trợ Dual-Endpoint (Local LAN HTTP hoặc Cloud HTTPS Relay không lỗi Mixed Content).
@@ -194,6 +232,7 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 	const [isPortraitVideo, setIsPortraitVideo] = useState(false);
 	const consecutiveFailuresRef = useRef(0);
 	const hadLiveFrameRef = useRef(false);
+	const directPlaybackBaseRef = useRef(null);
 
 	const displayCamCode = String(cameraCode || streamPath || "")
 		.trim()
@@ -241,6 +280,7 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 		setTrackingError(false);
 		setStreamToken(null);
 		dvrTokenRef.current = { token: null, expiresAt: 0 };
+		directPlaybackBaseRef.current = null;
 	}, [streamPath, host, cameraCode, enabled]);
 
 	const ensureDvrToken = useCallback(async () => {
@@ -267,6 +307,7 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 
 	const refreshDvrSegments = useCallback(async () => {
 		if (!enabled || !enableDvr || !displayCamCode) return [];
+		let backendHadSegments = false;
 		try {
 			const data = await fetchDvrSegments(displayCamCode);
 			if (data && typeof data === "object") {
@@ -277,14 +318,44 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 					setResolvedStreamPath(data.streamPath);
 				}
 				const list = Array.isArray(data.segments) ? data.segments : [];
-				setSegments(list);
-				return list;
+				if (list.length > 0) {
+					backendHadSegments = true;
+					directPlaybackBaseRef.current = null;
+					setSegments(list);
+					return list;
+				}
 			}
 		} catch {
-			// Bỏ qua lỗi polling thoáng qua để không gián đoạn live player
+			// Bỏ qua lỗi polling thoáng qua để thử fallback sang MediaMTX Playback cục bộ
 		}
+
+		if (!backendHadSegments) {
+			const directBase = resolveDirectPlaybackBase(host);
+			if (directBase) {
+				try {
+					const token = await ensureDvrToken();
+					const directRes = await fetchDirectDvrSegments(
+						directBase,
+						streamPath || displayCamCode,
+						token,
+					);
+					if (directRes.segments.length > 0) {
+						directPlaybackBaseRef.current = directBase;
+						if (directRes.streamPath) {
+							setResolvedStreamPath(directRes.streamPath);
+						}
+						setSegments(directRes.segments);
+						return directRes.segments;
+					}
+				} catch {
+					// Bỏ qua lỗi nếu MediaMTX local chưa có đoạn ghi hoặc chưa bật
+				}
+			}
+		}
+
+		setSegments([]);
 		return [];
-	}, [displayCamCode, enabled, enableDvr]);
+	}, [displayCamCode, enabled, enableDvr, ensureDvrToken, host, streamPath]);
 
 	// Poll danh sách DVR segments mỗi 10s
 	useEffect(() => {
@@ -461,12 +532,24 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 						Math.ceil((currentLiveMs - effectiveRequestedMs) / 1000) + 15,
 					),
 				);
-				const srcUrl = buildDvrStreamUrl(displayCamCode, {
-					startMs: effectiveRequestedMs,
-					durationSec: sliceDurationSec,
-					path: resolvedStreamPath,
-					token,
-				});
+				const directBase = directPlaybackBaseRef.current;
+				const srcUrl = directBase
+					? buildDirectDvrStreamUrl(directBase, {
+							path:
+								resolvedStreamPath ||
+								String(streamPath || displayCamCode)
+									.trim()
+									.toLowerCase(),
+							startMs: effectiveRequestedMs,
+							durationSec: sliceDurationSec,
+							token,
+						})
+					: buildDvrStreamUrl(displayCamCode, {
+							startMs: effectiveRequestedMs,
+							durationSec: sliceDurationSec,
+							path: resolvedStreamPath,
+							token,
+						});
 				setDvrPlayback({
 					anchorMs: effectiveRequestedMs,
 					srcUrl,

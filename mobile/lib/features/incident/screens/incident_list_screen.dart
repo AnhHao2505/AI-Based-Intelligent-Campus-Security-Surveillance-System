@@ -7,6 +7,7 @@ import '../../../core/utils/storage_helper.dart';
 import '../../../core/widgets/authorized_network_image.dart';
 import '../../map/providers/map_provider.dart';
 import '../../map/screens/guard_map_screen.dart';
+import '../../shift/providers/shift_provider.dart';
 import '../models/incident_model.dart';
 import '../providers/incident_provider.dart';
 import '../widgets/incident_detail_sheet.dart';
@@ -129,12 +130,13 @@ class _IncidentListScreenState extends State<IncidentListScreen>
 
   String _formatTime(DateTime? dt) {
     if (dt == null) return 'Vừa phát hiện';
+    final localDt = dt.toLocal();
     final now = DateTime.now();
-    final diff = now.difference(dt);
+    final diff = now.difference(localDt);
     if (diff.inMinutes < 1) return 'Vừa xong';
     if (diff.inMinutes < 60) return '${diff.inMinutes} phút trước';
-    if (diff.inHours < 24) return DateFormat('HH:mm').format(dt);
-    return DateFormat('dd/MM HH:mm').format(dt);
+    if (diff.inHours < 24) return '${diff.inHours} giờ trước';
+    return DateFormat('HH:mm dd/MM/yyyy').format(localDt);
   }
 
   List<IncidentModel> _getFilteredList(IncidentProvider provider) {
@@ -160,15 +162,14 @@ class _IncidentListScreenState extends State<IncidentListScreen>
 
     final allList = merged.values.toList()
       ..sort((a, b) {
-        // K8: severity server (thiếu thì severityWeight cũ) là khoá đầu; severityWeight cũ làm tie-break
-        final serverCompare = b.severityLevel.compareTo(a.severityLevel);
-        if (serverCompare != 0) return serverCompare;
-        final sevCompare = b.severityWeight.compareTo(a.severityWeight);
-        if (sevCompare != 0) return sevCompare;
-
         final dateA = a.detectedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
         final dateB = b.detectedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return dateB.compareTo(dateA);
+        final timeCompare = dateB.compareTo(dateA);
+        if (timeCompare != 0) return timeCompare;
+
+        final serverCompare = b.severityLevel.compareTo(a.severityLevel);
+        if (serverCompare != 0) return serverCompare;
+        return b.severityWeight.compareTo(a.severityWeight);
       });
 
     switch (_selectedTab) {
@@ -305,7 +306,9 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                 );
               },
             ),
-          if (filteredList.any((i) => i.id != incidentProvider.activeIncident?.id))
+          if (filteredList.any(
+            (i) => i.id != incidentProvider.activeIncident?.id,
+          ))
             IconButton(
               icon: Icon(
                 Icons.cleaning_services_outlined,
@@ -580,6 +583,7 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     final sevColor = _getSeverityColor(incident.severityLevel);
     final isPending = incident.isNew;
     final isClaimLocked = provider.isClaimLockedFor(incident);
+    final canClaimByShift = ShiftProvider.canClaimInContext(context);
     final isClaimed = incident.isClaimed;
     final isResolved = incident.isResolved;
     final isClaimedByMe = isClaimed && incident.claimedById == _currentUserId;
@@ -916,8 +920,8 @@ class _IncidentListScreenState extends State<IncidentListScreen>
 
                     const Spacer(),
 
-                    // K8: sự cố đang mời bảo vệ khác (STEP1) → nhãn cạnh nút tiếp nhận (nút bị khoá)
-                    if (isPending && isClaimLocked)
+                    // K8: sự cố đang mời bảo vệ khác (STEP1) hoặc chưa nhận ca trực → nhãn cạnh nút tiếp nhận
+                    if (isPending && (isClaimLocked || !canClaimByShift))
                       Flexible(
                         child: Padding(
                           padding: const EdgeInsets.only(right: 6),
@@ -932,7 +936,9 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                               const SizedBox(width: 4),
                               Flexible(
                                 child: Text(
-                                  'Đang mời bảo vệ khác',
+                                  isClaimLocked
+                                      ? 'Đang mời bảo vệ khác'
+                                      : 'Cần nhận ca trực',
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: AppColors.txtSecondary(context),
@@ -951,6 +957,8 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                         style: ElevatedButton.styleFrom(
                           backgroundColor: sevColor,
                           foregroundColor: Colors.white,
+                          disabledBackgroundColor: Colors.grey.shade400,
+                          disabledForegroundColor: Colors.white70,
                           elevation: 2,
                           minimumSize: const Size(0, 36),
                           padding: const EdgeInsets.symmetric(
@@ -960,10 +968,9 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                           shape: RoundedRectangleApp.rounded(8),
                         ),
                         onPressed:
-                            provider.isClaimLoading
-                                // K8: đang mời bảo vệ khác (STEP1) → khoá cho tới khi BROADCAST
-                                ||
-                                isClaimLocked
+                            provider.isClaimLoading ||
+                                isClaimLocked ||
+                                !canClaimByShift
                             ? null
                             : () async {
                                 final success = await provider.claimIncident(
