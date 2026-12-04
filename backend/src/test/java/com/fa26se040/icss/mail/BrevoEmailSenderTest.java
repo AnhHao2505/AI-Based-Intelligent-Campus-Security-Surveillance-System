@@ -88,14 +88,14 @@ class BrevoEmailSenderTest {
     }
 
     @Test
-    @DisplayName("401: log ERROR một dòng 'API key invalid or sender not verified', không log khoá")
+    @DisplayName("401: log ERROR một dòng 'Brevo auth error' kèm gợi ý kiểm tra, không log khoá")
     void unauthorized_logsErrorWithoutKey(CapturedOutput output) {
         server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
                 .body("{\"code\":\"unauthorized\",\"message\":\"Key not found\"}"));
 
         assertThatThrownBy(() -> sender.send("user@fpt.edu.vn", "s", "h")).isInstanceOf(EmailSendException.class);
 
-        assertThat(output.getAll()).contains("ERROR").contains("Brevo API key invalid or sender not verified (HTTP 401)")
+        assertThat(output.getAll()).contains("ERROR").contains("Brevo auth error (HTTP 401), kiểm tra API key, sender đã Verified và Authorized IPs")
                 .doesNotContain(API_KEY).doesNotContain("user@fpt.edu.vn");
     }
 
@@ -106,7 +106,7 @@ class BrevoEmailSenderTest {
 
         assertThatThrownBy(() -> sender.send("user@fpt.edu.vn", "s", "h")).isInstanceOf(EmailSendException.class);
 
-        assertThat(output.getAll()).contains("Brevo API key invalid or sender not verified (HTTP 403)");
+        assertThat(output.getAll()).contains("Brevo auth error (HTTP 403), kiểm tra API key, sender đã Verified và Authorized IPs");
     }
 
     @Test

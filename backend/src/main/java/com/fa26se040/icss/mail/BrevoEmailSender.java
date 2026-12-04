@@ -99,7 +99,7 @@ public class BrevoEmailSender implements EmailSender {
         }
         String code = safeCode(field(response.getBody(), "code"));
         if (status == 401 || status == 403 || AUTH_CODES.contains(code.toLowerCase())) {
-            log.error("Brevo API key invalid or sender not verified (HTTP {})", status);
+            log.error("Brevo auth error (HTTP {}), kiểm tra API key, sender đã Verified và Authorized IPs", status);
             throw new EmailSendException("Brevo authentication/authorization error, HTTP " + status);
         }
         throw new EmailSendException("Brevo returned HTTP " + status + (code.isEmpty() ? "" : ", code=" + code));
