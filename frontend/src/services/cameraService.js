@@ -214,3 +214,64 @@ export function buildDvrStreamUrl(cameraCode, { startMs, durationSec = 1800, pat
 	}
 	return `${API_BASE_URL}/api/cameras/${encodeURIComponent(cameraCode)}/dvr/stream?${params.toString()}`;
 }
+
+/**
+ * Fallback đọc danh sách đoạn DVR trực tiếp từ MediaMTX Playback Server (:9996/list)
+ * khi Backend chạy trên Cloud (Railway) không thể kết nối ngược về MediaMTX local.
+ */
+export async function fetchDirectDvrSegments(playbackBaseUrl, streamPath, token) {
+	const base = String(playbackBaseUrl || "").trim().replace(/\/+$/, "");
+	const cleanPath = String(streamPath || "").trim().replace(/^\/+|\/+$/g, "").toLowerCase();
+	if (!base || !cleanPath || !token) {
+		return { streamPath: cleanPath, segments: [] };
+	}
+
+	const tryPath = async (targetPath) => {
+		const url = `${base}/list?path=${encodeURIComponent(targetPath)}&token=${encodeURIComponent(token)}`;
+		const res = await fetch(url);
+		if (!res.ok) return [];
+		const rawList = await res.json();
+		if (!Array.isArray(rawList)) return [];
+		return rawList
+			.map((item) => {
+				const startMs = Date.parse(item?.start);
+				const durSec = Number(item?.duration);
+				if (!Number.isFinite(startMs) || !Number.isFinite(durSec) || durSec <= 0) {
+					return null;
+				}
+				return {
+					startMs,
+					endMs: startMs + Math.round(durSec * 1000),
+					durationSec: durSec,
+				};
+			})
+			.filter(Boolean);
+	};
+
+	let segments = await tryPath(cleanPath);
+	let resolvedPath = cleanPath;
+	if (segments.length === 0 && !cleanPath.endsWith("_main")) {
+		const mainPath = `${cleanPath}_main`;
+		const mainSegments = await tryPath(mainPath);
+		if (mainSegments.length > 0) {
+			segments = mainSegments;
+			resolvedPath = mainPath;
+		}
+	}
+	return { streamPath: resolvedPath, segments };
+}
+
+/**
+ * Tạo URL streaming fMP4 trực tiếp từ MediaMTX Playback Server (:9996/get) kèm token.
+ */
+export function buildDirectDvrStreamUrl(playbackBaseUrl, { path, startMs, durationSec = 1800, token }) {
+	const base = String(playbackBaseUrl || "").trim().replace(/\/+$/, "");
+	const params = new URLSearchParams({
+		path: String(path || "").trim(),
+		start: new Date(Math.floor(startMs)).toISOString(),
+		duration: Number(durationSec).toFixed(3),
+		format: "fmp4",
+		token: String(token || ""),
+	});
+	return `${base}/get?${params.toString()}`;
+}

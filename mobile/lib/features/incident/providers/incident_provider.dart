@@ -478,18 +478,17 @@ class IncidentProvider extends ChangeNotifier {
     }
   }
 
-  /// Sắp xếp hàng đợi theo mức độ nghiêm trọng: weight DESC, cùng weight -> thời gian ASC (FIFO)
+  /// Sắp xếp hàng đợi theo thời gian gần nhất (detectedAt DESC), cùng thời gian -> severity DESC
   void _sortQueue() {
     _alertQueue.sort((a, b) {
-      // K8: severity server (thiếu thì severityWeight cũ) là khoá đầu; severityWeight cũ làm tie-break
+      final aTime = a.detectedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bTime = b.detectedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final timeCompare = bTime.compareTo(aTime);
+      if (timeCompare != 0) return timeCompare;
+
       final serverCompare = b.severityLevel.compareTo(a.severityLevel);
       if (serverCompare != 0) return serverCompare;
-      final sevCompare = b.severityWeight.compareTo(a.severityWeight);
-      if (sevCompare != 0) return sevCompare;
-
-      final aTime = a.detectedAt ?? DateTime.now();
-      final bTime = b.detectedAt ?? DateTime.now();
-      return aTime.compareTo(bTime);
+      return b.severityWeight.compareTo(a.severityWeight);
     });
   }
 

@@ -44,17 +44,17 @@ class ApiEndpoints {
   // WebSocket endpoint
   static String get wsSecurity => '${baseUrl.replaceFirst('http', 'ws')}/ws-security';
 
-  // Incidents endpoints (app mobile chỉ lấy sự cố phát sinh trong ca bảo vệ được phân công)
-  static String get incidentsAll => '$baseUrl/api/incidents?assignedShiftOnly=true';
+  // Incidents endpoints (tất cả bảo vệ đều nhận danh sách cảnh báo, không lọc theo ca)
+  static String get incidentsAll => '$baseUrl/api/incidents';
   static String incidentsFiltered({String? building, String? status}) {
-    final params = <String>['assignedShiftOnly=true'];
+    final params = <String>[];
     if (building != null && building.isNotEmpty) params.add('building=$building');
     if (status != null && status.isNotEmpty) params.add('status=$status');
-    return '$baseUrl/api/incidents?${params.join('&')}';
+    return params.isEmpty ? '$baseUrl/api/incidents' : '$baseUrl/api/incidents?${params.join('&')}';
   }
-  static String get activeIncidentsAll => '$baseUrl/api/incidents/active?assignedShiftOnly=true';
+  static String get activeIncidentsAll => '$baseUrl/api/incidents/active';
   static String activeIncidents(String building) =>
-      '$baseUrl/api/incidents/active?building=$building&assignedShiftOnly=true';
+      '$baseUrl/api/incidents/active?building=$building';
   static String claimIncident(String incidentId) => '$baseUrl/api/incidents/$incidentId/claim';
   static String resolveIncident(String incidentId) => '$baseUrl/api/incidents/$incidentId/resolve';
   static String declineOffer(String incidentId) => '$baseUrl/api/incidents/$incidentId/offers/decline';

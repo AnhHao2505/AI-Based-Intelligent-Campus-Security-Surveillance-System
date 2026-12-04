@@ -20,18 +20,31 @@ class GuardDutyWatcher extends StatefulWidget {
 
 class _GuardDutyWatcherState extends State<GuardDutyWatcher> {
   bool _onDuty = false;
+  bool _initialized = false;
   IncidentProvider? _incidentProvider;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _incidentProvider ??= context.read<IncidentProvider>();
+    if (!_initialized) {
+      _initialized = true;
+      final shiftProvider = context.read<ShiftProvider>();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        shiftProvider.fetchWeeklyShifts();
+        if (!(_incidentProvider?.isStompConnected ?? true)) {
+          _incidentProvider?.initStomp();
+        }
+        _incidentProvider?.loadActiveIncidents();
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final onDuty = context.select<ShiftProvider, bool>(
-      (p) => p.shifts.any((s) => s.isCheckedIn),
+      (p) => p.hasAcceptedActiveShift,
     );
     if (onDuty != _onDuty) {
       _onDuty = onDuty;

@@ -262,7 +262,7 @@ void main() {
             cameraCode: 'C',
             eventType: 'INTRUSION',
             status: 'NEW',
-            detectedAt: now,
+            detectedAt: now.add(const Duration(seconds: 1)),
           ),
         );
         provider.receiveIncidentForTest(
@@ -271,7 +271,7 @@ void main() {
             cameraCode: 'C',
             eventType: 'INTRUSION',
             status: 'NEW',
-            detectedAt: now.add(const Duration(seconds: 1)),
+            detectedAt: now,
           ),
         );
         // Hàng đợi sắp xếp sau debounce 250 ms
@@ -306,7 +306,7 @@ void main() {
             cameraCode: 'CAM-002',
             eventType: 'INTRUSION',
             status: 'NEW',
-            detectedAt: now,
+            detectedAt: now.add(const Duration(seconds: 1)),
           ),
         );
         provider.receiveIncidentForTest(
@@ -315,7 +315,7 @@ void main() {
             cameraCode: 'CAM-001',
             eventType: 'INTRUSION',
             status: 'NEW',
-            detectedAt: now.add(const Duration(seconds: 1)),
+            detectedAt: now,
           ),
         );
         // Hàng đợi sắp xếp sau debounce 250 ms

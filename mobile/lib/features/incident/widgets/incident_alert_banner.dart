@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../models/incident_model.dart';
 import '../providers/incident_provider.dart';
+import '../../shift/providers/shift_provider.dart';
 import '../../../core/widgets/authorized_network_image.dart';
 
 class IncidentAlertBanner extends StatelessWidget {
@@ -116,6 +117,7 @@ class IncidentAlertBanner extends StatelessWidget {
     final severityColor = _getSeverityColor(alert.severityLevel);
     final count = provider.pendingCount;
     final isClaimLocked = provider.isClaimLockedFor(alert);
+    final canClaimByShift = ShiftProvider.canClaimInContext(context);
 
     return Positioned(
       top: MediaQuery.of(context).padding.top + 8,
@@ -337,10 +339,9 @@ class IncidentAlertBanner extends StatelessWidget {
                       flex: 3,
                       child: ElevatedButton.icon(
                         onPressed:
-                            provider.isClaimLoading
-                                // K8: đang mời bảo vệ khác (STEP1) → khoá cho tới khi BROADCAST
-                                ||
-                                isClaimLocked
+                            provider.isClaimLoading ||
+                                isClaimLocked ||
+                                !canClaimByShift
                             ? null
                             : () => onClaim(alert),
                         icon: provider.isClaimLoading
@@ -352,12 +353,14 @@ class IncidentAlertBanner extends StatelessWidget {
                                   color: Colors.white,
                                 ),
                               )
-                            : isClaimLocked
+                            : (isClaimLocked || !canClaimByShift)
                             ? const Icon(Icons.lock_clock_outlined, size: 16)
                             : const Icon(Icons.navigation, size: 16),
                         label: Text(
                           isClaimLocked
                               ? 'Đang mời bảo vệ khác'
+                              : !canClaimByShift
+                              ? 'Cần nhận ca trực'
                               : provider.isClaimLoading
                               ? 'Đang nhận...'
                               : 'Tiếp nhận & Đi',
@@ -369,6 +372,8 @@ class IncidentAlertBanner extends StatelessWidget {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: severityColor,
                           foregroundColor: Colors.white,
+                          disabledBackgroundColor: const Color(0xFF475569),
+                          disabledForegroundColor: Colors.white60,
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           elevation: 2,
                           shape: RoundedRectangleBorder(

@@ -161,8 +161,11 @@ services:
   #     - sep_network
 
   # 8. Media Gateway (MediaMTX) — Chuyển đổi RTSP sang WebRTC độ trễ siêu thấp cho Browser
+  #    Bọc thêm ca-certificates (mediamtx/Dockerfile) để hỗ trợ cả authHTTPAddress HTTPS (Cloud) lẫn HTTP (Local).
   mediamtx:
-    image: bluenviron/mediamtx:1.21.1
+    build:
+      context: ./mediamtx
+    image: sep/mediamtx:1.21.1
     container_name: sep_mediamtx
     restart: always
     environment:

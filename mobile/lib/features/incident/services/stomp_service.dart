@@ -178,22 +178,23 @@ class StompService {
                 },
               );
             }
-          } else {
-            // Global security alerts fallback topic (for general monitoring)
-            client.subscribe(
-              destination: '/topic/security-alerts',
-              callback: (StompFrame frame) {
-                if (frame.body == null || frame.body!.isEmpty) return;
-                try {
-                  final Map<String, dynamic> data = jsonDecode(frame.body!);
-                  final incident = IncidentModel.fromJson(data);
-                  onNewIncident(incident);
-                } catch (e) {
-                  debugPrint('[STOMP] Error parsing security alert: $e');
-                }
-              },
-            );
           }
+
+          // Global security alerts topic: tất cả bảo vệ đều nhận cảnh báo khi có sự cố mới
+          // (IncidentProvider tự loại trùng theo incident.id nếu nhận đồng thời từ topic cá nhân).
+          client.subscribe(
+            destination: '/topic/security-alerts',
+            callback: (StompFrame frame) {
+              if (frame.body == null || frame.body!.isEmpty) return;
+              try {
+                final Map<String, dynamic> data = jsonDecode(frame.body!);
+                final incident = IncidentModel.fromJson(data);
+                onNewIncident(incident);
+              } catch (e) {
+                debugPrint('[STOMP] Error parsing security alert: $e');
+              }
+            },
+          );
 
           // 2. Building specific topic (if applicable)
           if (building != null && building.isNotEmpty) {

@@ -1,5 +1,6 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_client.dart';
 import '../models/guard_shift_model.dart';
@@ -19,6 +20,28 @@ class ShiftProvider with ChangeNotifier {
   DateTime get selectedDate => _selectedDate;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+
+  /// True only when the guard is assigned to a shift, has clicked Accept shift
+  /// (status == CHECKED_IN), and the current time is still within that shift.
+  bool get hasAcceptedActiveShift {
+    final now = DateTime.now();
+    return _shifts.any((s) {
+      if (!s.isCheckedIn) return false;
+      final end = s.shiftEndDateTime;
+      if (end != null && !now.isBefore(end)) return false;
+      return true;
+    });
+  }
+
+  /// Reads [hasAcceptedActiveShift] from [BuildContext] when [ShiftProvider] is
+  /// mounted; returns `true` only when no [ShiftProvider] exists (isolated widget tests).
+  static bool canClaimInContext(BuildContext context) {
+    try {
+      return Provider.of<ShiftProvider>(context).hasAcceptedActiveShift;
+    } on ProviderNotFoundException {
+      return true;
+    }
+  }
 
   // Selected date formatted: "yyyy-MM-dd"
   String get selectedDateFormatted => DateFormat('yyyy-MM-dd').format(_selectedDate);

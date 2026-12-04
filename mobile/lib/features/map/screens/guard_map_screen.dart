@@ -424,13 +424,19 @@ class _GuardMapScreenState extends State<GuardMapScreen>
   }
 
   Future<void> _startNavigationTo(AreaPinModel area) async {
-    final picked = await _promptStartFloor(_provider.availableFloorOrders);
-    if (picked == null || !mounted) return;
+    var startFloorOrder = 0;
+    var forceOutdoor = true;
+    if (_provider.needsStartFloorPrompt) {
+      final picked = await _promptStartFloor(_provider.availableFloorOrders);
+      if (picked == null || !mounted) return;
+      startFloorOrder = picked.floorOrder;
+      forceOutdoor = picked.forceOutdoor;
+    }
 
     await _provider.calculateRouteTo(
       area,
-      startFloorOrder: picked.floorOrder,
-      forceOutdoorStart: picked.forceOutdoor,
+      startFloorOrder: startFloorOrder,
+      forceOutdoorStart: forceOutdoor,
     );
     if (!mounted) return;
     final route = _provider.currentRoute;
