@@ -2,11 +2,9 @@ package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.config.AsyncConfig;
 import com.fa26se040.icss.util.LogMasker;
-import jakarta.mail.internet.MimeMessage;
+import com.fa26se040.icss.mail.EmailSender;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +15,8 @@ import static org.springframework.web.util.HtmlUtils.htmlEscape;
 @Slf4j
 public class NotificationService {
 
-    private final JavaMailSender mailSender;
+    /** Tầng gửi mail (SMTP hoặc Brevo API tuỳ MAIL_PROVIDER); lớp này chỉ dựng nội dung. */
+    private final EmailSender emailSender;
 
     /**
      * M-04b: chạy nền trên mailExecutor; lỗi gửi chỉ ghi WARN, không ném ra ngoài.
@@ -26,11 +25,6 @@ public class NotificationService {
     @Async(AsyncConfig.MAIL_EXECUTOR)
     public void sendResetPasswordEmail(String toEmail, String resetLink, int validMinutes) {
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setTo(toEmail);
-            helper.setSubject("[Campus Security] Xác nhận khôi phục mật khẩu");
 
             // M-01: mọi giá trị đưa vào HTML đều escape (kể cả trong thuộc tính href)
             String safeLink = htmlEscape(resetLink);
@@ -49,8 +43,7 @@ public class NotificationService {
                     + "<p style='font-size: 12px; color: #888;'>Nếu bạn không yêu cầu thay đổi mật khẩu này, hãy bỏ qua email này an toàn.</p>"
                     + "</div>";
 
-            helper.setText(htmlContent, true);
-            mailSender.send(message);
+            emailSender.send(toEmail, "[Campus Security] Xác nhận khôi phục mật khẩu", htmlContent);
             log.info("Reset password email successfully sent to {}", LogMasker.maskEmail(toEmail));
         } catch (Exception e) {
             // 6.4: không ghi link đặt lại mật khẩu ra log (ai đọc log cũng chiếm được tài khoản)
@@ -65,11 +58,6 @@ public class NotificationService {
     @Async(AsyncConfig.MAIL_EXECUTOR)
     public void sendStaffAccountSetupEmail(String toEmail, String fullName, String userCode, String temporaryPassword) {
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setTo(toEmail);
-            helper.setSubject("[Campus Security] Thông tin tài khoản nhân viên mới");
 
             // M-01: tên, mã, e-mail, mật khẩu tạm có thể chứa < > & " ' -> escape trước khi ghép HTML
 
@@ -87,8 +75,7 @@ public class NotificationService {
                     + "<p style='font-size: 12px; color: #888;'>Email này được tự động gửi từ hệ thống Campus Security. Vui lòng không trả lời email này.</p>"
                     + "</div>";
 
-            helper.setText(htmlContent, true);
-            mailSender.send(message);
+            emailSender.send(toEmail, "[Campus Security] Thông tin tài khoản nhân viên mới", htmlContent);
             log.info("Staff account setup email successfully sent to {}", LogMasker.maskEmail(toEmail));
         } catch (Exception e) {
             // 6.4: không ghi mật khẩu tạm ra log; người dùng dùng "Quên mật khẩu" khi email không tới
@@ -103,11 +90,6 @@ public class NotificationService {
     @Async(AsyncConfig.MAIL_EXECUTOR)
     public void sendAccountLockedEmail(String toEmail, String fullName, int failedAttempts, int lockMinutes) {
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setTo(toEmail);
-            helper.setSubject("[Campus Security] Cảnh báo: tài khoản tạm khoá đăng nhập");
 
             String htmlContent = "<div style='font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px;'>"
                     + "<h2 style='color: #D0021B; text-align: center;'>Tài khoản tạm khoá đăng nhập</h2>"
@@ -121,8 +103,7 @@ public class NotificationService {
                     + "<p style='font-size: 12px; color: #888;'>Email này được tự động gửi từ hệ thống Campus Security. Vui lòng không trả lời email này.</p>"
                     + "</div>";
 
-            helper.setText(htmlContent, true);
-            mailSender.send(message);
+            emailSender.send(toEmail, "[Campus Security] Cảnh báo: tài khoản tạm khoá đăng nhập", htmlContent);
             log.info("Account locked email successfully sent to {}", LogMasker.maskEmail(toEmail));
         } catch (Exception e) {
             log.warn("Failed to send account locked email to {}: {}", LogMasker.maskEmail(toEmail), describe(e));

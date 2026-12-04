@@ -41,6 +41,10 @@ spring:
           auth: true
           starttls:
             enable: true
+          # Timeout SMTP (ms): không có thì kết nối bị chặn cổng sẽ treo luồng mail tới khi hệ điều hành bỏ
+          connectiontimeout: ${MAIL_SMTP_CONNECTION_TIMEOUT_MS:5000}
+          timeout: ${MAIL_SMTP_TIMEOUT_MS:5000}
+          writetimeout: ${MAIL_SMTP_WRITE_TIMEOUT_MS:5000}
 
   # Cấu hình Multipart Upload (cho phép upload file ZIP dataset lên tới 500MB)
   servlet:
@@ -128,6 +132,18 @@ minio:
     chat: chat-media
 
 icss:
+  mail:
+    # smtp (mặc định, local) | brevo-api (HTTPS, dùng khi host chặn cổng SMTP như Railway gói thấp)
+    provider: ${MAIL_PROVIDER:smtp}
+    # Với brevo-api: from-email phải là sender đã Verified trong tài khoản Brevo
+    from-email: ${MAIL_FROM_EMAIL:}
+    from-name: ${MAIL_FROM_NAME:Campus Security}
+    brevo:
+      # Khoá API chỉ đặt bằng biến môi trường (Railway), không ghi giá trị vào repo
+      api-key: ${BREVO_API_KEY:}
+      url: ${BREVO_API_URL:https://api.brevo.com/v3/smtp/email}
+      connect-timeout-ms: ${BREVO_CONNECT_TIMEOUT_MS:5000}
+      read-timeout-ms: ${BREVO_READ_TIMEOUT_MS:10000}
   camera:
     # V151: thời gian ân hạn sau khi Backend khởi động (giây) để chờ MediaMTX / Edge đồng bộ nhịp đầu trước khi tính giờ mất kết nối camera (tham số vận hành, không lưu DB)
     boot-grace-seconds: ${CAMERA_BOOT_GRACE_SECONDS:60}

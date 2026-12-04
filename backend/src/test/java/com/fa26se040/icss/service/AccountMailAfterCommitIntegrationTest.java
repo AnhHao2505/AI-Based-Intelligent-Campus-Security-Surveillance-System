@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.fa26se040.icss.mail.SmtpEmailSender;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -88,7 +89,7 @@ class AccountMailAfterCommitIntegrationTest extends AbstractIntegrationTest {
     void setUp() {
         mailSender = mock(JavaMailSender.class);
         faceDataService = mock(FaceDataService.class);
-        swap(notificationService, "mailSender", mailSender);
+        swap(notificationService, "emailSender", new SmtpEmailSender(mailSender));
         swap(userService, "faceDataService", faceDataService);
         swap(userBulkImportHelper, "faceDataService", faceDataService);
         sent.clear();

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.fa26se040.icss.mail.SmtpEmailSender;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -68,8 +69,8 @@ class PasswordResetTokenConfigIntegrationTest extends AbstractIntegrationTest {
     void setUp() {
         mailSender = mock(JavaMailSender.class);
         Object mailHolder = AopTestUtils.getUltimateTargetObject(notificationService);
-        realMailSender = ReflectionTestUtils.getField(mailHolder, "mailSender");
-        ReflectionTestUtils.setField(mailHolder, "mailSender", mailSender);
+        realMailSender = ReflectionTestUtils.getField(mailHolder, "emailSender");
+        ReflectionTestUtils.setField(mailHolder, "emailSender", new SmtpEmailSender(mailSender));
         sent.clear();
         mailLatch = new CountDownLatch(1);
         when(mailSender.createMimeMessage()).thenAnswer(i -> new MimeMessage(Session.getInstance(new Properties())));
@@ -100,7 +101,7 @@ class PasswordResetTokenConfigIntegrationTest extends AbstractIntegrationTest {
     @AfterEach
     void cleanUp() {
         Object mailHolder = AopTestUtils.getUltimateTargetObject(notificationService);
-        ReflectionTestUtils.setField(mailHolder, "mailSender", realMailSender);
+        ReflectionTestUtils.setField(mailHolder, "emailSender", realMailSender);
         resetToDefault();
         passwordResetTokenRepository.findAll().stream()
                 .filter(t -> target.getEmail().equals(t.getEmail()))

@@ -13,6 +13,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mail.MailSendException;
+import com.fa26se040.icss.mail.SmtpEmailSender;
 import org.springframework.mail.javamail.JavaMailSender;
 
 import java.util.Properties;
@@ -40,7 +41,7 @@ class NotificationServiceMailContentTest {
     void setUp() {
         mailSender = mock(JavaMailSender.class);
         when(mailSender.createMimeMessage()).thenAnswer(i -> new MimeMessage(Session.getInstance(new Properties())));
-        notificationService = new NotificationService(mailSender);
+        notificationService = new NotificationService(new SmtpEmailSender(mailSender));
     }
 
     /** Phần HTML duy nhất trong mail (MimeMessageHelper multipart: mixed -> related -> text/html). */
