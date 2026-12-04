@@ -137,16 +137,16 @@ export default function SecurityReportPage() {
       {/* Header */}
       <PageHeader
         title="Báo Cáo An Ninh Toàn Diện"
-        description="Tổng hợp dữ liệu giám sát an ninh, cảnh báo AI vi phạm, lưu lượng vào khu vực và hiệu suất ca trực"
+        description="Tổng hợp dữ liệu giám sát an ninh của hệ thống."
         actions={
           <div className="flex items-center gap-2">
             <Button
-              variant="outline"
+              variant="secondary"
               onClick={() => setIsFilterModalOpen(true)}
               className="inline-flex items-center gap-1.5 text-xs py-1.5 px-3"
             >
               <Filter size={13} />
-              <span>Lọc nâng cao</span>
+              <span>Lọc</span>
             </Button>
             {reportData && (
               <Button
