@@ -372,14 +372,7 @@ export default function RoiEditorModal({
 			return;
 		}
 
-		if (polygons.length < 1) {
-			setError(
-				"Camera phải có ít nhất 1 vùng phát hiện xâm nhập (tối đa 10 vùng) trước khi lưu.",
-			);
-			return;
-		}
-
-		// Validate polygons (1..10 vùng)
+		// Validate polygons (0..10 vùng; 0 vùng = giám sát toàn khung hình)
 		for (let i = 0; i < polygons.length; i++) {
 			const p = polygons[i];
 			if (!p.vertices || p.vertices.length < MIN_VERTICES) {
@@ -481,7 +474,7 @@ export default function RoiEditorModal({
 							Cấu hình vùng phát hiện xâm nhập
 						</h3>
 						<span className="roi-counter-badge">
-							{polygons.length}/10 vùng (tối thiểu 1)
+							{polygons.length}/10 vùng (0 vùng = toàn khung hình)
 						</span>
 					</div>
 
@@ -834,11 +827,10 @@ export default function RoiEditorModal({
 									{polygons.length === 0 ? (
 										<div className="roi-empty-state">
 											<p className="roi-empty-state-title">
-												Chưa có vùng phát hiện xâm nhập nào.
+												Chưa có vùng phát hiện xâm nhập (đang giám sát toàn khung hình).
 											</p>
 											<span className="roi-empty-state-hint">
-												Vui lòng vẽ ít nhất 1 vùng phát hiện xâm nhập (tối đa 10
-												vùng) trước khi lưu.
+												Có thể lưu với 0 vùng hoặc vẽ tối đa 10 vùng khoanh cụ thể.
 											</span>
 										</div>
 									) : (

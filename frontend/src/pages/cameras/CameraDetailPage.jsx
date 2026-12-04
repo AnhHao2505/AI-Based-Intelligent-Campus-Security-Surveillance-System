@@ -25,7 +25,6 @@ import { toast } from "sonner";
 import {
 	extractCameraAreaInfo,
 	isStreamConfigDirty,
-	normalizeCorridorCameraName,
 } from "../../utils/campusCameraHelpers";
 import RoiEditorModal from "../../components/camera/RoiEditorModal";
 import CameraGeneralTab from "../../components/camera/CameraGeneralTab";
@@ -223,6 +222,7 @@ export default function CameraDetailPage() {
 	const handleStartStream = async () => {
 		setStartingStream(true);
 		setError(null);
+		setTestResult(null);
 		try {
 			if (isStreamDirty) {
 				const payload = {
@@ -238,7 +238,6 @@ export default function CameraDetailPage() {
 				}
 				await upsertStreamConfig(id, payload);
 				setStreamForm((prev) => ({ ...prev, credentialRef: "" }));
-				toast.info("Đã lưu cấu hình RTSP mới. Đang kết nối luồng video...");
 			}
 
 			const res = await startStream(id);
@@ -248,23 +247,37 @@ export default function CameraDetailPage() {
 					operationalStatus: "ONLINE",
 				}));
 				if (res?.aiWorkerRunning === false) {
-					toast.warning(
-						res?.message ||
+					setTestResult({
+						success: true,
+						variant: "warning",
+						message:
+							res?.message ||
 							"Kết nối Stream thành công (Cảnh báo: AI chưa chạy).",
-					);
+					});
 				} else {
-					toast.success(
-						res?.message ||
+					setTestResult({
+						success: true,
+						variant: "success",
+						message:
+							res?.message ||
 							"Kết nối Stream phát trực tiếp thành công! Camera đã chuyển sang trạng thái ONLINE.",
-					);
+					});
 				}
 				await loadCameraDetails();
 			} else {
-				showError(res?.message || "Không thể Kết nối Stream phát trực tiếp.");
+				setTestResult({
+					success: false,
+					variant: "error",
+					message: res?.message || "Không thể Kết nối Stream phát trực tiếp.",
+				});
 			}
 		} catch (err) {
 			console.error("Failed to start stream:", err);
-			showError(err.message || "Không thể Kết nối Stream phát trực tiếp.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err.message || "Không thể Kết nối Stream phát trực tiếp.",
+			});
 		} finally {
 			setStartingStream(false);
 		}
@@ -273,6 +286,7 @@ export default function CameraDetailPage() {
 	const handleStopStream = async () => {
 		setStoppingStream(true);
 		setError(null);
+		setTestResult(null);
 		try {
 			const res = await stopStream(id);
 			if (res && res.success) {
@@ -280,15 +294,26 @@ export default function CameraDetailPage() {
 					...prev,
 					operationalStatus: "OFFLINE",
 				}));
-				showNotification(
-					"Đã Ngắt Stream phát trực tiếp của camera. Camera đã chuyển sang trạng thái OFFLINE.",
-				);
+				setTestResult({
+					success: true,
+					variant: "success",
+					message:
+						"Đã Ngắt Stream phát trực tiếp của camera. Camera đã chuyển sang trạng thái OFFLINE.",
+				});
 			} else {
-				showError(res?.message || "Không thể Ngắt Stream phát trực tiếp.");
+				setTestResult({
+					success: false,
+					variant: "error",
+					message: res?.message || "Không thể Ngắt Stream phát trực tiếp.",
+				});
 			}
 		} catch (err) {
 			console.error("Failed to stop stream:", err);
-			showError(err.message || "Không thể Ngắt Stream phát trực tiếp.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err.message || "Không thể Ngắt Stream phát trực tiếp.",
+			});
 		} finally {
 			setStoppingStream(false);
 		}
@@ -340,12 +365,8 @@ export default function CameraDetailPage() {
 		setSaving(true);
 		try {
 			const effectiveType = generalForm.cameraType || "RESTRICTED_AREA";
-			const effectiveName =
-				effectiveType === "CORRIDOR"
-					? normalizeCorridorCameraName(generalForm.name)
-					: (generalForm.name || "").trim();
 			const payload = {
-				name: effectiveName,
+				name: camera?.name || camera?.cameraCode || undefined,
 				cameraType: effectiveType,
 				areaId: effectiveType === "CORRIDOR" ? null : generalForm.areaId || null,
 				mapBuilding: generalForm.mapBuilding || camera?.mapBuilding || null,
@@ -367,6 +388,7 @@ export default function CameraDetailPage() {
 	const handleStreamSubmit = async (e) => {
 		e.preventDefault();
 		setSaving(true);
+		setTestResult(null);
 		try {
 			const payload = {
 				host: streamForm.host,
@@ -389,10 +411,18 @@ export default function CameraDetailPage() {
 				...prev,
 				credentialRef: "",
 			}));
-			toast.success("Lưu cấu hình stream thành công!");
+			setTestResult({
+				success: true,
+				variant: "success",
+				message: "Lưu cấu hình stream thành công!",
+			});
 			loadCameraDetails();
 		} catch (err) {
-			toast.error(err.message || "Cập nhật cấu hình stream thất bại.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err.message || "Cập nhật cấu hình stream thất bại.",
+			});
 		} finally {
 			setSaving(false);
 		}
@@ -456,8 +486,7 @@ export default function CameraDetailPage() {
 					</div>
 					<div>
 						<div className="detail-title-row">
-							<h2>{camera.name}</h2>
-							<span className="font-mono code-tag">{camera.cameraCode}</span>
+							<h2 className="font-mono">{camera.cameraCode}</h2>
 						</div>
 						<div className="detail-badges-row">
 							<span

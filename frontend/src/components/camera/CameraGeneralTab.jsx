@@ -14,11 +14,7 @@ import {
 import { getLevelConfig } from "../../utils/areaHelpers";
 import { formatLocation } from "../../utils/formatLocation";
 import {
-	CAMERA_TYPE_OPTIONS,
-	extractAreaLevelKey,
-	normalizeCorridorCameraName,
 	resolveCameraTypeConfig,
-	stripCorridorPrefix,
 } from "../../utils/campusCameraHelpers";
 
 export default function CameraGeneralTab({
@@ -52,6 +48,8 @@ export default function CameraGeneralTab({
 		onEditingChange?.(next);
 	};
 
+	const canChangeLocationScope = Boolean(onPickLocationOnMap);
+
 	// Tự động trở về Read Mode khi đổi sang camera khác
 	useEffect(() => {
 		setInternalIsEditing(false);
@@ -84,7 +82,6 @@ export default function CameraGeneralTab({
 		Boolean(onPickLocationOnMap) &&
 		hasLocationScopeChanged &&
 		!hasUpdatedPinInEdit;
-	const canChangeLocationScope = Boolean(onPickLocationOnMap);
 
 	const selectedArea = useMemo(() => {
 		if (isCorridorType) return null;
@@ -153,39 +150,6 @@ export default function CameraGeneralTab({
 		setEditing(false);
 	};
 
-	const handleCameraTypeChange = (nextType) => {
-		if (!canChangeLocationScope) return;
-		const currentAreaObj = availableAreas.find(
-			(a) => String(a.id) === String(generalForm.areaId),
-		);
-		const currentIsPublic =
-			currentAreaObj && extractAreaLevelKey(currentAreaObj) === "PUBLIC";
-		const keepCurrentArea =
-			nextType !== "CORRIDOR" &&
-			currentAreaObj &&
-			((nextType === "PUBLIC_AREA" && currentIsPublic) ||
-				(nextType === "RESTRICTED_AREA" && !currentIsPublic));
-		const nextAreaId = keepCurrentArea ? generalForm.areaId : "";
-		const nextName =
-			nextType === "CORRIDOR"
-				? normalizeCorridorCameraName(generalForm.name || "")
-				: generalForm.name;
-		setGeneralForm({
-			...generalForm,
-			cameraType: nextType,
-			areaId: nextAreaId,
-			name: nextName,
-		});
-		const nextScopeChanged =
-			nextType !== originalCameraType ||
-			(nextType !== "CORRIDOR" && String(nextAreaId || "") !== originalAreaId);
-		onEditScopeChange?.({
-			cameraType: nextType,
-			areaId: nextType === "CORRIDOR" ? null : nextAreaId || null,
-			scopeChanged: nextScopeChanged,
-		});
-	};
-
 	const handleFormSubmit = async (e) => {
 		if (requiresNewPinOnMap || (!isCorridorType && !generalForm.areaId)) {
 			e.preventDefault();
@@ -220,16 +184,11 @@ export default function CameraGeneralTab({
 
 				<div className="cam-general-read__list">
 					<div className="cam-general-read__item">
-						<span className="cam-general-read__label">Tên camera</span>
+						<span className="cam-general-read__label">Mã camera</span>
 						<div className="cam-general-read__value-row">
-							<span className="cam-general-read__value-primary">
-								{camera?.name || generalForm.name || "—"}
+							<span className="cam-general-read__code-pill">
+								{camera?.cameraCode || "—"}
 							</span>
-							{camera?.cameraCode && (
-								<span className="cam-general-read__code-pill">
-									{camera.cameraCode}
-								</span>
-							)}
 						</div>
 					</div>
 
@@ -331,10 +290,6 @@ export default function CameraGeneralTab({
 	}
 
 	// 2. CHẾ ĐỘ CHỈNH SỬA (EDIT MODE)
-	const corridorSuffix = isCorridorType
-		? stripCorridorPrefix(generalForm.name)
-		: generalForm.name;
-
 	return (
 		<form
 			onSubmit={handleFormSubmit}
@@ -342,72 +297,21 @@ export default function CameraGeneralTab({
 		>
 			<div className="cam-general-edit__top">
 				<span className="cam-general-read__section-title">
-					Chỉnh sửa thông tin
+					Chỉnh sửa vị trí camera ({camera?.cameraCode || "—"})
 				</span>
 			</div>
 
 			<div className="form-grid">
 				<div className="form-group col-span-2">
-					<label>Loại vị trí đặt camera & Chế độ AI *</label>
-					<div className="cam-type-selector-grid">
-						{CAMERA_TYPE_OPTIONS.map((opt) => {
-							const isSelected = activeCameraType === opt.value;
-							return (
-								<button
-									key={opt.value}
-									type="button"
-									className={`cam-type-option-btn ${isSelected ? "cam-type-option-btn--active" : ""}`}
-									onClick={() => handleCameraTypeChange(opt.value)}
-									disabled={!isAdmin || saving || !canChangeLocationScope}
-								>
-									<span className="cam-type-option-btn__title">
-										{opt.label}
-									</span>
-									<span className="cam-type-option-btn__sub">
-										{opt.aiModeLabel}
-									</span>
-								</button>
-							);
-						})}
+					<label>Loại vị trí & Chế độ AI (Tự động theo ghim bản đồ)</label>
+					<div className="cam-general-read__value-row" style={{ marginTop: "4px" }}>
+						<span
+							className={`cam-type-badge cam-type-badge--${activeCameraType.toLowerCase()}`}
+						>
+							<ShieldCheck size={13} />
+							<span>{typeConfig.badgeLabel}</span>
+						</span>
 					</div>
-				</div>
-
-				<div className="form-group col-span-2">
-					<label>Tên camera *</label>
-					{isCorridorType ? (
-						<div className="cam-corridor-prefix-input">
-							<span className="cam-corridor-prefix-input__addon">
-								Hành lang
-							</span>
-							<input
-								type="text"
-								value={corridorSuffix}
-								onChange={(e) => {
-									const raw = e.target.value;
-									setGeneralForm({
-										...generalForm,
-										name: raw.trim()
-											? `Hành lang ${stripCorridorPrefix(raw)}`
-											: "",
-									});
-								}}
-								placeholder="Ví dụ: Cánh Đông Tầng 1..."
-								required
-								disabled={!isAdmin || saving}
-							/>
-						</div>
-					) : (
-						<input
-							type="text"
-							value={generalForm.name}
-							onChange={(e) =>
-								setGeneralForm({ ...generalForm, name: e.target.value })
-							}
-							placeholder="Nhập tên nhận diện của camera..."
-							required
-							disabled={!isAdmin || saving}
-						/>
-					)}
 				</div>
 
 				{!isCorridorType ? (

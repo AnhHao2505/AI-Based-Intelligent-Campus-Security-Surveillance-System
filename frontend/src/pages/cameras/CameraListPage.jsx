@@ -114,7 +114,7 @@ export default function CameraListPage() {
 
 	const handleDeleteCamera = async (camera) => {
 		const confirmed = window.confirm(
-			`Bạn có chắc chắn muốn xóa camera ${camera.cameraCode} - ${camera.name}?\n\nCamera sẽ bị xóa khỏi danh sách giám sát và hủy luồng kết nối.`,
+			`Bạn có chắc chắn muốn xóa camera ${camera.cameraCode}?\n\nCamera sẽ bị xóa khỏi danh sách giám sát và hủy luồng kết nối.`,
 		);
 		if (!confirmed) return;
 
@@ -169,7 +169,7 @@ export default function CameraListPage() {
 						/>
 						<input
 							type="text"
-							placeholder="Tìm theo tên, mã camera, khu vực..."
+							placeholder="Tìm theo mã camera, khu vực..."
 							value={search}
 							onChange={(e) => setSearch(e.target.value)}
 						/>
@@ -236,7 +236,6 @@ export default function CameraListPage() {
 							<thead>
 								<tr>
 									<th>Mã Camera</th>
-									<th>Tên thiết bị</th>
 									<th>Khu vực</th>
 									<th>Trạng thái</th>
 									<th>Kết nối</th>
@@ -270,11 +269,6 @@ export default function CameraListPage() {
 										<tr key={cam.id}>
 											<td className="font-mono font-bold text-blue">
 												{cam.cameraCode}
-											</td>
-											<td>
-												<div className="camera-name-cell">
-													<span className="camera-name">{cam.name}</span>
-												</div>
 											</td>
 											<td>
 												{areaName ? (

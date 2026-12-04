@@ -34,16 +34,8 @@ import PageHeader from '../../components/ui/PageHeader';
 import { LoadingState, EmptyState, ErrorState } from '../../components/ui';
 import '../../components/ui/Button.css';
 import { formatDateTime } from '../../utils/formatDateTime';
+import { navigateForNotification } from '../../utils/notificationNavigation';
 import { toast } from 'sonner';
-
-// Thông báo về lịch sự kiện (AreaService: sendGuardScheduleNotification, thông báo cắt / huỷ lịch khi đổi giờ ban đêm,
-// sendFmScheduleStartingNotification, sendFmScheduleFailedNotification). EVENT_MODE_CHANGED / EXPIRING / LIMIT_CHANGED
-// là thay đổi chế độ sự kiện đang mở của khu -> vẫn về /admin/areas.
-const EVENT_SCHEDULE_NOTIFICATION_TYPES = new Set([
-  'EVENT_MODE_SCHEDULED',
-  'EVENT_MODE_SCHEDULE_STARTING',
-  'EVENT_MODE_SCHEDULE_FAILED',
-]);
 
 export default function NotificationsPage() {
   const { user } = useAuth();
@@ -101,93 +93,9 @@ export default function NotificationsPage() {
       }
     }
 
-    // BR-IE-04: FM chưa có màn sự cố -> INCIDENT_ESCALATED chỉ đánh dấu đã đọc, không chuyển trang.
-    // S5 (V84): INCIDENT_ESCALATION_NO_FM (ADMIN được báo khi không có Quản lý CSVC nào đang hoạt động) cũng vậy.
-    if (notif.type === 'INCIDENT_ESCALATED' || notif.type === 'INCIDENT_ESCALATION_NO_FM') {
-      return;
-    }
-
-    // PR-AU (V111): ACCOUNT_LOCKED (ADMIN được báo khi một tài khoản bị khoá đăng nhập tạm thời) -> màn Quản lý tài khoản
-    if (notif.type === 'ACCOUNT_LOCKED') {
-      navigate('/admin/accounts');
-      return;
-    }
-
-    // V151: CAMERA_OFFLINE -> ADMIN mở chi tiết camera, FM về bản đồ khuôn viên (Phase 9), GUARD về màn livestream
-    if (notif.type === 'CAMERA_OFFLINE' || (notif.referenceType || notif.reference_type) === 'CAMERA') {
-      const role = user?.role || user?.role_type || '';
-      const refId = notif.referenceId || notif.reference_id;
-      if (role === 'ADMIN') {
-        navigate(refId ? `/admin/cameras/${encodeURIComponent(refId)}` : '/admin/areas');
-      } else if (role === 'FACILITY_MANAGER') {
-        navigate('/admin/areas');
-      } else if (role === 'GUARD') {
-        navigate('/guard');
-      }
-      return;
-    }
-
-    // BR-NT-26: thông báo đơn truy cập / lượt khách cũ đã lỡ gửi cho ADMIN (ADMIN không duyệt đơn, không duyệt / làm host khách)
-    // -> chỉ đánh dấu đã đọc, không chuyển trang. GUEST_PHOTO_REQUIRED vẫn dẫn tới trang Ảnh khách.
-    const notifRefType = notif.referenceType || notif.reference_type;
-    if ((user?.role || user?.role_type) === 'ADMIN' && notif.type !== 'GUEST_PHOTO_REQUIRED'
-      && (notifRefType === 'ACCESS_REQUEST' || notifRefType === 'GUEST_VISIT' || notif.type?.startsWith('GUEST_'))) {
-      toast.info('Thông báo này dành cho Quản lý cơ sở vật chất');
-      return;
-    }
-
-    if (notif.referenceType === 'ACCESS_REQUEST' || notif.reference_type === 'ACCESS_REQUEST') {
-      const role = user?.role || user?.role_type || '';
-      // Mở đúng đơn: trang đích đọc ?requestId (tô sáng dòng hoặc mở popup chi tiết)
-      const refId = notif.referenceId || notif.reference_id;
-      const query = refId ? `?requestId=${encodeURIComponent(refId)}` : '';
-      // ADMIN đã dừng ở nhánh BR-NT-26 phía trên
-      if (role === 'FACILITY_MANAGER') {
-        navigate(`/admin/access-requests${query}`);
-      } else {
-        navigate(`/access-requests${query}`);
-      }
-    }
-
-    // A-05: thông báo khu vực / chế độ sự kiện (BE gắn referenceType = "AREA") -> màn Quản lý khuôn viên.
-    // GUARD (nhận EVENT_MODE_CHANGED) không có màn này nên chỉ đánh dấu đã đọc.
-    // LT-05: thông báo về LỊCH sự kiện (đặt / sửa / huỷ / bị hệ thống cắt giờ, sắp bắt đầu, kích hoạt lỗi)
-    // -> màn Quản lý sự kiện, lọc theo khu (referenceId là id khu, BE không gửi id lịch).
-    if (notif.referenceType === 'AREA' || notif.reference_type === 'AREA') {
-      const role = user?.role || user?.role_type || '';
-      if (role === 'FACILITY_MANAGER' || role === 'ADMIN') {
-        const areaRef = notif.referenceId || notif.reference_id;
-        const eventsPath = `/admin/events${areaRef ? `?areaId=${encodeURIComponent(areaRef)}` : ''}`;
-        navigate(EVENT_SCHEDULE_NOTIFICATION_TYPES.has(notif.type) ? eventsPath : '/admin/areas');
-      }
-      return;
-    }
-
-    // Step 6 (H1): quyền chỉ định ra vào bị thu hồi khi khu vực bị vô hiệu hoá
-    if (notif.type === 'ACCESS_PERMISSION_REVOKED') {
-      const role = user?.role || user?.role_type || '';
-      if (role === 'FACILITY_MANAGER' || role === 'ADMIN') {
-        navigate('/admin/areas');
-      } else if (role === 'NORMAL_USER') {
-        navigate('/access-requests');
-      }
-      return;
-    }
-
-    if (notif.referenceType === 'GUEST_VISIT' || notif.reference_type === 'GUEST_VISIT' || notif.type?.startsWith('GUEST_')) {
-      // Mở đúng lượt khách: trang đích đọc ?visitId (tô sáng dòng hoặc mở popup chi tiết)
-      const visitRef = notif.referenceId || notif.reference_id;
-      const visitQuery = visitRef ? `?visitId=${encodeURIComponent(visitRef)}` : '';
-      if (notif.type === 'GUEST_VISIT_PENDING') {
-        // Duyệt lượt khách là tab "Lượt khách" của màn Phê duyệt yêu cầu
-        navigate(`/admin/access-requests?tab=guests${visitRef ? `&visitId=${encodeURIComponent(visitRef)}` : ''}`);
-      } else if (notif.type === 'GUEST_PHOTO_REQUIRED' && (user?.role || user?.role_type) === 'ADMIN') {
-        // Thông báo cũ gửi ADMIN (trước khi host tự gắn ảnh) -> màn Ảnh khách; nay GUEST_PHOTO_REQUIRED gửi host
-        navigate('/admin/guest-photos');
-      } else {
-        // Host (kể cả GUEST_PHOTO_REQUIRED: gắn ảnh trong Chi tiết lượt); ADMIN dừng ở BR-NT-26 hoặc nhánh trên
-        navigate(`/guest-visits${visitQuery}`);
-      }
+    const result = navigateForNotification(notif, user?.role || user?.role_type || '', navigate);
+    if (result?.infoMessage) {
+      toast.info(result.infoMessage);
     }
   };
 

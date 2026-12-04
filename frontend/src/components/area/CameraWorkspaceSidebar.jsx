@@ -83,7 +83,7 @@ export default function CameraWorkspaceSidebar({
 				<input
 					type="text"
 					className="zone-sidebar-search-input"
-					placeholder="Tìm mã CAM, tên camera hoặc tên khu vực..."
+					placeholder="Tìm mã CAM hoặc tên khu vực..."
 					value={search}
 					onChange={(e) => setSearch(e.target.value)}
 					aria-label="Tìm camera trong danh sách"
@@ -224,8 +224,9 @@ export default function CameraWorkspaceSidebar({
 								: null;
 							const areaName = resolvedArea?.name || info.areaName;
 							const isCorridorCam =
-								String(cam.cameraType || info.cameraType || "").toUpperCase() ===
-								"CORRIDOR";
+								String(
+									cam.cameraType || info.cameraType || "",
+								).toUpperCase() === "CORRIDOR";
 							const locStr = formatLocation(
 								resolvedArea?.building || info.building,
 								resolvedArea?.floor || info.floor,
@@ -241,10 +242,10 @@ export default function CameraWorkspaceSidebar({
 									key={cam.id}
 									className={`zone-item-row cam-sidebar-row ${isSelected ? "zone-item-row--selected" : ""}`}
 								>
-									<button
+											<button
 										type="button"
 										className="zone-item-row__hit-area"
-										aria-label={`Xem camera ${cam.name || cam.cameraCode}`}
+										aria-label={`Xem camera ${cam.cameraCode}`}
 										aria-pressed={isSelected}
 										onClick={() => onSelectCamera?.(cam)}
 									/>
@@ -267,12 +268,9 @@ export default function CameraWorkspaceSidebar({
 												}
 											/>
 											<span
-												className="zone-item-row__title"
-												title={cam.name}
+												className="zone-item-row__title font-mono"
+												title={cam.cameraCode}
 											>
-												{cam.name}
-											</span>
-											<span className="cam-sidebar-code-chip">
 												{cam.cameraCode}
 											</span>
 										</div>
@@ -306,7 +304,7 @@ export default function CameraWorkspaceSidebar({
 													size={10}
 													style={{ display: "inline", marginRight: 2 }}
 												/>
-												Map
+												Đã ghim
 											</span>
 										)}
 									</div>

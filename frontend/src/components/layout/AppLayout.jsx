@@ -21,9 +21,7 @@ function handleCameraStatusAlert(payload) {
   if (!payload) return;
   window.dispatchEvent(new CustomEvent('camera-health-alert', { detail: payload }));
 
-  const camLabel = payload.cameraCode && payload.cameraCode !== payload.cameraName
-    ? `${payload.cameraName || payload.cameraCode} (${payload.cameraCode})`
-    : (payload.cameraName || payload.cameraCode || 'Camera');
+  const camLabel = payload.cameraCode || payload.cameraName || 'Camera';
   const locationParts = [
     payload.areaName ? `Khu vực: ${payload.areaName}` : null,
     payload.building ? `Tòa: ${payload.building}` : null,
@@ -35,7 +33,7 @@ function handleCameraStatusAlert(payload) {
     toast.error('Camera mất kết nối đột ngột', {
       id: `camera-offline-${payload.cameraId}`,
       description,
-      duration: 15000,
+      duration: 5000,
     });
     window.dispatchEvent(new CustomEvent('notification-updated'));
   } else if (payload.event === 'CAMERA_ONLINE') {
@@ -43,7 +41,7 @@ function handleCameraStatusAlert(payload) {
     toast.success('Camera đã kết nối trở lại', {
       id: `camera-online-${payload.cameraId}`,
       description,
-      duration: 5000,
+      duration: 3500,
     });
   }
 }
@@ -54,7 +52,7 @@ function showCriticalNoticeToast(payload) {
     id: `incident-critical-${payload?.incidentId}`,
     description: `Mức: ${severity} · Khu vực: ${payload?.areaName || '—'} · Tòa: ${payload?.building || '—'}. `
       + 'Bảo vệ đang được điều phối tiếp nhận.',
-    duration: 20000,
+    duration: 5000,
   });
 }
 
@@ -65,7 +63,7 @@ function showEscalationToast(payload) {
     id: `incident-escalated-${payload?.incidentId}`,
     description: `Khu vực: ${payload?.areaName || '—'} · Tòa: ${payload?.building || '—'} · Đã chờ ${waited}. `
       + 'Vui lòng liên hệ trực tiếp bảo vệ qua bộ đàm hoặc điện thoại.',
-    duration: 20000,
+    duration: 5000,
   });
   // Badge chuông cập nhật ngay, không chờ vòng poll 60 giây
   window.dispatchEvent(new CustomEvent('notification-updated'));
@@ -85,7 +83,9 @@ export default function AppLayout({ children }) {
   useStompSubscription(canReceiveCameraAlerts ? CAMERA_STATUS_TOPIC : null, handleCameraStatusAlert);
 
   const handleHeadbarStateChange = useCallback((visible, height) => {
-    layoutRef.current?.style.setProperty('--headbar-offset', visible && height ? `${height}px` : '0px');
+    const offset = visible && height ? `${height}px` : '0px';
+    layoutRef.current?.style.setProperty('--headbar-offset', offset);
+    document.documentElement.style.setProperty('--headbar-offset', offset);
   }, []);
 
   return (
