@@ -389,7 +389,11 @@ export default function CameraStreamTab({
 				const variant =
 					testResult.variant || (testResult.success ? "success" : "error");
 				return (
-					<div className={`test-conn-alert test-conn-alert--${variant}`}>
+					<div
+						className={`test-conn-alert test-conn-alert--${variant}`}
+						role="status"
+						aria-live="polite"
+					>
 						{variant === "success" ? (
 							<CheckCircle2
 								size={18}

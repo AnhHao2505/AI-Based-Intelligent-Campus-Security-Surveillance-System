@@ -41,13 +41,6 @@ export function formatIncidentCameraLabel(alert) {
 	return formatCameraCodeOrUnknown(alert);
 }
 
-function isMismatchedCameraCodeName(rawName, codeLabel) {
-	const trimmed = String(rawName || "").trim();
-	if (!trimmed || !codeLabel) return false;
-	if (!/^CAM[-_]\d+[A-Z0-9-]*$/i.test(trimmed)) return false;
-	return trimmed.toUpperCase() !== codeLabel.toUpperCase();
-}
-
 export function formatCameraTileTitle(cam) {
 	if (!cam || typeof cam !== "object") return "Camera giám sát";
 	const areaName = String(cam.areaName || "").trim();

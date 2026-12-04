@@ -206,7 +206,7 @@ function ShiftDemandTable({
 export default function GuardTeamsTab({
   teams: propTeams = [],
   allGuards = [],
-  areas = [],
+  areas: _areas = [],
   buildings = [],
   shifts = [],
   onTeamsUpdated,
@@ -370,7 +370,10 @@ export default function GuardTeamsTab({
   const safeGuardsRecommended = minGuardsRecommended > 0 ? minGuardsRecommended + Math.max(1, Math.ceil(minGuardsRecommended * 0.15)) : 0;
 
   // Fetch teams and active dispatches from backend
-  const fetchTeams = async () => {
+  const onTeamsUpdatedRef = React.useRef(onTeamsUpdated);
+  onTeamsUpdatedRef.current = onTeamsUpdated;
+
+  const fetchTeams = React.useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -387,18 +390,18 @@ export default function GuardTeamsTab({
       if (dispatchesRes.status === 'fulfilled' && Array.isArray(dispatchesRes.value)) {
         setDispatches(dispatchesRes.value);
       }
-      if (onTeamsUpdated) onTeamsUpdated();
+      if (onTeamsUpdatedRef.current) onTeamsUpdatedRef.current();
     } catch (err) {
       console.error('Lỗi tải danh sách đội bảo vệ:', err);
       setError(err.message || 'Không thể tải danh sách đội bảo vệ');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchTeams();
-  }, []);
+  }, [fetchTeams]);
 
   // Filter teams by search keyword
   const filteredTeams = useMemo(() => {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
 	Video,
@@ -62,7 +62,10 @@ export default function CameraListPage() {
 	// Xác nhận trước khi tắt camera (trước đây bấm "Tắt" là gọi API ngay)
 	const [decommissionTarget, setDecommissionTarget] = useState(null);
 
-	const loadCameras = async () => {
+	const searchRef = useRef(search);
+	searchRef.current = search;
+
+	const loadCameras = useCallback(async () => {
 		setLoading(true);
 		setError(null);
 		try {
@@ -70,7 +73,7 @@ export default function CameraListPage() {
 				page,
 				size: 10,
 				sort: "cameraCode,asc",
-				search,
+				search: searchRef.current,
 				status: statusFilter || undefined,
 				operationalStatus: opStatusFilter || undefined,
 			});
@@ -83,11 +86,11 @@ export default function CameraListPage() {
 		} finally {
 			setLoading(false);
 		}
-	};
+	}, [page, statusFilter, opStatusFilter]);
 
 	useEffect(() => {
 		loadCameras();
-	}, [page, statusFilter, opStatusFilter]);
+	}, [loadCameras]);
 
 	const handleSearchSubmit = (e) => {
 		e.preventDefault();

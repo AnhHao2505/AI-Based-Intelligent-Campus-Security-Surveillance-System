@@ -370,7 +370,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 }
 
 function CameraHealthMatrixPanel({ query, manageLink, manageLabel }) {
-	const cameras = query.data?.content ?? [];
+	const cameras = useMemo(() => query.data?.content ?? [], [query.data?.content]);
 	const total = totalOf(query.data) ?? cameras.length;
 
 	const grouped = useMemo(() => {

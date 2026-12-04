@@ -8,13 +8,9 @@ import {
 	AlertCircle,
 	X,
 	Loader2,
-	Layers,
 	Video,
 	MapPin,
-	Search,
 	AlertTriangle,
-	Info,
-	ExternalLink,
 	RotateCcw,
 	Crosshair,
 } from "lucide-react";
@@ -179,7 +175,7 @@ export default function AreaListPage() {
 	const [selectedBuilding, setSelectedBuilding] = useState("ALL");
 	const [selectedFloor, setSelectedFloor] = useState("ALL");
 	const [selectedAreaId, setSelectedAreaId] = useState(null);
-	const [cameraCounts, setCameraCounts] = useState({});
+	const [cameraCounts] = useState({});
 
 	// Modal states
 	const [editModalOpen, setEditModalOpen] = useState(false);
@@ -783,6 +779,7 @@ export default function AreaListPage() {
 			) {
 				toast.error(
 					`Camera thuộc ${assignedBuilding}${assignedFloor ? ` · ${assignedFloor}` : ""}. Không thể đặt ở tòa nhà khác.`,
+					{ id: "camera-map-placement", duration: 3500 },
 				);
 				return;
 			}
@@ -793,6 +790,7 @@ export default function AreaListPage() {
 			) {
 				toast.error(
 					`Camera thuộc ${assignedBuilding || ""}${assignedFloor ? ` · ${assignedFloor}` : ""}. Không thể đặt ở tầng khác.`,
+					{ id: "camera-map-placement", duration: 3500 },
 				);
 				return;
 			}
@@ -1633,7 +1631,9 @@ export default function AreaListPage() {
 							allowRoomSwitchOnMapPick={isCameraGeneralEditing}
 							onCancelPickCameraLocation={() => setPickingCameraLocation(false)}
 							onCameraLocationPicked={handleCameraLocationPicked}
-							onCameraPlacementRejected={(msg) => toast.error(msg)}
+							onCameraPlacementRejected={(msg) =>
+								toast.error(msg, { id: "camera-map-placement", duration: 3500 })
+							}
 							onSelectCameraPin={handleSelectCameraPin}
 							onUpdateCameraMapLocation={handleUpdateCameraLocation}
 							onCommitCameraLocation={handleCommitCameraLocation}

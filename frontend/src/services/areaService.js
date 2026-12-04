@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPut, apiPatch, apiDelete } from "../api/apiClient";
+import { apiGet, apiPost, apiPut, apiPatch } from "../api/apiClient";
 import { fetchAllPaginatedPages } from "../utils/campusCameraHelpers";
 
 /**

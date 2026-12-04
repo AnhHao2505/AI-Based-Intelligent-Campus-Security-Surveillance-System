@@ -1,19 +1,15 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
 	ArrowLeft,
 	Video,
 	Info,
-	Power,
-	PowerOff,
 	MapPin,
 	Layers,
 } from "lucide-react";
 import {
 	fetchCameraDetail,
 	updateCamera,
-	decommissionCamera,
-	reactivateCamera,
 	upsertStreamConfig,
 	startStream,
 	stopStream,
@@ -33,8 +29,6 @@ import CameraSurveillanceTab from "../../components/camera/CameraSurveillanceTab
 import "../../styles/cameraShared.css";
 import "../../styles/CameraDetailPage.css";
 import {
-	Modal,
-	Button,
 	LoadingState,
 	EmptyState,
 	ErrorState,
@@ -76,10 +70,6 @@ export default function CameraDetailPage() {
 
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
-	// Xác nhận trước khi tắt camera (trước đây bấm "Tắt camera" là gọi API ngay)
-	const [confirmDecommissionOpen, setConfirmDecommissionOpen] = useState(false);
-	const [error, setError] = useState(null);
-	const [successMsg, setSuccessMsg] = useState(null);
 
 	// Lỗi tải: tách khỏi `error` (thông báo thao tác) để không hiện "Không tìm thấy camera" khi chỉ là lỗi mạng / 500
 	const [loadError, setLoadError] = useState(null);
@@ -125,9 +115,8 @@ export default function CameraDetailPage() {
 			.catch((err) => console.error("Failed to load areas:", err));
 	}, []);
 
-	const loadCameraDetails = async () => {
+	const loadCameraDetails = useCallback(async () => {
 		setLoading(true);
-		setError(null);
 		setLoadError(null);
 		try {
 			const data = await fetchCameraDetail(id);
@@ -157,7 +146,6 @@ export default function CameraDetailPage() {
 			}
 		} catch (err) {
 			console.error("Failed to load camera details:", err);
-			setError("Lỗi tải thông tin chi tiết camera.");
 			setLoadError({
 				status: err?.status,
 				message: err?.message || "Lỗi tải thông tin chi tiết camera.",
@@ -165,11 +153,11 @@ export default function CameraDetailPage() {
 		} finally {
 			setLoading(false);
 		}
-	};
+	}, [id]);
 
 	useEffect(() => {
 		loadCameraDetails();
-	}, [id]);
+	}, [loadCameraDetails]);
 
 	const showNotification = (msg) => {
 		toast.success(msg);
@@ -221,7 +209,6 @@ export default function CameraDetailPage() {
 
 	const handleStartStream = async () => {
 		setStartingStream(true);
-		setError(null);
 		setTestResult(null);
 		try {
 			if (isStreamDirty) {
@@ -285,7 +272,6 @@ export default function CameraDetailPage() {
 
 	const handleStopStream = async () => {
 		setStoppingStream(true);
-		setError(null);
 		setTestResult(null);
 		try {
 			const res = await stopStream(id);
@@ -338,26 +324,6 @@ export default function CameraDetailPage() {
 		}));
 		showNotification("Cấu hình vùng giám sát (ROI) đã được lưu thành công!");
 		loadCameraDetails();
-	};
-
-	const handleToggleStatus = async () => {
-		if (!camera) return;
-		setSaving(true);
-		try {
-			let updated;
-			if (camera.status === "DECOMMISSIONED") {
-				updated = await reactivateCamera(camera.id);
-				showNotification("Đã kích hoạt lại camera thành công");
-			} else {
-				updated = await decommissionCamera(camera.id);
-				showNotification("Đã dừng hoạt động camera thành công");
-			}
-			setCamera(updated);
-		} catch (err) {
-			showError(err.message || "Thay đổi trạng thái thất bại.");
-		} finally {
-			setSaving(false);
-		}
 	};
 
 	const handleGeneralSubmit = async (e) => {
@@ -465,8 +431,6 @@ export default function CameraDetailPage() {
 			</div>
 		);
 	}
-
-	const isDecommissioned = camera.status === "DECOMMISSIONED";
 
 	return (
 		<div className="camera-detail-page">

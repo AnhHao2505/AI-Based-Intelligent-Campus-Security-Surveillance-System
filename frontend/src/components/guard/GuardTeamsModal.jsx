@@ -16,7 +16,7 @@ export default function GuardTeamsModal({
   const [activeTab, setActiveTab] = useState('LIST');
   const [selectedTeam, setSelectedTeam] = useState(null);
   const [teamMembers, setTeamMembers] = useState([]);
-  const [unassignedGuards, setUnassignedGuards] = useState([]);
+  const [, setUnassignedGuards] = useState([]);
 
   // New team form
   const [teamForm, setTeamForm] = useState({

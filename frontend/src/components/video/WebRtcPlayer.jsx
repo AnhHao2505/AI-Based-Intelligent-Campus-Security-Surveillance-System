@@ -1678,7 +1678,11 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 
 			{showLiveBlackout && (
 				<div className="cctv-blackout-screen">
-					<div className="cctv-offline-telemetry">
+					<div
+						className="cctv-offline-telemetry"
+						role="status"
+						aria-live="polite"
+					>
 						<div
 							className={
 								!enabled

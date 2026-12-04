@@ -97,7 +97,6 @@ export default function ReportFilterModal({ isOpen, onClose, onReportGenerated }
       console.error('Lỗi khi tạo báo cáo:', err);
       const msg = err?.message || 'Không thể tổng hợp báo cáo. Vui lòng thử lại sau.';
       setError(msg);
-      toast.error(msg);
     } finally {
       setLoading(false);
     }

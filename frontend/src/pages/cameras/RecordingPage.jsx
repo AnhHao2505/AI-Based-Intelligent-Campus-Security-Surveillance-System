@@ -13,7 +13,6 @@ import {
   LayoutGrid,
   List,
   X,
-  ExternalLink,
   ShieldAlert,
   Film,
   Camera,
@@ -26,7 +25,6 @@ import Button from "../../components/ui/Button";
 import {
   RECORDING_TIME_RANGES,
   EVENT_TYPE_OPTIONS,
-  SECURITY_SEVERITY_LEVELS,
   fetchDiskRecordings,
   withRecordingStreamToken,
 } from "../../services/recordingService";

@@ -33,7 +33,6 @@ export default function CameraGeneralTab({
 	onEditingChange = null,
 	onCancelEdit = null,
 	hasUpdatedPinInEdit = false,
-	onEditScopeChange = null,
 }) {
 	const navigate = useNavigate();
 	const [internalIsEditing, setInternalIsEditing] = useState(false);

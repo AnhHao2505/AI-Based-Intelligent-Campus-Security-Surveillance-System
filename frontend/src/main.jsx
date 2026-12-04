@@ -17,7 +17,7 @@ createRoot(document.getElementById('root')).render(
           <App />
           <Toaster
             position="top-right"
-            visibleToasts={2}
+            visibleToasts={1}
             duration={3500}
             gap={8}
             richColors

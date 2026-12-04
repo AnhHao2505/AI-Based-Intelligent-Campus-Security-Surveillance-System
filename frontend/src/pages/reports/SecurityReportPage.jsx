@@ -1,11 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   FileText,
-  Calendar,
   Download,
   Loader2,
   RefreshCw,
-  AlertCircle,
   Filter
 } from 'lucide-react';
 import { format, subDays, startOfMonth, endOfMonth, subMonths } from 'date-fns';
@@ -97,8 +95,9 @@ export default function SecurityReportPage() {
     }
   }, []);
 
+  const initialRangeRef = useRef({ startDate, endDate });
   useEffect(() => {
-    fetchReport(startDate, endDate);
+    fetchReport(initialRangeRef.current.startDate, initialRangeRef.current.endDate);
   }, [fetchReport]);
 
   const handleApplyPreset = (preset) => {

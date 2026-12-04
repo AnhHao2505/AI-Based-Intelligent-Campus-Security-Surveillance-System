@@ -329,12 +329,6 @@ export default function AuditLogPage() {
 		loadAuditLogs(0);
 	}, [loadAuditLogs]);
 
-	const handleFilterByCorrelation = (correlationId) => {
-		if (!correlationId) return;
-		setFilterCorrelationId(correlationId);
-		loadAuditLogs(0, correlationId);
-	};
-
 	const handleClearCorrelationFilter = () => {
 		setFilterCorrelationId("");
 		loadAuditLogs(0, "");

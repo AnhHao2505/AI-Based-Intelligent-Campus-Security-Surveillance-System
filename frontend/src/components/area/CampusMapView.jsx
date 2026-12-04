@@ -170,7 +170,7 @@ function stopMapEvent(e) {
  * Trích xuất tọa độ thực tế từ CSDL.
  * Tuyệt đối không dùng heuristic tên gọi, không bịa tọa độ giả định.
  */
-export function getValidCoordinates(area) {
+function getValidCoordinates(area) {
 	if (!area || area.centerLatitude == null || area.centerLongitude == null) {
 		return null;
 	}
@@ -198,7 +198,7 @@ export default function CampusMapView({
 	cameraStatsByArea = {},
 	selectedCameraId = null,
 	onSelectArea,
-	onSelectCameraBadge = null,
+	onSelectCameraBadge: _onSelectCameraBadge = null,
 	pickingCameraArea = false,
 	onCancelPickCameraArea = null,
 	onAreaPickedForCamera = null,
@@ -215,7 +215,7 @@ export default function CampusMapView({
 	canDragCameraPin = true,
 	rightDrawerContent = null,
 	isAdmin = false,
-	isFacilityManager = false,
+	isFacilityManager: _isFacilityManager = false,
 	onAreaUpdated,
 	buildingsList = [],
 	selectedBuilding = "ALL",
@@ -261,6 +261,12 @@ export default function CampusMapView({
 	const [creatingCamLoading, setCreatingCamLoading] = useState(false);
 	const [createCamError, setCreateCamError] = useState(null);
 	const [predictedCamCode, setPredictedCamCode] = useState("");
+
+	useEffect(() => {
+		if (!createCamError) return undefined;
+		const timer = setTimeout(() => setCreateCamError(null), 5000);
+		return () => clearTimeout(timer);
+	}, [createCamError]);
 
 	useEffect(() => {
 		const refreshGeometry = () => setGeometryStore(loadGeometryStore());
@@ -480,20 +486,39 @@ export default function CampusMapView({
 	const justDraggedPinRef = useRef(false);
 
 	useEffect(() => {
-		if (
-			!pickingCameraLocation ||
-			typeof onCancelPickCameraLocation !== "function"
-		) {
+		const isHandlingEscape =
+			(pickingCameraLocation && typeof onCancelPickCameraLocation === "function") ||
+			(isCreatingCamera && typeof onCancelCreateCamera === "function") ||
+			(isCreatingArea && typeof onCancelCreateArea === "function");
+		if (!isHandlingEscape) {
 			return undefined;
 		}
 		const handleKeyDown = (ev) => {
-			if (ev.key === "Escape") {
+			if (ev.key !== "Escape") return;
+			if (pickingCameraLocation && typeof onCancelPickCameraLocation === "function") {
 				onCancelPickCameraLocation();
+				return;
+			}
+			if (isCreatingCamera && typeof onCancelCreateCamera === "function") {
+				setCreateCamPinDraft(null);
+				setCreateCamError(null);
+				onCancelCreateCamera();
+				return;
+			}
+			if (isCreatingArea && typeof onCancelCreateArea === "function") {
+				onCancelCreateArea();
 			}
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [pickingCameraLocation, onCancelPickCameraLocation]);
+	}, [
+		pickingCameraLocation,
+		onCancelPickCameraLocation,
+		isCreatingCamera,
+		onCancelCreateCamera,
+		isCreatingArea,
+		onCancelCreateArea,
+	]);
 
 	const cameraMapLayers = useMemo(
 		() =>
@@ -1724,7 +1749,6 @@ export default function CampusMapView({
 			pickingCameraTargetOverride,
 			allowRoomSwitchOnMapPick,
 			isCreatingCamera,
-			createCamForm.cameraType,
 			canDragCameraPin,
 			selectedCameraId,
 			onUpdateCameraMapLocation,
@@ -1733,6 +1757,11 @@ export default function CampusMapView({
 			activeBuilding3d,
 			activeFloorOrder3d,
 			floorGapStep,
+			effectiveBuilding3d,
+			renderedFloorOrder2d,
+			roomsSplit.active.features,
+			slabsSplit.active.features,
+			geometryStore,
 		],
 	);
 
@@ -1742,9 +1771,6 @@ export default function CampusMapView({
 			const features = e?.features || [];
 			const clickedCamPin = features.find(
 				(f) => f.layer?.id === "campus-2d-camera-pins-layer",
-			);
-			const clickedCamBadge = features.find(
-				(f) => f.layer?.id === "campus-3d-camera-badges-layer",
 			);
 			const clickedRoomFeature = features.find(
 				(f) => f.layer?.id === "campus-3d-rooms-layer",
@@ -1943,7 +1969,6 @@ export default function CampusMapView({
 				});
 				if (!validation.ok) {
 					setCreateCamError(validation.message);
-					onCameraPlacementRejected?.(validation.message);
 					return;
 				}
 				const corrBldg = validation.building || effectiveBuilding3d;
@@ -2136,9 +2161,6 @@ export default function CampusMapView({
 		[
 			isCreatingArea,
 			isCreatingCamera,
-			createCamForm.cameraType,
-			createCamForm.areaId,
-			createCamSelectedArea,
 			isEditingCoords,
 			pickingCameraArea,
 			pickingCameraLocation,
@@ -2155,13 +2177,9 @@ export default function CampusMapView({
 			onCameraPlacementRejected,
 			onSelectCameraPin,
 			areas,
-			cameras,
-			cameraStatsByArea,
 			onAreaPickedForCamera,
-			onSelectCameraBadge,
 			isAdmin,
 			editingAreaId,
-			floorGapStep,
 			allDbFloors,
 			activeBuilding3d,
 			activeFloorOrder3d,
@@ -2993,9 +3011,19 @@ export default function CampusMapView({
 							</div>
 
 							{createCamError && (
-								<div className="zone-modal-alert">
-									<AlertCircle size={15} />
-									<span>{createCamError}</span>
+								<div className="zone-modal-alert" role="status" aria-live="polite" style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
+									<div style={{ display: "flex", alignItems: "flex-start", gap: "6px" }}>
+										<AlertCircle size={15} style={{ flexShrink: 0, marginTop: "2px" }} />
+										<span>{createCamError}</span>
+									</div>
+									<button
+										type="button"
+										onClick={() => setCreateCamError(null)}
+										aria-label="Đóng thông báo lỗi"
+										style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", lineHeight: 1 }}
+									>
+										<X size={13} />
+									</button>
 								</div>
 							)}
 

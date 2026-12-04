@@ -38,11 +38,7 @@ function handleCameraStatusAlert(payload) {
     window.dispatchEvent(new CustomEvent('notification-updated'));
   } else if (payload.event === 'CAMERA_ONLINE') {
     toast.dismiss(`camera-offline-${payload.cameraId}`);
-    toast.success('Camera đã kết nối trở lại', {
-      id: `camera-online-${payload.cameraId}`,
-      description,
-      duration: 3500,
-    });
+    window.dispatchEvent(new CustomEvent('notification-updated'));
   }
 }
 
