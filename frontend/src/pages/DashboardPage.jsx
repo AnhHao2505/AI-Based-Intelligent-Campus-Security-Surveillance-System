@@ -427,17 +427,31 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel, 
 	// Số ở tiêu đề chỉ tính camera ACTIVE; camera ngừng sử dụng chỉ để vẽ ô xám.
 	const total = totalOf(query.data) ?? cameras.length;
 
+	// Thứ tự dòng: khu vực -> hành lang (theo tòa) -> camera chưa gán khu vực (gom theo tòa).
+	// Camera CORRIDOR không gán khu vực nên không có areaName; tên tòa lấy từ `building` của API danh sách camera.
 	const grouped = useMemo(() => {
-		const map = new Map();
+		const tiers = { area: new Map(), corridor: new Map(), building: new Map() };
 		for (const cam of [...cameras, ...decommissioned]) {
-			const groupName = cam.areaName || cam.building || "Chưa gán khu vực";
-			if (!map.has(groupName)) map.set(groupName, []);
-			map.get(groupName).push(cam);
+			let tier;
+			let groupName;
+			if (cam.areaName) {
+				tier = "area";
+				groupName = cam.areaName;
+			} else if (cam.cameraType === "CORRIDOR") {
+				tier = "corridor";
+				groupName = cam.building ? `Hành lang · ${cam.building}` : "Hành lang";
+			} else {
+				tier = "building";
+				groupName = cam.building || "Chưa gán khu vực";
+			}
+			if (!tiers[tier].has(groupName)) tiers[tier].set(groupName, []);
+			tiers[tier].get(groupName).push(cam);
 		}
-		for (const list of map.values()) {
+		const rows = [...tiers.area.entries(), ...tiers.corridor.entries(), ...tiers.building.entries()];
+		for (const [, list] of rows) {
 			list.sort((a, b) => (a.cameraCode ?? "").localeCompare(b.cameraCode ?? "", "vi", { numeric: true }));
 		}
-		return Array.from(map.entries());
+		return rows;
 	}, [cameras, decommissioned]);
 
 	// Đếm trên đúng tập camera đang vẽ ô (đang hoạt động + ngừng sử dụng), không gọi thêm API.
