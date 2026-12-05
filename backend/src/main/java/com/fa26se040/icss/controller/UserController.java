@@ -3,6 +3,7 @@ package com.fa26se040.icss.controller;
 import com.fa26se040.icss.dto.BulkImportResponse;
 import com.fa26se040.icss.dto.UserInfo;
 import com.fa26se040.icss.dto.common.ApiResponse;
+import com.fa26se040.icss.dto.user.NextStaffCodeResponse;
 import com.fa26se040.icss.dto.user.StaffAccountCreateRequest;
 import com.fa26se040.icss.dto.user.StaffAccountCreateResponse;
 import com.fa26se040.icss.dto.user.UserListResponse;
@@ -84,6 +85,15 @@ public class UserController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"metadata.xlsx\"")
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(excelData);
+    }
+
+    @GetMapping("/staff-accounts/next-code")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<NextStaffCodeResponse>> getNextStaffCode(
+            @RequestParam Role role
+    ) {
+        NextStaffCodeResponse response = userService.getNextStaffCode(role);
+        return ResponseEntity.ok(ApiResponse.success(response, "Lấy gợi ý mã cán bộ thành công"));
     }
 
     @PostMapping(value = "/staff-accounts", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

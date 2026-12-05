@@ -40,10 +40,10 @@
 
 | Vai trò (Role)                           | Email                     | Mật khẩu | Mã nhân sự (MSNV/MSSV) | Quyền hạn                                                   |
 | :--------------------------------------- | :------------------------ | :------: | :--------------------: | :---------------------------------------------------------- |
-| **Quản trị viên (ADMIN)**                | `admin@fpt.edu.vn`        | `123456` |        `AD-001`        | Toàn quyền hệ thống, quản lý tài khoản & dataset khuôn mặt  |
-| **Bảo vệ (INTERNAL_GUARD)**              | `guard.an@fpt.edu.vn`     | `123456` |       `SEC-001`        | Xem camera trực tiếp, tiếp nhận cảnh báo đột nhập/lảng vảng |
-| **Quản lý CSVC (FACILITY_MANAGER)**      | `manager.binh@fpt.edu.vn` | `123456` |        `FM-001`        | Quản lý thiết bị camera, xem báo cáo thống kê vi phạm       |
-| **Sinh viên / Người dùng (NORMAL_USER)** | `student.tuan@fpt.edu.vn` | `123456` |        `SV-001`        | Người dùng sinh viên thông thường                           |
+| **Quản trị viên (ADMIN)**                | `admin@fpt.edu.vn`        | `123456` |        `AD001`         | Toàn quyền hệ thống, quản lý tài khoản & dataset khuôn mặt  |
+| **Bảo vệ (INTERNAL_GUARD)**              | `guard.an@fpt.edu.vn`     | `123456` |        `SO001`         | Xem camera trực tiếp, tiếp nhận cảnh báo đột nhập/lảng vảng |
+| **Quản lý CSVC (FACILITY_MANAGER)**      | `manager.binh@fpt.edu.vn` | `123456` |        `FM001`         | Quản lý thiết bị camera, xem báo cáo thống kê vi phạm       |
+| **Sinh viên / Người dùng (NORMAL_USER)** | `student.tuan@fpt.edu.vn` | `123456` |        `SV001`         | Người dùng sinh viên thông thường                           |
 
 ### 2. Danh sách Camera Mẫu Khởi Tạo (Seeded Cameras):
 
@@ -83,7 +83,7 @@ Mô hình AI sử dụng kiến trúc **1 góc chụp** để nhận diện đ�
 - **Ví dụ cụ thể:**
   - `SE194249_Nguyen-Hoang-Minh.jpg`
   - `SE194249_Nguyen-Hoang-Minh_front.jpg`
-  - `SEC-001_Tran-Binh.jpg`
+  - `SO001_Tran-Binh.jpg`
 
 ---
 

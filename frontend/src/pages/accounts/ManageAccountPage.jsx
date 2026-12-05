@@ -21,9 +21,11 @@ import {
 	Layers,
 	Eye,
 	History,
+	HelpCircle,
 } from "lucide-react";
 import {
 	getUsers,
+	getNextStaffCode,
 	createStaffAccount,
 	downloadNormalUserTemplate,
 	downloadStaffUserTemplate,
@@ -49,6 +51,12 @@ import {
 	faceImageLimitText,
 } from "../../utils/accountFaceImage";
 import { mapCreateAccountError } from "../../utils/createAccountErrors";
+import {
+	buildStaffUserCode,
+	getStaffCodePrefix,
+	sanitizeStaffCodeSuffix,
+	validateStaffCodeSuffix,
+} from "../../utils/staffCodeHelpers";
 import useDialogA11y from "../../hooks/useDialogA11y";
 import AccountAuditLogTab from "./AccountAuditLogTab";
 import {
@@ -80,11 +88,13 @@ const validateCreateField = (field, rawValue, isNormal) => {
 			return "Họ và tên phải có độ dài từ 3 đến 100 ký tự";
 	}
 	if (field === "userCode") {
-		const label = isNormal ? "Mã người dùng" : "Mã cán bộ";
-		if (!value) return `${label} là bắt buộc`;
-		if (value.length > 50) return `${label} tối đa 50 ký tự`;
+		if (!isNormal) {
+			return validateStaffCodeSuffix(rawValue);
+		}
+		if (!value) return "Mã người dùng là bắt buộc";
+		if (value.length > 50) return "Mã người dùng tối đa 50 ký tự";
 		if (!USER_CODE_PATTERN.test(value))
-			return `${label} chỉ chứa chữ cái, chữ số, dấu gạch ngang hoặc gạch dưới`;
+			return "Mã người dùng chỉ chứa chữ cái, chữ số, dấu gạch ngang hoặc gạch dưới";
 	}
 	if (field === "email") {
 		if (!value) return "Email là bắt buộc";
@@ -135,9 +145,15 @@ export default function ManageAccountPage() {
 	const [createForm, setCreateForm] = useState({
 		fullName: "",
 		userCode: "",
+		staffCodeSuffix: "",
 		email: "",
 		role: ROLES.GUARD,
 	});
+	const [staffCodeSuggestions, setStaffCodeSuggestions] = useState({
+		[ROLES.FACILITY_MANAGER]: null,
+		[ROLES.GUARD]: null,
+	});
+	const hasEditedStaffSuffixRef = useRef(false);
 	const [frontFile, setFrontFile] = useState(null);
 	const [frontPreview, setFrontPreview] = useState(null);
 	// BR-AL-33: { defaults: { ROLE: cấp }, guestHostMinLevel } đọc mỗi lần mở form tạo; null = chưa đọc / lỗi
@@ -149,6 +165,7 @@ export default function ManageAccountPage() {
 	const [bulkImportResult, setBulkImportResult] = useState(null);
 	const [bulkFilter, setBulkFilter] = useState("ALL");
 	const [showBulkConfirmModal, setShowBulkConfirmModal] = useState(false);
+	const [showBulkGuideModal, setShowBulkGuideModal] = useState(false);
 	// UI-19: số dòng tối đa đọc từ cấu hình USER_BULK_IMPORT_MAX_ROWS mỗi lần mở modal (null = chưa đọc được)
 	const [bulkMaxRows, setBulkMaxRows] = useState(null);
 	// V140: dung lượng tối đa ảnh khuôn mặt (USER_FACE_IMAGE_MAX_KB), đọc cùng lần với cấu hình khác khi mở popup tạo /
@@ -280,6 +297,7 @@ export default function ManageAccountPage() {
 		setBulkFilter("ALL");
 		setFormErrors({});
 		setShowBulkConfirmModal(false);
+		setShowBulkGuideModal(false);
 		setModalType("bulkImport");
 		setBulkMaxRows(null);
 		setFaceImageMaxKb(null);
@@ -469,6 +487,7 @@ export default function ManageAccountPage() {
 		setFormErrors({});
 		setFrontFile(null);
 		setShowBulkConfirmModal(false);
+		setShowBulkGuideModal(false);
 		if (frontPreview) URL.revokeObjectURL(frontPreview);
 		setFrontPreview(null);
 	}, [isSubmitting, frontPreview]);
@@ -476,6 +495,7 @@ export default function ManageAccountPage() {
 	// Popup: Esc đóng (popup trên cùng), focus ô nhập đầu tiên, giữ Tab trong popup, trả focus khi đóng
 	const accountModalRef = useRef(null);
 	const bulkConfirmRef = useRef(null);
+	const bulkGuideRef = useRef(null);
 	const batchListRef = useRef(null);
 	const batchDetailsRef = useRef(null);
 	const batchDeleteRef = useRef(null);
@@ -488,6 +508,11 @@ export default function ManageAccountPage() {
 		showBulkConfirmModal && Boolean(bulkZipFile),
 		() => !isSubmitting && setShowBulkConfirmModal(false),
 		dialogFocus,
+	);
+	useDialogA11y(
+		bulkGuideRef,
+		showBulkGuideModal,
+		() => setShowBulkGuideModal(false),
 	);
 	useDialogA11y(batchListRef, showBatchListModal, () => setShowBatchListModal(false), dialogFocus);
 	useDialogA11y(batchDetailsRef, showBatchDetailsModal, () => setShowBatchDetailsModal(false), dialogFocus);
@@ -550,20 +575,111 @@ export default function ManageAccountPage() {
 		}
 	};
 
+	const fallbackStaffCodeSuggestion = (role) => {
+		const prefix = getStaffCodePrefix(role);
+		const pattern = new RegExp(`^${prefix}-?(\\d+)$`, "i");
+		let maxNum = 0;
+		for (const u of users || []) {
+			const m = pattern.exec((u?.userCode || "").trim());
+			if (!m) continue;
+			const num = parseInt(m[1], 10);
+			if (Number.isFinite(num) && num >= 1 && num <= 999 && num > maxNum) {
+				maxNum = num;
+			}
+		}
+		const next = maxNum < 999 ? maxNum + 1 : 999;
+		return String(next).padStart(3, "0");
+	};
+
+	const loadStaffCodeSuggestions = async () => {
+		const results = await Promise.allSettled(
+			SYSTEM_STAFF_ROLES.map((role) => getNextStaffCode(role)),
+		);
+		const nextMap = {};
+		SYSTEM_STAFF_ROLES.forEach((role, idx) => {
+			const res = results[idx];
+			nextMap[role] =
+				res.status === "fulfilled" && res.value?.suggestedNumber
+					? res.value.suggestedNumber
+					: fallbackStaffCodeSuggestion(role);
+		});
+
+		setStaffCodeSuggestions((prev) => ({ ...prev, ...nextMap }));
+		if (!hasEditedStaffSuffixRef.current) {
+			setCreateForm((prev) => {
+				const suggested = nextMap[prev.role];
+				if (!suggested) return prev;
+				return { ...prev, staffCodeSuffix: suggested };
+			});
+		}
+	};
+
 	// Open Create Modal
 	const handleOpenCreate = () => {
+		const isNormal = activeTab === "NORMAL";
+		hasEditedStaffSuffixRef.current = false;
 		setCreateForm({
 			fullName: "",
 			userCode: "",
+			staffCodeSuffix: "",
 			email: "",
-			role: activeTab === "NORMAL" ? "NORMAL_USER" : ROLES.GUARD,
+			role: isNormal ? "NORMAL_USER" : ROLES.GUARD,
 			accessLevel: "",
+		});
+		setStaffCodeSuggestions({
+			[ROLES.FACILITY_MANAGER]: null,
+			[ROLES.GUARD]: null,
 		});
 		setFrontFile(null);
 		setFrontPreview(null);
 		setFormErrors({});
 		setModalType("create");
 		loadLevelConfig();
+		if (!isNormal) {
+			loadStaffCodeSuggestions();
+		}
+	};
+
+	const handleCreateRoleChange = (newRole) => {
+		hasEditedStaffSuffixRef.current = false;
+		const cachedSuffix = staffCodeSuggestions[newRole];
+		setCreateForm((prev) => ({
+			...prev,
+			role: newRole,
+			staffCodeSuffix: cachedSuffix || "",
+		}));
+		if (formErrors.userCode) {
+			setFormErrors((prev) => ({ ...prev, userCode: null }));
+		}
+		if (!cachedSuffix) {
+			getNextStaffCode(newRole)
+				.then((res) => {
+					if (!res?.suggestedNumber) return;
+					setStaffCodeSuggestions((prev) => ({
+						...prev,
+						[newRole]: res.suggestedNumber,
+					}));
+					if (!hasEditedStaffSuffixRef.current) {
+						setCreateForm((prev) =>
+							prev.role === newRole
+								? { ...prev, staffCodeSuffix: res.suggestedNumber }
+								: prev,
+						);
+					}
+				})
+				.catch((err) => {
+					console.error("Không đọc được gợi ý mã cán bộ:", err);
+					const fallback = fallbackStaffCodeSuggestion(newRole);
+					setStaffCodeSuggestions((prev) => ({ ...prev, [newRole]: fallback }));
+					if (!hasEditedStaffSuffixRef.current) {
+						setCreateForm((prev) =>
+							prev.role === newRole
+								? { ...prev, staffCodeSuffix: fallback }
+								: prev,
+						);
+					}
+				});
+		}
 	};
 
 	// Handle Image File Input Change
@@ -612,7 +728,7 @@ export default function ManageAccountPage() {
 		const isNormal = activeTab === "NORMAL";
 		const errors = {};
 
-		for (const field of ["fullName", "userCode", "email"]) {
+		for (const field of ["fullName", "email"]) {
 			const fieldError = validateCreateField(
 				field,
 				createForm[field],
@@ -620,6 +736,12 @@ export default function ManageAccountPage() {
 			);
 			if (fieldError) errors[field] = fieldError;
 		}
+		const userCodeError = validateCreateField(
+			"userCode",
+			isNormal ? createForm.userCode : createForm.staffCodeSuffix,
+			isNormal,
+		);
+		if (userCodeError) errors.userCode = userCodeError;
 
 		if (!frontFile) {
 			errors.faceImage =
@@ -639,9 +761,12 @@ export default function ManageAccountPage() {
 		setFormErrors({});
 
 		try {
+			const submittedUserCode = isNormal
+				? createForm.userCode.trim()
+				: buildStaffUserCode(createForm.role, createForm.staffCodeSuffix);
 			await createStaffAccount({
 				fullName: createForm.fullName.trim(),
-				userCode: createForm.userCode.trim(),
+				userCode: submittedUserCode,
 				email: createForm.email.trim(),
 				role: isNormal ? "NORMAL_USER" : createForm.role,
 				// BR-AL-33: chỉ người dùng thường gửi cấp; để trống thì backend dùng ACCESS_LEVEL_DEFAULT_NORMAL_USER
@@ -1029,7 +1154,7 @@ export default function ManageAccountPage() {
 												{debouncedKeyword || statusFilter !== ""
 													? "Không có kết quả nào khớp với bộ lọc hiện tại. Thử kiểm tra lại từ khóa hoặc xóa bộ lọc."
 													: activeTab === "NORMAL"
-														? "Người dùng thường sẽ được tự động đồng bộ khi tương tác với hệ thống."
+														? "Người dùng thường sẽ được tự động đồng bộ khi tương tác với hệ\u00A0thống."
 														: "Hệ thống hiện chưa có tài khoản cán bộ nào. Hãy nhấn nút bên dưới để tạo tài khoản đầu tiên."}
 											</p>
 											{activeTab === "SYSTEM" && !debouncedKeyword && (
@@ -1342,144 +1467,246 @@ export default function ManageAccountPage() {
 									)}
 								</div>
 
-								<div className="account-form-group">
-									<label
-										className="account-form-label"
-										htmlFor="account-create-user-code"
-									>
-										<span>
-											{activeTab === "NORMAL"
-												? "Mã người dùng"
-												: "Mã cán bộ/nhân viên"}
-											<span className="account-form-label__required">*</span>
-										</span>
-									</label>
-									<input
-										id="account-create-user-code"
-										type="text"
-										className={`account-form-input ${formErrors.userCode ? "account-form-input--error" : ""}`}
-										placeholder={
-											activeTab === "NORMAL"
-												? "Ví dụ: SV-001, GV-001..."
-												: "Ví dụ: SEC-001, FM-002..."
-										}
-										value={createForm.userCode}
-										onChange={(e) => {
-											setCreateForm({
-												...createForm,
-												userCode: e.target.value,
-											});
-											if (formErrors.userCode) {
-												setFormErrors((prev) => ({
-													...prev,
-													userCode: validateCreateField(
-														"userCode",
-														e.target.value,
-														activeTab === "NORMAL",
-													),
-												}));
-											}
-										}}
-										onBlur={(e) => {
-											setFormErrors((prev) => ({
-												...prev,
-												userCode: validateCreateField(
-													"userCode",
-													e.target.value,
-													activeTab === "NORMAL",
-												),
-											}));
-										}}
-										disabled={isSubmitting}
-									/>
-									{formErrors.userCode && (
-										<span className="account-form-error">
-											{formErrors.userCode}
-										</span>
-									)}
-								</div>
+								{activeTab === "NORMAL" ? (
+									<>
+										<div className="account-form-group">
+											<label
+												className="account-form-label"
+												htmlFor="account-create-user-code"
+											>
+												<span>
+													Mã người dùng
+													<span className="account-form-label__required">*</span>
+												</span>
+											</label>
+											<input
+												id="account-create-user-code"
+												type="text"
+												className={`account-form-input ${formErrors.userCode ? "account-form-input--error" : ""}`}
+												placeholder="Ví dụ: SV001, GV001..."
+												value={createForm.userCode}
+												onChange={(e) => {
+													setCreateForm({
+														...createForm,
+														userCode: e.target.value,
+													});
+													if (formErrors.userCode) {
+														setFormErrors((prev) => ({
+															...prev,
+															userCode: validateCreateField(
+																"userCode",
+																e.target.value,
+																true,
+															),
+														}));
+													}
+												}}
+												onBlur={(e) => {
+													setFormErrors((prev) => ({
+														...prev,
+														userCode: validateCreateField(
+															"userCode",
+															e.target.value,
+															true,
+														),
+													}));
+												}}
+												disabled={isSubmitting}
+											/>
+											{formErrors.userCode && (
+												<span className="account-form-error">
+													{formErrors.userCode}
+												</span>
+											)}
+										</div>
 
-								<div className="account-form-group">
-									<label
-										className="account-form-label"
-										htmlFor="account-create-email"
-									>
-										<span>
-											Email liên hệ
-											<span className="account-form-label__required">*</span>
-										</span>
-									</label>
-									<input
-										id="account-create-email"
-										type="email"
-										className={`account-form-input ${formErrors.email ? "account-form-input--error" : ""}`}
-										placeholder="Ví dụ: staff@fpt.edu.vn"
-										value={createForm.email}
-										onChange={(e) => {
-											setCreateForm({ ...createForm, email: e.target.value });
-											if (formErrors.email) {
-												setFormErrors((prev) => ({
-													...prev,
-													email: validateCreateField(
-														"email",
-														e.target.value,
-														activeTab === "NORMAL",
-													),
-												}));
-											}
-										}}
-										onBlur={(e) => {
-											setFormErrors((prev) => ({
-												...prev,
-												email: validateCreateField(
-													"email",
-													e.target.value,
-													activeTab === "NORMAL",
-												),
-											}));
-										}}
-										disabled={isSubmitting}
-									/>
-									{formErrors.email && (
-										<span className="account-form-error">
-											{formErrors.email}
-										</span>
-									)}
-								</div>
+										<div className="account-form-group">
+											<label
+												className="account-form-label"
+												htmlFor="account-create-email"
+											>
+												<span>
+													Email liên hệ
+													<span className="account-form-label__required">*</span>
+												</span>
+											</label>
+											<input
+												id="account-create-email"
+												type="email"
+												className={`account-form-input ${formErrors.email ? "account-form-input--error" : ""}`}
+												placeholder="Ví dụ: staff@fpt.edu.vn"
+												value={createForm.email}
+												onChange={(e) => {
+													setCreateForm({ ...createForm, email: e.target.value });
+													if (formErrors.email) {
+														setFormErrors((prev) => ({
+															...prev,
+															email: validateCreateField(
+																"email",
+																e.target.value,
+																true,
+															),
+														}));
+													}
+												}}
+												onBlur={(e) => {
+													setFormErrors((prev) => ({
+														...prev,
+														email: validateCreateField(
+															"email",
+															e.target.value,
+															true,
+														),
+													}));
+												}}
+												disabled={isSubmitting}
+											/>
+											{formErrors.email && (
+												<span className="account-form-error">
+													{formErrors.email}
+												</span>
+											)}
+										</div>
+									</>
+								) : (
+									<>
+										<div className="account-form-group">
+											<label
+												className="account-form-label"
+												htmlFor="account-create-email"
+											>
+												<span>
+													Email liên hệ
+													<span className="account-form-label__required">*</span>
+												</span>
+											</label>
+											<input
+												id="account-create-email"
+												type="email"
+												className={`account-form-input ${formErrors.email ? "account-form-input--error" : ""}`}
+												placeholder="Ví dụ: staff@fpt.edu.vn"
+												value={createForm.email}
+												onChange={(e) => {
+													setCreateForm({ ...createForm, email: e.target.value });
+													if (formErrors.email) {
+														setFormErrors((prev) => ({
+															...prev,
+															email: validateCreateField(
+																"email",
+																e.target.value,
+																false,
+															),
+														}));
+													}
+												}}
+												onBlur={(e) => {
+													setFormErrors((prev) => ({
+														...prev,
+														email: validateCreateField(
+															"email",
+															e.target.value,
+															false,
+														),
+													}));
+												}}
+												disabled={isSubmitting}
+											/>
+											{formErrors.email && (
+												<span className="account-form-error">
+													{formErrors.email}
+												</span>
+											)}
+										</div>
 
-								{activeTab !== "NORMAL" && (
-									<div className="account-form-group">
-										<label
-											className="account-form-label"
-											htmlFor="account-create-role"
-										>
-											<span>
-												Quyền hạn
-												<span className="account-form-label__required">*</span>
-											</span>
-										</label>
-										<Select
-											id="account-create-role"
-											value={createForm.role}
-											onChange={(e) =>
-												setCreateForm({ ...createForm, role: e.target.value })
-											}
-											disabled={isSubmitting}
-											options={SYSTEM_STAFF_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] || r }))}
-										/>
-										{/* BR-AL-33: tài khoản hệ thống không chọn cấp; hiện cấp theo ACCESS_LEVEL_DEFAULT_<ROLE> */}
-										<p className="account-form-readonly" aria-live="polite">
-											Cấp truy cập:{" "}
-											<strong>
-												{levelConfig?.defaults?.[createForm.role] ?? "—"}
-											</strong>
-											<span className="account-form-note">
-												{levelConfigError
-													? " (không đọc được cấu hình, hệ thống vẫn gán theo cấu hình mặc định)"
-													: " (theo cấu hình mặc định của vai trò)"}
-											</span>
-										</p>
-									</div>
+										<div className="account-form-group">
+											<label
+												className="account-form-label"
+												htmlFor="account-create-role"
+											>
+												<span>
+													Quyền hạn
+													<span className="account-form-label__required">*</span>
+												</span>
+											</label>
+											<Select
+												id="account-create-role"
+												value={createForm.role}
+												onChange={(e) => handleCreateRoleChange(e.target.value)}
+												disabled={isSubmitting}
+												options={SYSTEM_STAFF_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] || r }))}
+											/>
+											{/* BR-AL-33: tài khoản hệ thống không chọn cấp; hiện cấp theo ACCESS_LEVEL_DEFAULT_<ROLE> */}
+											<p className="account-form-readonly" aria-live="polite">
+												Cấp truy cập:{" "}
+												<strong>
+													{levelConfig?.defaults?.[createForm.role] ?? "—"}
+												</strong>
+												<span className="account-form-note">
+													{levelConfigError
+														? " (không đọc được cấu hình, hệ thống vẫn gán theo cấu hình mặc định)"
+														: " (theo cấu hình mặc định của vai trò)"}
+												</span>
+											</p>
+										</div>
+
+										<div className="account-form-group">
+											<label
+												className="account-form-label"
+												htmlFor="account-create-user-code"
+											>
+												<span>
+													Mã cán bộ/nhân viên
+													<span className="account-form-label__required">*</span>
+												</span>
+											</label>
+											<div
+												className={`account-code-input-group ${formErrors.userCode ? "account-code-input-group--error" : ""} ${isSubmitting ? "account-code-input-group--disabled" : ""}`}
+											>
+												<span
+													className="account-code-prefix"
+													aria-label={`Tiền tố cố định ${getStaffCodePrefix(createForm.role)}`}
+												>
+													{getStaffCodePrefix(createForm.role)}
+												</span>
+												<input
+													id="account-create-user-code"
+													type="text"
+													inputMode="numeric"
+													maxLength={3}
+													className="account-code-suffix-input"
+													placeholder={staffCodeSuggestions[createForm.role] || "001"}
+													value={createForm.staffCodeSuffix}
+													onChange={(e) => {
+														hasEditedStaffSuffixRef.current = true;
+														const digits = sanitizeStaffCodeSuffix(e.target.value);
+														setCreateForm((prev) => ({
+															...prev,
+															staffCodeSuffix: digits,
+														}));
+														if (formErrors.userCode) {
+															setFormErrors((prev) => ({
+																...prev,
+																userCode: validateCreateField("userCode", digits, false),
+															}));
+														}
+													}}
+													onBlur={(e) => {
+														const digits = sanitizeStaffCodeSuffix(e.target.value);
+														setFormErrors((prev) => ({
+															...prev,
+															userCode: validateCreateField("userCode", digits, false),
+														}));
+													}}
+													disabled={isSubmitting}
+												/>
+											</div>
+											{formErrors.userCode && (
+												<span className="account-form-error">
+													{formErrors.userCode}
+												</span>
+											)}
+										</div>
+									</>
 								)}
 
 								{activeTab === "NORMAL" && (
@@ -1986,6 +2213,135 @@ export default function ManageAccountPage() {
 				</div>
 			)}
 
+			{/* Bulk Import Guide Modal */}
+			{showBulkGuideModal && (
+				<div
+					className="account-modal-backdrop"
+					style={{ zIndex: 1100 }}
+				>
+					<div
+						className="account-modal account-modal--guide"
+						role="dialog"
+						aria-modal="true"
+						ref={bulkGuideRef}
+						tabIndex={-1}
+						aria-labelledby="account-modal-title-bulk-guide"
+					>
+						<div className="account-modal__header">
+							<div className="account-modal__title-wrap">
+								<div className="account-modal__icon-badge account-modal__icon-badge--primary">
+									<HelpCircle size={18} />
+								</div>
+								<h2 id="account-modal-title-bulk-guide" className="account-modal__title">
+									{activeTab === "NORMAL"
+										? "Hướng dẫn nạp danh sách người dùng"
+										: "Hướng dẫn nạp danh sách cán bộ"}
+								</h2>
+							</div>
+							<button
+								type="button"
+								className="account-modal__close-btn"
+								aria-label="Đóng"
+								title="Đóng"
+								onClick={() => setShowBulkGuideModal(false)}
+							>
+								<X size={18} />
+							</button>
+						</div>
+
+						<div className="account-modal__body">
+							<ol className="account-guide-steps">
+								<li className="account-guide-step">
+									<span className="account-guide-step__num">1</span>
+									<div className="account-guide-step__content">
+										<div className="account-guide-step__title">
+											Điền danh sách vào file Excel mẫu
+										</div>
+										<p className="account-guide-step__desc">
+											Tải file mẫu <code>metadata.xlsx</code>, mỗi người nhập 1&nbsp;dòng ({bulkMaxRowsText}). Hỗ trợ gõ tiếng Việt trực tiếp trên&nbsp;Excel.
+										</p>
+										{activeTab === "NORMAL" ? (
+											<ul className="account-guide-list">
+												<li>
+													<strong>user_code:</strong> Mã người dùng (vd: <code>SV001</code>,&nbsp;<code>GV001</code>)
+												</li>
+												<li>
+													<strong>full_name:</strong> Họ và tên
+												</li>
+												<li>
+													<strong>email:</strong> Email liên hệ
+												</li>
+											</ul>
+										) : (
+											<ul className="account-guide-list">
+												<li>
+													<strong>role:</strong> Chọn <code>FACILITY_MANAGER</code> (Quản lý CSVC) hoặc <code>GUARD</code> (Bảo&nbsp;vệ)
+												</li>
+												<li>
+													<strong>user_code:</strong> Viết liền <code>FM</code> + 3 chữ số (vd: <code>FM001</code>) hoặc <code>SO</code> + 3 chữ số (vd:&nbsp;<code>SO001</code>)
+												</li>
+												<li>
+													<strong>full_name &amp; email:</strong> Họ và tên, email liên&nbsp;hệ
+												</li>
+											</ul>
+										)}
+									</div>
+								</li>
+
+								<li className="account-guide-step">
+									<span className="account-guide-step__num">2</span>
+									<div className="account-guide-step__content">
+										<div className="account-guide-step__title">
+											Chuẩn bị thư mục ảnh chân dung
+										</div>
+										<p className="account-guide-step__desc">
+											Tạo thư mục <code>images</code> cạnh file Excel. Mỗi người 1 ảnh chính diện ({faceImageLimitText(faceImageMaxKb)}), đặt tên file trùng với mã <code>user_code</code> (vd:{" "}
+											{activeTab === "NORMAL" ? (
+												<>
+													<code>SV001.jpg</code>,&nbsp;<code>GV001.png</code>
+												</>
+											) : (
+												<>
+													<code>SO001.jpg</code>,&nbsp;<code>FM001.png</code>
+												</>
+											)}
+											).
+										</p>
+									</div>
+								</li>
+
+								<li className="account-guide-step">
+									<span className="account-guide-step__num">3</span>
+									<div className="account-guide-step__content">
+										<div className="account-guide-step__title">
+											Nén thành file .zip và tải lên
+										</div>
+										<p className="account-guide-step__desc">
+											Chọn cả file <code>metadata.xlsx</code> và thư mục <code>images</code> rồi nén thành 1&nbsp;file&nbsp;<code>.zip</code>:
+										</p>
+										<pre className="account-guide-tree">
+											{activeTab === "NORMAL"
+												? `danh-sach.zip\n├── metadata.xlsx\n└── images/\n    ├── SV001.jpg\n    └── GV001.jpg`
+												: `danh-sach.zip\n├── metadata.xlsx\n└── images/\n    ├── SO001.jpg\n    └── FM001.jpg`}
+										</pre>
+									</div>
+								</li>
+							</ol>
+						</div>
+
+						<div className="account-modal__footer">
+							<button
+								type="button"
+								className="account-modal-btn account-modal-btn--primary"
+								onClick={() => setShowBulkGuideModal(false)}
+							>
+								Đã hiểu
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
+
 			{/* ====================================================================
           BULK IMPORT NORMAL USERS MODAL (MF1.2 Import .zip)
           ==================================================================== */}
@@ -2052,66 +2408,33 @@ export default function ManageAccountPage() {
 											/>
 											<div>
 												<div className="account-bulk-template-title">
-													File Excel mẫu & hướng dẫn nạp dữ liệu
+													Chuẩn bị file mẫu &amp; ảnh chân dung
 												</div>
 												<div className="account-bulk-template-desc">
-													{activeTab === "NORMAL" ? (
-														<>
-															• Tải file mẫu Excel (<code>.xlsx</code>) và nhập
-															thông tin (3 cột: <code>user_code</code>,{" "}
-															<code>full_name</code>, <code>email</code>,{" "}
-															{bulkMaxRowsText}).
-															<br />•{" "}
-															<strong>Hỗ trợ trực tiếp file Excel:</strong> Bạn
-															có thể dùng trực tiếp file{" "}
-															<code>metadata.xlsx</code> (hoặc{" "}
-															<code>metadata.csv</code>) mà không lo lỗi font
-															tiếng Việt.
-															<br />• Nén file <code>
-																metadata.xlsx
-															</code> (hoặc <code>metadata.csv</code>) cùng thư
-															mục <code>images/</code> chứa ảnh chân dung (
-															{faceImageLimitText(faceImageMaxKb)}, tên ảnh khớp
-															với{" "}
-															<code>user_code</code>) vào file <code>.zip</code>{" "}
-															để nạp.
-														</>
-													) : (
-														<>
-															• Tải file mẫu Excel (<code>.xlsx</code>) và nhập
-															thông tin (4 cột: <code>user_code</code>,{" "}
-															<code>full_name</code>, <code>email</code>,{" "}
-															<code>role</code>, {bulkMaxRowsText}).
-															<br />• Cột <code>role</code> bắt buộc có giá trị
-															ở mọi dòng, chọn một trong các vai trò:{" "}
-															<code>ADMIN</code>, <code>FACILITY_MANAGER</code>,{" "}
-															<code>GUARD</code>.<br />•{" "}
-															<strong>Hỗ trợ trực tiếp file Excel:</strong> Bạn
-															có thể dùng trực tiếp file{" "}
-															<code>metadata.xlsx</code> (hoặc{" "}
-															<code>metadata.csv</code>) mà không lo lỗi font
-															tiếng Việt.
-															<br />• Nén file <code>
-																metadata.xlsx
-															</code> (hoặc <code>metadata.csv</code>) cùng thư
-															mục <code>images/</code> chứa ảnh chân dung (
-															{faceImageLimitText(faceImageMaxKb)}, tên ảnh khớp
-															với{" "}
-															<code>user_code</code>) vào file <code>.zip</code>{" "}
-															để nạp.
-														</>
-													)}
+													{activeTab === "NORMAL"
+														? "Điền danh sách vào file Excel mẫu, đặt ảnh vào thư mục images/ rồi nén thành\u00A0.zip."
+														: "Điền file Excel mẫu (mã FM001 / SO001), đặt ảnh vào thư mục images/ rồi nén\u00A0.zip."}
 												</div>
 											</div>
 										</div>
-										<button
-											type="button"
-											className="account-bulk-download-btn"
-											onClick={handleDownloadTemplate}
-										>
-											<Download size={14} />
-											<span>Tải mẫu Excel (.xlsx)</span>
-										</button>
+										<div className="account-bulk-template-actions">
+											<button
+												type="button"
+												className="account-bulk-guide-btn"
+												onClick={() => setShowBulkGuideModal(true)}
+											>
+												<HelpCircle size={14} />
+												<span>Hướng dẫn</span>
+											</button>
+											<button
+												type="button"
+												className="account-bulk-download-btn"
+												onClick={handleDownloadTemplate}
+											>
+												<Download size={14} />
+												<span>Tải file mẫu</span>
+											</button>
+										</div>
 									</div>
 
 									<div className="account-form-group">

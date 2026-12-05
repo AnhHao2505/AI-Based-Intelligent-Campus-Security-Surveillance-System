@@ -130,7 +130,7 @@ export async function generateDemoPdfBlob({ startDate, endDate }) {
   y += 5;
 
   drawRow('Thoi diem & Vi tri', 'Doi tuong', 'Ket luan xu ly', true);
-  drawRow('02/11 14:15 - Cong so 1 (CAM-01)', 'Sinh vien SV-00124', 'Nhac nho - Thu quet the ngoai gio');
+  drawRow('02/11 14:15 - Cong so 1 (CAM-01)', 'Sinh vien SV00124', 'Nhac nho - Thu quet the ngoai gio');
   drawRow('02/11 09:30 - Phong Server A1', 'Nguoi la chua ro ID', 'Da chan - Lap bien ban ban giao P.CTSV');
   drawRow('01/11 16:45 - Kho Thiet bi C', 'Nhan vien bao tri', 'Bao nham - Da dang ky truoc');
   y += 10;

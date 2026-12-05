@@ -77,6 +77,15 @@ function getDemoResponse(path) {
   if (path.includes('/notifications')) return [];
   if (path.includes('/access-requests/available-areas')) return [];
   if (path.includes('/guard-shifts') || path.includes('/guard-schedules')) return [];
+  if (path.includes('/api/users/staff-accounts/next-code')) {
+    const isFm = path.includes('FACILITY_MANAGER');
+    const prefix = isFm ? 'FM' : 'SO';
+    return {
+      prefix,
+      suggestedNumber: '001',
+      suggestedCode: `${prefix}001`,
+    };
+  }
   if (path.includes('/api/users')) {
     return {
       users: {
@@ -84,7 +93,7 @@ function getDemoResponse(path) {
           {
             id: 'fa744a70-3db2-434d-a6c3-6c00a452578c',
             fullName: 'Nguyễn Văn An (Bảo Vệ)',
-            userCode: 'NV-BV01',
+            userCode: 'SO001',
             email: 'guard.an@fpt.edu.vn',
             role: 'GUARD',
             isActive: true,
@@ -92,7 +101,7 @@ function getDemoResponse(path) {
           {
             id: '84cc1997-bae7-4a88-a20e-519b857cb722',
             fullName: 'Bảo Vệ Demo',
-            userCode: 'NV-BV02',
+            userCode: 'SO002',
             email: 'guard.demo@fpt.edu.vn',
             role: 'GUARD',
             isActive: true,

@@ -276,6 +276,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     List<User> findByTeamIdAndDeletedAtIsNullAndIsActiveTrue(UUID teamId);
     List<User> findByRoleAndTeamIsNullAndDeletedAtIsNullAndIsActiveTrue(Role role);
 
+    @Query("SELECT u.userCode FROM User u WHERE u.deletedAt IS NULL AND UPPER(u.userCode) LIKE UPPER(CONCAT(:prefix, '%'))")
+    List<String> findActiveUserCodesByPrefix(@Param("prefix") String prefix);
+
     /**
      * BR-AL-30: khoá dòng users (SELECT ... FOR UPDATE) trong giao dịch hiện tại TRƯỚC khi nạp entity, để đổi cấp và tạo đơn
      * cho cùng người dùng chạy tuần tự. Chỉ trả id dạng chuỗi (không nạp entity nên lần findById sau đọc dữ liệu mới nhất).

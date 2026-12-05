@@ -616,7 +616,8 @@
   font-size: 0.875rem;
   color: var(--theme-text-muted);
   margin: 0;
-  max-width: 400px;
+  max-width: 460px;
+  text-wrap: balance;
 }
 
 .account-empty-state__btn {
@@ -1078,6 +1079,78 @@
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15) !important;
 }
 
+.account-code-input-group {
+  display: flex;
+  align-items: stretch;
+  height: 40px;
+  border: 1px solid var(--theme-input-border);
+  border-radius: 4px;
+  background-color: var(--theme-bg-input);
+  overflow: hidden;
+  transition: all 0.15s ease;
+  box-sizing: border-box;
+}
+
+.account-code-input-group:focus-within {
+  border-color: var(--brand-blue);
+  box-shadow: var(--focus-ring);
+}
+
+.account-code-input-group--error {
+  border-color: var(--theme-danger) !important;
+}
+
+.account-code-input-group--error:focus-within {
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15) !important;
+}
+
+.account-code-input-group--disabled {
+  background-color: var(--theme-bg-surface-elevated);
+  border-color: var(--theme-border);
+  cursor: not-allowed;
+}
+
+.account-code-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  padding: 0 12px;
+  background-color: var(--theme-bg-surface-elevated);
+  border-right: 1px solid var(--theme-input-border);
+  color: var(--theme-text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  user-select: none;
+}
+
+.account-code-suffix-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  padding: 0 12px;
+  color: var(--theme-text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  outline: none;
+}
+
+.account-code-suffix-input::placeholder {
+  color: var(--theme-text-muted);
+  opacity: 0.65;
+}
+
+.account-code-suffix-input:disabled {
+  color: var(--theme-text-disabled);
+  cursor: not-allowed;
+}
+
 .account-form-password-wrapper {
   position: relative;
   display: flex;
@@ -1360,13 +1433,12 @@
    -------------------------------------------------------------------------- */
 .account-bulk-template-box {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 14px 16px;
   background-color: var(--theme-bg-canvas);
   border: 1px solid var(--theme-border);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .account-bulk-template-info {
@@ -1382,29 +1454,60 @@
 }
 
 .account-bulk-template-title {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--theme-text-primary);
 }
 
 .account-bulk-template-desc {
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   color: var(--theme-text-muted);
-  margin-top: 2px;
-  line-height: 1.4;
+  margin-top: 3px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.account-bulk-template-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.account-bulk-guide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+  background-color: var(--theme-bg-surface);
+  border: 1px solid var(--theme-border);
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.account-bulk-guide-btn:hover {
+  background-color: var(--theme-bg-surface-elevated);
+  border-color: var(--theme-border-hover);
+  color: var(--theme-text-primary);
 }
 
 .account-bulk-download-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  font-size: 0.775rem;
+  padding: 7px 12px;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--brand-text);
   background-color: var(--theme-primary-light);
   border: 1px solid var(--theme-primary-border);
-  border-radius: 3px;
+  border-radius: 4px;
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.15s ease;
@@ -1413,6 +1516,87 @@
 .account-bulk-download-btn:hover {
   background-color: var(--theme-primary-subtle);
   border-color: var(--theme-primary);
+}
+
+/* Bulk Import Guide Popup */
+.account-modal--guide {
+  max-width: 580px;
+}
+
+.account-guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.account-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.account-guide-step__num {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background-color: var(--theme-primary-light);
+  color: var(--brand-text);
+  border: 1px solid var(--theme-primary-border);
+  font-size: 0.775rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.account-guide-step__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.account-guide-step__title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+  margin-bottom: 4px;
+}
+
+.account-guide-step__desc {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--theme-text-secondary);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.account-guide-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--theme-text-secondary);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.account-guide-tree {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background-color: var(--theme-bg-canvas);
+  border: 1px solid var(--theme-border);
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.775rem;
+  line-height: 1.45;
+  color: var(--theme-text-primary);
+  overflow-x: auto;
 }
 
 .account-bulk-summary-bar {
