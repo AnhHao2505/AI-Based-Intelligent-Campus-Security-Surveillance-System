@@ -287,11 +287,30 @@ public class CameraRecordingService {
         return results;
     }
 
-    private RecordingVideoResponse mapEntityToResponse(CameraRecording rec, Map<String, Camera> cameraMap) {
-        String cameraCode = rec.getCameraCode().toUpperCase();
-        Camera cam = rec.getCamera() != null ? rec.getCamera() : cameraMap.get(cameraCode);
-        String cameraName = cam != null ? cam.getName() : ("Camera " + cameraCode);
-        String areaName = cam != null ? cam.getName() : "Khuôn viên FPTU";
+    private record CameraLocationMeta(String cameraName, String areaName, String building, String floor) {
+    }
+
+    private static String normalizeFloorLabel(String rawFloor) {
+        if (rawFloor == null || rawFloor.isBlank()) {
+            return null;
+        }
+        String trimmed = rawFloor.trim();
+        if (trimmed.regionMatches(true, 0, "tầng", 0, 4)) {
+            return trimmed;
+        }
+        return "0".equals(trimmed) ? "Tầng Trệt" : "Tầng " + trimmed;
+    }
+
+    private CameraLocationMeta resolveCameraLocation(Camera cam, String cameraCode) {
+        String cameraName = cam != null && cam.getName() != null ? cam.getName() : ("Camera " + cameraCode);
+        String areaName = "Khuôn viên FPTU";
+        if (cam != null) {
+            if (cam.getCameraType() != null && "CORRIDOR".equalsIgnoreCase(cam.getCameraType().name())) {
+                areaName = "Hành lang";
+            } else if (cam.getName() != null && !cam.getName().equalsIgnoreCase(cameraCode)) {
+                areaName = cam.getName();
+            }
+        }
         String building = (cam != null && cam.getMapBuilding() != null && !cam.getMapBuilding().isBlank())
                 ? cam.getMapBuilding()
                 : "Tòa nhà";
@@ -300,12 +319,30 @@ public class CameraRecordingService {
                 : "Tầng 1";
         try {
             if (cam != null && cam.getArea() != null) {
-                if (cam.getArea().getName() != null) areaName = cam.getArea().getName();
-                if (cam.getArea().getBuilding() != null) building = cam.getArea().getBuilding();
-                if (cam.getArea().getFloor() != null) floor = "Tầng " + cam.getArea().getFloor();
+                if (cam.getArea().getName() != null && !cam.getArea().getName().isBlank()) {
+                    areaName = cam.getArea().getName();
+                }
+                if (cam.getArea().getBuilding() != null && !cam.getArea().getBuilding().isBlank()) {
+                    building = cam.getArea().getBuilding();
+                }
+                String areaFloor = normalizeFloorLabel(cam.getArea().getFloor());
+                if (areaFloor != null) {
+                    floor = areaFloor;
+                }
             }
         } catch (Exception ignored) {
         }
+        return new CameraLocationMeta(cameraName, areaName, building, floor);
+    }
+
+    private RecordingVideoResponse mapEntityToResponse(CameraRecording rec, Map<String, Camera> cameraMap) {
+        String cameraCode = rec.getCameraCode().toUpperCase();
+        Camera cam = rec.getCamera() != null ? rec.getCamera() : cameraMap.get(cameraCode);
+        CameraLocationMeta loc = resolveCameraLocation(cam, cameraCode);
+        String cameraName = loc.cameraName();
+        String areaName = loc.areaName();
+        String building = loc.building();
+        String floor = loc.floor();
 
         boolean isIncident = rec.getRecordingType() == RecordingType.INCIDENT_EVIDENCE;
         boolean isMinio = rec.getStorageLocation() == RecordingStorageLocation.CLOUD_MINIO;
@@ -342,6 +379,19 @@ public class CameraRecordingService {
         String resolutionDisplay = (rec.getResolution() != null ? rec.getResolution() : "854x480")
                 + " (" + fpsInt + "fps)";
 
+        String severity = null;
+        try {
+            if (rec.getIncident() != null && rec.getIncident().getSeverity() != null) {
+                severity = rec.getIncident().getSeverity().name();
+            } else if (isIncident) {
+                severity = "HIGH";
+            }
+        } catch (Exception ignored) {
+            if (isIncident) {
+                severity = "HIGH";
+            }
+        }
+
         return RecordingVideoResponse.builder()
                 .id(rec.getId() != null ? rec.getId().toString() : ("REC-" + cameraCode + "-" + rec.getStartTime().toEpochSecond()))
                 .cameraId(cameraCode)
@@ -350,8 +400,8 @@ public class CameraRecordingService {
                 .building(building)
                 .floor(floor)
                 .eventType(isIncident ? "SECURITY_EVENT" : "NORMAL_RECORDING")
-                .eventTypeName(isIncident ? "Sự cố an ninh (Incident Evidence)" : "Video định kỳ")
-                .severity(isIncident ? "CRITICAL" : null)
+                .eventTypeName(isIncident ? "Bằng chứng sự cố" : "Video định kỳ")
+                .severity(severity)
                 .startTime(rec.getStartTime())
                 .endTime(isUnderActiveRecording ? OffsetDateTime.now(VIETNAM_ZONE) : rec.getEndTime())
                 .duration(durationDisplay)
@@ -492,17 +542,11 @@ public class CameraRecordingService {
                     if (!matchesDateRange(startTime, fromDateStr, toDateStr)) continue;
 
                     Camera cam = cameraMap.get(cameraCode.toUpperCase());
-                    String cameraName = cam != null ? cam.getName() : ("Camera " + cameraCode);
-                    String areaName = "Khuôn viên FPTU";
-                    String building = "Tòa nhà";
-                    String floor = "Tầng 1";
-                    try {
-                        if (cam != null && cam.getArea() != null) {
-                            if (cam.getArea().getName() != null) areaName = cam.getArea().getName();
-                            if (cam.getArea().getBuilding() != null) building = cam.getArea().getBuilding();
-                            if (cam.getArea().getFloor() != null) floor = "Tầng " + cam.getArea().getFloor();
-                        }
-                    } catch (Exception ignored) {}
+                    CameraLocationMeta loc = resolveCameraLocation(cam, cameraCode);
+                    String cameraName = loc.cameraName();
+                    String areaName = loc.areaName();
+                    String building = loc.building();
+                    String floor = loc.floor();
 
                     if (keyword != null && !keyword.isBlank()) {
                         String kw = keyword.toLowerCase().trim();
@@ -653,17 +697,11 @@ public class CameraRecordingService {
                     if (!matchesDateRange(startTime, fromDateStr, toDateStr)) continue;
 
                     Camera cam = cameraMap.get(cameraCode.toUpperCase());
-                    String cameraName = cam != null ? cam.getName() : ("Camera " + cameraCode);
-                    String areaName = "Khuôn viên FPTU";
-                    String building = "Tòa nhà";
-                    String floor = "Tầng 1";
-                    try {
-                        if (cam != null && cam.getArea() != null) {
-                            if (cam.getArea().getName() != null) areaName = cam.getArea().getName();
-                            if (cam.getArea().getBuilding() != null) building = cam.getArea().getBuilding();
-                            if (cam.getArea().getFloor() != null) floor = "Tầng " + cam.getArea().getFloor();
-                        }
-                    } catch (Exception ignored) {}
+                    CameraLocationMeta loc = resolveCameraLocation(cam, cameraCode);
+                    String cameraName = loc.cameraName();
+                    String areaName = loc.areaName();
+                    String building = loc.building();
+                    String floor = loc.floor();
 
                     if (keyword != null && !keyword.isBlank()) {
                         String kw = keyword.toLowerCase().trim();

@@ -7,22 +7,22 @@
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%);
+  background: linear-gradient(135deg, var(--brand-fpt-blue, #034ea2) 0%, #023c7e 100%);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(13, 148, 136, 0.4), 0 2px 6px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 6px 20px rgba(3, 78, 162, 0.32), 0 2px 6px rgba(0, 0, 0, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.2);
   z-index: 1050;
-  transition: all 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
   outline: none;
 }
 
 .guard-chat-fab:hover {
-  transform: translateY(-2px) scale(1.05);
-  box-shadow: 0 8px 24px rgba(13, 148, 136, 0.5), 0 4px 10px rgba(0, 0, 0, 0.2);
+  transform: translateY(-2px) scale(1.04);
+  box-shadow: 0 8px 24px rgba(3, 78, 162, 0.42), 0 4px 10px rgba(0, 0, 0, 0.18);
 }
 
 .guard-chat-fab:active {
@@ -159,8 +159,8 @@
 
 .guard-chat-filter-btn.active {
   background-color: var(--theme-bg-surface, #ffffff);
-  color: #0d9488;
-  border-color: rgba(13, 148, 136, 0.3);
+  color: var(--theme-info-text, #023c7e);
+  border-color: var(--theme-info-border, #b9d5f7);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
@@ -193,7 +193,7 @@
 }
 
 .guard-chat-search-input:focus {
-  border-color: #0d9488;
+  border-color: var(--brand-fpt-blue, #034ea2);
   background-color: var(--theme-bg-surface, #ffffff);
 }
 
@@ -236,7 +236,7 @@
 }
 
 .guard-chat-item:hover {
-  background-color: rgba(13, 148, 136, 0.06);
+  background-color: var(--theme-info-bg, #f0f7ff);
 }
 
 .guard-chat-avatar-wrap {
@@ -251,8 +251,8 @@
   height: 100%;
   border-radius: 50%;
   object-fit: cover;
-  background-color: rgba(13, 148, 136, 0.15);
-  color: #0d9488;
+  background-color: var(--theme-info-bg, #f0f7ff);
+  color: var(--theme-info-text, #023c7e);
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -382,7 +382,7 @@
 }
 
 .guard-chat-bubble-wrap.me .guard-chat-bubble {
-  background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%);
+  background: linear-gradient(135deg, var(--brand-fpt-blue, #034ea2) 0%, #023c7e 100%);
   color: #ffffff;
   border-bottom-right-radius: 3px;
 }
@@ -434,7 +434,7 @@
 }
 
 .guard-chat-textarea:focus {
-  border-color: #0d9488;
+  border-color: var(--brand-fpt-blue, #034ea2);
   background-color: var(--theme-bg-surface, #ffffff);
 }
 
@@ -442,7 +442,7 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: #0d9488;
+  background: var(--brand-fpt-blue, #034ea2);
   color: #ffffff;
   border: none;
   cursor: pointer;
@@ -454,7 +454,7 @@
 }
 
 .guard-chat-send-btn:hover:not(:disabled) {
-  background: #0f766e;
+  background: #023c7e;
   transform: scale(1.05);
 }
 
@@ -474,9 +474,9 @@
 }
 
 .guard-chat-attach-btn:hover:not(:disabled) {
-  color: #0d9488;
-  border-color: #0d9488;
-  background: rgba(13, 148, 136, 0.08);
+  color: var(--theme-info-text, #023c7e);
+  border-color: var(--brand-fpt-blue, #034ea2);
+  background: var(--theme-info-bg, #f0f7ff);
 }
 
 .guard-chat-image-preview {
