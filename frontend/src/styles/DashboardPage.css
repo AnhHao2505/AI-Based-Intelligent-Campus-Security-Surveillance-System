@@ -468,6 +468,8 @@
   padding: 0;
   display: flex;
   flex-direction: column;
+  max-height: 24rem;
+  overflow-y: auto;
 }
 
 .camera-area-row {

@@ -6,7 +6,7 @@
 export const DASHBOARD_HINTS = {
 	kpi: {
 		cameras:
-			"Số camera đang bật có tín hiệu trực tuyến trên tổng số camera đang bật. Chỉ xét 24 camera đầu tiên của danh sách; “cấu hình” là tổng số camera đang bật.",
+			"Số camera đang bật có tín hiệu trực tuyến trên tổng số camera đang bật (tính trên mọi camera đang bật). “Cấu hình” là tổng số camera đang bật.",
 		incidentsOpen:
 			"Số sự cố đang ở trạng thái Chờ xử lý hoặc Đang xử lý, không giới hạn thời gian. Nhãn “Nghiêm trọng” và số “ghi nhận” tính trên toàn bộ sự cố, mọi trạng thái.",
 		incidentsOpenGuard:
@@ -28,7 +28,7 @@ export const DASHBOARD_HINTS = {
 		incidentBreakdown:
 			"Sự cố có thời điểm phát hiện trong khoảng đang chọn, chia theo trạng thái; “Top khu vực rủi ro” là các khu có nhiều sự cố nhất cùng khoảng. Tỉ lệ bác bỏ = Báo động giả chia tổng sự cố đã kết luận (Đã xác minh + Báo động giả).",
 		cameraAreas:
-			"Camera đang bật (tối đa 24 camera đầu tiên) nhóm theo khu vực; camera chưa gán khu vực được nhóm theo tòa nhà. Số trực tuyến/tổng tính theo trạng thái tín hiệu hiện tại.",
+			"Mọi camera đang bật nhóm theo khu vực; camera chưa gán khu vực được nhóm theo tòa nhà. Số trực tuyến/tổng tính theo trạng thái tín hiệu hiện tại.",
 		recentIncidents:
 			"4 sự cố có thời điểm phát hiện mới nhất trong toàn bộ sự cố, mọi trạng thái; sự cố đã ẩn bằng “Dọn dẹp” không hiện. “Đang mở” là Chờ xử lý + Đang xử lý, “nghiêm trọng” là mức Nghiêm trọng.",
 		operations:

@@ -42,6 +42,7 @@ import { getGuardsForChat } from "../services/guardChatService";
 import {
 	DEFAULT_SECURITY_STATS_RANGE,
 	SECURITY_STATS_RANGES,
+	getAllActiveCameras,
 	getSecurityStats,
 } from "../services/dashboardService";
 import {
@@ -357,7 +358,6 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 }
 
 const CAMERA_ONLINE_STATUSES = ["ONLINE", "LIVE", "CONNECTED"];
-const CAMERA_AREA_ROW_LIMIT = 6;
 
 function CameraAreaPanel({ query, manageLink, manageLabel }) {
 	const cameras = query.data?.content ?? [];
@@ -389,11 +389,10 @@ function CameraAreaPanel({ query, manageLink, manageLabel }) {
 	} else if (cameras.length === 0) {
 		body = <EmptyState size="sm" icon={Camera} title="Chưa có camera đang bật" />;
 	} else {
-		const hiddenGroups = Math.max(0, grouped.length - CAMERA_AREA_ROW_LIMIT);
 		body = (
 			<>
 				<ul className="camera-area-list" aria-label="Camera theo khu vực">
-					{grouped.slice(0, CAMERA_AREA_ROW_LIMIT).map(([groupName, cams]) => {
+					{grouped.map(([groupName, cams]) => {
 						const onlineInGroup = cams.filter((c) => CAMERA_ONLINE_STATUSES.includes(c?.operationalStatus)).length;
 						const tone = onlineInGroup === cams.length ? "online" : onlineInGroup === 0 ? "offline" : "partial";
 						const toneLabel = { online: "Tất cả trực tuyến", offline: "Tất cả ngoại tuyến", partial: "Một phần trực tuyến" }[tone];
@@ -419,7 +418,6 @@ function CameraAreaPanel({ query, manageLink, manageLabel }) {
 						);
 					})}
 				</ul>
-				{hiddenGroups > 0 && <p className="dash-card__subtitle">Còn {hiddenGroups} khu vực khác chưa hiển thị</p>}
 			</>
 		);
 	}
@@ -776,8 +774,8 @@ export default function DashboardPage() {
 		enabled: isAreaAuthorized,
 	});
 	const cameraQuery = useQuery({
-		queryKey: ["dashboard", "active-camera-count"],
-		queryFn: () => apiGet("/api/cameras?status=ACTIVE&page=0&size=24"),
+		queryKey: ["dashboard", "active-cameras"],
+		queryFn: getAllActiveCameras,
 		enabled: canCountCameras,
 	});
 	const incidentQuery = useQuery({
