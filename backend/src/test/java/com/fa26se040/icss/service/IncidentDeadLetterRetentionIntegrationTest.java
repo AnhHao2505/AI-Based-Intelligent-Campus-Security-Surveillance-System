@@ -72,8 +72,8 @@ class IncidentDeadLetterRetentionIntegrationTest extends AbstractIntegrationTest
         assertThat(((Number) row.get("min_value")).intValue()).isEqualTo(7);
         assertThat(((Number) row.get("max_value")).intValue()).isEqualTo(365);
         assertThat(row.get("unit")).isEqualTo("ngày");
-        assertThat(row.get("config_group")).isEqualTo("SECURITY");
-        assertThat(((Number) row.get("display_order")).intValue()).isEqualTo(78);
+        assertThat(row.get("config_group")).isEqualTo("INCIDENT");
+        assertThat(((Number) row.get("display_order")).intValue()).isEqualTo(11);
         assertThat(row.get("editable")).isEqualTo(Boolean.TRUE);
         assertThat(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS.getDefaultValue()).isEqualTo("30");
     }

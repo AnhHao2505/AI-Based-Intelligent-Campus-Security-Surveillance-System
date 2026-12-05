@@ -188,7 +188,7 @@ class PasswordResetTokenConfigIntegrationTest extends AbstractIntegrationTest {
         assertThat(new BigDecimal(row.get("min_value").toString())).isEqualByComparingTo("5");
         assertThat(new BigDecimal(row.get("max_value").toString())).isEqualByComparingTo("60");
         assertThat(row.get("unit")).isEqualTo("phút");
-        assertThat(row.get("config_group")).isEqualTo("SECURITY");
+        assertThat(row.get("config_group")).isEqualTo("ACCOUNT");
         assertThat(row.get("editable")).isEqualTo(true);
     }
 }

@@ -741,7 +741,11 @@ export function SecuritySurveillancePage() {
 			if (!evidenceModalAlert || evidenceModalTab !== "video") return;
 			const tag = document.activeElement?.tagName;
 			if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-			if (e.key === " " && tag !== "BUTTON" && document.activeElement?.getAttribute("role") !== "slider") {
+			if (
+				e.key === " " &&
+				tag !== "BUTTON" &&
+				document.activeElement?.getAttribute("role") !== "slider"
+			) {
 				e.preventDefault();
 				evidencePlayerRef.current?.togglePause?.();
 			} else if (e.key === "ArrowLeft") {
@@ -754,7 +758,13 @@ export function SecuritySurveillancePage() {
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [isTheaterMode, evidenceModalAlert, evidenceModalTab, isCategoryDropdownOpen, isEvidenceImageZoomed]);
+	}, [
+		isTheaterMode,
+		evidenceModalAlert,
+		evidenceModalTab,
+		isCategoryDropdownOpen,
+		isEvidenceImageZoomed,
+	]);
 
 	// Đồng bộ class body.soc-theater-active để ẩn chat/menu nổi và khóa nền tối toàn màn hình
 	useEffect(() => {
@@ -868,14 +878,20 @@ export function SecuritySurveillancePage() {
 		const handleCameraHealthAlert = (e) => {
 			const payload = e?.detail;
 			if (!payload) return;
-			const nextStatus = payload.event === "CAMERA_ONLINE" ? "ONLINE" : "OFFLINE";
-			const targetCode = String(payload.cameraCode || "").trim().toUpperCase();
+			const nextStatus =
+				payload.event === "CAMERA_ONLINE" ? "ONLINE" : "OFFLINE";
+			const targetCode = String(payload.cameraCode || "")
+				.trim()
+				.toUpperCase();
 			setCameraList((prev) => {
 				let changed = false;
 				const updated = prev.map((c) => {
 					const matched =
 						(payload.cameraId && c.id === payload.cameraId) ||
-						(targetCode && String(c.cameraCode || "").trim().toUpperCase() === targetCode);
+						(targetCode &&
+							String(c.cameraCode || "")
+								.trim()
+								.toUpperCase() === targetCode);
 					if (matched && c.status !== nextStatus) {
 						changed = true;
 						return { ...c, status: nextStatus };
@@ -892,7 +908,10 @@ export function SecuritySurveillancePage() {
 			isMounted = false;
 			clearInterval(pollId);
 			document.removeEventListener("visibilitychange", handleVisibility);
-			window.removeEventListener("camera-health-alert", handleCameraHealthAlert);
+			window.removeEventListener(
+				"camera-health-alert",
+				handleCameraHealthAlert,
+			);
 		};
 	}, []);
 
@@ -2012,51 +2031,53 @@ export function SecuritySurveillancePage() {
 								</span>
 							) : (
 								filteredGridCameras
-									.filter((cam) => (cameraIncidentSummary[cam.code]?.count || 0) > 0)
+									.filter(
+										(cam) => (cameraIncidentSummary[cam.code]?.count || 0) > 0,
+									)
 									.map((cam) => {
-									const summary = cameraIncidentSummary[cam.code] || {
-										count: 0,
-									};
-									const hasIncident = summary.count > 0;
-									const isSelected = selectedCamera === cam.code;
-									const isFlashing = flashAlertCamera === cam.code;
-									const severityClass =
-										summary.highestSeverity?.badgeClass || "severity-warning";
+										const summary = cameraIncidentSummary[cam.code] || {
+											count: 0,
+										};
+										const hasIncident = summary.count > 0;
+										const isSelected = selectedCamera === cam.code;
+										const isFlashing = flashAlertCamera === cam.code;
+										const severityClass =
+											summary.highestSeverity?.badgeClass || "severity-warning";
 
-									const locSubtitle = formatCameraLocationSubtitle(cam);
-									const subLabel = formatCameraSubLabel(cam);
-									const floorBadge = formatShortFloorCode(cam);
-									const chipLabel = formatCameraChipLabel(cam);
+										const locSubtitle = formatCameraLocationSubtitle(cam);
+										const subLabel = formatCameraSubLabel(cam);
+										const floorBadge = formatShortFloorCode(cam);
+										const chipLabel = formatCameraChipLabel(cam);
 
-									return (
-										<button
-											key={cam.code || cam.id}
-											type="button"
-											disabled={!cam.code}
-											className={`cam-chip-btn ${isSelected ? "active" : ""} ${hasIncident ? `has-incident ${severityClass}` : ""} ${isFlashing ? `flashing ${severityClass}` : ""}`}
-											onClick={() => {
-												if (cam.code) {
-													handleSelectCamera(cam.code);
-												}
-											}}
-											title={`${chipLabel}${subLabel ? ` — ${subLabel}` : ""}${floorBadge ? ` (${floorBadge})` : ""}${locSubtitle ? ` · ${locSubtitle}` : ""}${hasIncident ? ` — ${summary.count} sự cố` : ""}`}
-										>
-											<span
-												className={`status-indicator-dot ${cam.status === "ONLINE" ? "online" : "standby"}`}
-											/>
-											<span className="cam-chip-name">{chipLabel}</span>
-
-											{/* Priority Incident Badge theo màu sắc mức độ */}
-											{hasIncident && (
+										return (
+											<button
+												key={cam.code || cam.id}
+												type="button"
+												disabled={!cam.code}
+												className={`cam-chip-btn ${isSelected ? "active" : ""} ${hasIncident ? `has-incident ${severityClass}` : ""} ${isFlashing ? `flashing ${severityClass}` : ""}`}
+												onClick={() => {
+													if (cam.code) {
+														handleSelectCamera(cam.code);
+													}
+												}}
+												title={`${chipLabel}${subLabel ? ` — ${subLabel}` : ""}${floorBadge ? ` (${floorBadge})` : ""}${locSubtitle ? ` · ${locSubtitle}` : ""}${hasIncident ? ` — ${summary.count} sự cố` : ""}`}
+											>
 												<span
-													className={`cam-chip-incident-badge ${severityClass}`}
-												>
-													<Flame size={10} /> {summary.count}
-												</span>
-											)}
-										</button>
-									);
-								})
+													className={`status-indicator-dot ${cam.status === "ONLINE" ? "online" : "standby"}`}
+												/>
+												<span className="cam-chip-name">{chipLabel}</span>
+
+												{/* Priority Incident Badge theo màu sắc mức độ */}
+												{hasIncident && (
+													<span
+														className={`cam-chip-incident-badge ${severityClass}`}
+													>
+														<Flame size={10} /> {summary.count}
+													</span>
+												)}
+											</button>
+										);
+									})
 							)}
 						</div>
 					</div>
@@ -2124,7 +2145,9 @@ export function SecuritySurveillancePage() {
 												cameraSubLabel={formatCameraSubLabel(camera)}
 												incidentCount={summary.count}
 												incidentSeverityClass={severityClass}
-												enabled={Boolean(camera.code) && camera.status === "ONLINE"}
+												enabled={
+													Boolean(camera.code) && camera.status === "ONLINE"
+												}
 												enableDvr={true}
 												alwaysShowDvr={false}
 												enableDvrToggle={true}
@@ -2415,18 +2438,6 @@ export function SecuritySurveillancePage() {
 											>
 												<Broom size={12} />
 												<span>Dọn dẹp</span>
-											</button>
-										)}
-
-										{hasClearedIncidents && (
-											<button
-												type="button"
-												className="soc-btn-restore"
-												onClick={handleRestoreCleared}
-												title="Khôi phục lại toàn bộ danh sách sự cố đã ẩn"
-											>
-												<RotateCcw size={12} />
-												<span>Khôi phục</span>
 											</button>
 										)}
 									</div>
@@ -2901,7 +2912,9 @@ export function SecuritySurveillancePage() {
 										? `${camTitle} (${codeLabel})`
 										: codeLabel;
 
-									const rawMsg = String(evidenceModalAlert.message || "").trim();
+									const rawMsg = String(
+										evidenceModalAlert.message || "",
+									).trim();
 									const onlyLocMatch = rawMsg.match(/^Vị trí:\s*([^\n]+)$/i);
 									const isDuplicateCorridorLoc =
 										Boolean(onlyLocMatch) &&
@@ -3024,8 +3037,7 @@ export function SecuritySurveillancePage() {
 										type="button"
 										className="btn-soc-download-clip"
 										onClick={() => {
-											const snap =
-												evidencePlayerRef.current?.captureFrame?.();
+											const snap = evidencePlayerRef.current?.captureFrame?.();
 											if (!snap?.base64) {
 												triggerNotification(
 													"Chưa có khung hình video để chụp.",

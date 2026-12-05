@@ -104,7 +104,7 @@ class AuthPasswordPolicyIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V119 có khoá PASSWORD_MIN_LENGTH = 8, min 6, max 64, nhóm SECURITY")
+    @DisplayName("V119 có khoá PASSWORD_MIN_LENGTH = 8, min 6, max 64, nhóm ACCOUNT (V165)")
     void migrationSeedsConfig() {
         Map<String, Object> row = jdbc.queryForMap(
                 "SELECT config_value, data_type, min_value, max_value, config_group, editable FROM system_configurations WHERE config_key = 'PASSWORD_MIN_LENGTH'");
@@ -112,7 +112,7 @@ class AuthPasswordPolicyIntegrationTest extends AbstractIntegrationTest {
         assertThat(row.get("data_type")).isEqualTo("INTEGER");
         assertThat(((Number) row.get("min_value")).intValue()).isEqualTo(6);
         assertThat(((Number) row.get("max_value")).intValue()).isEqualTo(64);
-        assertThat(row.get("config_group")).isEqualTo("SECURITY");
+        assertThat(row.get("config_group")).isEqualTo("ACCOUNT");
         assertThat(row.get("editable")).isEqualTo(true);
         assertThat(systemConfigService.getInt(ConfigKey.PASSWORD_MIN_LENGTH)).isEqualTo(8);
     }
