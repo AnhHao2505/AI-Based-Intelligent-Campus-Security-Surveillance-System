@@ -1,211 +1,259 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="2660" height="2186" viewBox="0 0 2660 2186" font-family="Arial, Helvetica, sans-serif">
-<defs><marker id="tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="16" markerHeight="16" orient="auto"><path d="M1,1 L11,6 L1,11 Z" fill="#FFFFFF" stroke="#000000" stroke-width="1.2"/></marker><marker id="open" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1,1 L11,6 L1,11" fill="none" stroke="#000000" stroke-width="1.5"/></marker></defs>
-<rect width="2660" height="2186" fill="#FFFFFF"/>
-<text x="1330.0" y="46" text-anchor="middle" font-size="28" font-weight="bold" fill="#000000">ICSSS — Use Case Diagram</text>
-<rect x="300" y="250" width="2060" height="1676" fill="none" stroke="#000000" stroke-width="2.2" rx="6"/>
-<text x="2344" y="1910" text-anchor="end" font-size="18" font-weight="bold" fill="#000000">ICSSS — Intelligent Campus Security Surveillance System</text>
-<line x1="176" y1="370" x2="389.9" y2="419.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="370" x2="383.5" y2="327.7" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="370" x2="335.4" y2="372.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1133.3" y2="1503.0" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="2099.1" y2="480.7" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="2108.4" y2="417.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="877.6" y2="735.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1650.8" y2="543.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1781.2" y2="416.0" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1882.2" y2="607.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="632.6" y2="512.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="712.6" y2="575.7" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="2076.6" y2="354.7" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1397.0" y2="703.0" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="775.7" y2="639.4" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="779.9" y2="776.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="700.9" y2="943.3" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="742.3" y2="1375.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="712.0" y2="865.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="565.5" y2="556.6" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="644.8" y2="620.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="846.1" y2="1248.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="854.0" y2="1121.9" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="659.0" y2="1439.3" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="700.7" y2="998.4" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="1535.5" y2="1441.0" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="1300.2" y2="741.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="701.5" y2="683.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="456.0" y2="1375.1" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="462.7" y2="1823.0" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="804.7" y2="1311.8" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="1992" x2="1231.5" y2="1804.9" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="1992" x2="1388.2" y2="1868.9" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="1992" x2="1030.4" y2="1867.3" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="1992" x2="707.4" y2="1484.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="1984.2" y2="649.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="2076.5" y2="960.4" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="1618.9" y2="1439.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="1621.8" y2="1375.6" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="2196.9" y2="1151.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="2211.3" y2="588.4" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="2012.7" y2="708.9" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="1530.2" y2="732.1" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="2222.0" y2="785.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="2228.0" y2="835.2" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="1514" x2="1258.1" y2="1582.8" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="1514" x2="2254.3" y2="1570.8" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="1514" x2="2249.1" y2="1449.8" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="1514" x2="2305.4" y2="1502.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="2002.5" y2="292.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1109.6" y2="671.1" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="922.1" y2="289.6" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1539.1" y2="607.1" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="1325" y1="157" x2="1110.9" y2="607.1" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="1034.9" y2="650.1" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="1270.6" y2="860.6" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="808.9" y2="1059.6" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="1616.6" y2="1503.5" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="176" y1="916" x2="1235.0" y2="917.8" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<line x1="2474" y1="776" x2="1477.7" y2="904.1" stroke="#000000" stroke-width="1.3" stroke-opacity="1"/>
-<ellipse cx="470.0" cy="438.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="470.0" y="443.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-01 Log In</text>
-<ellipse cx="470.0" cy="310.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="470.0" y="315.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-02 Reset Password</text>
-<ellipse cx="470" cy="374" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="470" y="379" text-anchor="middle" font-size="14.0" fill="#000000">UC-03 View Notifications</text>
-<ellipse cx="1130" cy="1526" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1130" y="1531" text-anchor="middle" font-size="14.0" fill="#000000">UC-04 Manage User Accounts</text>
-<ellipse cx="1130" cy="1590" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1130" y="1595" text-anchor="middle" font-size="14.0" fill="#000000">UC-05 Register Face Data</text>
-<ellipse cx="2150" cy="502" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2150" y="507" text-anchor="middle" font-size="12.5" fill="#000000">UC-06 Configure System Parameters</text>
-<ellipse cx="2170.0" cy="438.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2170.0" y="443.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-07 Manage Reason Catalog</text>
-<ellipse cx="860.0" cy="758.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="860.0" y="763.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-08 View Audit Log</text>
-<ellipse cx="1670" cy="566" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1670" y="571" text-anchor="middle" font-size="14.0" fill="#000000">UC-09 Manage Areas</text>
-<ellipse cx="1820.0" cy="438.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1820.0" y="443.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-10 Manage Cameras</text>
-<ellipse cx="1910" cy="630" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1910" y="635" text-anchor="middle" font-size="14.0" fill="#000000">UC-11 View Campus Map</text>
-<ellipse cx="830" cy="950" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="830" y="955" text-anchor="middle" font-size="14.0" fill="#000000">UC-12 Change User Access Level</text>
-<ellipse cx="770" cy="1398" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="770" y="1403" text-anchor="middle" font-size="12.5" fill="#000000">UC-13 Manage Assigned Personnel</text>
-<ellipse cx="830.0" cy="854.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="830.0" y="859.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-14 Manage Event Schedules</text>
-<ellipse cx="590" cy="534" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="590" y="539" text-anchor="middle" font-size="14.0" fill="#000000">UC-15 View Event Schedules</text>
-<ellipse cx="680" cy="598" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="680" y="603" text-anchor="middle" font-size="14.0" fill="#000000">UC-16 Search Access History</text>
-<ellipse cx="1220" cy="1782" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1220" y="1787" text-anchor="middle" font-size="12.5" fill="#000000">UC-17 View Personal Access History</text>
-<ellipse cx="1400" cy="1846" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1400" y="1851" text-anchor="middle" font-size="14.0" fill="#000000">UC-18 Request Area Access</text>
-<ellipse cx="980" cy="1846" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="980" y="1851" text-anchor="middle" font-size="14.0" fill="#000000">UC-19 Cancel Access Request</text>
-<ellipse cx="890" cy="1270" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="890" y="1275" text-anchor="middle" font-size="14.0" fill="#000000">UC-20 Review Access Request</text>
-<ellipse cx="920" cy="1142" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="920" y="1147" text-anchor="middle" font-size="11.5" fill="#000000">UC-21 Finish or Cancel Approved Request</text>
-<ellipse cx="680" cy="1462" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="680" y="1467" text-anchor="middle" font-size="14.0" fill="#000000">UC-22 Invite Guests</text>
-<ellipse cx="800" cy="1014" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="800" y="1019" text-anchor="middle" font-size="14.0" fill="#000000">UC-23 Review Guest Visit</text>
-<ellipse cx="2150" cy="374" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2150" y="379" text-anchor="middle" font-size="14.0" fill="#000000">UC-24 Attach Guest Photo</text>
-<ellipse cx="2030" cy="982" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2030" y="987" text-anchor="middle" font-size="14.0" fill="#000000">UC-25 Monitor Live Cameras</text>
-<ellipse cx="1590" cy="1462" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1590" y="1467" text-anchor="middle" font-size="14.0" fill="#000000">UC-26 Receive Security Alert</text>
-<ellipse cx="1590" cy="1398" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1590" y="1403" text-anchor="middle" font-size="12.5" fill="#000000">UC-27 Acknowledge Incident Alert</text>
-<ellipse cx="2180" cy="1174" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2180" y="1179" text-anchor="middle" font-size="14.0" fill="#000000">UC-28 Claim Incident</text>
-<ellipse cx="2180" cy="566" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2180" y="571" text-anchor="middle" font-size="14.0" fill="#000000">UC-29 Resolve Incident</text>
-<ellipse cx="1910" cy="694" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1910" y="699" text-anchor="middle" font-size="12.5" fill="#000000">UC-30 View Incident Location on Map</text>
-<ellipse cx="1400" cy="726" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1400" y="731" text-anchor="middle" font-size="14.0" fill="#000000">UC-31 View Recorded Video</text>
-<ellipse cx="750.0" cy="662.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="750.0" y="667.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-32 View Security Dashboard</text>
-<ellipse cx="470" cy="1398" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="470" y="1403" text-anchor="middle" font-size="14.0" fill="#000000">UC-33 Manage Guard Teams</text>
-<ellipse cx="470" cy="1846" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="470" y="1851" text-anchor="middle" font-size="14.0" fill="#000000">UC-34 Plan Guard Shifts</text>
-<ellipse cx="840.0" cy="1334.0" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="840.0" y="1339.0" text-anchor="middle" font-size="14.0" fill="#000000">UC-35 Review Shift Request</text>
-<ellipse cx="2090" cy="790" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2090" y="795" text-anchor="middle" font-size="12.5" fill="#000000">UC-36 Check In and Out of Shift</text>
-<ellipse cx="2150" cy="854" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2150" y="859" text-anchor="middle" font-size="12.5" fill="#000000">UC-37 Request Shift Swap or Leave</text>
-<ellipse cx="2180" cy="1590" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2180" y="1595" text-anchor="middle" font-size="14.0" fill="#000000">UC-38 Check Entry Permission</text>
-<ellipse cx="2180" cy="1430" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2180" y="1435" text-anchor="middle" font-size="14.0" fill="#000000">UC-39 Report Security Incident</text>
-<ellipse cx="2180" cy="1494" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2180" y="1499" text-anchor="middle" font-size="12.5" fill="#000000">UC-40 Load AI Runtime Configuration</text>
-<ellipse cx="2090" cy="310" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="2090" y="315" text-anchor="middle" font-size="14" fill="#000000">UC-41 Import User Accounts</text>
-<ellipse cx="1100" cy="694" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1100" y="699" text-anchor="middle" font-size="14" fill="#000000">UC-42 Configure Detection Zone</text>
-<ellipse cx="860" cy="310" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="860" y="315" text-anchor="middle" font-size="14" fill="#000000">UC-43 Place Camera on Map</text>
-<ellipse cx="1550" cy="630" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1550" y="635" text-anchor="middle" font-size="12.5" fill="#000000">UC-44 Configure Incident Policies</text>
-<ellipse cx="1100" cy="630" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1100" y="635" text-anchor="middle" font-size="14" fill="#000000">UC-45 Generate Security Report</text>
-<ellipse cx="1400" cy="854" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1400" y="859" text-anchor="middle" font-size="12.5" fill="#000000">UC-46 Dispatch Guards Across Teams</text>
-<ellipse cx="890" cy="1078" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="890" y="1083" text-anchor="middle" font-size="14" fill="#000000">UC-47 Export Guard Timesheet</text>
-<ellipse cx="1590" cy="1526" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1590" y="1531" text-anchor="middle" font-size="14" fill="#000000">UC-48 Decline Dispatch Offer</text>
-<ellipse cx="1370" cy="918" rx="135.0" ry="23.0" fill="#FFFFFF" stroke="#000000" stroke-width="1.4"/>
-<text x="1370" y="923" text-anchor="middle" font-size="14" fill="#000000">UC-49 Chat with Guards</text>
-<path d="M1711,1401 C1781,1401 1781,1459 1711,1459" fill="none" stroke="#000000" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#open)"/>
-<text x="1769" y="1435.0" font-size="13" fill="#000000">«extend»</text>
-<path d="M2031,697 C2101,697 2101,627 2031,627" fill="none" stroke="#000000" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#open)"/>
-<text x="2089" y="667.0" font-size="13" fill="#000000">«extend»</text>
-<path d="M1251,1529 C1321,1529 1321,1587 1251,1587" fill="none" stroke="#000000" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#open)"/>
-<text x="1309" y="1563.0" font-size="13" fill="#000000">«include»</text>
-<path d="M1711,1529 C1781,1529 1781,1459 1711,1459" fill="none" stroke="#000000" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#open)"/>
-<text x="1769" y="1499.0" font-size="13" fill="#000000">«extend»</text>
-<circle cx="1325" cy="101" r="10" fill="#FFFFFF" stroke="#000000" stroke-width="2"/>
-<line x1="1325" y1="111" x2="1325" y2="135" stroke="#000000" stroke-width="2"/><line x1="1309" y1="121" x2="1341" y2="121" stroke="#000000" stroke-width="2"/>
-<line x1="1325" y1="135" x2="1313" y2="155" stroke="#000000" stroke-width="2"/><line x1="1325" y1="135" x2="1337" y2="155" stroke="#000000" stroke-width="2"/>
-<text x="1355" y="127" font-size="16" font-weight="bold" fill="#000000">Administrator</text>
-<circle cx="150" cy="896" r="10" fill="#FFFFFF" stroke="#000000" stroke-width="2"/>
-<line x1="150" y1="906" x2="150" y2="930" stroke="#000000" stroke-width="2"/><line x1="134" y1="916" x2="166" y2="916" stroke="#000000" stroke-width="2"/>
-<line x1="150" y1="930" x2="138" y2="950" stroke="#000000" stroke-width="2"/><line x1="150" y1="930" x2="162" y2="950" stroke="#000000" stroke-width="2"/>
-<text x="150" y="972" text-anchor="middle" font-size="16" font-weight="bold" fill="#000000">Facility Manager</text>
-<circle cx="1325" cy="2002" r="10" fill="#FFFFFF" stroke="#000000" stroke-width="2"/>
-<line x1="1325" y1="2012" x2="1325" y2="2036" stroke="#000000" stroke-width="2"/><line x1="1309" y1="2022" x2="1341" y2="2022" stroke="#000000" stroke-width="2"/>
-<line x1="1325" y1="2036" x2="1313" y2="2056" stroke="#000000" stroke-width="2"/><line x1="1325" y1="2036" x2="1337" y2="2056" stroke="#000000" stroke-width="2"/>
-<text x="1355" y="2028" font-size="16" font-weight="bold" fill="#000000">Authorized User</text>
-<circle cx="2500" cy="756" r="10" fill="#FFFFFF" stroke="#000000" stroke-width="2"/>
-<line x1="2500" y1="766" x2="2500" y2="790" stroke="#000000" stroke-width="2"/><line x1="2484" y1="776" x2="2516" y2="776" stroke="#000000" stroke-width="2"/>
-<line x1="2500" y1="790" x2="2488" y2="810" stroke="#000000" stroke-width="2"/><line x1="2500" y1="790" x2="2512" y2="810" stroke="#000000" stroke-width="2"/>
-<text x="2500" y="832" text-anchor="middle" font-size="16" font-weight="bold" fill="#000000">Security Officer</text>
-<circle cx="2500" cy="1494" r="10" fill="#FFFFFF" stroke="#000000" stroke-width="2"/>
-<line x1="2500" y1="1504" x2="2500" y2="1528" stroke="#000000" stroke-width="2"/><line x1="2484" y1="1514" x2="2516" y2="1514" stroke="#000000" stroke-width="2"/>
-<line x1="2500" y1="1528" x2="2488" y2="1548" stroke="#000000" stroke-width="2"/><line x1="2500" y1="1528" x2="2512" y2="1548" stroke="#000000" stroke-width="2"/>
-<text x="2500" y="1474" text-anchor="middle" font-size="13" fill="#000000">«system»</text>
-<text x="2500" y="1570" text-anchor="middle" font-size="16" font-weight="bold" fill="#000000">AI Surveillance</text>
-<text x="2500" y="1590" text-anchor="middle" font-size="16" font-weight="bold" fill="#000000">Engine</text>
-<circle cx="150" cy="350" r="10" fill="#FFFFFF" stroke="#000000" stroke-width="2"/>
-<line x1="150" y1="360" x2="150" y2="384" stroke="#000000" stroke-width="2"/><line x1="134" y1="370" x2="166" y2="370" stroke="#000000" stroke-width="2"/>
-<line x1="150" y1="384" x2="138" y2="404" stroke="#000000" stroke-width="2"/><line x1="150" y1="384" x2="162" y2="404" stroke="#000000" stroke-width="2"/>
-<text x="124" y="376" text-anchor="end" font-size="16" font-weight="bold" fill="#000000">User</text>
-<text x="124" y="394" text-anchor="end" font-size="12" fill="#000000">(abstract)</text>
-<polyline points="2500,744 2500,82 150,82 150,338" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#tri)"/>
-<polyline points="1325,89 1325,82" fill="none" stroke="#000000" stroke-width="1.4"/>
-<polyline points="150,884 150,444" fill="none" stroke="#000000" stroke-width="1.4"/>
-<polyline points="1325,2058 1325,2146 52,2146 52,444 150,444 150,408" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#tri)"/>
-<rect x="1970" y="1966" width="430" height="140" fill="#FFFFFF" stroke="#000000" rx="4"/>
-<text x="1982" y="2010" font-size="12.5" fill="#000000">Solid line: actor takes part in the use case</text>
-<text x="1982" y="2030" font-size="12.5" fill="#000000">Hollow triangle: generalization (each role is a User)</text>
-<text x="1982" y="2050" font-size="12.5" fill="#000000">«include»: always part of the base use case</text>
-<text x="1982" y="2070" font-size="12.5" fill="#000000">«extend»: optional, only under a condition</text>
-<text x="1982" y="2090" font-size="12.5" fill="#000000">Scheduled jobs are non-screen functions (SRS 3.1.4)</text>
-<text x="1982" y="1990" font-size="14" font-weight="bold" fill="#000000">Legend</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1708" height="2432" viewBox="0 -64 1708 2432" font-family="Arial, Helvetica, sans-serif" xmlns:c2pa="http://c2pa.org/manifest">
+<rect x="0" y="-64" width="1708.0" height="2432.0" fill="#fff"/><text x="854.0" y="-20" font-size="34" font-weight="bold" text-anchor="middle">ICSSS — Use Case Diagram</text>
+<defs><marker id="open" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="14" markerHeight="14" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L13,7 L1,13" fill="none" stroke="#000" stroke-width="1.6"/></marker><marker id="tri" viewBox="0 0 22 22" refX="21" refY="11" markerWidth="22" markerHeight="22" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L21,11 L1,21 Z" fill="#fff" stroke="#000" stroke-width="1.6"/></marker></defs>
+<text x="854.0" y="72" font-size="0"> </text>
+<rect x="215" y="230" width="1278.0" height="1946.0" fill="none" stroke="#000" stroke-width="2.4"/>
+<text x="1481.0" y="2164.0" font-size="19" font-weight="bold" text-anchor="end">ICSSS — Intelligent Campus Security Surveillance System</text>
+<path d="M185.2,680.3 L854.0,651.0 L937.2,615.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,669.4 L582.7,601.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M137.1,636.0 L232.0,513.0 L534.0,513.0 L617.2,477.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M121.6,769.0 L232.0,1203.0 L302.9,1237.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,689.2 L571.0,712.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,680.3 L854.0,651.0 L937.2,686.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,731.7 L534.0,927.0 L854.0,927.0 L937.2,962.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,768.4 L653.8,1232.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M118.2,769.0 L365.0,1920.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,728.8 L626.6,960.6" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M151.8,769.0 L348.9,1092.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,652.3 L290.2,613.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,709.0 L599.8,830.4" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M120.5,636.0 L232.0,375.0 L302.9,340.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,700.2 L905.2,837.3" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M154.8,636.0 L329.2,483.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M185.2,748.6 L643.3,1095.6" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M141.1,1544.2 L339.5,1312.4" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1631.2 L534.0,1755.0 L854.0,1755.0 L937.2,1790.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M199.4,1677.2 L648.3,2060.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1608.6 L580.9,1668.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M189.0,1544.2 L627.9,1307.6" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M163.0,1677.2 L343.8,1921.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1584.5 L572.0,1557.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1632.8 L612.4,1792.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1594.6 L1174.0,1617.0 L1257.2,1652.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1664.3 L534.0,1893.0 L534.0,2031.0 L854.0,2031.0 L937.2,2066.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M182.9,1544.2 L534.0,1341.0 L854.0,1341.0 L937.2,1305.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M116.3,1544.2 L232.0,1203.0 L302.9,1168.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M113.0,1544.2 L362.7,623.8" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1595.6 L854.0,1617.0 L937.2,1652.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1656.9 L634.6,1925.0" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M125.6,1677.2 L232.0,2031.0 L302.9,2065.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M182.9,1544.2 L534.0,1341.0 L534.0,1203.0 L617.2,1167.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1664.3 L534.0,1893.0 L854.0,1893.0 L937.2,1928.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1560.3 L601.7,1438.3" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M204.0,1571.5 L906.5,1431.4" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1570.9,1188.0 L1476.0,1065.0 L1174.0,1065.0 L1090.8,1029.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1561.8,1321.0 L1476.0,1479.0 L1405.1,1513.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1504.0,1228.1 L1174.0,1203.0 L1090.8,1238.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1504.0,1218.1 L1125.3,1153.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1504.0,1197.3 L1417.8,1165.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1561.8,1321.0 L1476.0,1479.0 L1174.0,1479.0 L1090.8,1514.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1553.2,1188.0 L1378.8,1035.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1570.9,1188.0 L1476.0,1065.0 L534.0,1065.0 L450.8,1100.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1504.0,1302.0 L1392.5,1372.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1587.5,1188.0 L1476.0,927.0 L1405.1,892.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1570.9,1188.0 L1476.0,1065.0 L854.0,1065.0 L770.8,1100.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1504.0,1249.7 L1450.4,1256.7" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1504.0,1318.7 L1476.0,1341.0 L1174.0,1341.0 L1090.8,1376.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1510.2,1973.6 L1387.0,2062.0" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1510.2,1875.2 L1428.6,1851.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1510.2,1924.4 L1439.5,1939.5" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1547.5,1855.6 L1382.7,1724.7" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1510.2,558.8 L1450.4,566.7" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1510.2,509.6 L1417.8,475.2" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1510.2,529.2 L1125.3,463.1" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M1510.2,608.1 L1392.5,682.9" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M787.5,182.7 L724.9,265.3" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M920.5,182.7 L983.1,265.3" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M920.5,124.2 L1258.1,272.6" fill="none" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M78.0,684.0 L30.0,684.0 L30.0,22.0 L854.0,22.0 L854.0,47.0" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#tri)"/>
+<path d="M78.0,1592.2 L30.0,1592.2 L30.0,22.0 L854.0,22.0 L854.0,47.0" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#tri)"/>
+<path d="M1630.0,1236.0 L1678.0,1236.0 L1678.0,22.0 L854.0,22.0 L854.0,47.0" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#tri)"/>
+<path d="M1630.0,1903.6 L1678.0,1903.6 L1678.0,22.0 L854.0,22.0 L854.0,47.0" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#tri)"/>
+<line x1="1139.0" y1="582.0" x2="1209.0" y2="582.0" stroke="#000" stroke-width="1.6" stroke-dasharray="9,6" marker-end="url(#open)"/>
+<line x1="1014.0" y1="1176.0" x2="1014.0" y2="1230.0" stroke="#000" stroke-width="1.6" stroke-dasharray="9,6" marker-end="url(#open)"/>
+<line x1="1209.0" y1="1272.0" x2="1139.0" y2="1272.0" stroke="#000" stroke-width="1.6" stroke-dasharray="9,6" marker-end="url(#open)"/>
+<line x1="1209.0" y1="996.0" x2="1139.0" y2="996.0" stroke="#000" stroke-width="1.6" stroke-dasharray="9,6" marker-end="url(#open)"/>
+<ellipse cx="694.0" cy="306.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="313.0" font-size="20" text-anchor="middle">Log In</text>
+<ellipse cx="1014.0" cy="306.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="313.0" font-size="20" text-anchor="middle">Reset Password</text>
+<ellipse cx="1334.0" cy="306.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="313.0" font-size="20" text-anchor="middle">View Notifications</text>
+<ellipse cx="1014.0" cy="582.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="577.0" font-size="20" text-anchor="middle">Manage User</text>
+<text x="1014.0" y="601.0" font-size="20" text-anchor="middle">Accounts</text>
+<ellipse cx="1334.0" cy="582.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="589.0" font-size="20" text-anchor="middle">Register Face Data</text>
+<ellipse cx="694.0" cy="582.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="577.0" font-size="20" text-anchor="middle">Configure System</text>
+<text x="694.0" y="601.0" font-size="20" text-anchor="middle">Parameters</text>
+<ellipse cx="694.0" cy="444.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="439.0" font-size="20" text-anchor="middle">Manage Reason</text>
+<text x="694.0" y="463.0" font-size="20" text-anchor="middle">Catalog</text>
+<ellipse cx="374.0" cy="1272.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="374.0" y="1279.0" font-size="20" text-anchor="middle">View Audit Log</text>
+<ellipse cx="694.0" cy="720.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="727.0" font-size="20" text-anchor="middle">Manage Areas</text>
+<ellipse cx="1014.0" cy="720.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="727.0" font-size="20" text-anchor="middle">Manage Cameras</text>
+<ellipse cx="1014.0" cy="996.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1003.0" font-size="20" text-anchor="middle">View Campus Map</text>
+<ellipse cx="1014.0" cy="1824.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1819.0" font-size="20" text-anchor="middle">Change User Access</text>
+<text x="1014.0" y="1843.0" font-size="20" text-anchor="middle">Level</text>
+<ellipse cx="694.0" cy="2100.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="2095.0" font-size="20" text-anchor="middle">Manage Assigned</text>
+<text x="694.0" y="2119.0" font-size="20" text-anchor="middle">Personnel</text>
+<ellipse cx="694.0" cy="1686.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1681.0" font-size="20" text-anchor="middle">Manage Event</text>
+<text x="694.0" y="1705.0" font-size="20" text-anchor="middle">Schedules</text>
+<ellipse cx="694.0" cy="1272.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1267.0" font-size="20" text-anchor="middle">View Event</text>
+<text x="694.0" y="1291.0" font-size="20" text-anchor="middle">Schedules</text>
+<ellipse cx="374.0" cy="1962.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="374.0" y="1957.0" font-size="20" text-anchor="middle">Search Access</text>
+<text x="374.0" y="1981.0" font-size="20" text-anchor="middle">History</text>
+<ellipse cx="1334.0" cy="2100.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="2095.0" font-size="20" text-anchor="middle">View Personal</text>
+<text x="1334.0" y="2119.0" font-size="20" text-anchor="middle">Access History</text>
+<ellipse cx="1334.0" cy="1824.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="1819.0" font-size="20" text-anchor="middle">Request Area</text>
+<text x="1334.0" y="1843.0" font-size="20" text-anchor="middle">Access</text>
+<ellipse cx="1334.0" cy="1962.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="1957.0" font-size="20" text-anchor="middle">Cancel Access</text>
+<text x="1334.0" y="1981.0" font-size="20" text-anchor="middle">Request</text>
+<ellipse cx="694.0" cy="1548.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1543.0" font-size="20" text-anchor="middle">Review Access</text>
+<text x="694.0" y="1567.0" font-size="20" text-anchor="middle">Request</text>
+<ellipse cx="694.0" cy="1824.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1819.0" font-size="20" text-anchor="middle">Finish or Cancel</text>
+<text x="694.0" y="1843.0" font-size="20" text-anchor="middle">Approved Request</text>
+<ellipse cx="1334.0" cy="1686.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="1693.0" font-size="20" text-anchor="middle">Invite Guests</text>
+<ellipse cx="1014.0" cy="2100.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="2107.0" font-size="20" text-anchor="middle">Review Guest Visit</text>
+<ellipse cx="694.0" cy="996.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1003.0" font-size="20" text-anchor="middle">View Guest Photo</text>
+<ellipse cx="1334.0" cy="1548.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="1543.0" font-size="20" text-anchor="middle">Monitor Live</text>
+<text x="1334.0" y="1567.0" font-size="20" text-anchor="middle">Cameras</text>
+<ellipse cx="1014.0" cy="1272.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1267.0" font-size="20" text-anchor="middle">Receive Security</text>
+<text x="1014.0" y="1291.0" font-size="20" text-anchor="middle">Alert</text>
+<ellipse cx="1014.0" cy="1134.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1129.0" font-size="20" text-anchor="middle">Acknowledge</text>
+<text x="1014.0" y="1153.0" font-size="20" text-anchor="middle">Incident Alert</text>
+<ellipse cx="1334.0" cy="1134.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="1141.0" font-size="20" text-anchor="middle">Claim Incident</text>
+<ellipse cx="1014.0" cy="1548.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1555.0" font-size="20" text-anchor="middle">Resolve Incident</text>
+<ellipse cx="1334.0" cy="996.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="991.0" font-size="20" text-anchor="middle">View Incident</text>
+<text x="1334.0" y="1015.0" font-size="20" text-anchor="middle">Location on Map</text>
+<ellipse cx="374.0" cy="1134.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="374.0" y="1129.0" font-size="20" text-anchor="middle">View Recorded</text>
+<text x="374.0" y="1153.0" font-size="20" text-anchor="middle">Video</text>
+<ellipse cx="374.0" cy="582.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="374.0" y="577.0" font-size="20" text-anchor="middle">View Security</text>
+<text x="374.0" y="601.0" font-size="20" text-anchor="middle">Dashboard</text>
+<ellipse cx="1014.0" cy="1686.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1693.0" font-size="20" text-anchor="middle">Manage Guard Teams</text>
+<ellipse cx="694.0" cy="1962.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1969.0" font-size="20" text-anchor="middle">Plan Guard Shifts</text>
+<ellipse cx="374.0" cy="2100.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="374.0" y="2095.0" font-size="20" text-anchor="middle">Review Shift</text>
+<text x="374.0" y="2119.0" font-size="20" text-anchor="middle">Request</text>
+<ellipse cx="1334.0" cy="1410.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="1405.0" font-size="20" text-anchor="middle">Check In and Out</text>
+<text x="1334.0" y="1429.0" font-size="20" text-anchor="middle">of Shift</text>
+<ellipse cx="1334.0" cy="858.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="853.0" font-size="20" text-anchor="middle">Request Shift Swap</text>
+<text x="1334.0" y="877.0" font-size="20" text-anchor="middle">or Leave</text>
+<ellipse cx="1334.0" cy="444.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="439.0" font-size="20" text-anchor="middle">Check Entry</text>
+<text x="1334.0" y="463.0" font-size="20" text-anchor="middle">Permission</text>
+<ellipse cx="1014.0" cy="444.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="439.0" font-size="20" text-anchor="middle">Report Security</text>
+<text x="1014.0" y="463.0" font-size="20" text-anchor="middle">Incident</text>
+<ellipse cx="1334.0" cy="720.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="715.0" font-size="20" text-anchor="middle">Load AI Runtime</text>
+<text x="1334.0" y="739.0" font-size="20" text-anchor="middle">Configuration</text>
+<ellipse cx="694.0" cy="858.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="853.0" font-size="20" text-anchor="middle">Import User</text>
+<text x="694.0" y="877.0" font-size="20" text-anchor="middle">Accounts</text>
+<ellipse cx="374.0" cy="306.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="374.0" y="301.0" font-size="20" text-anchor="middle">Configure</text>
+<text x="374.0" y="325.0" font-size="20" text-anchor="middle">Detection Zone</text>
+<ellipse cx="1014.0" cy="858.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="853.0" font-size="20" text-anchor="middle">Place Camera on</text>
+<text x="1014.0" y="877.0" font-size="20" text-anchor="middle">Map</text>
+<ellipse cx="374.0" cy="444.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="374.0" y="439.0" font-size="20" text-anchor="middle">Configure Incident</text>
+<text x="374.0" y="463.0" font-size="20" text-anchor="middle">Policies</text>
+<ellipse cx="694.0" cy="1134.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1129.0" font-size="20" text-anchor="middle">Generate Security</text>
+<text x="694.0" y="1153.0" font-size="20" text-anchor="middle">Report</text>
+<ellipse cx="1014.0" cy="1962.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1957.0" font-size="20" text-anchor="middle">Dispatch Guards</text>
+<text x="1014.0" y="1981.0" font-size="20" text-anchor="middle">Across Teams</text>
+<ellipse cx="694.0" cy="1410.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="694.0" y="1405.0" font-size="20" text-anchor="middle">Export Guard</text>
+<text x="694.0" y="1429.0" font-size="20" text-anchor="middle">Timesheet</text>
+<ellipse cx="1334.0" cy="1272.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1334.0" y="1267.0" font-size="20" text-anchor="middle">Decline Dispatch</text>
+<text x="1334.0" y="1291.0" font-size="20" text-anchor="middle">Offer</text>
+<ellipse cx="1014.0" cy="1410.0" rx="125.0" ry="42.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1014.0" y="1417.0" font-size="20" text-anchor="middle">Chat with Guards</text>
+<rect x="1121.8" y="569.0" width="104.5" height="24" fill="#fff"/>
+<text x="1174.0" y="588.0" font-size="18" text-anchor="middle">«include»</text>
+<rect x="967.0" y="1190.0" width="94.0" height="24" fill="#fff"/>
+<text x="1014.0" y="1209.0" font-size="18" text-anchor="middle">«extend»</text>
+<rect x="1127.0" y="1259.0" width="94.0" height="24" fill="#fff"/>
+<text x="1174.0" y="1278.0" font-size="18" text-anchor="middle">«extend»</text>
+<rect x="1127.0" y="983.0" width="94.0" height="24" fill="#fff"/>
+<text x="1174.0" y="1002.0" font-size="18" text-anchor="middle">«extend»</text>
+<circle cx="854.0" cy="57.0" r="10.0" fill="#fff" stroke="#000" stroke-width="2.2"/>
+<line x1="854.0" y1="67.0" x2="854.0" y2="110.36" stroke="#000" stroke-width="2.2"/>
+<line x1="834.0" y1="79.0" x2="874.0" y2="79.0" stroke="#000" stroke-width="2.2"/>
+<line x1="854.0" y1="110.36" x2="834.0" y2="143.0" stroke="#000" stroke-width="2.2"/>
+<line x1="854.0" y1="110.36" x2="874.0" y2="143.0" stroke="#000" stroke-width="2.2"/>
+<text x="854.0" y="171.0" font-size="23" font-weight="bold" text-anchor="middle">User</text>
+<text x="854.0" y="198.0" font-size="23" font-weight="bold" text-anchor="middle">(abstract)</text>
+<circle cx="100" cy="646.0" r="10.0" fill="#fff" stroke="#000" stroke-width="2.2"/>
+<line x1="100" y1="656.0" x2="100" y2="699.36" stroke="#000" stroke-width="2.2"/>
+<line x1="80.0" y1="668.0" x2="120.0" y2="668.0" stroke="#000" stroke-width="2.2"/>
+<line x1="100" y1="699.36" x2="80.0" y2="732.0" stroke="#000" stroke-width="2.2"/>
+<line x1="100" y1="699.36" x2="120.0" y2="732.0" stroke="#000" stroke-width="2.2"/>
+<text x="100" y="760.0" font-size="23" font-weight="bold" text-anchor="middle">Administrator</text>
+<circle cx="100" cy="1554.1999999999998" r="10.0" fill="#fff" stroke="#000" stroke-width="2.2"/>
+<line x1="100" y1="1564.1999999999998" x2="100" y2="1607.5599999999997" stroke="#000" stroke-width="2.2"/>
+<line x1="80.0" y1="1576.1999999999998" x2="120.0" y2="1576.1999999999998" stroke="#000" stroke-width="2.2"/>
+<line x1="100" y1="1607.5599999999997" x2="80.0" y2="1640.1999999999998" stroke="#000" stroke-width="2.2"/>
+<line x1="100" y1="1607.5599999999997" x2="120.0" y2="1640.1999999999998" stroke="#000" stroke-width="2.2"/>
+<text x="100" y="1668.1999999999998" font-size="23" font-weight="bold" text-anchor="middle">Facility Manager</text>
+<circle cx="1608.0" cy="508.0" r="10.0" fill="#fff" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="518.0" x2="1608.0" y2="561.36" stroke="#000" stroke-width="2.2"/>
+<line x1="1588.0" y1="530.0" x2="1628.0" y2="530.0" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="561.36" x2="1588.0" y2="594.0" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="561.36" x2="1628.0" y2="594.0" stroke="#000" stroke-width="2.2"/>
+<text x="1608.0" y="622.0" font-size="23" font-weight="bold" text-anchor="middle">AI Surveillance</text>
+<text x="1608.0" y="649.0" font-size="23" font-weight="bold" text-anchor="middle">Engine</text>
+<circle cx="1608.0" cy="1198.0" r="10.0" fill="#fff" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="1208.0" x2="1608.0" y2="1251.36" stroke="#000" stroke-width="2.2"/>
+<line x1="1588.0" y1="1220.0" x2="1628.0" y2="1220.0" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="1251.36" x2="1588.0" y2="1284.0" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="1251.36" x2="1628.0" y2="1284.0" stroke="#000" stroke-width="2.2"/>
+<text x="1608.0" y="1312.0" font-size="23" font-weight="bold" text-anchor="middle">Security Officer</text>
+<circle cx="1608.0" cy="1865.56" r="10.0" fill="#fff" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="1875.56" x2="1608.0" y2="1918.9199999999998" stroke="#000" stroke-width="2.2"/>
+<line x1="1588.0" y1="1887.56" x2="1628.0" y2="1887.56" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="1918.9199999999998" x2="1588.0" y2="1951.56" stroke="#000" stroke-width="2.2"/>
+<line x1="1608.0" y1="1918.9199999999998" x2="1628.0" y2="1951.56" stroke="#000" stroke-width="2.2"/>
+<text x="1608.0" y="1979.56" font-size="23" font-weight="bold" text-anchor="middle">Authorized User</text>
+<rect x="215" y="2198.0" width="600" height="140" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="229" y="2226.0" font-size="21" font-weight="bold">Legend</text>
+<text x="229" y="2252.0" font-size="18" font-weight="normal">Solid line (actor – use case): association</text>
+<text x="229" y="2278.0" font-size="18" font-weight="normal">Dashed arrow «include»: base always includes target</text>
+<text x="229" y="2304.0" font-size="18" font-weight="normal">Dashed arrow «extend»: optional extension of target</text>
+<text x="229" y="2330.0" font-size="18" font-weight="normal">Hollow triangle: generalization (actor is a User)</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTpiZDhhMmExMS1lMWM2LTQ5ZWYtOTVjYS0xOTVhMDJjNmIwYWQAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaM7pBd15rOo/eG2iooEZVl8AAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDpkMzhkMzc4OC01Y2ZmLTQwZWEtYjVkNS02ZjI3OGZlYWFhYmFscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNo51a0J3U/3a+4i5wktiz1VgAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggOe/V/PQpG+gYlpSloxpMRvXlKEoEU/F+szt8mVDFk4ekZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaPmxGUrpVcLgEkSybdQjnZQAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYINk9Ue2rxpZ4ftW52+PQ1a/N/Ms4O8fuEhgqjEvt0NooZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GWU8Zmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOmJkOGEyYTExLWUxYzYtNDllZi05NWNhLTE5NWEwMmM2YjBhZC9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOmZhYjY2YzJiLTNkOGYtNGFjNC1iNjAwLTA3MDA5NzVlMTEyN3JjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCA579X89Ckb6BiWlKWjGkxG9eUoSgRT8X6zO3yZUMWTh6JjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFgghYo6BFKM+sM/8y9aAsPIh6g6KkarIOk17o2vjDK5EIWiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFgg2hD9cjjdBZp/UeGwlYFXH5eUIHL+/MIq9PTQzucArA50Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQFrNWRRjJGr6TEFEuTdfQMO9ISY8bs70532BlKeGfKCci3dxJDEwNET5lBNIRaQrK/jXN7Ex+M27Uc0d50xK3+I=</c2pa:manifest></metadata></svg>
