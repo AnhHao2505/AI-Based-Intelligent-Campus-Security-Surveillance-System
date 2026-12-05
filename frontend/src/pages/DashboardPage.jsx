@@ -368,7 +368,7 @@ const CAMERA_ONLINE_STATUSES = ["ONLINE", "LIVE", "CONNECTED"];
 const CAMERA_BADGE_STATES = {
 	online: { label: "Trực tuyến" },
 	offline: { label: "Ngoại tuyến" },
-	decommissioned: { label: "Ngừng sử dụng" },
+	decommissioned: { label: "Đã tắt" },
 };
 
 function getCameraBadgeState(cam) {

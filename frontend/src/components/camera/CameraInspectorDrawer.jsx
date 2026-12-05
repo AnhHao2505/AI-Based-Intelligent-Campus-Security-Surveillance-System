@@ -32,6 +32,7 @@ import CameraGeneralTab from "./CameraGeneralTab";
 import CameraStreamTab from "./CameraStreamTab";
 import CameraSurveillanceTab from "./CameraSurveillanceTab";
 import { LoadingState, ErrorState, Modal, Button } from "../ui";
+import { formatCameraCodeOrUnknown } from "../../utils/cameraGridHelpers";
 import "../../styles/cameraShared.css";
 import "../../styles/CameraDetailPage.css";
 
@@ -476,7 +477,7 @@ export default function CameraInspectorDrawer({
 				toast.success("Đã kích hoạt lại camera thành công");
 			} else {
 				await decommissionCamera(camera.id);
-				toast.success("Đã dừng hoạt động camera thành công");
+				toast.success("Đã tắt camera thành công");
 			}
 			setConfirmDecommissionOpen(false);
 			await loadCameraDetails();
@@ -701,7 +702,7 @@ export default function CameraInspectorDrawer({
 				<p style={{ margin: "0 0 16px", fontSize: "0.9rem" }}>
 					Bạn có chắc chắn muốn tắt camera{" "}
 					<strong>
-						{camera?.cameraCode} - {camera?.name}
+						{formatCameraCodeOrUnknown(camera)}
 					</strong>
 					? Luồng stream và phân tích AI của camera sẽ tạm ngừng.
 				</p>
@@ -727,7 +728,7 @@ export default function CameraInspectorDrawer({
 				<p style={{ margin: "0 0 16px", fontSize: "0.9rem" }}>
 					Bạn có chắc chắn muốn xóa camera{" "}
 					<strong>
-						{camera?.cameraCode} - {camera?.name}
+						{formatCameraCodeOrUnknown(camera)}
 					</strong>
 					? Hành động này sẽ gỡ camera khỏi danh sách giám sát và hủy kết nối.
 				</p>

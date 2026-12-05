@@ -30,7 +30,7 @@ export const DASHBOARD_HINTS = {
 		incidentBreakdown:
 			"Sự cố có thời điểm phát hiện trong khoảng đang chọn, chia theo trạng thái; “Top khu vực rủi ro” là các khu có nhiều sự cố nhất cùng khoảng. Tỉ lệ bác bỏ = Báo động giả chia tổng sự cố đã kết luận (Đã xác minh + Báo động giả).",
 		cameraAreas:
-			"Mỗi ô là một camera. Các dòng xếp theo thứ tự: khu vực; hành lang (camera loại hành lang, mỗi tòa một dòng “Hành lang · tên tòa”); cuối cùng là camera chưa gán khu vực, gom theo tòa nhà. Xanh lá: trực tuyến; đỏ: ngoại tuyến (mất tín hiệu hoặc đã tắt luồng); xám: ngừng sử dụng. Số “trực tuyến/tổng” của từng khu và số ở tiêu đề chỉ tính camera đang hoạt động; camera ngừng sử dụng chỉ hiện ô xám, không tính vào tổng.",
+			"Mỗi ô là một camera. Các dòng xếp theo thứ tự: khu vực; hành lang (camera loại hành lang, mỗi tòa một dòng “Hành lang · tên tòa”); cuối cùng là camera chưa gán khu vực, gom theo tòa nhà. Xanh lá: trực tuyến; đỏ: ngoại tuyến (mất tín hiệu hoặc đã tắt luồng); xám: đã tắt (camera được tắt trong Quản lý camera). Số “trực tuyến/tổng” của từng khu và số ở tiêu đề chỉ tính camera đang hoạt động; camera đã tắt chỉ hiện ô xám, không tính vào tổng.",
 		recentIncidents:
 			"4 sự cố có thời điểm phát hiện mới nhất trong toàn bộ sự cố, mọi trạng thái; sự cố đã ẩn bằng “Dọn dẹp” không hiện. “Đang mở” là Chờ xử lý + Đang xử lý, “nghiêm trọng” là mức Nghiêm trọng.",
 		operations:
