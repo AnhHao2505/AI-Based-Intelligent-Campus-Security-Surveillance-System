@@ -112,7 +112,7 @@ class RouteSettingsEndpointTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Khoá có metadata đúng V123 (DECIMAL 0.5–3.0, INTEGER 0–120, nhóm SECURITY, sửa được)")
+    @DisplayName("Khoá có metadata đúng V123/V165 (DECIMAL 0.5–3.0, INTEGER 0–120, nhóm GUARD, sửa được)")
     void migrationMetadata() {
         var all = systemConfigService.getAll();
         var speed = all.stream().filter(c -> c.configKey().equals("WALKING_SPEED_MPS")).findFirst().orElseThrow();
@@ -120,7 +120,7 @@ class RouteSettingsEndpointTest extends AbstractIntegrationTest {
         org.assertj.core.api.Assertions.assertThat(speed.dataType()).isEqualTo("DECIMAL");
         org.assertj.core.api.Assertions.assertThat(speed.minValue()).isEqualByComparingTo("0.5");
         org.assertj.core.api.Assertions.assertThat(speed.maxValue()).isEqualByComparingTo("3.0");
-        org.assertj.core.api.Assertions.assertThat(speed.configGroup()).isEqualTo("SECURITY");
+        org.assertj.core.api.Assertions.assertThat(speed.configGroup()).isEqualTo("GUARD");
         org.assertj.core.api.Assertions.assertThat(speed.editable()).isTrue();
         org.assertj.core.api.Assertions.assertThat(floor.dataType()).isEqualTo("INTEGER");
         org.assertj.core.api.Assertions.assertThat(floor.minValue()).isEqualByComparingTo("0");

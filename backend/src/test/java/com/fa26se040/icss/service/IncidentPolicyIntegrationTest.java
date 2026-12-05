@@ -157,7 +157,7 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V90 seed: chính sách K2, 4 khoá K7 (SECURITY 59–62), audit_event_types (giữ DUTY_POST_TYPE); V155 bỏ duty_post_types, duty_post_code")
+    @DisplayName("V90/V165 seed: chính sách K2, 4 khoá K7 (INCIDENT 1–4), audit_event_types (giữ DUTY_POST_TYPE); V155 bỏ duty_post_types, duty_post_code")
     void seed_policiesPostsConfigAudit() {
         Map<IncidentSeverity, String> policies = new java.util.EnumMap<>(IncidentSeverity.class);
         dispatchPolicyRepository.findAll().forEach(p -> policies.put(p.getSeverity(),
@@ -172,10 +172,10 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
                         + "ORDER BY display_order");
         assertThat(configs).extracting(m -> m.get("config_key") + "=" + m.get("data_type") + "/" + m.get("config_group") + "/" + m.get("display_order"))
                 .containsExactly(
-                        "DISPATCH_ENABLED=BOOLEAN/SECURITY/59",
-                        "DISPATCH_LOAD_WINDOW_MINUTES=INTEGER/SECURITY/60",
-                        "DISPATCH_CHECK_SECONDS=INTEGER/SECURITY/61",
-                        "INCIDENT_SEVERITY_DEFAULT=STRING/SECURITY/62");
+                        "DISPATCH_ENABLED=BOOLEAN/INCIDENT/1",
+                        "DISPATCH_LOAD_WINDOW_MINUTES=INTEGER/INCIDENT/2",
+                        "DISPATCH_CHECK_SECONDS=INTEGER/INCIDENT/3",
+                        "INCIDENT_SEVERITY_DEFAULT=STRING/INCIDENT/4");
 
         Integer auditTypes = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM audit_event_types WHERE action = 'UPDATE' AND module = 'SYSTEM' "
