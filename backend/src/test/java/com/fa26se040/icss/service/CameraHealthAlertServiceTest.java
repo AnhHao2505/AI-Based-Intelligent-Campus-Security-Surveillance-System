@@ -153,7 +153,7 @@ class CameraHealthAlertServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<User>> recipientsCaptor = ArgumentCaptor.forClass(List.class);
         ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
-        verify(inAppNotificationService, times(1)).createForUsers(
+        verify(inAppNotificationService, times(1)).upsertUnreadByReferenceAndType(
                 recipientsCaptor.capture(),
                 eq(NotificationType.CAMERA_OFFLINE),
                 eq("Camera mất kết nối đột ngột"),
@@ -188,7 +188,7 @@ class CameraHealthAlertServiceTest {
 
         // Nhịp 60s: vẫn OFFLINE -> không spam lặp lại
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(60));
-        verify(inAppNotificationService, times(1)).createForUsers(any(), any(), any(), any(), any(), any());
+        verify(inAppNotificationService, times(1)).upsertUnreadByReferenceAndType(any(), any(), any(), any(), any(), any());
 
         // Nhịp 75s: khôi phục ONLINE -> phát CAMERA_ONLINE để tự đóng thông báo
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.ONLINE, T0.plusSeconds(75));
@@ -214,10 +214,10 @@ class CameraHealthAlertServiceTest {
 
         alertService.recordStatus(alphaCamera, OperationalStatus.ONLINE, OperationalStatus.OFFLINE, T0);
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(45));
-        verify(inAppNotificationService, never()).createForUsers(any(), any(), any(), any(), any(), any());
+        verify(inAppNotificationService, never()).upsertUnreadByReferenceAndType(any(), any(), any(), any(), any(), any());
 
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(90));
-        verify(inAppNotificationService, times(1)).createForUsers(any(), eq(NotificationType.CAMERA_OFFLINE), any(), any(), any(), any());
+        verify(inAppNotificationService, times(1)).upsertUnreadByReferenceAndType(any(), eq(NotificationType.CAMERA_OFFLINE), any(), any(), any(), any());
         verify(messagingTemplate, times(1)).convertAndSend(
                 eq(CameraHealthAlertService.guardCameraAlertTopic(guardBeta.getId())),
                 any(CameraStatusAlertPayload.class)
@@ -231,14 +231,14 @@ class CameraHealthAlertServiceTest {
         alertService.recordStatus(alphaCamera, OperationalStatus.ONLINE, OperationalStatus.OFFLINE, T0);
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(120));
 
-        verify(inAppNotificationService, never()).createForUsers(any(), any(), any(), any(), any(), any());
+        verify(inAppNotificationService, never()).upsertUnreadByReferenceAndType(any(), any(), any(), any(), any(), any());
 
         // Bật stream lại rồi rớt đột ngột
         alertService.clearPlannedStop(alphaCamera.getId());
         alertService.recordStatus(alphaCamera, OperationalStatus.ONLINE, OperationalStatus.OFFLINE, T0.plusSeconds(150));
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(195));
 
-        verify(inAppNotificationService, times(1)).createForUsers(any(), eq(NotificationType.CAMERA_OFFLINE), any(), any(), any(), any());
+        verify(inAppNotificationService, times(1)).upsertUnreadByReferenceAndType(any(), eq(NotificationType.CAMERA_OFFLINE), any(), any(), any(), any());
     }
 
     @Test
@@ -247,7 +247,7 @@ class CameraHealthAlertServiceTest {
         // 1. Camera vốn đã OFFLINE từ trước -> không bao giờ báo
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0);
         alertService.recordStatus(alphaCamera, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(120));
-        verify(inAppNotificationService, never()).createForUsers(any(), any(), any(), any(), any(), any());
+        verify(inAppNotificationService, never()).upsertUnreadByReferenceAndType(any(), any(), any(), any(), any(), any());
 
         // 2. Trong cửa sổ 60s boot grace: ghi nhận từng ONLINE nhưng chờ hết boot grace mới bắt đầu đếm 45s
         alertService.setBootedAt(T0);
@@ -266,12 +266,12 @@ class CameraHealthAlertServiceTest {
         alertService.recordStatus(cam2, OperationalStatus.ONLINE, OperationalStatus.OFFLINE, T0.plusSeconds(15));
         // t = 60s (vừa hết boot grace -> bắt đầu đếm offlineSince từ t=60s)
         alertService.recordStatus(cam2, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(60));
-        verify(inAppNotificationService, never()).createForUsers(any(), any(), any(), any(), any(), any());
+        verify(inAppNotificationService, never()).upsertUnreadByReferenceAndType(any(), any(), any(), any(), any(), any());
 
         // t = 105s (60 + 45s) -> phát cảnh báo với "Hành lang (Alpha · Tầng 1)"
         alertService.recordStatus(cam2, OperationalStatus.OFFLINE, OperationalStatus.OFFLINE, T0.plusSeconds(105));
         ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
-        verify(inAppNotificationService, times(1)).createForUsers(
+        verify(inAppNotificationService, times(1)).upsertUnreadByReferenceAndType(
                 any(), eq(NotificationType.CAMERA_OFFLINE), any(), msgCaptor.capture(), eq(cam2.getId()), eq("CAMERA"));
         assertTrue(msgCaptor.getValue().contains("Hành lang (Alpha · Tầng 1)"));
     }

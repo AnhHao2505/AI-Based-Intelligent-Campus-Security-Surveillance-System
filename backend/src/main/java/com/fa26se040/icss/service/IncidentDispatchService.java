@@ -234,7 +234,7 @@ public class IncidentDispatchService {
         payload.put("incidentId", incident.getId());
         payload.put("severity", policy.get().getSeverity() != null ? policy.get().getSeverity().name() : null);
         payload.put("eventType", incident.getEventType());
-        payload.put("areaName", incident.getArea() != null ? incident.getArea().getName() : null);
+        payload.put("areaName", incident.getArea() != null ? incident.getArea().getName() : "Hành lang");
         payload.put("building", incident.getBuilding());
         payload.put("createdAt", incident.getCreatedAt());
         runAfterCommit(() -> send(CRITICAL_NOTICE_TOPIC, payload));

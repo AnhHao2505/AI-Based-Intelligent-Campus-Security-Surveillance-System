@@ -101,6 +101,7 @@ export default function AreaAssignedPersonnelModal({
 	const [noteInput, setNoteInput] = useState("");
 	const [addReasonInput, setAddReasonInput] = useState("");
 	const [addReasonError, setAddReasonError] = useState("");
+	const [addFormError, setAddFormError] = useState("");
 	const addReasonRef = useRef(null);
 	const [submittingAdd, setSubmittingAdd] = useState(false);
 
@@ -108,6 +109,7 @@ export default function AreaAssignedPersonnelModal({
 	const [revokeItem, setRevokeItem] = useState(null);
 	const [revokeReason, setRevokeReason] = useState("");
 	const [revokeReasonError, setRevokeReasonError] = useState("");
+	const [revokeFormError, setRevokeFormError] = useState("");
 	const revokeReasonRef = useRef(null);
 	const [submittingRevoke, setSubmittingRevoke] = useState(false);
 
@@ -141,9 +143,11 @@ export default function AreaAssignedPersonnelModal({
 			setNoteInput("");
 			setAddReasonInput("");
 			setAddReasonError("");
+			setAddFormError("");
 			setRevokeItem(null);
 			setRevokeReason("");
 			setRevokeReasonError("");
+			setRevokeFormError("");
 		}
 	}, [isOpen, area?.id, loadData]);
 
@@ -174,8 +178,9 @@ export default function AreaAssignedPersonnelModal({
 	// Xử lý Gán nhân sự mới
 	const handleCreateAssignment = async (e) => {
 		e?.preventDefault();
+		setAddFormError("");
 		if (!selectedUser) {
-			toast.error("Vui lòng chọn người dùng cần gán");
+			setAddFormError("Vui lòng chọn người dùng cần gán");
 			return;
 		}
 		// BR-AP-28 (fix/start-time-buffer): được chọn thời điểm bắt đầu đã qua; backend lưu validFrom = max(giờ chọn, giờ cấp)
@@ -215,11 +220,12 @@ export default function AreaAssignedPersonnelModal({
 			setNoteInput("");
 			setAddReasonInput("");
 			setAddReasonError("");
+			setAddFormError("");
 			loadData();
 		} catch (err) {
 			console.error("Lỗi khi gán nhân sự:", err);
 			// Hiển thị nguyên văn thông báo backend (vd. ERR_AP_004 trùng thời gian, ERR_AP_011 BR-AP-06 tự gán, ERR_AP_002 / ERR_AP_003 thời điểm kết thúc)
-			toast.error(err?.message || "Không thể gán nhân sự vào khu vực");
+			setAddFormError(err?.message || "Không thể gán nhân sự vào khu vực");
 		} finally {
 			setSubmittingAdd(false);
 		}
@@ -252,12 +258,14 @@ export default function AreaAssignedPersonnelModal({
 		setRevokeItem(item);
 		setRevokeReason("");
 		setRevokeReasonError("");
+		setRevokeFormError("");
 	};
 
 	// Xác nhận thu hồi
 	const handleConfirmRevoke = async (e) => {
 		e?.preventDefault();
 		if (!revokeItem) return;
+		setRevokeFormError("");
 		const trimmedRevokeReason = revokeReason.trim();
 		if (!reasonLimits.isValid(trimmedRevokeReason)) {
 			setRevokeReasonError(reasonLimits.error(trimmedRevokeReason));
@@ -275,7 +283,7 @@ export default function AreaAssignedPersonnelModal({
 			loadData();
 		} catch (err) {
 			console.error("Lỗi khi thu hồi quyền:", err);
-			toast.error(err?.message || "Không thể thu hồi quyền gán");
+			setRevokeFormError(err?.message || "Không thể thu hồi quyền gán");
 		} finally {
 			setSubmittingRevoke(false);
 		}
@@ -372,6 +380,17 @@ export default function AreaAssignedPersonnelModal({
 									Gán người dùng vào khu vực
 								</span>
 							</div>
+
+							{addFormError && (
+								<div
+									className="ap-revoke-warning"
+									role="alert"
+									style={{ marginBottom: "10px", background: "var(--theme-danger-soft, #fef2f2)", borderColor: "var(--theme-danger-border, #fecaca)", color: "var(--theme-danger-text, #dc2626)" }}
+								>
+									<AlertCircle size={16} className="shrink-0" />
+									<div className="ap-revoke-warning__text">{addFormError}</div>
+								</div>
+							)}
 
 							<div className="ap-add-form__grid">
 								{/* User Search Combobox */}
@@ -725,6 +744,16 @@ export default function AreaAssignedPersonnelModal({
 								error={revokeReasonError}
 							/>
 						</div>
+						{revokeFormError && (
+							<div
+								className="ap-revoke-warning"
+								role="alert"
+								style={{ marginTop: "10px", background: "var(--theme-danger-soft, #fef2f2)", borderColor: "var(--theme-danger-border, #fecaca)", color: "var(--theme-danger-text, #dc2626)" }}
+							>
+								<AlertCircle size={16} className="shrink-0" />
+								<div className="ap-revoke-warning__text">{revokeFormError}</div>
+							</div>
+						)}
 					</div>
 				</Modal>
 			)}

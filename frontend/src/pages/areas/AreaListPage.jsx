@@ -175,7 +175,6 @@ export default function AreaListPage() {
 	const [selectedBuilding, setSelectedBuilding] = useState("ALL");
 	const [selectedFloor, setSelectedFloor] = useState("ALL");
 	const [selectedAreaId, setSelectedAreaId] = useState(null);
-	const [cameraCounts] = useState({});
 
 	// Modal states
 	const [editModalOpen, setEditModalOpen] = useState(false);
@@ -496,7 +495,7 @@ export default function AreaListPage() {
 		useMemo(() => buildCameraStatsByArea(cameras), [cameras]);
 
 	const mergedCameraCounts = useMemo(() => {
-		const counts = { ...cameraCounts };
+		const counts = {};
 		if (!camerasLoading && !camerasError) {
 			areas.forEach((a) => {
 				if (a?.id != null) {
@@ -508,7 +507,7 @@ export default function AreaListPage() {
 			counts[areaId] = count;
 		});
 		return counts;
-	}, [areas, cameraCounts, derivedCameraCounts, camerasLoading, camerasError]);
+	}, [areas, derivedCameraCounts, camerasLoading, camerasError]);
 
 	const syncCameraUrlParams = useCallback(
 		(nextMode, nextCameraId, nextCameraTab) => {

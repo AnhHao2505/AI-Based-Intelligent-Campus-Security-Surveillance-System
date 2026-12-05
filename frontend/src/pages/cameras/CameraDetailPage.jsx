@@ -332,7 +332,7 @@ export default function CameraDetailPage() {
 		try {
 			const effectiveType = generalForm.cameraType || "RESTRICTED_AREA";
 			const payload = {
-				name: camera?.name || camera?.cameraCode || undefined,
+				name: camera?.cameraCode || undefined,
 				cameraType: effectiveType,
 				areaId: effectiveType === "CORRIDOR" ? null : generalForm.areaId || null,
 				mapBuilding: generalForm.mapBuilding || camera?.mapBuilding || null,

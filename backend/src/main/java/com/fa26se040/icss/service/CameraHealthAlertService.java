@@ -253,7 +253,7 @@ public class CameraHealthAlertService {
             webRecipients.addAll(userRepository.findActiveUsersByRole(Role.FACILITY_MANAGER));
             webRecipients.addAll(userRepository.findActiveUsersByRole(Role.ADMIN));
             webRecipients.addAll(userRepository.findActiveUsersByRole(Role.GUARD));
-            inAppNotificationService.createForUsers(
+            inAppNotificationService.upsertUnreadByReferenceAndType(
                     webRecipients,
                     NotificationType.CAMERA_OFFLINE,
                     title,

@@ -70,12 +70,13 @@ export default function AppLayout({ children }) {
   const location = useLocation();
   const layoutRef = useRef(null);
   const userRole = user?.role || user?.role_type;
-  const isFmOrAdmin = userRole === ROLES.FACILITY_MANAGER || userRole === ROLES.ADMIN;
+  const isFacilityManager = userRole === ROLES.FACILITY_MANAGER;
+  const isFmOrAdmin = isFacilityManager || userRole === ROLES.ADMIN;
   const canReceiveCameraAlerts = isFmOrAdmin || userRole === ROLES.GUARD;
-  const canUseGuardChat = userRole === ROLES.GUARD || userRole === ROLES.FACILITY_MANAGER;
+  const canUseGuardChat = userRole === ROLES.GUARD || isFacilityManager;
 
-  useStompSubscription(isFmOrAdmin ? ESCALATION_TOPIC : null, showEscalationToast);
-  useStompSubscription(isFmOrAdmin ? CRITICAL_NOTICE_TOPIC : null, showCriticalNoticeToast);
+  useStompSubscription(isFacilityManager ? ESCALATION_TOPIC : null, showEscalationToast);
+  useStompSubscription(isFacilityManager ? CRITICAL_NOTICE_TOPIC : null, showCriticalNoticeToast);
   useStompSubscription(canReceiveCameraAlerts ? CAMERA_STATUS_TOPIC : null, handleCameraStatusAlert);
 
   const handleHeadbarStateChange = useCallback((visible, height) => {

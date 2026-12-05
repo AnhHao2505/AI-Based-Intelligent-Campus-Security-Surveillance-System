@@ -154,6 +154,56 @@ public class InAppNotificationService {
         return savedList;
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public List<Notification> upsertUnreadByReferenceAndType(
+            List<User> recipients,
+            NotificationType type,
+            String title,
+            String message,
+            UUID referenceId,
+            String referenceType) {
+        if (recipients == null || recipients.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, User> uniqueRecipients = new LinkedHashMap<>();
+        for (User user : recipients) {
+            if (user != null && user.getId() != null && !adminExcluded(user, type, referenceType)) {
+                uniqueRecipients.putIfAbsent(user.getId(), user);
+            }
+        }
+        if (uniqueRecipients.isEmpty()) {
+            return List.of();
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        List<Notification> toSave = new ArrayList<>();
+        for (User user : uniqueRecipients.values()) {
+            Notification existing = referenceId != null
+                    ? notificationRepository
+                            .findFirstByRecipientIdAndReferenceIdAndTypeAndIsReadFalseOrderByCreatedAtDesc(
+                                    user.getId(), referenceId, type)
+                            .orElse(null)
+                    : null;
+            if (existing != null) {
+                existing.setTitle(title);
+                existing.setMessage(message);
+                existing.setCreatedAt(now);
+                toSave.add(existing);
+            } else {
+                toSave.add(Notification.builder()
+                        .recipient(user)
+                        .type(type)
+                        .title(title)
+                        .message(message)
+                        .referenceId(referenceId)
+                        .referenceType(referenceType)
+                        .isRead(false)
+                        .createdAt(now)
+                        .build());
+            }
+        }
+        return notificationRepository.saveAll(toSave);
+    }
+
     @Transactional(readOnly = true)
     public Page<NotificationResponse> getMyNotifications(String email, Pageable pageable) {
         User user = getUser(email);

@@ -675,6 +675,10 @@ export function SecuritySurveillancePage() {
 	useEffect(() => {
 		cameraAreaByCodeRef.current = cameraAreaByCode;
 	}, [cameraAreaByCode]);
+	const cameraTitleByCodeRef = useRef(cameraTitleByCode);
+	useEffect(() => {
+		cameraTitleByCodeRef.current = cameraTitleByCode;
+	}, [cameraTitleByCode]);
 
 	const flashTimeoutRef = useRef(null);
 	const notificationTimeoutRef = useRef(null);
@@ -1214,8 +1218,11 @@ export function SecuritySurveillancePage() {
 															message: cleanIncidentMessage(
 																update.resolutionNotes,
 																update.eventType || a.eventType,
-																a.cameraName,
+																cameraTitleByCodeRef.current[a.camCodeClean] ||
+																	cameraAreaByCodeRef.current[a.camCodeClean] ||
+																	"",
 																a.cameraCode,
+																a.rawCameraName,
 															),
 														}
 													: {}),
@@ -1247,10 +1254,13 @@ export function SecuritySurveillancePage() {
 								);
 							});
 							if (update.repeatAlert) {
-								playAlertSound([
-									update.repeatEventId ||
-										`${update.incidentId}:repeat:${Date.now()}`,
-								]);
+								const repeatCamKey = (update.cameraCode || "cam")
+									.toLowerCase()
+									.replace(/[^a-z0-9_-]/g, "");
+								playAlertSound(
+									[update.repeatEventId || `${update.incidentId}:repeat`],
+									`${repeatCamKey}|${update.eventType || "ALERT"}`,
+								);
 							}
 							setEvidenceModalAlert((prev) => {
 								if (
@@ -1271,8 +1281,11 @@ export function SecuritySurveillancePage() {
 													message: cleanIncidentMessage(
 														update.resolutionNotes,
 														update.eventType || prev.eventType,
-														prev.cameraName,
+														cameraTitleByCodeRef.current[prev.camCodeClean] ||
+															cameraAreaByCodeRef.current[prev.camCodeClean] ||
+															"",
 														prev.cameraCode,
+														prev.rawCameraName,
 													),
 												}
 											: {}),
@@ -1502,7 +1515,7 @@ export function SecuritySurveillancePage() {
 			triggerNotification("Đã ghi nhận sự cố");
 		} catch (err) {
 			console.warn("Lỗi khi ghi nhận sự cố:", err);
-			triggerNotification("Đã ghi nhận sự cố");
+			triggerNotification("Không thể lưu trạng thái ghi nhận lên máy chủ.");
 		}
 	};
 
@@ -1530,7 +1543,7 @@ export function SecuritySurveillancePage() {
 			triggerNotification("Đã ghi nhận tất cả sự cố");
 		} catch (err) {
 			console.warn("Lỗi khi ghi nhận tất cả sự cố:", err);
-			triggerNotification("Đã ghi nhận tất cả sự cố");
+			triggerNotification("Không thể lưu trạng thái ghi nhận lên máy chủ.");
 		}
 	};
 
