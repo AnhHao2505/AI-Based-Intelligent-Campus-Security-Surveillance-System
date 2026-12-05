@@ -34,6 +34,56 @@
   box-shadow: var(--theme-card-shadow);
 }
 
+.notif-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--theme-border);
+  background: var(--theme-bg-surface-elevated);
+}
+
+.notif-toolbar__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.notif-filter-pill,
+.notif-cat-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-bg-surface);
+  color: var(--theme-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.notif-filter-pill:hover:not(.notif-filter-pill--active),
+.notif-cat-pill:hover:not(.notif-cat-pill--active) {
+  border-color: var(--theme-border-hover);
+  color: var(--theme-text-primary);
+}
+
+.notif-filter-pill--active {
+  background: var(--brand-subtle);
+  color: var(--brand-text);
+  border-color: var(--brand-border);
+}
+
+.notif-cat-pill--active {
+  background: var(--theme-text-primary);
+  color: var(--theme-bg-surface);
+  border-color: var(--theme-text-primary);
+}
+
 /* Card Header */
 
 /* "Đánh dấu đã đọc tất cả" button */

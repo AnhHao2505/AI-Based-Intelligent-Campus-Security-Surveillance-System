@@ -1,12 +1,10 @@
 import { useState, useEffect, useMemo } from "react";
 import { X, Loader } from "lucide-react";
-import { createCamera } from "../services/cameraService";
+import { createCamera, fetchNextCameraCode } from "../services/cameraService";
 import { getAllAreas } from "../services/areaService";
 import {
-	CAMERA_TYPE_OPTIONS,
+	extractAreaLevelKey,
 	filterAreasForCameraType,
-	normalizeCorridorCameraName,
-	stripCorridorPrefix,
 } from "../utils/campusCameraHelpers";
 import { DEFAULT_BUILDINGS_META } from "../data/campusIndoor3dData";
 import "../styles/cameraShared.css";
@@ -29,9 +27,9 @@ export default function CameraCreateModal({
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState(null);
 	const [availableAreas, setAvailableAreas] = useState([]);
+	const [predictedCode, setPredictedCode] = useState("");
 	const [placeOnMapAfterCreate, setPlaceOnMapAfterCreate] = useState(true);
 	const [formData, setFormData] = useState({
-		name: "",
 		cameraType: "RESTRICTED_AREA",
 		areaId: defaultAreaId || "",
 		mapBuilding: "Tòa Epsilon",
@@ -41,7 +39,6 @@ export default function CameraCreateModal({
 	useEffect(() => {
 		if (isOpen) {
 			setFormData({
-				name: "",
 				cameraType: "RESTRICTED_AREA",
 				areaId: defaultAreaId || "",
 				mapBuilding: "Tòa Epsilon",
@@ -49,6 +46,13 @@ export default function CameraCreateModal({
 			});
 			setPlaceOnMapAfterCreate(true);
 			setError(null);
+			fetchNextCameraCode()
+				.then((code) => {
+					if (typeof code === "string" && code.trim()) {
+						setPredictedCode(code.trim());
+					}
+				})
+				.catch(() => setPredictedCode(""));
 			getAllAreas({ isActive: true })
 				.then((list) => {
 					const items = Array.isArray(list) ? list : [];
@@ -58,14 +62,13 @@ export default function CameraCreateModal({
 						return locA.localeCompare(locB, "vi");
 					});
 					setAvailableAreas(items);
-					const restrictedItems = filterAreasForCameraType(
-						items,
-						"RESTRICTED_AREA",
-					);
-					if (!defaultAreaId && restrictedItems.length > 0) {
+					if (!defaultAreaId && items.length > 0) {
+						const first = items[0];
+						const lvl = extractAreaLevelKey(first);
 						setFormData((prev) => ({
 							...prev,
-							areaId: prev.areaId || restrictedItems[0].id,
+							cameraType: lvl === "PUBLIC" ? "PUBLIC_AREA" : "RESTRICTED_AREA",
+							areaId: prev.areaId || first.id,
 						}));
 					}
 				})
@@ -73,30 +76,42 @@ export default function CameraCreateModal({
 		}
 	}, [isOpen, defaultAreaId, defaultBuilding, defaultFloor]);
 
-	const filteredAreas = useMemo(
-		() => filterAreasForCameraType(availableAreas, formData.cameraType),
-		[availableAreas, formData.cameraType],
-	);
+	const roomAreas = useMemo(() => availableAreas || [], [availableAreas]);
 
 	if (!isOpen) return null;
 
 	const isCorridorType = formData.cameraType === "CORRIDOR";
 
-	const handleTypeChange = (nextType) => {
-		const nextFiltered = filterAreasForCameraType(availableAreas, nextType);
+	const handleTypeChange = (mode) => {
+		if (mode === "CORRIDOR") {
+			setFormData((prev) => ({
+				...prev,
+				cameraType: "CORRIDOR",
+				areaId: "",
+			}));
+			return;
+		}
+		const firstArea = roomAreas[0];
+		const lvl = extractAreaLevelKey(firstArea);
 		setFormData((prev) => ({
 			...prev,
-			cameraType: nextType,
-			areaId: nextType === "CORRIDOR" ? "" : nextFiltered[0]?.id || "",
-			name:
-				nextType === "CORRIDOR"
-					? normalizeCorridorCameraName(prev.name)
-					: prev.name,
+			cameraType: lvl === "PUBLIC" ? "PUBLIC_AREA" : "RESTRICTED_AREA",
+			areaId: firstArea?.id || "",
 		}));
 	};
 
 	const handleChange = (e) => {
 		const { name, value } = e.target;
+		if (name === "areaId") {
+			const matched = roomAreas.find((a) => String(a.id) === String(value));
+			const lvl = extractAreaLevelKey(matched);
+			setFormData((prev) => ({
+				...prev,
+				areaId: value,
+				cameraType: lvl === "PUBLIC" ? "PUBLIC_AREA" : "RESTRICTED_AREA",
+			}));
+			return;
+		}
 		setFormData((prev) => ({ ...prev, [name]: value }));
 	};
 
@@ -105,12 +120,7 @@ export default function CameraCreateModal({
 		setLoading(true);
 		setError(null);
 
-		const effectiveName = isCorridorType
-			? normalizeCorridorCameraName(formData.name)
-			: formData.name.trim();
-
 		const payload = {
-			name: effectiveName,
 			cameraType: formData.cameraType,
 			areaId: isCorridorType ? null : formData.areaId ? formData.areaId : null,
 			...(isCorridorType
@@ -144,7 +154,14 @@ export default function CameraCreateModal({
 		<div className="modal-overlay">
 			<div className="modal-container">
 				<div className="modal-header">
-					<h2>Thêm camera mới</h2>
+					<div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+						<h2>Thêm camera mới</h2>
+						{predictedCode && (
+							<span className="cam-predicted-code-pill">
+								Mã camera dự kiến: <strong>{predictedCode}</strong>
+							</span>
+						)}
+					</div>
 					<button
 						className="modal-close"
 						onClick={onClose}
@@ -163,92 +180,51 @@ export default function CameraCreateModal({
 					<div className="form-grid">
 						<div className="form-group col-span-2">
 							<label>
-								Loại vị trí đặt camera & Chế độ AI{" "}
-								<span className="required">*</span>
+								Vị trí đặt camera <span className="required">*</span>
 							</label>
-							<div className="cam-type-selector-grid">
-								{CAMERA_TYPE_OPTIONS.map((opt) => (
-									<button
-										key={opt.value}
-										type="button"
-										className={`cam-type-option-btn ${
-											formData.cameraType === opt.value
-												? "cam-type-option-btn--active"
-												: ""
-										}`}
-										onClick={() => handleTypeChange(opt.value)}
-										disabled={loading}
-									>
-										<span className="cam-type-option-btn__title">
-											{opt.label}
-										</span>
-										<span className="cam-type-option-btn__sub">
-											{opt.aiModeLabel}
-										</span>
-									</button>
-								))}
-							</div>
-						</div>
-
-						<div className="form-group col-span-2">
-							<label htmlFor="name">
-								Tên camera <span className="required">*</span>
-							</label>
-							{isCorridorType ? (
-								<div className="cam-corridor-prefix-input">
-									<span className="cam-corridor-prefix-input__addon">
-										Hành lang
-									</span>
-									<input
-										type="text"
-										id="name"
-										name="name"
-										value={stripCorridorPrefix(formData.name)}
-										onChange={(e) => {
-											const raw = e.target.value;
-											setFormData((prev) => ({
-												...prev,
-												name: raw.trim()
-													? `Hành lang ${stripCorridorPrefix(raw)}`
-													: "",
-											}));
-										}}
-										placeholder="Ví dụ: Cánh Đông Tầng 1"
-										required
-										disabled={loading}
-									/>
-								</div>
-							) : (
-								<input
-									type="text"
-									id="name"
-									name="name"
-									value={formData.name}
-									onChange={handleChange}
-									placeholder="Ví dụ: Camera Phòng Lab 301"
-									required
+							<div className="cam-type-selector-grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
+								<button
+									type="button"
+									className={`cam-type-option-btn ${
+										!isCorridorType ? "cam-type-option-btn--active" : ""
+									}`}
+									onClick={() => handleTypeChange("ROOM")}
 									disabled={loading}
-								/>
-							)}
+								>
+									<span className="cam-type-option-btn__title">Trong phòng</span>
+									<span className="cam-type-option-btn__sub">Tự động nhận AI theo cấp phòng</span>
+								</button>
+								<button
+									type="button"
+									className={`cam-type-option-btn ${
+										isCorridorType ? "cam-type-option-btn--active" : ""
+									}`}
+									onClick={() => handleTypeChange("CORRIDOR")}
+									disabled={loading}
+								>
+									<span className="cam-type-option-btn__title">Hành lang</span>
+									<span className="cam-type-option-btn__sub">AI giờ giới nghiêm</span>
+								</button>
+							</div>
 						</div>
 
 						{!isCorridorType ? (
 							<div className="form-group col-span-2">
 								<label htmlFor="areaId">
-									Khu vực phân công (
+									Khu vực phụ trách (
 									{formData.cameraType === "PUBLIC_AREA"
-										? "Cấp 1 · Công khai"
-										: "Cấp 2 & 3 · Hạn chế"}
+										? "Công khai · AI giờ giới nghiêm"
+										: "Hạn chế · AI 24/7"}
 									) <span className="required">*</span>
 								</label>
 								<AreaSelectWithFilter
 									id="areaId"
 									name="areaId"
-									areas={filteredAreas}
+									areas={filterAreasForCameraType(roomAreas, formData.cameraType).length ? roomAreas : roomAreas}
 									value={formData.areaId}
 									onChange={handleChange}
-									showLevelFilter={formData.cameraType === "RESTRICTED_AREA"}
-									showLevelTag={formData.cameraType === "RESTRICTED_AREA"}
+									showLevelFilter
+									showLevelTag
 									groupByLocation
 									placeholder="-- Chọn khu vực --"
 									placeholderDisabled

@@ -4,16 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import {
-	BOUNDARY_WALL_HEIGHT,
-	BUILDING_ALL_FLOORS_WALL_HEIGHT,
-	FLOOR_ELEVATION_STEP,
-	FLOOR_SLAB_HEIGHT,
-	INTERIOR_WALL_HEIGHT,
 	OPENFREEMAP_STYLE_URL,
-	OVERVIEW_WALL_HEIGHT,
-	buildVector3dLayers,
 	collectWeldedDragExclusion,
-	createDefaultGeometryStore,
 	resolveBestSnapTarget,
 } from "../campusIndoor3dData.js";
 import { resolveToolSwitchDraftAction } from "../../utils/studioToolDraftHelper.js";

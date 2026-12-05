@@ -329,12 +329,6 @@ export default function AuditLogPage() {
 		loadAuditLogs(0);
 	}, [loadAuditLogs]);
 
-	const handleFilterByCorrelation = (correlationId) => {
-		if (!correlationId) return;
-		setFilterCorrelationId(correlationId);
-		loadAuditLogs(0, correlationId);
-	};
-
 	const handleClearCorrelationFilter = () => {
 		setFilterCorrelationId("");
 		loadAuditLogs(0, "");
@@ -673,7 +667,7 @@ export default function AuditLogPage() {
 					{(code || name) && (
 						<div className="audit-detail-row">
 							<span className="audit-row-label">Camera:</span>
-							<strong>{[code, name].filter(Boolean).join(" – ")}</strong>
+							<strong>{code || name}</strong>
 						</div>
 					)}
 					{oldCam.cameraType !== newCam.cameraType && (

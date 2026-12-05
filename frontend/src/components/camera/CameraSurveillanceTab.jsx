@@ -1,9 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Scan, Layers } from "lucide-react";
 import WebRtcPlayer from "../video/WebRtcPlayer";
-import {
-	formatCameraTileTitle,
-} from "../../utils/cameraGridHelpers";
+import { formatCameraTileTitle } from "../../utils/cameraGridHelpers";
 import {
 	computePolygonCentroid,
 	resolveRoiModalSnapshot,
@@ -25,7 +23,11 @@ export default function CameraSurveillanceTab({ camera, onOpenRoiEditor }) {
 			const w = videoEl.videoWidth;
 			const h = videoEl.videoHeight;
 			if (w > 0 && h > 0) {
-				setVideoDims((prev) => (prev && prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+				setVideoDims((prev) =>
+					prev && prev.width === w && prev.height === h
+						? prev
+						: { width: w, height: h },
+				);
 			}
 		};
 		update();
@@ -54,7 +56,11 @@ export default function CameraSurveillanceTab({ camera, onOpenRoiEditor }) {
 		onOpenRoiEditor(snapshotMeta);
 	};
 
-	const renderRoiSvgElements = (width = 1920, height = 1080, preserveAspectRatio = "none") => (
+	const renderRoiSvgElements = (
+		width = 1920,
+		height = 1080,
+		preserveAspectRatio = "none",
+	) => (
 		<svg
 			viewBox={`0 0 ${width} ${height}`}
 			preserveAspectRatio={preserveAspectRatio}
@@ -154,7 +160,7 @@ export default function CameraSurveillanceTab({ camera, onOpenRoiEditor }) {
 								ref={playerRef}
 								streamPath={cleanStreamPath}
 								cameraCode={rawCameraCode}
-								cameraName={camera?.name || "Camera"}
+								cameraName={formatCameraTileTitle(camera)}
 								displayLabel={formatCameraTileTitle(camera)}
 								enabled={Boolean(rawCameraCode)}
 								host={
@@ -181,7 +187,11 @@ export default function CameraSurveillanceTab({ camera, onOpenRoiEditor }) {
 										}}
 									>
 										{videoDims
-											? renderRoiSvgElements(videoDims.width, videoDims.height, "xMidYMid meet")
+											? renderRoiSvgElements(
+													videoDims.width,
+													videoDims.height,
+													"xMidYMid meet",
+												)
 											: renderRoiSvgElements(1920, 1080)}
 									</div>
 								)}
@@ -230,7 +240,7 @@ export default function CameraSurveillanceTab({ camera, onOpenRoiEditor }) {
 							<Layers size={14} />
 							{totalRoiCount > 0
 								? `${totalRoiCount} vùng giám sát`
-								: "Chưa có vùng ROI (cần 1–10 vùng)"}
+								: "Chưa có vùng ROI"}
 						</span>
 					</div>
 				</div>

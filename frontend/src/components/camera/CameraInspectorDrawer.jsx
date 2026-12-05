@@ -26,7 +26,6 @@ import {
 	extractAreaLevelKey,
 	extractCameraAreaInfo,
 	isStreamConfigDirty,
-	normalizeCorridorCameraName,
 } from "../../utils/campusCameraHelpers";
 import RoiEditorModal from "./RoiEditorModal";
 import CameraGeneralTab from "./CameraGeneralTab";
@@ -54,9 +53,6 @@ export default function CameraInspectorDrawer({
 	onCameraLoaded,
 	onCameraMutated,
 	onCameraDeleted,
-	onFocusAreaOnMap,
-	onRequestPickAreaOnMap,
-	isPickingAreaOnMap = false,
 	pickedAreaOverride = null,
 	onConsumePickedAreaOverride,
 	mapPlacement = null,
@@ -193,15 +189,25 @@ export default function CameraInspectorDrawer({
 		);
 	}, [liveOperationalStatus, liveStatus]);
 
-	// Apply 3D map room pick override to generalForm
+	// Apply 2D map room/corridor pick override to generalForm
 	useEffect(() => {
-		if (!pickedAreaOverride?.id) return;
-		const matchedArea = availableAreas.find(
-			(a) => String(a.id) === String(pickedAreaOverride.id),
-		);
-		const levelKey = extractAreaLevelKey(matchedArea || pickedAreaOverride);
-		const nextType =
-			levelKey === "PUBLIC" ? "PUBLIC_AREA" : "RESTRICTED_AREA";
+		if (!pickedAreaOverride) return;
+		const isCorridorPick = pickedAreaOverride.cameraType === "CORRIDOR";
+		const matchedArea =
+			!isCorridorPick && pickedAreaOverride.id
+				? availableAreas.find(
+						(a) => String(a.id) === String(pickedAreaOverride.id),
+				  )
+				: null;
+		const levelKey = isCorridorPick
+			? ""
+			: extractAreaLevelKey(matchedArea || pickedAreaOverride);
+		const nextType = isCorridorPick
+			? "CORRIDOR"
+			: levelKey === "PUBLIC"
+				? "PUBLIC_AREA"
+				: "RESTRICTED_AREA";
+		const nextAreaId = isCorridorPick ? "" : pickedAreaOverride.id || "";
 		const originalAreaId = String(
 			camera?.areaId ||
 				camera?.assignedArea?.id ||
@@ -215,17 +221,17 @@ export default function CameraInspectorDrawer({
 				: "RESTRICTED_AREA");
 		const scopeChanged =
 			nextType !== originalCameraType ||
-			String(pickedAreaOverride.id) !== originalAreaId;
+			(!isCorridorPick && String(nextAreaId) !== originalAreaId);
 
 		setGeneralForm((prev) => ({
 			...prev,
 			cameraType: nextType,
-			areaId: pickedAreaOverride.id,
+			areaId: nextAreaId,
 		}));
 		setActiveTab("general");
 		onEditScopeChange?.({
 			cameraType: nextType,
-			areaId: pickedAreaOverride.id,
+			areaId: isCorridorPick ? null : nextAreaId || null,
 			scopeChanged,
 			preservePendingLocation: Boolean(pickedAreaOverride.skipClearPendingLocation),
 		});
@@ -271,6 +277,7 @@ export default function CameraInspectorDrawer({
 
 	const handleStartStream = async () => {
 		setStartingStream(true);
+		setTestResult(null);
 		try {
 			// Tự động lưu cấu hình mới nếu form đang dirty trước khi kích hoạt stream
 			if (isStreamDirty) {
@@ -287,22 +294,27 @@ export default function CameraInspectorDrawer({
 				}
 				await upsertStreamConfig(cameraId, payload);
 				setStreamForm((prev) => ({ ...prev, credentialRef: "" }));
-				toast.info("Đã lưu cấu hình RTSP mới. Đang khởi động luồng video...");
 			}
 
 			const res = await startStream(cameraId);
 			if (res?.success) {
 				setCamera((prev) => ({ ...prev, operationalStatus: "ONLINE" }));
 				if (res?.aiWorkerRunning === false) {
-					toast.warning(
-						res?.message ||
+					setTestResult({
+						success: true,
+						variant: "warning",
+						message:
+							res?.message ||
 							"Đã bật Stream (Cảnh báo: AI chưa chạy).",
-					);
+					});
 				} else {
-					toast.success(
-						res?.message ||
+					setTestResult({
+						success: true,
+						variant: "success",
+						message:
+							res?.message ||
 							"Đã bật Stream trực tiếp. Camera chuyển sang ONLINE.",
-					);
+					});
 				}
 				onCameraMutated?.();
 				await loadCameraDetails();
@@ -311,11 +323,19 @@ export default function CameraInspectorDrawer({
 					...prev,
 					operationalStatus: res?.operationalStatus || "OFFLINE",
 				}));
-				toast.error(res?.message || "Không thể kết nối Stream trực tiếp.");
+				setTestResult({
+					success: false,
+					variant: "error",
+					message: res?.message || "Không thể kết nối Stream trực tiếp.",
+				});
 				onCameraMutated?.();
 			}
 		} catch (err) {
-			toast.error(err?.message || "Không thể kết nối Stream trực tiếp.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err?.message || "Không thể kết nối Stream trực tiếp.",
+			});
 		} finally {
 			setStartingStream(false);
 		}
@@ -323,17 +343,30 @@ export default function CameraInspectorDrawer({
 
 	const handleStopStream = async () => {
 		setStoppingStream(true);
+		setTestResult(null);
 		try {
 			const res = await stopStream(cameraId);
 			if (res?.success) {
 				setCamera((prev) => ({ ...prev, operationalStatus: "OFFLINE" }));
-				toast.success("Đã ngắt Stream trực tiếp. Camera chuyển sang OFFLINE.");
+				setTestResult({
+					success: true,
+					variant: "success",
+					message: "Đã ngắt Stream trực tiếp. Camera chuyển sang OFFLINE.",
+				});
 				onCameraMutated?.();
 			} else {
-				toast.error(res?.message || "Không thể ngắt Stream trực tiếp.");
+				setTestResult({
+					success: false,
+					variant: "error",
+					message: res?.message || "Không thể ngắt Stream trực tiếp.",
+				});
 			}
 		} catch (err) {
-			toast.error(err?.message || "Không thể ngắt Stream trực tiếp.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err?.message || "Không thể ngắt Stream trực tiếp.",
+			});
 		} finally {
 			setStoppingStream(false);
 		}
@@ -363,12 +396,8 @@ export default function CameraInspectorDrawer({
 		setSaving(true);
 		try {
 			const effectiveType = generalForm.cameraType || "RESTRICTED_AREA";
-			const effectiveName =
-				effectiveType === "CORRIDOR"
-					? normalizeCorridorCameraName(generalForm.name)
-					: (generalForm.name || "").trim();
 			const updated = await updateCamera(cameraId, {
-				name: effectiveName,
+				name: camera?.cameraCode || undefined,
 				cameraType: effectiveType,
 				areaId: effectiveType === "CORRIDOR" ? null : generalForm.areaId || null,
 				...(pendingEditLocation
@@ -405,6 +434,7 @@ export default function CameraInspectorDrawer({
 	const handleStreamSubmit = async (e) => {
 		e.preventDefault();
 		setSaving(true);
+		setTestResult(null);
 		try {
 			const payload = {
 				host: streamForm.host ? streamForm.host.trim() : "",
@@ -419,11 +449,19 @@ export default function CameraInspectorDrawer({
 			}
 			await upsertStreamConfig(cameraId, payload);
 			setStreamForm((prev) => ({ ...prev, credentialRef: "" }));
-			toast.success("Đã lưu cấu hình stream!");
 			await loadCameraDetails();
+			setTestResult({
+				success: true,
+				variant: "success",
+				message: "Đã lưu cấu hình stream!",
+			});
 			onCameraMutated?.();
 		} catch (err) {
-			toast.error(err?.message || "Lưu cấu hình stream thất bại.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err?.message || "Lưu cấu hình stream thất bại.",
+			});
 		} finally {
 			setSaving(false);
 		}
@@ -553,7 +591,10 @@ export default function CameraInspectorDrawer({
 							role="tab"
 							aria-selected={activeTab === "general"}
 							className={`cam-inspector-tab ${activeTab === "general" ? "cam-inspector-tab--active" : ""}`}
-							onClick={() => setActiveTab("general")}
+							onClick={() => {
+								setTestResult(null);
+								setActiveTab("general");
+							}}
 						>
 							<Info size={14} />
 							<span>Thông tin</span>
@@ -575,7 +616,10 @@ export default function CameraInspectorDrawer({
 							role="tab"
 							aria-selected={activeTab === "surveillance"}
 							className={`cam-inspector-tab ${activeTab === "surveillance" ? "cam-inspector-tab--active" : ""}`}
-							onClick={() => setActiveTab("surveillance")}
+							onClick={() => {
+								setTestResult(null);
+								setActiveTab("surveillance");
+							}}
 						>
 							<Layers size={14} />
 							<span>Vùng phát hiện xâm nhập</span>

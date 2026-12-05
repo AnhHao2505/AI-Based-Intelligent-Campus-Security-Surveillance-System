@@ -11,12 +11,24 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
 public interface NotificationRepository extends JpaRepository<Notification, UUID> {
 
        Page<Notification> findByRecipientIdOrderByCreatedAtDesc(UUID recipientId, Pageable pageable);
+
+       @Query("SELECT n FROM Notification n WHERE n.recipient.id = :recipientId " +
+                     "AND (:isRead IS NULL OR n.isRead = :isRead) " +
+                     "AND (:filterByTypes = false OR n.type IN :types) " +
+                     "ORDER BY n.createdAt DESC")
+       Page<Notification> findFilteredNotifications(
+                     @Param("recipientId") UUID recipientId,
+                     @Param("isRead") Boolean isRead,
+                     @Param("filterByTypes") boolean filterByTypes,
+                     @Param("types") java.util.Collection<NotificationType> types,
+                     Pageable pageable);
 
        long countByRecipientIdAndIsReadFalse(UUID recipientId);
 
@@ -28,6 +40,9 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
         */
        boolean existsByReferenceIdAndTypeAndCreatedAtGreaterThanEqual(UUID referenceId, NotificationType type,
                      java.time.OffsetDateTime from);
+
+       Optional<Notification> findFirstByRecipientIdAndReferenceIdAndTypeAndIsReadFalseOrderByCreatedAtDesc(
+                     UUID recipientId, UUID referenceId, NotificationType type);
 
        @Modifying(clearAutomatically = true, flushAutomatically = true)
        @Query("UPDATE Notification n SET n.isRead = true, n.readAt = :now " +

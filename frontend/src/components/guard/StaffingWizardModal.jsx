@@ -173,7 +173,7 @@ export default function StaffingWizardModal({
 
       const targetId = defaultTeamId || (teams.length > 0 ? teams[0].id : '');
       if (targetId) {
-        handleSelectTeam(targetId);
+        handleSelectTeamRef.current(targetId);
       }
 
       // Mặc định từ hôm nay đến Chủ Nhật tuần này (nếu tuần này còn ca chưa qua giờ), ngược lại chọn tuần tới
@@ -200,6 +200,7 @@ export default function StaffingWizardModal({
     return guards.filter((g) => g.teamId === activeTeam.id || g.team?.id === activeTeam.id);
   }, [activeTeam, guards]);
 
+  const handleSelectTeamRef = React.useRef(null);
   const handleSelectTeam = (teamId) => {
     setSelectedTeamId(teamId);
     const team = teams.find((t) => t.id === teamId);
@@ -229,6 +230,7 @@ export default function StaffingWizardModal({
       setHasSundayCustom(team.hasSundayCustom ?? pat?.hasSundayCustom ?? pat?.hasWeekendCustom ?? true);
     }
   };
+  handleSelectTeamRef.current = handleSelectTeam;
 
   const handleStartDateChange = (val) => {
     setStartDate(val);

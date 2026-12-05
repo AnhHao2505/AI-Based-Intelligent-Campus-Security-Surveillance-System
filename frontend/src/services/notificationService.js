@@ -9,10 +9,16 @@ export const notificationService = {
    * @param {Object} params - { page, size }
    * @returns {Promise<Object>} Page object chứa content, totalElements, totalPages,...
    */
-  async getMyNotifications({ page = 0, size = 20 } = {}) {
+  async getMyNotifications({ page = 0, size = 20, isRead, category } = {}) {
     const query = new URLSearchParams();
     query.append('page', page);
     query.append('size', size);
+    if (typeof isRead === 'boolean') {
+      query.append('isRead', String(isRead));
+    }
+    if (category && category !== 'ALL') {
+      query.append('category', category);
+    }
     return await apiGet(`/api/notifications/my?${query.toString()}`);
   },
 

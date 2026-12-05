@@ -92,3 +92,11 @@
   }
 }
 
+/* Top-right Sonner toaster: tracks Headbar offset & clears page toolbar buttons (+ Thêm khu vực / + Thêm camera) */
+[data-sonner-toaster][data-y-position="top"][data-x-position="right"] {
+  top: calc(var(--headbar-offset, 0px) + 74px) !important;
+  right: 18px !important;
+  z-index: 450 !important;
+  transition: top 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+

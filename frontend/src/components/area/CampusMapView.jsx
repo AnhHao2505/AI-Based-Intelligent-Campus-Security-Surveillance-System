@@ -43,7 +43,10 @@ import {
 	validateAreaName,
 } from "../../utils/areaHelpers";
 import { createArea, updateArea } from "../../services/areaService";
-import { createCamera } from "../../services/cameraService";
+import {
+	createCamera,
+	fetchNextCameraCode,
+} from "../../services/cameraService";
 import "../../styles/cameraShared.css";
 import {
 	DEFAULT_BUILDINGS_META,
@@ -83,8 +86,6 @@ import {
 	buildCameraMapMarkersGeoJSON,
 	extractAreaLevelKey,
 	extractCameraAreaInfo,
-	normalizeCorridorCameraName,
-	stripCorridorPrefix,
 } from "../../utils/campusCameraHelpers";
 import "../../styles/CampusMapView.css";
 
@@ -169,7 +170,7 @@ function stopMapEvent(e) {
  * Trích xuất tọa độ thực tế từ CSDL.
  * Tuyệt đối không dùng heuristic tên gọi, không bịa tọa độ giả định.
  */
-export function getValidCoordinates(area) {
+function getValidCoordinates(area) {
 	if (!area || area.centerLatitude == null || area.centerLongitude == null) {
 		return null;
 	}
@@ -197,7 +198,7 @@ export default function CampusMapView({
 	cameraStatsByArea = {},
 	selectedCameraId = null,
 	onSelectArea,
-	onSelectCameraBadge = null,
+	onSelectCameraBadge: _onSelectCameraBadge = null,
 	pickingCameraArea = false,
 	onCancelPickCameraArea = null,
 	onAreaPickedForCamera = null,
@@ -214,7 +215,7 @@ export default function CampusMapView({
 	canDragCameraPin = true,
 	rightDrawerContent = null,
 	isAdmin = false,
-	isFacilityManager = false,
+	isFacilityManager: _isFacilityManager = false,
 	onAreaUpdated,
 	buildingsList = [],
 	selectedBuilding = "ALL",
@@ -259,6 +260,13 @@ export default function CampusMapView({
 	const [createCamPinDraft, setCreateCamPinDraft] = useState(null); // { lng, lat, building, floorOrder }
 	const [creatingCamLoading, setCreatingCamLoading] = useState(false);
 	const [createCamError, setCreateCamError] = useState(null);
+	const [predictedCamCode, setPredictedCamCode] = useState("");
+
+	useEffect(() => {
+		if (!createCamError) return undefined;
+		const timer = setTimeout(() => setCreateCamError(null), 5000);
+		return () => clearTimeout(timer);
+	}, [createCamError]);
 
 	useEffect(() => {
 		const refreshGeometry = () => setGeometryStore(loadGeometryStore());
@@ -478,20 +486,43 @@ export default function CampusMapView({
 	const justDraggedPinRef = useRef(false);
 
 	useEffect(() => {
-		if (
-			!pickingCameraLocation ||
-			typeof onCancelPickCameraLocation !== "function"
-		) {
+		const isHandlingEscape =
+			(pickingCameraLocation &&
+				typeof onCancelPickCameraLocation === "function") ||
+			(isCreatingCamera && typeof onCancelCreateCamera === "function") ||
+			(isCreatingArea && typeof onCancelCreateArea === "function");
+		if (!isHandlingEscape) {
 			return undefined;
 		}
 		const handleKeyDown = (ev) => {
-			if (ev.key === "Escape") {
+			if (ev.key !== "Escape") return;
+			if (
+				pickingCameraLocation &&
+				typeof onCancelPickCameraLocation === "function"
+			) {
 				onCancelPickCameraLocation();
+				return;
+			}
+			if (isCreatingCamera && typeof onCancelCreateCamera === "function") {
+				setCreateCamPinDraft(null);
+				setCreateCamError(null);
+				onCancelCreateCamera();
+				return;
+			}
+			if (isCreatingArea && typeof onCancelCreateArea === "function") {
+				onCancelCreateArea();
 			}
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [pickingCameraLocation, onCancelPickCameraLocation]);
+	}, [
+		pickingCameraLocation,
+		onCancelPickCameraLocation,
+		isCreatingCamera,
+		onCancelCreateCamera,
+		isCreatingArea,
+		onCancelCreateArea,
+	]);
 
 	const cameraMapLayers = useMemo(
 		() =>
@@ -507,11 +538,7 @@ export default function CampusMapView({
 					isCreatingCamera && createCamPinDraft
 						? {
 								...createCamPinDraft,
-								name:
-									createCamForm.cameraType === "CORRIDOR"
-										? normalizeCorridorCameraName(createCamForm.name) ||
-											"Hành lang mới"
-										: createCamForm.name || "Camera mới",
+								name: "Camera mới",
 							}
 						: null,
 			}),
@@ -524,8 +551,6 @@ export default function CampusMapView({
 			floorGapStep,
 			isCreatingCamera,
 			createCamPinDraft,
-			createCamForm.cameraType,
-			createCamForm.name,
 		],
 	);
 
@@ -988,10 +1013,18 @@ export default function CampusMapView({
 			prevIsCreatingCamRef.current = false;
 			setCreateCamPinDraft(null);
 			setCreateCamError(null);
+			setPredictedCamCode("");
 			return;
 		}
 		if (prevIsCreatingCamRef.current) return;
 		prevIsCreatingCamRef.current = true;
+		fetchNextCameraCode()
+			.then((code) => {
+				if (typeof code === "string" && code.trim()) {
+					setPredictedCamCode(code.trim());
+				}
+			})
+			.catch(() => setPredictedCamCode(""));
 
 		let initialType = "RESTRICTED_AREA";
 		let initialArea = null;
@@ -1046,7 +1079,13 @@ export default function CampusMapView({
 			skipNextAreaFlyRef.current = false;
 			return;
 		}
-		if (isCreatingArea || isCreatingCamera || isEditingCoords || pickingCameraLocation) return;
+		if (
+			isCreatingArea ||
+			isCreatingCamera ||
+			isEditingCoords ||
+			pickingCameraLocation
+		)
+			return;
 		const area = areas.find((a) => a.id === selectedAreaId);
 		if (!area) return;
 		const matchedBld = DEFAULT_BUILDINGS_META.find((b) =>
@@ -1092,7 +1131,13 @@ export default function CampusMapView({
 			skipNextCameraFlyRef.current = false;
 			return;
 		}
-		if (isCreatingArea || isCreatingCamera || isEditingCoords || pickingCameraLocation) return;
+		if (
+			isCreatingArea ||
+			isCreatingCamera ||
+			isEditingCoords ||
+			pickingCameraLocation
+		)
+			return;
 		const cam = cameras.find((c) => c.id === selectedCameraId);
 		if (!cam) return;
 
@@ -1145,60 +1190,24 @@ export default function CampusMapView({
 		pickingCameraLocation,
 	]);
 
-	const handleCreateCamTypeChange = (nextType) => {
-		const currentArea = areas.find(
-			(a) => String(a.id) === String(createCamForm.areaId),
-		);
-		const currentIsPublic =
-			currentArea && extractAreaLevelKey(currentArea) === "PUBLIC";
-		const keepCurrentArea =
-			nextType !== "CORRIDOR" &&
-			currentArea &&
-			((nextType === "PUBLIC_AREA" && currentIsPublic) ||
-				(nextType === "RESTRICTED_AREA" && !currentIsPublic));
-
-		setCreateCamForm((prev) => ({
-			...prev,
-			cameraType: nextType,
-			areaId: keepCurrentArea ? prev.areaId : "",
-		}));
-		if (!keepCurrentArea) {
-			setCreateCamPinDraft(null);
-		}
-		setCreateCamError(null);
-	};
-
 	const isCreateCamIncomplete = useMemo(() => {
 		const isCorr = createCamForm.cameraType === "CORRIDOR";
-		const effectiveName = isCorr
-			? stripCorridorPrefix(createCamForm.name)
-			: (createCamForm.name || "").trim();
-		if (!effectiveName) return true;
-		if (!isCorr && !createCamForm.areaId) return true;
 		if (!createCamPinDraft) return true;
+		if (!isCorr && !createCamForm.areaId) return true;
 		return false;
-	}, [createCamForm, createCamPinDraft]);
+	}, [createCamForm.cameraType, createCamForm.areaId, createCamPinDraft]);
 
 	const handleCreateCameraSubmit = async (e) => {
 		e?.preventDefault?.();
 		const isCorr = createCamForm.cameraType === "CORRIDOR";
-		const effectiveName = isCorr
-			? normalizeCorridorCameraName(createCamForm.name)
-			: (createCamForm.name || "").trim();
-		if (!effectiveName || (isCorr && !stripCorridorPrefix(effectiveName))) {
-			setCreateCamError("Vui lòng nhập tên camera.");
+		if (!createCamPinDraft) {
+			setCreateCamError(
+				"Vui lòng nhấp vào một phòng đã có Khu vực hoặc sàn hành lang trên bản đồ 2D để ghim vị trí camera.",
+			);
 			return;
 		}
 		if (!isCorr && !createCamForm.areaId) {
-			setCreateCamError("Vui lòng chọn khu vực phụ trách cho camera.");
-			return;
-		}
-		if (!createCamPinDraft) {
-			setCreateCamError(
-				isCorr
-					? "Vui lòng nhấp vào vùng hành lang trên bản đồ 2D để ghim vị trí camera."
-					: "Vui lòng nhấp vào bên trong phòng đã chọn trên bản đồ 2D để ghim vị trí camera.",
-			);
+			setCreateCamError("Vui lòng chọn phòng đã gán khu vực trên bản đồ 2D.");
 			return;
 		}
 
@@ -1206,7 +1215,6 @@ export default function CampusMapView({
 		setCreateCamError(null);
 		try {
 			const payload = {
-				name: effectiveName,
 				cameraType: createCamForm.cameraType,
 				areaId: isCorr ? null : createCamForm.areaId,
 				mapLongitude: createCamPinDraft.lng,
@@ -1453,7 +1461,7 @@ export default function CampusMapView({
 							y: e.point.y,
 							isOccupied: true,
 							isInvalid: true,
-							title: `${pinFeat.properties.cameraName || "Camera"} (${pinFeat.properties.cameraCode || ""})`,
+							title: pinFeat.properties.cameraCode || "Camera",
 							subtitle: "Camera đã ngừng hoạt động, không thể dời vị trí",
 						});
 					}
@@ -1645,7 +1653,7 @@ export default function CampusMapView({
 					y: e.point.y,
 					isOccupied: true,
 					isInvalid: isAdmin && isDecomm,
-					title: `${cp.cameraName || "Camera"} (${cp.cameraCode || ""})`,
+					title: cp.cameraCode || "Camera",
 					subtitle: isAdmin
 						? isDecomm
 							? "Camera đã ngừng hoạt động, không thể dời vị trí"
@@ -1686,7 +1694,7 @@ export default function CampusMapView({
 						pickingCameraArea ||
 						(pickingCameraLocation &&
 							(pickingCameraTargetOverride || allowRoomSwitchOnMapPick)) ||
-						(isCreatingCamera && createCamForm.cameraType !== "CORRIDOR")
+						isCreatingCamera
 					) {
 						occupiedSub = "Nhấp để chọn phòng này & đặt ghim";
 					} else if (totalCams > 0) {
@@ -1745,7 +1753,6 @@ export default function CampusMapView({
 			pickingCameraTargetOverride,
 			allowRoomSwitchOnMapPick,
 			isCreatingCamera,
-			createCamForm.cameraType,
 			canDragCameraPin,
 			selectedCameraId,
 			onUpdateCameraMapLocation,
@@ -1754,6 +1761,11 @@ export default function CampusMapView({
 			activeBuilding3d,
 			activeFloorOrder3d,
 			floorGapStep,
+			effectiveBuilding3d,
+			renderedFloorOrder2d,
+			roomsSplit.active.features,
+			slabsSplit.active.features,
+			geometryStore,
 		],
 	);
 
@@ -1763,9 +1775,6 @@ export default function CampusMapView({
 			const features = e?.features || [];
 			const clickedCamPin = features.find(
 				(f) => f.layer?.id === "campus-2d-camera-pins-layer",
-			);
-			const clickedCamBadge = features.find(
-				(f) => f.layer?.id === "campus-3d-camera-badges-layer",
 			);
 			const clickedRoomFeature = features.find(
 				(f) => f.layer?.id === "campus-3d-rooms-layer",
@@ -1808,31 +1817,70 @@ export default function CampusMapView({
 				const lngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
 				const pickedBuilding = effectiveBuilding3d;
 				const pickedFloorOrder = renderedFloorOrder2d;
-				const isRoomEditMapPick =
-					(Boolean(pickingCameraTargetOverride) || allowRoomSwitchOnMapPick) &&
-					String(pickingTargetCamera?.cameraType || "").toUpperCase() !==
-						"CORRIDOR";
+				const isUnifiedEditPick = Boolean(
+					pickingCameraTargetOverride || allowRoomSwitchOnMapPick,
+				);
 
-				if (isRoomEditMapPick) {
-					if (!clickedRoomFeature || !roomProps?.matchedAreaId) {
-						onCameraPlacementRejected?.(
-							"Hãy nhấp trực tiếp vào bên trong một phòng đã có khu vực trên bản đồ 2D.",
+				if (isUnifiedEditPick) {
+					if (clickedRoomFeature) {
+						if (!roomProps?.matchedAreaId) {
+							onCameraPlacementRejected?.(
+								"Phòng này chưa được tạo Khu vực. Hãy chọn phòng đã có Khu vực hoặc nhấp lên sàn hành lang.",
+							);
+							return;
+						}
+						const pickedArea = areas.find(
+							(a) => String(a.id) === String(roomProps.matchedAreaId),
 						);
+						const pickedLevel = extractAreaLevelKey(pickedArea);
+						const syncedType =
+							pickedLevel === "PUBLIC" ? "PUBLIC_AREA" : "RESTRICTED_AREA";
+						const bldg = pickedArea?.building || pickedBuilding;
+						const flOrder = pickedArea
+							? resolveFloorOrder(bldg, pickedArea.floor)
+							: pickedFloorOrder;
+						onCameraLocationPicked?.({
+							lng: lngLat.lng,
+							lat: lngLat.lat,
+							building: bldg,
+							floorOrder: flOrder,
+							pickedAreaId: roomProps.matchedAreaId,
+							pickedCameraType: syncedType,
+						});
 						return;
 					}
-					const pickedArea = areas.find(
-						(a) => String(a.id) === String(roomProps.matchedAreaId),
-					);
-					const bldg = pickedArea?.building || pickedBuilding;
-					const flOrder = pickedArea
-						? resolveFloorOrder(bldg, pickedArea.floor)
-						: pickedFloorOrder;
+
+					const corridorValidation = validateCameraPinPlacement({
+						lng: lngLat.lng,
+						lat: lngLat.lat,
+						targetCam: {
+							cameraType: "CORRIDOR",
+							areaId: null,
+							mapBuilding: pickedBuilding,
+							mapFloorOrder: pickedFloorOrder,
+						},
+						targetArea: null,
+						activeBuilding: effectiveBuilding3d,
+						activeFloorOrder: renderedFloorOrder2d,
+						clickedRoomProps: null,
+						roomFeatures: roomsSplit.active?.features,
+						slabFeatures: slabsSplit.active?.features,
+						store: geometryStore,
+					});
+					if (!corridorValidation.ok) {
+						onCameraPlacementRejected?.(corridorValidation.message);
+						return;
+					}
 					onCameraLocationPicked?.({
 						lng: lngLat.lng,
 						lat: lngLat.lat,
-						building: bldg,
-						floorOrder: flOrder,
-						pickedAreaId: roomProps.matchedAreaId,
+						building: corridorValidation.building || pickedBuilding,
+						floorOrder:
+							corridorValidation.floorOrder != null
+								? corridorValidation.floorOrder
+								: pickedFloorOrder,
+						pickedAreaId: null,
+						pickedCameraType: "CORRIDOR",
 					});
 					return;
 				}
@@ -1869,11 +1917,10 @@ export default function CampusMapView({
 			if (isCreatingCamera && isAdmin) {
 				if (!e?.lngLat) return;
 				const lngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
-				const isCorr = createCamForm.cameraType === "CORRIDOR";
-				if (!isCorr) {
-					if (!clickedRoomFeature || !roomProps?.matchedAreaId) {
+				if (clickedRoomFeature) {
+					if (!roomProps?.matchedAreaId) {
 						setCreateCamError(
-							"Hãy nhấp trực tiếp vào bên trong một phòng đã có khu vực trên bản đồ 2D (hoặc chọn loại Hành lang).",
+							"Phòng này chưa được tạo Khu vực. Hãy chọn phòng đã có Khu vực hoặc nhấp lên sàn hành lang.",
 						);
 						return;
 					}
@@ -1905,6 +1952,7 @@ export default function CampusMapView({
 					setCreateCamError(null);
 					return;
 				}
+
 				const draftTargetCam = {
 					cameraType: "CORRIDOR",
 					areaId: null,
@@ -1918,32 +1966,32 @@ export default function CampusMapView({
 					targetArea: null,
 					activeBuilding: effectiveBuilding3d,
 					activeFloorOrder: renderedFloorOrder2d,
-					clickedRoomProps: roomProps || null,
+					clickedRoomProps: null,
 					roomFeatures: roomsSplit.active?.features,
 					slabFeatures: slabsSplit.active?.features,
 					store: geometryStore,
 				});
 				if (!validation.ok) {
 					setCreateCamError(validation.message);
-					onCameraPlacementRejected?.(validation.message);
 					return;
 				}
+				const corrBldg = validation.building || effectiveBuilding3d;
+				const corrFloor =
+					validation.floorOrder != null
+						? validation.floorOrder
+						: renderedFloorOrder2d;
 				setCreateCamPinDraft({
 					lng: Number(lngLat.lng.toFixed(7)),
 					lat: Number(lngLat.lat.toFixed(7)),
-					building: validation.building || effectiveBuilding3d,
-					floorOrder:
-						validation.floorOrder != null
-							? validation.floorOrder
-							: renderedFloorOrder2d,
+					building: corrBldg,
+					floorOrder: corrFloor,
 				});
 				setCreateCamForm((prev) => ({
 					...prev,
-					mapBuilding: validation.building || effectiveBuilding3d,
-					mapFloorOrder:
-						validation.floorOrder != null
-							? validation.floorOrder
-							: renderedFloorOrder2d,
+					cameraType: "CORRIDOR",
+					areaId: "",
+					mapBuilding: corrBldg,
+					mapFloorOrder: corrFloor,
 				}));
 				setCreateCamError(null);
 				return;
@@ -2117,9 +2165,6 @@ export default function CampusMapView({
 		[
 			isCreatingArea,
 			isCreatingCamera,
-			createCamForm.cameraType,
-			createCamForm.areaId,
-			createCamSelectedArea,
 			isEditingCoords,
 			pickingCameraArea,
 			pickingCameraLocation,
@@ -2136,13 +2181,9 @@ export default function CampusMapView({
 			onCameraPlacementRejected,
 			onSelectCameraPin,
 			areas,
-			cameras,
-			cameraStatsByArea,
 			onAreaPickedForCamera,
-			onSelectCameraBadge,
 			isAdmin,
 			editingAreaId,
-			floorGapStep,
 			allDbFloors,
 			activeBuilding3d,
 			activeFloorOrder3d,
@@ -2477,10 +2518,8 @@ export default function CampusMapView({
 							)}
 							<span className="campus-draw-bar__sep">·</span>
 							<span className="campus-draw-bar__hint">
-								{allowRoomSwitchOnMapPick &&
-								String(pickingTargetCamera?.cameraType || "").toUpperCase() !==
-									"CORRIDOR"
-									? "Nhấp phòng để chọn khu vực & đặt ghim (có thể đổi tòa/tầng ở góc trên) · Esc để hủy"
+								{allowRoomSwitchOnMapPick
+									? "Nhấp phòng hoặc sàn hành lang · Esc để hủy"
 									: "Nhấn vào phòng được gán để ghim · Esc để hủy"}
 							</span>
 						</div>
@@ -2832,7 +2871,7 @@ export default function CampusMapView({
 								type="symbol"
 								filter={["==", ["get", "isSelected"], 1]}
 								layout={{
-									"text-field": ["get", "cameraName"],
+									"text-field": ["get", "cameraCode"],
 									"text-size": 12,
 									"text-font": ["Open Sans Bold", "Arial Unicode MS Bold"],
 									"text-offset": [0, 2.3],
@@ -2946,7 +2985,21 @@ export default function CampusMapView({
 					) : isCreatingCamera ? (
 						<div className="campus-rail-card campus-rail-card--create">
 							<div className="campus-rail-header">
-								<span className="campus-rail-title">Thêm camera mới</span>
+								<div
+									style={{
+										display: "flex",
+										alignItems: "center",
+										gap: "8px",
+										flexWrap: "wrap",
+									}}
+								>
+									<span className="campus-rail-title">Thêm camera mới</span>
+									{predictedCamCode && (
+										<span className="cam-predicted-code-pill">
+											Mã camera dự kiến: <strong>{predictedCamCode}</strong>
+										</span>
+									)}
+								</div>
 								<button
 									type="button"
 									className="campus-rail-close-btn"
@@ -2962,341 +3015,183 @@ export default function CampusMapView({
 							</div>
 
 							{createCamError && (
-								<div className="zone-modal-alert">
-									<AlertCircle size={15} />
-									<span>{createCamError}</span>
+								<div
+									className="zone-modal-alert"
+									role="status"
+									aria-live="polite"
+									style={{
+										display: "flex",
+										alignItems: "flex-start",
+										justifyContent: "space-between",
+										gap: "8px",
+									}}
+								>
+									<div
+										style={{
+											display: "flex",
+											alignItems: "flex-start",
+											gap: "6px",
+										}}
+									>
+										<AlertCircle
+											size={15}
+											style={{ flexShrink: 0, marginTop: "2px" }}
+										/>
+										<span>{createCamError}</span>
+									</div>
+									<button
+										type="button"
+										onClick={() => setCreateCamError(null)}
+										aria-label="Đóng thông báo lỗi"
+										style={{
+											background: "none",
+											border: "none",
+											color: "inherit",
+											cursor: "pointer",
+											padding: "2px",
+											lineHeight: 1,
+										}}
+									>
+										<X size={13} />
+									</button>
 								</div>
 							)}
 
 							<div className="campus-create-form-body">
 								<div className="area-form-group">
 									<label className="area-form-label">
-										1. Loại vị trí đặt camera & Chế độ AI *
+										Vị trí trên bản đồ 2D *
 									</label>
-									<div className="cam-type-selector-grid">
-										{CAMERA_TYPE_OPTIONS.map((opt) => {
-											const isSelected = createCamForm.cameraType === opt.value;
-											const TypeIcon =
-												opt.value === "RESTRICTED_AREA"
-													? ShieldAlert
-													: opt.value === "PUBLIC_AREA"
-														? Users
-														: Route;
-											return (
-												<button
-													key={opt.value}
-													type="button"
-													data-cam-type={opt.value}
-													className={`cam-type-option-btn ${
-														isSelected ? "cam-type-option-btn--active" : ""
-													}`}
-													onClick={() => handleCreateCamTypeChange(opt.value)}
-													disabled={creatingCamLoading}
-												>
-													<span className="cam-type-option-btn__head">
-														<span className="cam-type-option-btn__icon">
-															<TypeIcon size={14} />
-														</span>
-														<span className="cam-type-option-btn__title">
-															{opt.label}
-														</span>
-													</span>
-													<span className="cam-type-option-btn__sub">
-														{opt.aiModeLabel}
-													</span>
-												</button>
+									{createCamPinDraft &&
+									createCamForm.cameraType === "CORRIDOR" ? (
+										<div className="cam-map-target-card cam-map-target-card--selected">
+											<div className="cam-map-target-card__head">
+												<span className="cam-map-target-card__title">
+													Hành lang chung
+												</span>
+											</div>
+											<div className="cam-map-target-card__meta">
+												<MapPin size={13} />
+												<span>
+													{createCamPinDraft.building} ·{" "}
+													{createCamPinDraft.floorOrder === 0
+														? "Tầng Trệt"
+														: `Tầng ${createCamPinDraft.floorOrder}`}
+												</span>
+											</div>
+										</div>
+									) : createCamSelectedArea ? (
+										(() => {
+											const pickedLvlCfg = getLevelConfig(
+												extractAreaLevelKey(createCamSelectedArea) ||
+													createCamSelectedArea.areaAccessLevel,
 											);
-										})}
-									</div>
+											const flOrder = resolveFloorOrder(
+												createCamSelectedArea.building,
+												createCamSelectedArea.floor,
+											);
+											return (
+												<div className="cam-map-target-card cam-map-target-card--selected">
+													<div className="cam-map-target-card__head">
+														<span className="cam-map-target-card__title">
+															{createCamSelectedArea.name}
+														</span>
+														{pickedLvlCfg && (
+															<span
+																className={`level-badge ${pickedLvlCfg.badgeClass || ""}`}
+															>
+																{pickedLvlCfg.badgeLabel || pickedLvlCfg.name}
+															</span>
+														)}
+													</div>
+													<div className="cam-map-target-card__meta">
+														<MapPin size={13} />
+														<span>
+															{createCamSelectedArea.building} ·{" "}
+															{flOrder === 0 ? "Tầng Trệt" : `Tầng ${flOrder}`}
+														</span>
+													</div>
+												</div>
+											);
+										})()
+									) : (
+										<div className="cam-map-target-card cam-map-target-card--empty">
+											<Crosshair
+												size={18}
+												className="cam-map-target-card__empty-icon"
+											/>
+											<div className="cam-map-target-card__empty-title">
+												Chọn vị trí trên bản đồ 2D
+											</div>
+											<div className="cam-map-target-card__empty-sub">
+												Nhấp vào phòng hoặc sàn hành lang để gán khu vực và đặt
+												ghim.
+											</div>
+										</div>
+									)}
+								</div>
+
+								<div className="area-form-group">
+									<label className="area-form-label">Chế độ AI</label>
 									{(() => {
+										if (!createCamPinDraft) {
+											return (
+												<div className="cam-ai-rules-card">
+													<div className="cam-ai-rules-card__row">
+														<span>Phòng hạn chế (Cấp 2 & 3)</span>
+														<span className="cam-ai-rules-card__tag cam-ai-rules-card__tag--247">
+															AI 24/7
+														</span>
+													</div>
+													<div className="cam-ai-rules-card__row">
+														<span>Phòng công cộng (Cấp 1)</span>
+														<span className="cam-ai-rules-card__tag">
+															AI giờ giới nghiêm
+														</span>
+													</div>
+													<div className="cam-ai-rules-card__row">
+														<span>Hành lang chung</span>
+														<span className="cam-ai-rules-card__tag">
+															AI giờ giới nghiêm
+														</span>
+													</div>
+												</div>
+											);
+										}
 										const activeOpt =
 											CAMERA_TYPE_OPTIONS.find(
 												(o) => o.value === createCamForm.cameraType,
 											) || CAMERA_TYPE_OPTIONS[0];
+										const TypeIcon =
+											activeOpt.value === "RESTRICTED_AREA"
+												? ShieldAlert
+												: activeOpt.value === "PUBLIC_AREA"
+													? Users
+													: Route;
 										return (
 											<div
-												className="cam-type-rule-callout"
+												className="cam-ai-mode-summary"
 												data-cam-type={activeOpt.value}
 											>
-												{activeOpt.description}
+												<div className="cam-ai-mode-summary__head">
+													<span className="cam-ai-mode-summary__type">
+														<TypeIcon size={14} />
+														<span>{activeOpt.label}</span>
+													</span>
+													<span className="cam-ai-mode-summary__badge">
+														{activeOpt.badgeLabel}
+													</span>
+												</div>
+												<div className="cam-ai-mode-summary__desc">
+													{activeOpt.description}
+												</div>
 											</div>
 										);
 									})()}
 								</div>
-
-								<div className="area-form-group">
-									<label className="area-form-label">2. Tên camera *</label>
-									{createCamForm.cameraType === "CORRIDOR" ? (
-										<div className="cam-corridor-prefix-input">
-											<span className="cam-corridor-prefix-input__addon">
-												Hành lang
-											</span>
-											<input
-												type="text"
-												className="area-form-input"
-												placeholder="Ví dụ: Cánh Đông Tầng 1"
-												value={stripCorridorPrefix(createCamForm.name)}
-												onChange={(e) => {
-													const raw = e.target.value;
-													setCreateCamForm((prev) => ({
-														...prev,
-														name: raw.trim()
-															? `Hành lang ${stripCorridorPrefix(raw)}`
-															: "",
-													}));
-													if (createCamError) setCreateCamError(null);
-												}}
-												disabled={creatingCamLoading}
-											/>
-										</div>
-									) : (
-										<input
-											type="text"
-											className="area-form-input"
-											placeholder="Ví dụ: Camera Phòng Lab 301"
-											value={createCamForm.name}
-											onChange={(e) => {
-												setCreateCamForm((prev) => ({
-													...prev,
-													name: e.target.value,
-												}));
-												if (createCamError) setCreateCamError(null);
-											}}
-											disabled={creatingCamLoading}
-										/>
-									)}
-								</div>
-
-								{createCamForm.cameraType !== "CORRIDOR" ? (
-									<div className="area-form-group">
-										<label className="area-form-label">
-											3. Khu vực & Vị trí ghim trên bản đồ 2D *
-										</label>
-										{createCamSelectedArea ? (
-											(() => {
-												const pickedLvlCfg = getLevelConfig(
-													extractAreaLevelKey(createCamSelectedArea) ||
-														createCamSelectedArea.areaAccessLevel,
-												);
-												const flOrder = resolveFloorOrder(
-													createCamSelectedArea.building,
-													createCamSelectedArea.floor,
-												);
-												return (
-													<div className="cam-map-target-card cam-map-target-card--selected">
-														<div className="cam-map-target-card__head">
-															<span className="cam-map-target-card__title">
-																{createCamSelectedArea.name}
-															</span>
-															{pickedLvlCfg && (
-																<span
-																	className={`level-badge ${pickedLvlCfg.badgeClass || ""}`}
-																>
-																	{pickedLvlCfg.badgeLabel || pickedLvlCfg.name}
-																</span>
-															)}
-														</div>
-														<div className="cam-map-target-card__meta">
-															<MapPin size={13} />
-															<span>
-																{createCamSelectedArea.building} ·{" "}
-																{flOrder === 0
-																	? "Tầng Trệt"
-																	: `Tầng ${flOrder}`}
-															</span>
-														</div>
-														<div
-															className={`cam-map-target-card__pin ${
-																createCamPinDraft
-																	? "cam-map-target-card__pin--ok"
-																	: "cam-map-target-card__pin--wait"
-															}`}
-														>
-															<Crosshair size={13} />
-															{createCamPinDraft ? (
-																<span>Đã đặt ghim</span>
-															) : (
-																<span>
-																	Nhấp vào bên trong phòng này trên bản đồ 2D để
-																	đặt ghim
-																</span>
-															)}
-														</div>
-														<div className="cam-map-target-card__hint">
-															Nhấp vị trí khác trong phòng để dời ghim, hoặc
-															nhấp phòng khác trên bản đồ để đổi khu vực.
-														</div>
-													</div>
-												);
-											})()
-										) : (
-											<div className="cam-map-target-card cam-map-target-card--empty">
-												<Crosshair
-													size={18}
-													className="cam-map-target-card__empty-icon"
-												/>
-												<div className="cam-map-target-card__empty-title">
-													Nhấp vào một phòng trên bản đồ 2D
-												</div>
-												<div className="cam-map-target-card__empty-sub">
-													Tự động chọn khu vực, đồng bộ chế độ AI và đặt ghim
-													ngay tại điểm nhấp.
-												</div>
-											</div>
-										)}
-									</div>
-								) : (
-									<>
-										<div className="area-form-group">
-											<label className="area-form-label">
-												3. Tòa nhà & Tầng hành lang *
-											</label>
-											<div className="cam-corridor-floor-row">
-												<select
-													className="area-form-input"
-													value={effectiveBuilding3d}
-													onChange={(e) => {
-														const nextB = e.target.value;
-														handleSelect3dBuilding(nextB, renderedFloorOrder2d);
-														setCreateCamForm((prev) => ({
-															...prev,
-															mapBuilding: nextB,
-														}));
-														setCreateCamPinDraft(null);
-													}}
-													disabled={creatingCamLoading}
-												>
-													{VISIBLE_BUILDINGS_META.map((b) => (
-														<option
-															key={b.id}
-															value={b.name}
-														>
-															{b.name}
-														</option>
-													))}
-												</select>
-												<select
-													className="area-form-input"
-													value={String(renderedFloorOrder2d)}
-													onChange={(e) => {
-														const nextFl = Number(e.target.value);
-														setActiveFloorOrder3d(nextFl);
-														setCreateCamForm((prev) => ({
-															...prev,
-															mapFloorOrder: nextFl,
-														}));
-														setCreateCamPinDraft(null);
-													}}
-													disabled={creatingCamLoading}
-												>
-													{(
-														activeBuildingMeta3d || VISIBLE_BUILDINGS_META[0]
-													).floors.map((fl) => (
-														<option
-															key={fl.id}
-															value={String(fl.floorOrder)}
-														>
-															{fl.name}
-														</option>
-													))}
-												</select>
-											</div>
-										</div>
-
-										<div className="area-form-group">
-											<label className="area-form-label">
-												4. Vị trí ghim trên bản đồ 2D *
-											</label>
-											<div
-												className={`campus-create-coord-badge ${
-													!createCamPinDraft
-														? "campus-create-coord-badge--empty"
-														: ""
-												}`}
-											>
-												<MapPin size={14} />
-												{createCamPinDraft ? (
-													<span>
-														Đã ghim vị trí · {createCamPinDraft.building} ·{" "}
-														{createCamPinDraft.floorOrder === 0
-															? "Tầng Trệt"
-															: `Tầng ${createCamPinDraft.floorOrder}`}
-													</span>
-												) : (
-													<span>
-														Nhấp vào sàn hành lang trên bản đồ 2D để ghim *
-													</span>
-												)}
-											</div>
-										</div>
-									</>
-								)}
-
-								<div className="cam-create-checklist">
-									<div className="cam-create-checklist__title">
-										Kiểm tra trước khi tạo
-									</div>
-									<div
-										className={`cam-create-checklist__item ${
-											createCamForm.name.trim()
-												? "cam-create-checklist__item--done"
-												: ""
-										}`}
-									>
-										<Check size={13} />
-										<span>
-											{createCamForm.name.trim()
-												? `Tên: ${createCamForm.name.trim()}`
-												: "Nhập tên camera"}
-										</span>
-									</div>
-									<div
-										className={`cam-create-checklist__item ${
-											createCamForm.cameraType === "CORRIDOR" ||
-											createCamForm.areaId
-												? "cam-create-checklist__item--done"
-												: ""
-										}`}
-									>
-										<Check size={13} />
-										<span>
-											{createCamForm.cameraType === "CORRIDOR"
-												? `Hành lang: ${effectiveBuilding3d} · ${renderedFloorOrder2d === 0 ? "Tầng Trệt" : `Tầng ${renderedFloorOrder2d}`}`
-												: createCamForm.areaId
-													? "Đã chọn khu vực phụ trách"
-													: "Chọn khu vực phụ trách"}
-										</span>
-									</div>
-									<div
-										className={`cam-create-checklist__item ${
-											createCamPinDraft
-												? "cam-create-checklist__item--done"
-												: ""
-										}`}
-									>
-										<Check size={13} />
-										<span>
-											{createCamPinDraft
-												? "Đã ghim tọa độ trên bản đồ 2D"
-												: "Chấm vị trí ghim trên bản đồ 2D"}
-										</span>
-									</div>
-								</div>
 							</div>
 
 							<div className="campus-rail-footer">
-								{isCreateCamIncomplete && (
-									<p className="cam-create-readiness-hint">
-										{!createCamForm.name.trim()
-											? "Nhập tên camera để tiếp tục"
-											: createCamForm.cameraType !== "CORRIDOR" &&
-												  !createCamForm.areaId
-												? "Chọn khu vực phụ trách"
-												: !createCamPinDraft
-													? "Nhấp chọn vị trí ghim trên bản đồ 2D để hoàn tất"
-													: ""}
-									</p>
-								)}
 								<button
 									type="button"
 									className={`area-btn-modal area-btn-modal--submit ${
@@ -3329,7 +3224,7 @@ export default function CampusMapView({
 					) : isCreatingArea ? (
 						<div className="campus-rail-card campus-rail-card--create">
 							<div className="campus-rail-header">
-								<span className="campus-rail-title">Thêm khu vực</span>
+								<span className="campus-rail-title">Cấu hình phòng</span>
 								<button
 									type="button"
 									className="campus-rail-close-btn"

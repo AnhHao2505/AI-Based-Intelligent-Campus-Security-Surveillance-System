@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { X, AlertCircle, Calendar, CheckCircle2 } from 'lucide-react';
 import { guardScheduleApi } from '../../api/guardScheduleApi';
 
@@ -17,7 +17,7 @@ const formatDateVN = (dateStr) => {
       const year = d.getFullYear();
       return `${day}-${month}-${year}`;
     }
-  } catch (e) {
+  } catch {
     // ignore
   }
   return dateStr;
@@ -51,7 +51,7 @@ export default function ShiftRequestsModal({
     submitting: false
   });
 
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -67,13 +67,13 @@ export default function ShiftRequestsModal({
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter]);
 
   useEffect(() => {
     if (isOpen) {
       fetchRequests();
     }
-  }, [isOpen, statusFilter]);
+  }, [isOpen, fetchRequests]);
 
   // SWAP approve
   const handleApproveSwap = async (reqId) => {

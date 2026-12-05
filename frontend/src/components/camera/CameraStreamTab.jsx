@@ -1,7 +1,8 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
 	HelpCircle,
 	CheckCircle2,
+	AlertTriangle,
 	XCircle,
 	X,
 	Radio,
@@ -48,6 +49,25 @@ export default function CameraStreamTab({
 	const [copiedPreview, setCopiedPreview] = useState(false);
 	const [isDraggingPreview, setIsDraggingPreview] = useState(false);
 	const previewScrollRef = useRef(null);
+
+	// Tự động ẩn banner sau 4s (thành công) hoặc 6s (lỗi/cảnh báo) để không treo mãi
+	useEffect(() => {
+		if (!testResult) return undefined;
+		const variant =
+			testResult.variant || (testResult.success ? "success" : "error");
+		const delay = variant === "success" ? 4000 : 6000;
+		const timer = setTimeout(() => {
+			onCloseTestResult?.();
+		}, delay);
+		return () => clearTimeout(timer);
+	}, [testResult, onCloseTestResult]);
+
+	const updateStreamField = (patch) => {
+		if (testResult) {
+			onCloseTestResult?.();
+		}
+		setStreamForm((prev) => ({ ...prev, ...patch }));
+	};
 
 	const handlePreviewWheel = (e) => {
 		const el = previewScrollRef.current;
@@ -163,9 +183,7 @@ export default function CameraStreamTab({
 						type="text"
 						placeholder="192.168.1.50"
 						value={streamForm.host}
-						onChange={(e) =>
-							setStreamForm({ ...streamForm, host: e.target.value })
-						}
+						onChange={(e) => updateStreamField({ host: e.target.value })}
 						disabled={isOnline || saving || startingStream || stoppingStream}
 						required
 					/>
@@ -177,9 +195,7 @@ export default function CameraStreamTab({
 						type="number"
 						placeholder="554"
 						value={streamForm.port}
-						onChange={(e) =>
-							setStreamForm({ ...streamForm, port: e.target.value })
-						}
+						onChange={(e) => updateStreamField({ port: e.target.value })}
 						disabled={isOnline || saving || startingStream || stoppingStream}
 						required
 					/>
@@ -208,12 +224,7 @@ export default function CameraStreamTab({
 						type="text"
 						autoComplete="off"
 						value={streamForm.username}
-						onChange={(e) =>
-							setStreamForm({
-								...streamForm,
-								username: e.target.value,
-							})
-						}
+						onChange={(e) => updateStreamField({ username: e.target.value })}
 						disabled={isOnline || saving || startingStream || stoppingStream}
 					/>
 				</div>
@@ -247,10 +258,7 @@ export default function CameraStreamTab({
 						}
 						value={streamForm.credentialRef}
 						onChange={(e) =>
-							setStreamForm({
-								...streamForm,
-								credentialRef: e.target.value,
-							})
+							updateStreamField({ credentialRef: e.target.value })
 						}
 						disabled={isOnline || saving || startingStream || stoppingStream}
 					/>
@@ -294,10 +302,7 @@ export default function CameraStreamTab({
 							placeholder="/Streaming/Channels/101"
 							value={streamForm.mainStreamPath}
 							onChange={(e) =>
-								setStreamForm({
-									...streamForm,
-									mainStreamPath: e.target.value,
-								})
+								updateStreamField({ mainStreamPath: e.target.value })
 							}
 							disabled={isOnline || saving || startingStream || stoppingStream}
 							required
@@ -311,7 +316,7 @@ export default function CameraStreamTab({
 						<label className="stream-preview-label">
 							<Radio
 								size={14}
-								className="text-sky-400"
+								style={{ color: "var(--theme-info)" }}
 							/>
 							<span>Xem trước URL luồng RTSP (Tự động ghép)</span>
 						</label>
@@ -379,39 +384,46 @@ export default function CameraStreamTab({
 				</div>
 			</div>
 
-			{/* Test Connection Result Alert */}
-			{testResult && (
-				<div
-					className={`test-conn-alert ${
-						testResult.success
-							? "test-conn-alert--success"
-							: "test-conn-alert--error"
-					}`}
-				>
-					{testResult.success ? (
-						<CheckCircle2
-							size={18}
-							className="text-emerald-400 shrink-0"
-						/>
-					) : (
-						<XCircle
-							size={18}
-							className="text-rose-400 shrink-0"
-						/>
-					)}
-					<div className="test-conn-alert-content">
-						<span>{testResult.message}</span>
-					</div>
-					<button
-						type="button"
-						onClick={onCloseTestResult}
-						className="test-conn-alert-close"
-						title="Đóng"
+			{/* Unified Stream Status Alert (Test Connection / Start / Stop / Save) */}
+			{testResult && (() => {
+				const variant =
+					testResult.variant || (testResult.success ? "success" : "error");
+				return (
+					<div
+						className={`test-conn-alert test-conn-alert--${variant}`}
+						role="status"
+						aria-live="polite"
 					>
-						<X size={14} />
-					</button>
-				</div>
-			)}
+						{variant === "success" ? (
+							<CheckCircle2
+								size={18}
+								className="shrink-0"
+							/>
+						) : variant === "warning" ? (
+							<AlertTriangle
+								size={18}
+								className="shrink-0"
+							/>
+						) : (
+							<XCircle
+								size={18}
+								className="shrink-0"
+							/>
+						)}
+						<div className="test-conn-alert-content">
+							<span>{testResult.message}</span>
+						</div>
+						<button
+							type="button"
+							onClick={onCloseTestResult}
+							className="test-conn-alert-close"
+							title="Đóng"
+						>
+							<X size={14} />
+						</button>
+					</div>
+				);
+			})()}
 
 			<div className="form-actions stream-form-actions">
 				<button

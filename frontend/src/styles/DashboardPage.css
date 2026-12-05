@@ -461,47 +461,171 @@
   background: var(--theme-danger);
 }
 
-/* Camera khu vực: mỗi khu một dòng */
+/* Camera khu vực: mỗi khu một dòng (tên khu, số trực tuyến/tổng, dãy ô camera tự xuống dòng) */
+/* Dải tóm tắt 3 trạng thái: cùng màu và kiểu viền với ô camera (ô xám viền nét đứt) */
+.camera-summary {
+  list-style: none;
+  margin: 0 0 0.6rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.5rem;
+}
+
+.camera-summary__item {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border: 1.5px solid var(--theme-border);
+  border-radius: 5px;
+  font-size: 0.76rem;
+}
+
+.camera-summary__item strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Khung co theo nội dung, không kéo giãn bằng khung bên cạnh; hàng lưới phía trên vẫn thẳng hàng */
+.camera-area-card {
+  align-self: start;
+}
+
+/* Vùng nền nhạt có viền bo chứa danh sách khu; các dòng xen kẽ nền để phân vùng */
+.camera-area-box {
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-bg-subtle);
+}
+
+.camera-area-footer {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.6rem;
+  font-size: 0.76rem;
+  color: var(--theme-text-secondary);
+  text-decoration: none;
+}
+
+.camera-area-footer:hover {
+  color: var(--brand-text);
+  text-decoration: underline;
+}
+
 .camera-area-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* Danh sách dài mới cuộn; lúc đó chừa chỗ dưới để tooltip của ô ở dòng cuối không tạo thanh cuộn */
+.camera-area-list--scroll {
+  padding-bottom: 2.4rem;
   max-height: 24rem;
   overflow-y: auto;
+  /* tooltip ẩn của ô sát mép phải không được tạo thanh cuộn ngang */
+  overflow-x: hidden;
 }
 
 .camera-area-row {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1.1fr) minmax(0, 1.4fr) auto;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid var(--theme-border);
+  grid-template-columns: minmax(0, 9rem) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem 0.75rem;
+  padding: 0.6rem 0.75rem;
   font-size: 0.82rem;
 }
 
+.camera-area-row:first-child {
+  border-radius: 7px 7px 0 0;
+}
+
 .camera-area-row:last-child {
-  border-bottom: none;
+  border-radius: 0 0 7px 7px;
 }
 
-.camera-area-row__dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+.camera-area-row:only-child {
+  border-radius: 7px;
 }
 
-.camera-area-row__dot--online {
-  background: var(--theme-success);
+.camera-area-row:nth-child(even) {
+  background: var(--theme-bg-hover);
 }
 
-.camera-area-row__dot--partial {
-  background: var(--theme-warning);
+.camera-area-row__badges {
+  grid-column: 2;
+  grid-row: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
 }
 
-.camera-area-row__dot--offline {
-  background: var(--theme-danger);
+.camera-badge-item {
+  /* .info-hint đặt sẵn position: relative cho tooltip */
+  display: inline-flex;
+}
+
+.camera-badge,
+.camera-summary__item {
+  box-sizing: border-box;
+  border: 1.5px solid var(--theme-border);
+}
+
+.camera-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.9rem;
+  height: 1.7rem;
+  padding: 0 0.3rem;
+  border-radius: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.camera-badge:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: 1px;
+}
+
+.camera-badge--online {
+  background: var(--theme-success-bg);
+  border-color: var(--theme-success);
+  color: var(--theme-success-text);
+}
+
+.camera-badge--offline {
+  background: var(--theme-danger-bg);
+  border-color: var(--theme-danger);
+  color: var(--theme-danger-text);
+}
+
+.camera-badge--decommissioned {
+  background: var(--theme-bg-hover);
+  border-color: var(--theme-border-hover);
+  border-style: dashed;
+  color: var(--theme-text-muted);
+}
+
+.camera-badge__tip {
+  top: calc(100% + 4px);
+  left: 0;
+  white-space: nowrap;
+}
+
+/* ô sát mép phải: tooltip neo bên phải để không bị cắt (class gắn bằng JS lúc hover/focus) */
+.camera-badge-item--flip .camera-badge__tip {
+  left: auto;
+  right: 0;
 }
 
 .camera-area-row__name {
@@ -512,15 +636,9 @@
   text-overflow: ellipsis;
 }
 
-.camera-area-row__codes {
-  color: var(--theme-text-muted);
-  font-size: 0.76rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .camera-area-row__count {
+  grid-column: 3;
+  grid-row: 1;
   font-weight: 600;
   color: var(--theme-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -657,7 +775,8 @@
 @media (max-width: 1024px) {
   .dashboard-grid-analytics,
   .dashboard-grid-equal {
-    grid-template-columns: 1fr;
+    /* minmax(0, ...): một khung có dãy ô camera dài không được đẩy cột rộng hơn màn hình */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -671,11 +790,15 @@
   }
 
   .camera-area-row {
-    grid-template-columns: 10px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .camera-area-row__codes {
-    grid-column: 2 / -1;
+  .camera-area-row__count {
+    grid-column: 2;
+  }
+
+  .camera-area-row__badges {
+    grid-column: 1 / -1;
     grid-row: 2;
   }
 

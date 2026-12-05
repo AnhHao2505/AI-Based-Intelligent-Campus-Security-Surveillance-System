@@ -39,7 +39,7 @@ const formatDateVN = (dateStr) => {
       const year = d.getFullYear();
       return `${day}-${month}-${year}`;
     }
-  } catch (e) {
+  } catch {
     // ignore
   }
   return dateStr;
@@ -57,7 +57,7 @@ const formatDateTimeVN = (dateStr) => {
       const mins = String(d.getMinutes()).padStart(2, '0');
       return `${hours}:${mins}, ${day}/${month}/${year}`;
     }
-  } catch (e) {
+  } catch {
     // ignore
   }
   return formatDateVN(dateStr);

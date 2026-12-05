@@ -34,10 +34,11 @@ const makeCams = (n) =>
 	}));
 
 describe("cameraGridHelpers", () => {
-	it("tiêu đề dùng tên khu vực/camera, nhãn phụ & chip dùng mã CAM-xxx", () => {
+	it("tiêu đề dùng tên khu vực/hành lang/mã camera, không dùng tên camera cũ", () => {
 		const cam = {
 			cameraCode: "cam-019",
-			name: "KT Điện",
+			name: "Góc cửa",
+			areaName: "KT Điện",
 			building: "Tòa Epsilon",
 			floor: "Tầng 1",
 		};
@@ -48,10 +49,11 @@ describe("cameraGridHelpers", () => {
 		assert.equal(
 			formatCameraRoomName({
 				cameraCode: "CAM-020",
+				cameraType: "CORRIDOR",
 				name: "Hành lang Đông Tầng 2",
 				floor: "Tầng 2",
 			}),
-			"Hành lang Đông",
+			"Hành lang",
 		);
 	});
 
@@ -184,10 +186,7 @@ describe("cameraGridHelpers", () => {
 		};
 		assert.equal(formatCameraRoomName(cam), "Hành lang Cánh Đông");
 		assert.equal(formatCameraRoomFloorTitle(cam), "Hành lang Cánh Đông · T2");
-		assert.equal(
-			formatCameraTileTitle(cam),
-			"Hành lang Cánh Đông · Góc hành lang đông",
-		);
+		assert.equal(formatCameraTileTitle(cam), "Hành lang Cánh Đông");
 		assert.equal(formatCameraChipLabel(cam), "CAM-201");
 		assert.equal(formatCameraSubLabel(cam), "CAM-201");
 	});
@@ -325,7 +324,7 @@ describe("cameraGridHelpers", () => {
 		};
 		assert.equal(resolveCameraCodeLabel(missingCodeCam), "");
 		assert.equal(formatCameraCodeOrUnknown(missingCodeCam), UNKNOWN_CAMERA_CODE_LABEL);
-		assert.equal(formatCameraTileTitle(missingCodeCam), "Văn Phòng · CAM-001");
+		assert.equal(formatCameraTileTitle(missingCodeCam), "Văn Phòng");
 		assert.equal(formatCameraChipLabel(missingCodeCam), "Không xác định");
 		assert.equal(formatCameraSubLabel(missingCodeCam), "Không xác định");
 

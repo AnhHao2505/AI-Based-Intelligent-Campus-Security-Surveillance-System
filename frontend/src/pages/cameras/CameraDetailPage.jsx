@@ -1,19 +1,15 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
 	ArrowLeft,
 	Video,
 	Info,
-	Power,
-	PowerOff,
 	MapPin,
 	Layers,
 } from "lucide-react";
 import {
 	fetchCameraDetail,
 	updateCamera,
-	decommissionCamera,
-	reactivateCamera,
 	upsertStreamConfig,
 	startStream,
 	stopStream,
@@ -25,7 +21,6 @@ import { toast } from "sonner";
 import {
 	extractCameraAreaInfo,
 	isStreamConfigDirty,
-	normalizeCorridorCameraName,
 } from "../../utils/campusCameraHelpers";
 import RoiEditorModal from "../../components/camera/RoiEditorModal";
 import CameraGeneralTab from "../../components/camera/CameraGeneralTab";
@@ -34,8 +29,6 @@ import CameraSurveillanceTab from "../../components/camera/CameraSurveillanceTab
 import "../../styles/cameraShared.css";
 import "../../styles/CameraDetailPage.css";
 import {
-	Modal,
-	Button,
 	LoadingState,
 	EmptyState,
 	ErrorState,
@@ -77,10 +70,6 @@ export default function CameraDetailPage() {
 
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
-	// Xác nhận trước khi tắt camera (trước đây bấm "Tắt camera" là gọi API ngay)
-	const [confirmDecommissionOpen, setConfirmDecommissionOpen] = useState(false);
-	const [error, setError] = useState(null);
-	const [successMsg, setSuccessMsg] = useState(null);
 
 	// Lỗi tải: tách khỏi `error` (thông báo thao tác) để không hiện "Không tìm thấy camera" khi chỉ là lỗi mạng / 500
 	const [loadError, setLoadError] = useState(null);
@@ -126,9 +115,8 @@ export default function CameraDetailPage() {
 			.catch((err) => console.error("Failed to load areas:", err));
 	}, []);
 
-	const loadCameraDetails = async () => {
+	const loadCameraDetails = useCallback(async () => {
 		setLoading(true);
-		setError(null);
 		setLoadError(null);
 		try {
 			const data = await fetchCameraDetail(id);
@@ -158,7 +146,6 @@ export default function CameraDetailPage() {
 			}
 		} catch (err) {
 			console.error("Failed to load camera details:", err);
-			setError("Lỗi tải thông tin chi tiết camera.");
 			setLoadError({
 				status: err?.status,
 				message: err?.message || "Lỗi tải thông tin chi tiết camera.",
@@ -166,11 +153,11 @@ export default function CameraDetailPage() {
 		} finally {
 			setLoading(false);
 		}
-	};
+	}, [id]);
 
 	useEffect(() => {
 		loadCameraDetails();
-	}, [id]);
+	}, [loadCameraDetails]);
 
 	const showNotification = (msg) => {
 		toast.success(msg);
@@ -222,7 +209,7 @@ export default function CameraDetailPage() {
 
 	const handleStartStream = async () => {
 		setStartingStream(true);
-		setError(null);
+		setTestResult(null);
 		try {
 			if (isStreamDirty) {
 				const payload = {
@@ -238,7 +225,6 @@ export default function CameraDetailPage() {
 				}
 				await upsertStreamConfig(id, payload);
 				setStreamForm((prev) => ({ ...prev, credentialRef: "" }));
-				toast.info("Đã lưu cấu hình RTSP mới. Đang kết nối luồng video...");
 			}
 
 			const res = await startStream(id);
@@ -248,23 +234,37 @@ export default function CameraDetailPage() {
 					operationalStatus: "ONLINE",
 				}));
 				if (res?.aiWorkerRunning === false) {
-					toast.warning(
-						res?.message ||
+					setTestResult({
+						success: true,
+						variant: "warning",
+						message:
+							res?.message ||
 							"Kết nối Stream thành công (Cảnh báo: AI chưa chạy).",
-					);
+					});
 				} else {
-					toast.success(
-						res?.message ||
+					setTestResult({
+						success: true,
+						variant: "success",
+						message:
+							res?.message ||
 							"Kết nối Stream phát trực tiếp thành công! Camera đã chuyển sang trạng thái ONLINE.",
-					);
+					});
 				}
 				await loadCameraDetails();
 			} else {
-				showError(res?.message || "Không thể Kết nối Stream phát trực tiếp.");
+				setTestResult({
+					success: false,
+					variant: "error",
+					message: res?.message || "Không thể Kết nối Stream phát trực tiếp.",
+				});
 			}
 		} catch (err) {
 			console.error("Failed to start stream:", err);
-			showError(err.message || "Không thể Kết nối Stream phát trực tiếp.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err.message || "Không thể Kết nối Stream phát trực tiếp.",
+			});
 		} finally {
 			setStartingStream(false);
 		}
@@ -272,7 +272,7 @@ export default function CameraDetailPage() {
 
 	const handleStopStream = async () => {
 		setStoppingStream(true);
-		setError(null);
+		setTestResult(null);
 		try {
 			const res = await stopStream(id);
 			if (res && res.success) {
@@ -280,15 +280,26 @@ export default function CameraDetailPage() {
 					...prev,
 					operationalStatus: "OFFLINE",
 				}));
-				showNotification(
-					"Đã Ngắt Stream phát trực tiếp của camera. Camera đã chuyển sang trạng thái OFFLINE.",
-				);
+				setTestResult({
+					success: true,
+					variant: "success",
+					message:
+						"Đã Ngắt Stream phát trực tiếp của camera. Camera đã chuyển sang trạng thái OFFLINE.",
+				});
 			} else {
-				showError(res?.message || "Không thể Ngắt Stream phát trực tiếp.");
+				setTestResult({
+					success: false,
+					variant: "error",
+					message: res?.message || "Không thể Ngắt Stream phát trực tiếp.",
+				});
 			}
 		} catch (err) {
 			console.error("Failed to stop stream:", err);
-			showError(err.message || "Không thể Ngắt Stream phát trực tiếp.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err.message || "Không thể Ngắt Stream phát trực tiếp.",
+			});
 		} finally {
 			setStoppingStream(false);
 		}
@@ -315,37 +326,13 @@ export default function CameraDetailPage() {
 		loadCameraDetails();
 	};
 
-	const handleToggleStatus = async () => {
-		if (!camera) return;
-		setSaving(true);
-		try {
-			let updated;
-			if (camera.status === "DECOMMISSIONED") {
-				updated = await reactivateCamera(camera.id);
-				showNotification("Đã kích hoạt lại camera thành công");
-			} else {
-				updated = await decommissionCamera(camera.id);
-				showNotification("Đã dừng hoạt động camera thành công");
-			}
-			setCamera(updated);
-		} catch (err) {
-			showError(err.message || "Thay đổi trạng thái thất bại.");
-		} finally {
-			setSaving(false);
-		}
-	};
-
 	const handleGeneralSubmit = async (e) => {
 		e.preventDefault();
 		setSaving(true);
 		try {
 			const effectiveType = generalForm.cameraType || "RESTRICTED_AREA";
-			const effectiveName =
-				effectiveType === "CORRIDOR"
-					? normalizeCorridorCameraName(generalForm.name)
-					: (generalForm.name || "").trim();
 			const payload = {
-				name: effectiveName,
+				name: camera?.cameraCode || undefined,
 				cameraType: effectiveType,
 				areaId: effectiveType === "CORRIDOR" ? null : generalForm.areaId || null,
 				mapBuilding: generalForm.mapBuilding || camera?.mapBuilding || null,
@@ -367,6 +354,7 @@ export default function CameraDetailPage() {
 	const handleStreamSubmit = async (e) => {
 		e.preventDefault();
 		setSaving(true);
+		setTestResult(null);
 		try {
 			const payload = {
 				host: streamForm.host,
@@ -389,10 +377,18 @@ export default function CameraDetailPage() {
 				...prev,
 				credentialRef: "",
 			}));
-			toast.success("Lưu cấu hình stream thành công!");
+			setTestResult({
+				success: true,
+				variant: "success",
+				message: "Lưu cấu hình stream thành công!",
+			});
 			loadCameraDetails();
 		} catch (err) {
-			toast.error(err.message || "Cập nhật cấu hình stream thất bại.");
+			setTestResult({
+				success: false,
+				variant: "error",
+				message: err.message || "Cập nhật cấu hình stream thất bại.",
+			});
 		} finally {
 			setSaving(false);
 		}
@@ -436,8 +432,6 @@ export default function CameraDetailPage() {
 		);
 	}
 
-	const isDecommissioned = camera.status === "DECOMMISSIONED";
-
 	return (
 		<div className="camera-detail-page">
 			<div className="breadcrumb">
@@ -456,8 +450,7 @@ export default function CameraDetailPage() {
 					</div>
 					<div>
 						<div className="detail-title-row">
-							<h2>{camera.name}</h2>
-							<span className="font-mono code-tag">{camera.cameraCode}</span>
+							<h2 className="font-mono">{camera.cameraCode}</h2>
 						</div>
 						<div className="detail-badges-row">
 							<span

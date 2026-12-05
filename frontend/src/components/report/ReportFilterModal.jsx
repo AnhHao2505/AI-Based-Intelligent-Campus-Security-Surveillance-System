@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { FileText, Calendar, Sparkles, AlertCircle } from 'lucide-react';
 import { format, subDays, startOfMonth, endOfMonth, subMonths } from 'date-fns';
-import { toast } from 'sonner';
 import Modal from '../ui/Modal';
 import { Button, Input } from '../ui';
 import { getSecurityReportSummary } from '../../services/reportService';
@@ -90,14 +89,12 @@ export default function ReportFilterModal({ isOpen, onClose, onReportGenerated }
     setError('');
     try {
       const data = await getSecurityReportSummary({ startDate, endDate });
-      toast.success('Tổng hợp dữ liệu báo cáo thành công!');
       onClose();
       onReportGenerated?.(data);
     } catch (err) {
       console.error('Lỗi khi tạo báo cáo:', err);
       const msg = err?.message || 'Không thể tổng hợp báo cáo. Vui lòng thử lại sau.';
       setError(msg);
-      toast.error(msg);
     } finally {
       setLoading(false);
     }

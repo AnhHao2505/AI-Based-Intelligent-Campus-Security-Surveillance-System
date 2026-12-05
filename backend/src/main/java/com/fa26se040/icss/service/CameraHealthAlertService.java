@@ -237,16 +237,13 @@ public class CameraHealthAlertService {
 
     private Set<UUID> dispatchOfflineAlert(Camera camera, OffsetDateTime offlineSince, OffsetDateTime now) {
         LocationInfo loc = resolveLocation(camera);
-        String camName = (camera.getName() != null && !camera.getName().isBlank())
-                ? camera.getName().trim()
-                : camera.getCameraCode();
         String camCode = camera.getCameraCode() != null ? camera.getCameraCode().trim() : "";
+        String camLabel = camCode.isEmpty() ? loc.areaLabel() : camCode;
         String offlineClock = offlineSince.atZoneSameInstant(VN_ZONE).format(TIME_FORMATTER);
 
         String title = "Camera mất kết nối đột ngột";
         String locationSuffix = buildLocationParentheses(loc.building(), loc.floor());
-        String message = "Camera " + camName
-                + (camCode.isEmpty() || camCode.equalsIgnoreCase(camName) ? "" : " (" + camCode + ")")
+        String message = "Camera " + camLabel
                 + " tại " + loc.areaLabel() + locationSuffix
                 + " đã mất kết nối lúc " + offlineClock + ".";
 
@@ -256,7 +253,7 @@ public class CameraHealthAlertService {
             webRecipients.addAll(userRepository.findActiveUsersByRole(Role.FACILITY_MANAGER));
             webRecipients.addAll(userRepository.findActiveUsersByRole(Role.ADMIN));
             webRecipients.addAll(userRepository.findActiveUsersByRole(Role.GUARD));
-            inAppNotificationService.createForUsers(
+            inAppNotificationService.upsertUnreadByReferenceAndType(
                     webRecipients,
                     NotificationType.CAMERA_OFFLINE,
                     title,
@@ -272,7 +269,7 @@ public class CameraHealthAlertService {
                 EVENT_CAMERA_OFFLINE,
                 camera.getId(),
                 camCode,
-                camName,
+                camLabel,
                 loc.areaLabel(),
                 loc.building(),
                 loc.floor(),
@@ -305,10 +302,8 @@ public class CameraHealthAlertService {
 
     private void dispatchRecoveryAlert(Camera camera, OffsetDateTime offlineSince, OffsetDateTime now, Set<UUID> prevNotifiedGuards) {
         LocationInfo loc = resolveLocation(camera);
-        String camName = (camera.getName() != null && !camera.getName().isBlank())
-                ? camera.getName().trim()
-                : camera.getCameraCode();
         String camCode = camera.getCameraCode() != null ? camera.getCameraCode().trim() : "";
+        String camName = camCode.isEmpty() ? loc.areaLabel() : camCode;
 
         CameraStatusAlertPayload payload = new CameraStatusAlertPayload(
                 EVENT_CAMERA_ONLINE,
