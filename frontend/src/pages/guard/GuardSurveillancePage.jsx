@@ -2011,7 +2011,9 @@ export function SecuritySurveillancePage() {
 									Đang tải camera...
 								</span>
 							) : (
-								filteredGridCameras.map((cam) => {
+								filteredGridCameras
+									.filter((cam) => (cameraIncidentSummary[cam.code]?.count || 0) > 0)
+									.map((cam) => {
 									const summary = cameraIncidentSummary[cam.code] || {
 										count: 0,
 									};
