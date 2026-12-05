@@ -242,7 +242,7 @@ export default function CameraWorkspaceSidebar({
 									key={cam.id}
 									className={`zone-item-row cam-sidebar-row ${isSelected ? "zone-item-row--selected" : ""}`}
 								>
-											<button
+									<button
 										type="button"
 										className="zone-item-row__hit-area"
 										aria-label={`Xem camera ${cam.cameraCode}`}
@@ -284,29 +284,6 @@ export default function CameraWorkspaceSidebar({
 											/>
 											{displayLocationText}
 										</div>
-									</div>
-
-									<div
-										className="zone-item-row__meta"
-										onClick={(e) => e.stopPropagation()}
-									>
-										{cameraMapPlacements?.[cam.id] && (
-											<span
-												className="cam-sidebar-code-chip"
-												style={{
-													background: "rgba(16, 185, 129, 0.12)",
-													color: "#047857",
-													borderColor: "rgba(16, 185, 129, 0.3)",
-												}}
-												title="Đã đặt vị trí trên bản đồ"
-											>
-												<MapPin
-													size={10}
-													style={{ display: "inline", marginRight: 2 }}
-												/>
-												Đã ghim
-											</span>
-										)}
 									</div>
 								</div>
 							);

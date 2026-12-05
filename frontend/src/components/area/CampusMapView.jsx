@@ -487,7 +487,8 @@ export default function CampusMapView({
 
 	useEffect(() => {
 		const isHandlingEscape =
-			(pickingCameraLocation && typeof onCancelPickCameraLocation === "function") ||
+			(pickingCameraLocation &&
+				typeof onCancelPickCameraLocation === "function") ||
 			(isCreatingCamera && typeof onCancelCreateCamera === "function") ||
 			(isCreatingArea && typeof onCancelCreateArea === "function");
 		if (!isHandlingEscape) {
@@ -495,7 +496,10 @@ export default function CampusMapView({
 		}
 		const handleKeyDown = (ev) => {
 			if (ev.key !== "Escape") return;
-			if (pickingCameraLocation && typeof onCancelPickCameraLocation === "function") {
+			if (
+				pickingCameraLocation &&
+				typeof onCancelPickCameraLocation === "function"
+			) {
 				onCancelPickCameraLocation();
 				return;
 			}
@@ -3011,16 +3015,42 @@ export default function CampusMapView({
 							</div>
 
 							{createCamError && (
-								<div className="zone-modal-alert" role="status" aria-live="polite" style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
-									<div style={{ display: "flex", alignItems: "flex-start", gap: "6px" }}>
-										<AlertCircle size={15} style={{ flexShrink: 0, marginTop: "2px" }} />
+								<div
+									className="zone-modal-alert"
+									role="status"
+									aria-live="polite"
+									style={{
+										display: "flex",
+										alignItems: "flex-start",
+										justifyContent: "space-between",
+										gap: "8px",
+									}}
+								>
+									<div
+										style={{
+											display: "flex",
+											alignItems: "flex-start",
+											gap: "6px",
+										}}
+									>
+										<AlertCircle
+											size={15}
+											style={{ flexShrink: 0, marginTop: "2px" }}
+										/>
 										<span>{createCamError}</span>
 									</div>
 									<button
 										type="button"
 										onClick={() => setCreateCamError(null)}
 										aria-label="Đóng thông báo lỗi"
-										style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", lineHeight: 1 }}
+										style={{
+											background: "none",
+											border: "none",
+											color: "inherit",
+											cursor: "pointer",
+											padding: "2px",
+											lineHeight: 1,
+										}}
 									>
 										<X size={13} />
 									</button>
@@ -3048,10 +3078,6 @@ export default function CampusMapView({
 														? "Tầng Trệt"
 														: `Tầng ${createCamPinDraft.floorOrder}`}
 												</span>
-											</div>
-											<div className="cam-map-target-card__pin cam-map-target-card__pin--ok">
-												<Crosshair size={13} />
-												<span>Đã đặt ghim</span>
 											</div>
 										</div>
 									) : createCamSelectedArea ? (
@@ -3083,20 +3109,6 @@ export default function CampusMapView({
 														<span>
 															{createCamSelectedArea.building} ·{" "}
 															{flOrder === 0 ? "Tầng Trệt" : `Tầng ${flOrder}`}
-														</span>
-													</div>
-													<div
-														className={`cam-map-target-card__pin ${
-															createCamPinDraft
-																? "cam-map-target-card__pin--ok"
-																: "cam-map-target-card__pin--wait"
-														}`}
-													>
-														<Crosshair size={13} />
-														<span>
-															{createCamPinDraft
-																? "Đã đặt ghim"
-																: "Nhấp vào phòng trên bản đồ để đặt ghim"}
 														</span>
 													</div>
 												</div>
