@@ -88,7 +88,7 @@ class StreamTokenConfigIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V121 có 2 khoá: RECORDING 300 (60–3600), ANNOTATED 60 (30–600), INTEGER, nhóm SECURITY, sửa được; ConfigKey cùng mặc định")
+    @DisplayName("V121 có 2 khoá: RECORDING 300 (60–3600), ANNOTATED 60 (30–600), INTEGER, nhóm AI_CONFIG (V165), sửa được; ConfigKey cùng mặc định")
     void migrationSeedsBothKeys() {
         Map<String, Object> rec = jdbc.queryForMap("SELECT config_value, data_type, min_value, max_value, config_group, editable "
                 + "FROM system_configurations WHERE config_key = 'RECORDING_STREAM_TOKEN_SECONDS'");
@@ -102,7 +102,7 @@ class StreamTokenConfigIntegrationTest extends AbstractIntegrationTest {
         assertEquals(600, ((Number) ann.get("max_value")).intValue());
         for (Map<String, Object> row : new Map[]{rec, ann}) {
             assertEquals("INTEGER", row.get("data_type"));
-            assertEquals("SECURITY", row.get("config_group"));
+            assertEquals("AI_CONFIG", row.get("config_group"));
             assertEquals(true, row.get("editable"));
         }
         assertEquals("300", ConfigKey.RECORDING_STREAM_TOKEN_SECONDS.getDefaultValue());

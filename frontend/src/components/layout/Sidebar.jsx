@@ -167,12 +167,20 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 		if (isNormalUser) {
 			return [
 				{ to: "/access-requests", label: "Yêu cầu truy cập", Icon: KeyRound },
-				{ to: "/access-history", label: "Lịch sử vào khu vực của tôi", Icon: History },
-				...(canHostGuests ? [{ to: "/guest-visits", label: "Khách của tôi", Icon: UserPlus }] : []),
+				{
+					to: "/access-history",
+					label: "Lịch sử vào khu vực của tôi",
+					Icon: History,
+				},
+				...(canHostGuests
+					? [{ to: "/guest-visits", label: "Khách của tôi", Icon: UserPlus }]
+					: []),
 			];
 		}
 
-		const items = [{ to: "/dashboard", label: "Tổng quan", Icon: LayoutDashboard }];
+		const items = [
+			{ to: "/dashboard", label: "Tổng quan", Icon: LayoutDashboard },
+		];
 
 		if (isGuard) {
 			items.push(
@@ -184,11 +192,27 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 
 		if (isFacilityManager) {
 			items.push(
-				{ to: "/admin/access-requests", label: "Phê duyệt yêu cầu", Icon: ClipboardCheck },
-				{ to: "/admin/areas", label: "Quản lý khuôn viên", Icon: MapPin },
-				{ to: "/admin/access-history", label: "Lịch sử vào khu vực và sự cố", Icon: History },
-				{ to: "/admin/guard-teams", label: "Quản lý Đội bảo vệ", Icon: CalendarClock },
-				{ to: "/fm/access-levels", label: "Cấp truy cập người dùng", Icon: ShieldCheck },
+				{
+					to: "/admin/access-requests",
+					label: "Phê duyệt yêu cầu",
+					Icon: ClipboardCheck,
+				},
+				{ to: "/admin/areas", label: "Khuôn viên", Icon: MapPin },
+				{
+					to: "/admin/access-history",
+					label: "Lịch sử vào khu vực và sự cố",
+					Icon: History,
+				},
+				{
+					to: "/admin/guard-teams",
+					label: "Quản lý Đội bảo vệ",
+					Icon: CalendarClock,
+				},
+				{
+					to: "/fm/access-levels",
+					label: "Cấp truy cập người dùng",
+					Icon: ShieldCheck,
+				},
 				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
 				{ to: "/guest-visits", label: "Khách của tôi", Icon: UserPlus },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
@@ -200,12 +224,20 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 			items.push(
 				{ to: "/admin/areas", label: "Quản lý khuôn viên", Icon: MapPin },
 				{ to: "/admin/accounts", label: "Quản lý tài khoản", Icon: Users },
-				{ to: "/admin/access-history", label: "Lịch sử vào khu vực và sự cố", Icon: History },
+				{
+					to: "/admin/access-history",
+					label: "Lịch sử vào khu vực và sự cố",
+					Icon: History,
+				},
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
 				{ to: "/admin/guest-photos", label: "Ảnh khách", Icon: Camera },
-				{ to: "/admin/system-configurations", label: "Cấu hình hệ thống", Icon: Sliders },
+				{
+					to: "/admin/system-configurations",
+					label: "Cấu hình hệ thống",
+					Icon: Sliders,
+				},
 				{ to: "/admin/reason-catalogs", label: "Danh mục lý do", Icon: Tag },
 				{ to: "/admin/audit-logs", label: "Nhật ký kiểm toán", Icon: History },
 			);
@@ -222,7 +254,9 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 
 	const orderedNavItems = useMemo(() => {
 		const activeOrder =
-			orderState.key === storageKey ? orderState.order : readStoredTabOrder(storageKey);
+			orderState.key === storageKey
+				? orderState.order
+				: readStoredTabOrder(storageKey);
 		return applyTabOrder(navItems, activeOrder);
 	}, [navItems, orderState, storageKey]);
 
@@ -252,7 +286,11 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 			}
 			pointerCleanupRef.current?.();
 
-			pointerStartRef.current = { key: tabKey, x: event.clientX, y: event.clientY };
+			pointerStartRef.current = {
+				key: tabKey,
+				x: event.clientX,
+				y: event.clientY,
+			};
 			suppressClickRef.current = false;
 
 			const findHoveredTabKey = (clientX, clientY) => {
@@ -286,7 +324,8 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 				}
 
 				const hovered = findHoveredTabKey(moveEvent.clientX, moveEvent.clientY);
-				const nextTarget = hovered && hovered !== heldKeyRef.current ? hovered : null;
+				const nextTarget =
+					hovered && hovered !== heldKeyRef.current ? hovered : null;
 				if (dropTargetKeyRef.current !== nextTarget) {
 					dropTargetKeyRef.current = nextTarget;
 					setDropTargetKey(nextTarget);
@@ -374,9 +413,13 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 			if (orderedNavItems.length <= 4) {
 				setIsTwoRow(false);
 			} else {
-				const totalLinksWidth = links.reduce((sum, link) => sum + link.scrollWidth, 0);
+				const totalLinksWidth = links.reduce(
+					(sum, link) => sum + link.scrollWidth,
+					0,
+				);
 				const minSpacing = Math.max(0, orderedNavItems.length - 1) * 10;
-				const needsTwoRows = nav.clientWidth > 0 && totalLinksWidth + minSpacing > nav.clientWidth;
+				const needsTwoRows =
+					nav.clientWidth > 0 && totalLinksWidth + minSpacing > nav.clientWidth;
 				setIsTwoRow(needsTwoRows);
 			}
 
@@ -416,7 +459,9 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 			/>
 
 			{/* Centered sleek peek cluster + Bell when headbar is tucked away */}
-			<div className={`headbar-peek-cluster ${visible ? "headbar-peek-cluster--hidden" : ""}`}>
+			<div
+				className={`headbar-peek-cluster ${visible ? "headbar-peek-cluster--hidden" : ""}`}
+			>
 				<button
 					type="button"
 					className="headbar-peek"
@@ -426,7 +471,10 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 					title="Di chuột lên để mở thanh điều hướng"
 				>
 					<span className="headbar-peek__bar" />
-					<ChevronDown size={13} className="headbar-peek__icon" />
+					<ChevronDown
+						size={13}
+						className="headbar-peek__icon"
+					/>
 					<span className="headbar-peek__label">Menu</span>
 				</button>
 				{!visible && (
@@ -461,7 +509,10 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 							className="headbar__brand"
 						>
 							<div className="headbar__logo">
-								<FptBrandLogo variant="symbol" height={18} />
+								<FptBrandLogo
+									variant="symbol"
+									height={18}
+								/>
 							</div>
 							<div className="headbar__brand-text">
 								<span className="headbar__title">FPTU SecureVision</span>
@@ -487,8 +538,16 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 									setIsPinned((prev) => !prev);
 									setIsOpen(true);
 								}}
-								title={isPinned ? "Tự động ẩn khi rời chuột" : "Ghim thanh điều hướng"}
-								aria-label={isPinned ? "Bỏ ghim thanh điều hướng" : "Ghim thanh điều hướng"}
+								title={
+									isPinned
+										? "Tự động ẩn khi rời chuột"
+										: "Ghim thanh điều hướng"
+								}
+								aria-label={
+									isPinned
+										? "Bỏ ghim thanh điều hướng"
+										: "Ghim thanh điều hướng"
+								}
 							>
 								{isPinned ? <PinOff size={15} /> : <Pin size={15} />}
 							</button>
@@ -522,9 +581,14 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 							</button>
 
 							<div className="headbar__user">
-								<div className="headbar__avatar">{getInitials(user?.fullName)}</div>
+								<div className="headbar__avatar">
+									{getInitials(user?.fullName)}
+								</div>
 								<div className="headbar__user-info">
-									<span className="headbar__username" title={user?.fullName || undefined}>
+									<span
+										className="headbar__username"
+										title={user?.fullName || undefined}
+									>
 										{user?.fullName || "Người dùng"}
 									</span>
 									<span className="headbar__userrole">

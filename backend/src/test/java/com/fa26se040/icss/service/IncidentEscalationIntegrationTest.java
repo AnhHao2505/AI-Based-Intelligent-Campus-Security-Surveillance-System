@@ -197,8 +197,8 @@ class IncidentEscalationIntegrationTest extends AbstractIntegrationTest {
         assertEquals(0, new BigDecimal("1").compareTo(fmMinutes.getMinValue()));
         assertEquals(0, new BigDecimal("60").compareTo(fmMinutes.getMaxValue()));
         assertEquals("phút", fmMinutes.getUnit());
-        assertEquals("SECURITY", fmMinutes.getConfigGroup());
-        assertEquals(54, fmMinutes.getDisplayOrder());
+        assertEquals("INCIDENT", fmMinutes.getConfigGroup());
+        assertEquals(5, fmMinutes.getDisplayOrder());
         assertTrue(fmMinutes.getEditable());
 
         SystemConfiguration checkSeconds = systemConfigurationRepository.findById("INCIDENT_ESCALATION_CHECK_SECONDS").orElseThrow();
@@ -206,8 +206,8 @@ class IncidentEscalationIntegrationTest extends AbstractIntegrationTest {
         assertEquals(0, new BigDecimal("10").compareTo(checkSeconds.getMinValue()));
         assertEquals(0, new BigDecimal("120").compareTo(checkSeconds.getMaxValue()));
         assertEquals("giây", checkSeconds.getUnit());
-        assertEquals("SECURITY", checkSeconds.getConfigGroup());
-        assertEquals(55, checkSeconds.getDisplayOrder());
+        assertEquals("INCIDENT", checkSeconds.getConfigGroup());
+        assertEquals(6, checkSeconds.getDisplayOrder());
     }
 
     @Test

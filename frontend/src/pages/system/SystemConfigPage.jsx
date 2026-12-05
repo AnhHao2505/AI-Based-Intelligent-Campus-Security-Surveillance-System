@@ -38,42 +38,126 @@ import { maskEmail } from "../../utils/auditLabels";
 import "../../styles/SystemConfigPage.css";
 import { useReasonLimits } from "../../hooks/useReasonLimits";
 
-/** Nhóm con trong một tab cấu hình, theo tiền tố config_key (UI-AUDIT #33). */
+/** Thứ tự ưu tiên các tab cấu hình (V165). */
+const CONFIG_GROUP_ORDER = [
+	"AI_CONFIG",
+	"INCIDENT",
+	"GUARD",
+	"ACCESS_AND_EVENT",
+	"GUEST",
+	"NOTIFICATION",
+	"ACCOUNT",
+];
+
+/** Nhóm con trong một tab cấu hình theo tiền tố hoặc khoá (V165). */
 const CONFIG_SUBGROUPS = {
-	// V142: nhóm AI chỉ còn 8 khoá admin chỉnh (6 khoá AI_ + 2 khoá ghi hình)
 	AI_CONFIG: [
 		{
-			title: "Nhận diện & Cảnh báo",
-			prefixes: ["AI_", "INCIDENT_DEDUP_"],
+			title: "Nhận diện & Ngoài giờ",
+			keys: [
+				"AI_FACE_MATCH_THRESHOLD",
+				"AI_DETECTION_CONFIDENCE",
+				"AI_FACE_CONFIDENCE",
+				"AI_AFTER_HOUR_START",
+				"AI_AFTER_HOUR_END",
+				"AI_NIGHT_ALLOWED_ACCESS_SOURCES",
+			],
 		},
 		{
-			title: "Ghi hình",
-			prefixes: ["RECORDING_RETENTION_", "INCIDENT_RECORDING_"],
+			title: "Cảnh báo & Gộp sự cố",
+			keys: [
+				"AI_UNKNOWN_ALERT_COOLDOWN_SECONDS",
+				"AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS",
+				"AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS",
+				"INCIDENT_DEDUP_WINDOW_MINUTES",
+			],
+		},
+		{
+			title: "Ghi hình & Luồng xem",
+			prefixes: [
+				"RECORDING_RETENTION_",
+				"INCIDENT_RECORDING_",
+				"RECORDING_STREAM_",
+				"ANNOTATED_STREAM_",
+			],
 		},
 	],
-	SECURITY: [
+	INCIDENT: [
 		{
-			title: "Leo thang sự cố",
-			prefixes: ["INCIDENT_ESCALATE_", "INCIDENT_ESCALATION_"],
+			title: "Điều phối & Mức độ",
+			prefixes: ["DISPATCH_", "INCIDENT_SEVERITY_"],
 		},
-		// V90 (K7): bật mời theo đợt, load score, chu kỳ job lời mời, mức độ mặc định
-		{ title: "Phân phối sự cố", prefixes: ["DISPATCH_", "INCIDENT_SEVERITY_"] },
-		{ title: "Bảo vệ xử lý sự cố", prefixes: ["GUARD_INCIDENT_"] },
+		{
+			title: "Leo thang & Tiếp nhận",
+			keys: [
+				"INCIDENT_ESCALATE_FM_MINUTES",
+				"INCIDENT_ESCALATION_CHECK_SECONDS",
+				"INCIDENT_CLAIM_MAX_CONCURRENT",
+			],
+		},
+		{
+			title: "Nhật ký, Lưu trữ & Báo cáo",
+			prefixes: [
+				"ENTRY_LOG_",
+				"INCIDENT_IMAGE_",
+				"INCIDENT_DEAD_LETTER_",
+				"REPORT_MAX_RANGE_",
+			],
+		},
+	],
+	GUARD: [
 		{ title: "Ca trực bảo vệ", prefixes: ["GUARD_SHIFT_"] },
-		{ title: "Chế độ sự kiện", prefixes: ["EVENT_MODE_"] },
-		{
-			title: "Nhật ký & Lưu trữ sự cố",
-			prefixes: ["ENTRY_LOG_", "INCIDENT_IMAGE_", "INCIDENT_DEAD_LETTER_"],
-		},
-		{ title: "Tra cứu thành viên", prefixes: ["SECURITY_MEMBER_LOOKUP_"] },
-		{ title: "Lý do thao tác", prefixes: ["REASON_"] },
-		// V121: thời hạn token xem video ghi hình / live có chú thích
-		{
-			title: "Liên kết xem camera",
-			prefixes: ["RECORDING_STREAM_", "ANNOTATED_STREAM_"],
-		},
-		// V123 (P-MAP-2): ước tính thời gian lộ trình trên bản đồ
+		{ title: "Vào khu vực xử lý sự cố", prefixes: ["GUARD_INCIDENT_"] },
 		{ title: "Bản đồ tuần tra", prefixes: ["WALKING_SPEED_", "FLOOR_CHANGE_"] },
+	],
+	ACCESS_AND_EVENT: [
+		{ title: "Đơn xin vào khu vực", prefixes: ["ACCESS_REQUEST_"] },
+		{ title: "Mức truy cập mặc định", prefixes: ["ACCESS_LEVEL_"] },
+		{ title: "Chế độ sự kiện", prefixes: ["EVENT_MODE_"] },
+	],
+	GUEST: [
+		{
+			title: "Quy định đăng ký",
+			keys: [
+				"GUEST_HOST_MIN_LEVEL",
+				"GUEST_MAX_PER_VISIT",
+				"GUEST_VISIT_MAX_HOURS",
+				"GUEST_MAX_ADVANCE_DAYS",
+			],
+		},
+		{
+			title: "Ảnh & Mục đích",
+			keys: [
+				"GUEST_PHOTO_MAX_KB",
+				"GUEST_PHOTO_URL_TTL_SECONDS",
+				"GUEST_PHOTO_REMINDER_MINUTES_BEFORE",
+				"GUEST_PURPOSE_MIN_LENGTH",
+				"GUEST_PURPOSE_MAX_LENGTH",
+			],
+		},
+		{
+			title: "Lưu trữ & Chấp thuận",
+			keys: [
+				"GUEST_FACE_RETENTION_HOURS",
+				"GUEST_RECORD_RETENTION_DAYS",
+				"GUEST_CONSENT_NOTICE_VERSION",
+			],
+		},
+	],
+	ACCOUNT: [
+		{ title: "Đăng nhập & Chống dò mật khẩu", prefixes: ["LOGIN_"] },
+		{
+			title: "Mật khẩu & Lý do thao tác",
+			prefixes: ["PASSWORD_", "REASON_"],
+		},
+		{
+			title: "Tài khoản & Tra cứu",
+			prefixes: [
+				"USER_",
+				"DELETED_USER_",
+				"SECURITY_MEMBER_LOOKUP_",
+			],
+		},
 	],
 };
 
@@ -189,10 +273,17 @@ export default function SystemConfigPage() {
 			});
 			setEditedValues(initialMap);
 
-			// Automatically select first available group tab
+			// Automatically select first available group tab following priority order
 			const groupedKeys = Array.from(
 				new Set(list.map((c) => c.configGroup || "OTHER")),
-			);
+			).sort((a, b) => {
+				const ia = CONFIG_GROUP_ORDER.indexOf(a);
+				const ib = CONFIG_GROUP_ORDER.indexOf(b);
+				if (ia !== -1 && ib !== -1) return ia - ib;
+				if (ia !== -1) return -1;
+				if (ib !== -1) return 1;
+				return a.localeCompare(b);
+			});
 			if (groupedKeys.length > 0) {
 				setActiveTab((prev) =>
 					groupedKeys.includes(prev) ? prev : groupedKeys[0],
@@ -349,11 +440,25 @@ export default function SystemConfigPage() {
 	// Định dạng chung HH:mm dd/MM/yyyy (utils/formatDateTime)
 	const formatUpdatedAt = (ts) => (ts ? formatDateTime(ts) : "Chưa cập nhật");
 
-	// Group configurations by configGroup
-	const groupedConfigs = configs.reduce((acc, cfg) => {
+	// Group configurations by configGroup in priority order
+	const rawGroupedConfigs = configs.reduce((acc, cfg) => {
 		const group = cfg.configGroup || "OTHER";
 		if (!acc[group]) acc[group] = [];
 		acc[group].push(cfg);
+		return acc;
+	}, {});
+
+	const orderedGroupKeys = Object.keys(rawGroupedConfigs).sort((a, b) => {
+		const ia = CONFIG_GROUP_ORDER.indexOf(a);
+		const ib = CONFIG_GROUP_ORDER.indexOf(b);
+		if (ia !== -1 && ib !== -1) return ia - ib;
+		if (ia !== -1) return -1;
+		if (ib !== -1) return 1;
+		return a.localeCompare(b);
+	});
+
+	const groupedConfigs = orderedGroupKeys.reduce((acc, key) => {
+		acc[key] = rawGroupedConfigs[key];
 		return acc;
 	}, {});
 
@@ -378,8 +483,7 @@ export default function SystemConfigPage() {
 				) || activeTab
 			: activeTab;
 
-	// UI-AUDIT #33: tab nhiều tham số chia nhóm con theo tiền tố khoá (chỉ hiển thị, không đổi config_group).
-	// Nhóm khai báo trước đứng trước; khoá không khớp tiền tố nào vào nhóm "Khác" ở cuối.
+	// Nhóm khai báo trước đứng trước; khoá không khớp danh sách/tiền tố nào vào nhóm "Khác" ở cuối.
 	const splitIntoSubgroups = (groupKey, items) => {
 		const subgroups = CONFIG_SUBGROUPS[groupKey];
 		if (!subgroups) return [{ title: null, items }];
@@ -387,7 +491,9 @@ export default function SystemConfigPage() {
 		const others = { title: "Khác", items: [] };
 		items.forEach((cfg) => {
 			const index = subgroups.findIndex((sub) =>
-				sub.prefixes.some((prefix) => cfg.configKey.startsWith(prefix)),
+				(sub.keys && sub.keys.includes(cfg.configKey)) ||
+				(sub.prefixes &&
+					sub.prefixes.some((prefix) => cfg.configKey.startsWith(prefix))),
 			);
 			(index >= 0 ? buckets[index] : others).items.push(cfg);
 		});
@@ -396,21 +502,26 @@ export default function SystemConfigPage() {
 
 	const getGroupTitle = (groupKey) => {
 		switch (groupKey) {
+			case "AI_CONFIG":
+				return "AI & Camera";
+			case "INCIDENT":
+				return "Sự cố & Điều phối";
+			case "GUARD":
+				return "Bảo vệ & Tuần tra";
+			case "ACCESS_AND_EVENT":
+				return "Truy cập & Sự kiện";
+			case "GUEST":
+				return "Khách ghé thăm";
+			case "NOTIFICATION":
+				return "Thông báo";
+			case "ACCOUNT":
+				return "Tài khoản & Bảo mật";
 			case "ACCESS_REQUEST":
 				return "Yêu cầu vào khu vực";
-			case "NOTIFICATION":
-				return "Thông báo trong ứng dụng";
-			case "AI_CONFIG":
-				return "AI";
 			case "ACCESS_LEVEL":
 				return "Mức truy cập";
 			case "SECURITY":
 				return "An ninh";
-			case "ACCOUNT":
-				return "Tài khoản";
-			// B-02: nhóm tham số khách (V60)
-			case "GUEST":
-				return "Khách";
 			case "GUARD_SCHEDULE":
 				return "Lịch trực bảo vệ";
 			default:
@@ -420,23 +531,32 @@ export default function SystemConfigPage() {
 
 	const getGroupIcon = (groupKey) => {
 		switch (groupKey) {
-			case "ACCESS_REQUEST":
-				return (
-					<Shield
-						size={18}
-						className="syscfg-group-icon"
-					/>
-				);
-			case "NOTIFICATION":
-				return (
-					<Bell
-						size={18}
-						className="syscfg-group-icon"
-					/>
-				);
 			case "AI_CONFIG":
 				return (
 					<Cpu
+						size={18}
+						className="syscfg-group-icon"
+					/>
+				);
+			case "INCIDENT":
+				return (
+					<AlertCircle
+						size={18}
+						className="syscfg-group-icon"
+					/>
+				);
+			case "GUARD":
+			case "GUARD_SCHEDULE":
+				return (
+					<Clock
+						size={18}
+						className="syscfg-group-icon"
+					/>
+				);
+			case "ACCESS_AND_EVENT":
+			case "ACCESS_REQUEST":
+				return (
+					<Shield
 						size={18}
 						className="syscfg-group-icon"
 					/>
@@ -448,9 +568,9 @@ export default function SystemConfigPage() {
 						className="syscfg-group-icon"
 					/>
 				);
-			case "GUARD_SCHEDULE":
+			case "NOTIFICATION":
 				return (
-					<Clock
+					<Bell
 						size={18}
 						className="syscfg-group-icon"
 					/>
