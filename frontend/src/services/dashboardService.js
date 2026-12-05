@@ -13,16 +13,17 @@ export async function getSecurityStats(range = DEFAULT_SECURITY_STATS_RANGE) {
   return apiGet(`/api/dashboard/security-stats?range=${encodeURIComponent(range)}`);
 }
 
-const ACTIVE_CAMERA_PAGE_SIZE = 100;
+const CAMERA_PAGE_SIZE = 100;
 
 /**
- * Toàn bộ camera đang bật (status=ACTIVE) cho Dashboard, dùng API danh sách camera có sẵn.
- * Tải trang đầu để biết totalElements, rồi tải nốt các trang còn lại; `content` và `totalElements`
- * luôn cùng một tập dữ liệu nên số trực tuyến và số tổng không lệch nhau.
+ * Toàn bộ camera theo trạng thái cấu hình (status) cho Dashboard, dùng API danh sách camera có sẵn
+ * (GET /api/cameras, ADMIN / FACILITY_MANAGER / GUARD). Tải trang đầu để biết totalPages, rồi tải nốt các trang còn lại;
+ * `content` và `totalElements` luôn cùng một tập dữ liệu nên số trực tuyến và số tổng không lệch nhau.
+ * @param {'ACTIVE'|'DECOMMISSIONED'} status
  * @returns {Promise<{content: Array<object>, totalElements: number}>}
  */
-export async function getAllActiveCameras() {
-  const url = (page) => `/api/cameras?status=ACTIVE&page=${page}&size=${ACTIVE_CAMERA_PAGE_SIZE}`;
+async function getAllCamerasByStatus(status) {
+  const url = (page) => `/api/cameras?status=${status}&page=${page}&size=${CAMERA_PAGE_SIZE}`;
   const first = await apiGet(url(0));
   const content = first?.content ?? [];
   const totalPages = Math.max(1, first?.totalPages ?? 1);
@@ -31,4 +32,14 @@ export async function getAllActiveCameras() {
     for (const page of rest) content.push(...(page?.content ?? []));
   }
   return { content, totalElements: content.length };
+}
+
+/** Toàn bộ camera đang hoạt động (status=ACTIVE): nguồn của KPI "Camera trực tuyến" và số "trực tuyến/tổng" từng khu. */
+export function getAllActiveCameras() {
+  return getAllCamerasByStatus('ACTIVE');
+}
+
+/** Toàn bộ camera ngừng sử dụng (status=DECOMMISSIONED): chỉ dùng để vẽ ô xám, KHÔNG vào mẫu số của bất kỳ số đếm nào. */
+export function getAllDecommissionedCameras() {
+  return getAllCamerasByStatus('DECOMMISSIONED');
 }

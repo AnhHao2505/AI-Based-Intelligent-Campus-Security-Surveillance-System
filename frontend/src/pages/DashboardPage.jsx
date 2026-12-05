@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { format, formatDistanceToNow, parseISO } from "date-fns";
@@ -44,6 +44,7 @@ import {
 	DEFAULT_SECURITY_STATS_RANGE,
 	SECURITY_STATS_RANGES,
 	getAllActiveCameras,
+	getAllDecommissionedCameras,
 	getSecurityStats,
 } from "../services/dashboardService";
 import {
@@ -363,19 +364,81 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 
 const CAMERA_ONLINE_STATUSES = ["ONLINE", "LIVE", "CONNECTED"];
 
-function CameraAreaPanel({ query, manageLink, manageLabel }) {
+/** 3 trạng thái ô camera, cùng định nghĩa với ghim camera trên bản đồ (BR-173): online / offline / decommissioned. */
+const CAMERA_BADGE_STATES = {
+	online: { label: "Trực tuyến" },
+	offline: { label: "Ngoại tuyến" },
+	decommissioned: { label: "Ngừng sử dụng" },
+};
+
+function getCameraBadgeState(cam) {
+	if (cam?.status === "DECOMMISSIONED") return "decommissioned";
+	return CAMERA_ONLINE_STATUSES.includes(cam?.operationalStatus) ? "online" : "offline";
+}
+
+/** Phần số của mã camera, bỏ số 0 đứng đầu nhưng giữ tối thiểu 2 chữ số: CAM-0004 -> "04", CAM-0104 -> "104". */
+function cameraBadgeNumber(cameraCode) {
+	const digits = /(\d+)\s*$/.exec(cameraCode ?? "")?.[1];
+	if (!digits) return "--";
+	return String(parseInt(digits, 10)).padStart(2, "0");
+}
+
+/** Một ô camera. Tooltip dùng lại kiểu của InfoHint (hover hoặc focus bàn phím) thay vì tạo kiểu mới. */
+function CameraBadge({ cam }) {
+	const tooltipId = useId();
+	const state = getCameraBadgeState(cam);
+	const code = cam.cameraCode || cam.name || "CAM";
+	const text = `${code} · ${CAMERA_BADGE_STATES[state].label}`;
+	// Ô sát mép phải của danh sách: neo tooltip bên phải để không bị cắt.
+	const placeTooltip = (event) => {
+		const item = event.currentTarget;
+		const tip = item.querySelector(".camera-badge__tip");
+		const list = item.closest(".camera-area-list");
+		if (!tip || !list) return;
+		item.classList.toggle(
+			"camera-badge-item--flip",
+			item.getBoundingClientRect().left + tip.offsetWidth > list.getBoundingClientRect().right,
+		);
+	};
+	return (
+		<li className="info-hint camera-badge-item" onMouseEnter={placeTooltip} onFocus={placeTooltip}>
+			<span
+				className={`camera-badge camera-badge--${state}`}
+				tabIndex={0}
+				role="img"
+				aria-label={text}
+				aria-describedby={tooltipId}
+			>
+				{cameraBadgeNumber(cam.cameraCode)}
+			</span>
+			<span role="tooltip" id={tooltipId} className="info-hint__tip camera-badge__tip">
+				{text}
+			</span>
+		</li>
+	);
+}
+
+function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }) {
 	const cameras = useMemo(() => query.data?.content ?? [], [query.data?.content]);
+	const decommissioned = useMemo(
+		() => decommissionedQuery?.data?.content ?? [],
+		[decommissionedQuery?.data?.content],
+	);
+	// Số ở tiêu đề chỉ tính camera ACTIVE; camera ngừng sử dụng chỉ để vẽ ô xám.
 	const total = totalOf(query.data) ?? cameras.length;
 
 	const grouped = useMemo(() => {
 		const map = new Map();
-		for (const cam of cameras) {
+		for (const cam of [...cameras, ...decommissioned]) {
 			const groupName = cam.areaName || cam.building || "Chưa gán khu vực";
 			if (!map.has(groupName)) map.set(groupName, []);
 			map.get(groupName).push(cam);
 		}
+		for (const list of map.values()) {
+			list.sort((a, b) => (a.cameraCode ?? "").localeCompare(b.cameraCode ?? "", "vi", { numeric: true }));
+		}
 		return Array.from(map.entries());
-	}, [cameras]);
+	}, [cameras, decommissioned]);
 
 	let body;
 	if (query.isLoading) {
@@ -395,29 +458,34 @@ function CameraAreaPanel({ query, manageLink, manageLabel }) {
 	} else {
 		body = (
 			<>
+				<ul className="camera-legend" aria-label="Chú thích màu ô camera">
+					{Object.entries(CAMERA_BADGE_STATES).map(([state, { label }]) => (
+						<li key={state} className="camera-legend__item">
+							<span className={`camera-legend__swatch camera-badge--${state}`} aria-hidden="true" />
+							{label}
+						</li>
+					))}
+				</ul>
 				<ul className="camera-area-list" aria-label="Camera theo khu vực">
 					{grouped.map(([groupName, cams]) => {
-						const onlineInGroup = cams.filter((c) => CAMERA_ONLINE_STATUSES.includes(c?.operationalStatus)).length;
-						const tone = onlineInGroup === cams.length ? "online" : onlineInGroup === 0 ? "offline" : "partial";
-						const toneLabel = { online: "Tất cả trực tuyến", offline: "Tất cả ngoại tuyến", partial: "Một phần trực tuyến" }[tone];
-						const codes = cams.map((c) => c.cameraCode || c.name || "CAM").join(", ");
+						// Mẫu số chỉ gồm camera ACTIVE: camera ngừng sử dụng chỉ hiện ô xám.
+						const activeInGroup = cams.filter((c) => c?.status !== "DECOMMISSIONED");
+						const onlineInGroup = activeInGroup.filter((c) =>
+							CAMERA_ONLINE_STATUSES.includes(c?.operationalStatus),
+						).length;
 						return (
 							<li key={groupName} className="camera-area-row">
-								<span
-									className={`camera-area-row__dot camera-area-row__dot--${tone}`}
-									role="img"
-									aria-label={toneLabel}
-									title={toneLabel}
-								/>
 								<span className="camera-area-row__name" title={groupName}>
 									{groupName}
 								</span>
-								<span className="camera-area-row__codes" title={codes}>
-									{codes}
+								<span className="camera-area-row__count" title="Trực tuyến / tổng camera đang hoạt động">
+									{onlineInGroup}/{activeInGroup.length}
 								</span>
-								<span className="camera-area-row__count" title="Trực tuyến / tổng camera">
-									{onlineInGroup}/{cams.length}
-								</span>
+								<ul className="camera-area-row__badges" aria-label={`Camera khu ${groupName}`}>
+									{cams.map((cam) => (
+										<CameraBadge key={cam.id ?? cam.cameraCode} cam={cam} />
+									))}
+								</ul>
 							</li>
 						);
 					})}
@@ -782,6 +850,12 @@ export default function DashboardPage() {
 		queryFn: getAllActiveCameras,
 		enabled: canCountCameras,
 	});
+	// Chỉ để vẽ ô xám; lỗi tải thì khung vẫn hiện camera đang hoạt động, không chặn khung.
+	const decommissionedCameraQuery = useQuery({
+		queryKey: ["dashboard", "decommissioned-cameras"],
+		queryFn: getAllDecommissionedCameras,
+		enabled: canCountCameras,
+	});
 	const incidentQuery = useQuery({
 		queryKey: ["dashboard", "active-incidents"],
 		queryFn: () => apiGet("/api/incidents/active"),
@@ -1106,7 +1180,12 @@ export default function DashboardPage() {
 				{/* Tầng 3: Camera khu vực + (ADMIN: Nhật ký & Vận hành | GUARD: Sự cố mới nhất). FM không có tầng này */}
 				{canCountCameras && (
 					<div className="dashboard-grid-equal">
-						<CameraAreaPanel query={cameraQuery} manageLink={cameraManageLink} manageLabel={cameraManageLabel} />
+						<CameraAreaPanel
+							query={cameraQuery}
+							decommissionedQuery={decommissionedCameraQuery}
+							manageLink={cameraManageLink}
+							manageLabel={cameraManageLabel}
+						/>
 						{role === ROLES.GUARD ? (
 							<RecentIncidentsPanel
 								query={allIncidentsQuery}
