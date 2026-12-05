@@ -39,6 +39,7 @@ import { getAuditLogs } from "../services/accessControlService";
 import { searchAccessHistory } from "../services/accessHistoryService";
 import { fetchDiskRecordings } from "../services/recordingService";
 import { getGuardsForChat } from "../services/guardChatService";
+import { guardScheduleApi } from "../api/guardScheduleApi";
 import {
 	DEFAULT_SECURITY_STATS_RANGE,
 	SECURITY_STATS_RANGES,
@@ -56,14 +57,17 @@ import {
 	INCIDENT_STATUS_META,
 	SOC_CLEARED_STORAGE_KEY,
 	SOC_CLEARED_UPDATED_EVENT,
+	addDaysToIsoDate,
 	clearSocStoredSets,
 	filterOutClearedIncidents,
 	isIncidentPendingStatus,
+	isShiftOnDutyNow,
 	readSocClearedBefore,
 	readSocStoredSet,
 	summarizeGuardRoster,
 	summarizeIncidents,
 	summarizeRecordings,
+	vnDateTimeParts,
 	writeSocClearedBefore,
 } from "../utils/dashboardHelpers";
 import { formatDateTime, formatRange } from "../utils/formatDateTime";
@@ -803,6 +807,15 @@ export default function DashboardPage() {
 		queryFn: () => getGuardsForChat(),
 		enabled: canSeeGuardRoster,
 	});
+	// GUARD: danh sách bảo vệ tự loại chính mình, nên lấy thêm ca của chính mình (API ca cá nhân có sẵn) để cộng vào
+	const myShiftsQuery = useQuery({
+		queryKey: ["dashboard", "my-shifts"],
+		queryFn: () => {
+			const today = vnDateTimeParts().date;
+			return guardScheduleApi.getMyShifts({ startDate: addDaysToIsoDate(today, -1), endDate: today });
+		},
+		enabled: role === ROLES.GUARD,
+	});
 	const [normalAccountQuery, staffAccountQuery] = useQueries({
 		queries: ["NORMAL", "SYSTEM"].map((accountType) => ({
 			queryKey: ["dashboard", "active-accounts", accountType],
@@ -845,7 +858,19 @@ export default function DashboardPage() {
 
 	const incidentSummary = summarizeIncidents(visibleAllIncidents, 8);
 	const recordingSummary = summarizeRecordings(recordingsQuery.data, 6);
-	const guardSummary = summarizeGuardRoster(guardRosterQuery.data);
+	const rosterSummary = summarizeGuardRoster(guardRosterQuery.data);
+	const selfOnDuty =
+		role === ROLES.GUARD &&
+		Array.isArray(myShiftsQuery.data) &&
+		myShiftsQuery.data.some((shift) => isShiftOnDutyNow(shift));
+	const guardSummary =
+		role === ROLES.GUARD
+			? {
+					...rosterSummary,
+					totalGuards: rosterSummary.totalGuards + 1,
+					onDutyCount: rosterSummary.onDutyCount + (selfOnDuty ? 1 : 0),
+				}
+			: rosterSummary;
 	const cameraList = cameraQuery.data?.content ?? [];
 	const onlineCameraCount = cameraList.filter((c) =>
 		["ONLINE", "LIVE", "CONNECTED"].includes(c?.operationalStatus),
@@ -970,8 +995,8 @@ export default function DashboardPage() {
 			id: "guard-roster",
 			visible: canSeeGuardRoster,
 			label: "Bảo vệ trực ca",
-			hint: DASHBOARD_HINTS.kpi.guardRoster,
-			value: guardRosterQuery.isLoading ? "…" : `${guardSummary.onDutyCount}/${guardSummary.totalGuards}`,
+			hint: role === ROLES.GUARD ? DASHBOARD_HINTS.kpi.guardRosterGuard : DASHBOARD_HINTS.kpi.guardRoster,
+			value: guardRosterQuery.isLoading || (role === ROLES.GUARD && myShiftsQuery.isLoading) ? "…" : `${guardSummary.onDutyCount}/${guardSummary.totalGuards}`,
 			subtext: `Trên tổng số ${guardSummary.totalGuards} nhân sự bảo vệ`,
 			visual: <KpiRing percent={guardCoveragePct} color="#034ea2" />,
 		},

@@ -18,7 +18,9 @@ export const DASHBOARD_HINTS = {
 		recordings:
 			"Số video đọc từ kho ghi hình trên ổ đĩa. “Sự kiện” là video gắn loại sự kiện an ninh, “định kỳ” là video ghi hình liên tục thông thường.",
 		guardRoster:
-			"Số bảo vệ đang có ca trực trong khung giờ hiện tại (ca chưa vào hoặc đã vào ca) trên tổng số bảo vệ đang hoạt động, không tính chính bạn và quản lý khu vực.",
+			"Số bảo vệ đang có ca trực trong khung giờ hiện tại (ca chưa vào hoặc đã vào ca) trên tổng số bảo vệ đang hoạt động, không tính quản lý khu vực.",
+		guardRosterGuard:
+			"Số bảo vệ đang có ca trực trong khung giờ hiện tại (ca chưa vào hoặc đã vào ca) trên tổng số bảo vệ đang hoạt động, đã gồm cả bạn; không tính quản lý khu vực. Ca của bạn lấy từ lịch ca cá nhân.",
 		accounts:
 			"Tổng tài khoản đang hoạt động, chưa bị xoá: “người dùng” là tài khoản người dùng thường, “cán bộ” gồm quản trị, quản lý khu vực và bảo vệ. “khu” là số khu vực chưa bị xoá.",
 	},
