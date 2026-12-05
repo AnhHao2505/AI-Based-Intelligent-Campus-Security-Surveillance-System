@@ -12,3 +12,23 @@ export const DEFAULT_SECURITY_STATS_RANGE = 'LAST_7_DAYS';
 export async function getSecurityStats(range = DEFAULT_SECURITY_STATS_RANGE) {
   return apiGet(`/api/dashboard/security-stats?range=${encodeURIComponent(range)}`);
 }
+
+const ACTIVE_CAMERA_PAGE_SIZE = 100;
+
+/**
+ * Toàn bộ camera đang bật (status=ACTIVE) cho Dashboard, dùng API danh sách camera có sẵn.
+ * Tải trang đầu để biết totalElements, rồi tải nốt các trang còn lại; `content` và `totalElements`
+ * luôn cùng một tập dữ liệu nên số trực tuyến và số tổng không lệch nhau.
+ * @returns {Promise<{content: Array<object>, totalElements: number}>}
+ */
+export async function getAllActiveCameras() {
+  const url = (page) => `/api/cameras?status=ACTIVE&page=${page}&size=${ACTIVE_CAMERA_PAGE_SIZE}`;
+  const first = await apiGet(url(0));
+  const content = first?.content ?? [];
+  const totalPages = Math.max(1, first?.totalPages ?? 1);
+  if (totalPages > 1) {
+    const rest = await Promise.all(Array.from({ length: totalPages - 1 }, (_, i) => apiGet(url(i + 1))));
+    for (const page of rest) content.push(...(page?.content ?? []));
+  }
+  return { content, totalElements: content.length };
+}

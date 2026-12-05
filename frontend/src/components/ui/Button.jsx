@@ -5,7 +5,7 @@ import './Button.css';
 /**
  * Standard Button component
  * @param {Object} props
- * @param {'primary'|'secondary'|'danger'|'ghost'} [props.variant='primary']
+ * @param {'primary'|'secondary'|'outline'|'danger'|'ghost'} [props.variant='primary']
  * @param {'sm'|'md'} [props.size='md']
  * @param {React.ComponentType|React.ReactNode} [props.icon]
  * @param {boolean} [props.loading=false]

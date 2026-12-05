@@ -733,6 +733,13 @@
 }
 
 .account-batch-code {
+  /* Mã lô dài: cắt 1 dòng bằng "…" (nội dung đầy đủ vẫn nằm trong DOM nên bôi đen / copy ra đủ mã) */
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.775rem;
   background-color: var(--theme-bg-surface-elevated);
@@ -1729,4 +1736,100 @@
 .account-bulk-table-wrap {
   overflow-x: auto;
   max-width: 100%;
+}
+
+/* Bảng lô nạp (chỉ danh sách lô): tiêu đề và ô cùng căn trái (riêng cột Thao tác căn phải cả hai), không xuống dòng giữa nhãn */
+.account-bulk-table--batches {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.account-bulk-table--batches th,
+.account-bulk-table--batches td {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--theme-border);
+}
+
+.account-bulk-table--batches th {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+  background-color: var(--theme-bg-surface-elevated);
+}
+
+.account-bulk-table--batches tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.account-bulk-table--batches .account-bulk-table__col-actions {
+  text-align: right;
+}
+
+.account-bulk-table--batches .account-bulk-table__col-date {
+  color: var(--theme-text-secondary);
+}
+
+/* Điện thoại: mỗi lô thành một thẻ (nhãn trái, giá trị phải) để không phải cuộn ngang tới nút thao tác */
+@media (max-width: 640px) {
+  .account-bulk-table--batches {
+    min-width: 0;
+  }
+
+  .account-bulk-table--batches thead {
+    display: none;
+  }
+
+  .account-bulk-table--batches tr {
+    display: block;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--theme-border);
+  }
+
+  .account-bulk-table--batches tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .account-bulk-table--batches td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 12px;
+    border-bottom: none;
+  }
+
+  .account-bulk-table--batches td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--theme-text-secondary);
+  }
+
+  .account-bulk-table--batches .account-batch-actions {
+    flex-wrap: wrap;
+  }
+}
+
+.account-batch-status {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.account-batch-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.account-batch-actions .account-modal-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }

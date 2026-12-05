@@ -122,6 +122,39 @@ export function summarizeGuardRoster(members) {
 	};
 }
 
+const VN_TIME_ZONE = "Asia/Ho_Chi_Minh";
+
+/** "YYYY-MM-DD" và "YYYY-MM-DD HH:mm:ss" theo giờ Việt Nam của một thời điểm (mặc định: bây giờ). */
+export function vnDateTimeParts(date = new Date()) {
+	const text = date.toLocaleString("sv-SE", { timeZone: VN_TIME_ZONE });
+	return { date: text.slice(0, 10), dateTime: text };
+}
+
+/** Cộng/trừ ngày cho chuỗi "YYYY-MM-DD" (không phụ thuộc múi giờ máy). */
+export function addDaysToIsoDate(isoDate, days) {
+	const d = new Date(`${isoDate}T12:00:00Z`);
+	d.setUTCDate(d.getUTCDate() + days);
+	return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Ca trực (GuardShiftDto) có đang diễn ra không: cùng quy tắc với backend
+ * (IncidentRecipientResolver.isWithinShift + GuardChatService): bắt đầu <= bây giờ < kết thúc (giờ Việt Nam,
+ * ca qua đêm kết thúc ở ngày hôm sau) và trạng thái SCHEDULED hoặc CHECKED_IN.
+ *
+ * @param {object} shift
+ * @param {Date} [now]
+ */
+export function isShiftOnDutyNow(shift, now = new Date()) {
+	if (!shift?.shiftDate || !shift.startTime || !shift.endTime) return false;
+	if (shift.status !== "SCHEDULED" && shift.status !== "CHECKED_IN") return false;
+	const start = shift.startTime.slice(0, 8).padEnd(8, ":00");
+	const end = shift.endTime.slice(0, 8).padEnd(8, ":00");
+	const endDate = end < start ? addDaysToIsoDate(shift.shiftDate, 1) : shift.shiftDate;
+	const current = vnDateTimeParts(now).dateTime;
+	return current >= `${shift.shiftDate} ${start}` && current < `${endDate} ${end}`;
+}
+
 export const SOC_ACK_STORAGE_KEY = "soc_acknowledged_incident_ids";
 export const SOC_CLEARED_STORAGE_KEY = "soc_cleared_incident_ids";
 export const SOC_CLEARED_BEFORE_STORAGE_KEY = "soc_cleared_resolved_before_ms";

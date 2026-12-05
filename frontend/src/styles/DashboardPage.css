@@ -74,7 +74,15 @@
   min-width: 0;
 }
 
+.kpi-card__label-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
 .kpi-card__label {
+  min-width: 0;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--theme-text-secondary);
@@ -229,6 +237,9 @@
 }
 
 .dash-card__title {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.98rem;
   font-weight: 700;
   color: var(--theme-text-primary);
@@ -293,6 +304,11 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.25rem;
   align-items: stretch;
+}
+
+/* Hàng chỉ còn một khung (vd. Nhật ký & Vận hành tự ẩn) thì chiếm hết chiều ngang */
+.dashboard-grid-equal > :only-child {
+  grid-column: 1 / -1;
 }
 
 .dash-stats__chart {
@@ -441,111 +457,74 @@
   border-radius: 999px;
 }
 
-.area-type-bar__fill--public {
-  background: var(--area-type-public-text);
-}
-
-.area-type-bar__fill--confidential {
-  background: var(--area-type-internal-text);
-}
-
-.area-type-bar__fill--highly-confidential {
-  background: var(--area-type-private-text);
-}
-
 .area-type-bar__fill--incident {
   background: var(--theme-danger);
 }
 
-/* Camera Health Tile Matrix */
-.camera-matrix-groups {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
-}
-
-.camera-matrix-group {
-  background: var(--theme-bg-surface-elevated);
-  border: 1px solid var(--theme-border);
-  border-radius: 10px;
-  padding: 0.75rem 0.85rem;
+/* Camera khu vực: mỗi khu một dòng */
+.camera-area-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  max-height: 24rem;
+  overflow-y: auto;
 }
 
-.camera-matrix-group__header {
-  display: flex;
+.camera-area-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1.1fr) minmax(0, 1.4fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--theme-text-primary);
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--theme-border);
+  font-size: 0.82rem;
 }
 
-.camera-matrix-group__count {
-  font-size: 0.72rem;
-  color: var(--theme-text-muted);
-  font-variant-numeric: tabular-nums;
+.camera-area-row:last-child {
+  border-bottom: none;
 }
 
-.camera-matrix-tiles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.camera-tile {
-  width: 28px;
-  height: 22px;
-  border-radius: 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.62rem;
-  font-weight: 700;
-  color: #ffffff;
-  font-variant-numeric: tabular-nums;
-  cursor: default;
-  transition: transform 0.15s ease;
-}
-
-.camera-tile:hover {
-  transform: scale(1.1);
-}
-
-.camera-tile--online {
-  background: #10b981;
-}
-
-.camera-tile--offline {
-  background: #ef4444;
-}
-
-.camera-tile--maintenance {
-  background: #f59e0b;
-}
-
-.camera-matrix-legend {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  font-size: 0.74rem;
-  color: var(--theme-text-muted);
-  flex-wrap: wrap;
-}
-
-.camera-matrix-legend__item {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.camera-matrix-legend__dot {
+.camera-area-row__dot {
   width: 10px;
   height: 10px;
-  border-radius: 3px;
+  border-radius: 50%;
+}
+
+.camera-area-row__dot--online {
+  background: var(--theme-success);
+}
+
+.camera-area-row__dot--partial {
+  background: var(--theme-warning);
+}
+
+.camera-area-row__dot--offline {
+  background: var(--theme-danger);
+}
+
+.camera-area-row__name {
+  font-weight: 600;
+  color: var(--theme-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.camera-area-row__codes {
+  color: var(--theme-text-muted);
+  font-size: 0.76rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.camera-area-row__count {
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Compact Visual Feed & Tabbed Activity Drawer */
@@ -687,9 +666,17 @@
     padding: 1rem;
   }
 
-  .dashboard-kpis,
-  .camera-matrix-groups {
+  .dashboard-kpis {
     grid-template-columns: 1fr;
+  }
+
+  .camera-area-row {
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+  }
+
+  .camera-area-row__codes {
+    grid-column: 2 / -1;
+    grid-row: 2;
   }
 
   .incident-donut-wrap {
