@@ -310,8 +310,9 @@ export default function AreaListPage() {
 	useEffect(() => {
 		if (!selectedBuilding && availableBuildings.length > 0) {
 			const defaultB =
-				availableBuildings.find((b) => matchesBuilding(b.name, "Tòa Epsilon")) ||
-				availableBuildings[0];
+				availableBuildings.find((b) =>
+					matchesBuilding(b.name, "Tòa Epsilon"),
+				) || availableBuildings[0];
 			setSelectedBuilding(defaultB.name);
 		}
 	}, [availableBuildings, selectedBuilding]);
@@ -728,7 +729,8 @@ export default function AreaListPage() {
 			const isCorridorCam = resolvedPickedType
 				? resolvedPickedType === "CORRIDOR"
 				: activeDraftScope
-					? String(activeDraftScope.cameraType || "").toUpperCase() === "CORRIDOR"
+					? String(activeDraftScope.cameraType || "").toUpperCase() ===
+						"CORRIDOR"
 					: String(targetCam?.cameraType || "").toUpperCase() === "CORRIDOR";
 			const areaInfo = targetCam
 				? extractCameraAreaInfo(targetCam, areaById)
@@ -807,9 +809,14 @@ export default function AreaListPage() {
 			}));
 			setPickingCameraLocation(false);
 
-			if (isCameraGeneralEditing && isCorridorCam && resolvedPickedType === "CORRIDOR") {
+			if (
+				isCameraGeneralEditing &&
+				isCorridorCam &&
+				resolvedPickedType === "CORRIDOR"
+			) {
 				const originalType =
-					String(targetCam?.cameraType || "").toUpperCase() || "RESTRICTED_AREA";
+					String(targetCam?.cameraType || "").toUpperCase() ||
+					"RESTRICTED_AREA";
 				const scopeChanged = originalType !== "CORRIDOR";
 				setCameraEditDraftScope(
 					scopeChanged
@@ -830,7 +837,12 @@ export default function AreaListPage() {
 				return;
 			}
 
-			if (isCameraGeneralEditing && !isCorridorCam && pickedAreaId && matchedArea) {
+			if (
+				isCameraGeneralEditing &&
+				!isCorridorCam &&
+				pickedAreaId &&
+				matchedArea
+			) {
 				const rawLvl =
 					typeof matchedArea.areaLevel === "string"
 						? matchedArea.areaLevel
@@ -845,11 +857,16 @@ export default function AreaListPage() {
 						? "PUBLIC_AREA"
 						: "RESTRICTED_AREA");
 				const scopeChanged =
-					String(pickedAreaId) !== originalAreaId || syncedType !== originalType;
+					String(pickedAreaId) !== originalAreaId ||
+					syncedType !== originalType;
 
 				setCameraEditDraftScope(
 					scopeChanged
-						? { cameraType: syncedType, areaId: String(pickedAreaId), scopeChanged: true }
+						? {
+								cameraType: syncedType,
+								areaId: String(pickedAreaId),
+								scopeChanged: true,
+							}
 						: null,
 				);
 				setPendingEditLocationDraft({
@@ -1109,9 +1126,7 @@ export default function AreaListPage() {
 		setCameraActionLoadingId(target.id);
 		try {
 			await decommissionCamera(target.id);
-			toast.success(
-				`Đã ngưng hoạt động camera ${target.cameraCode}`,
-			);
+			toast.success(`Đã ngưng hoạt động camera ${target.cameraCode}`);
 			setSidebarDecommissionTarget(null);
 			await fetchAllCameras();
 		} catch (err) {
@@ -1165,7 +1180,8 @@ export default function AreaListPage() {
 		const areaToEdit = targetArea || selectedArea;
 		if (!areaToEdit) return;
 		setSelectedAreaId(areaToEdit.id);
-		const bName = areaToEdit.building || availableBuildings[0]?.name || "Tòa Epsilon";
+		const bName =
+			areaToEdit.building || availableBuildings[0]?.name || "Tòa Epsilon";
 		const bObj = availableBuildings.find((b) => b.name === bName);
 		const flName = areaToEdit.floor || "Tầng Trệt";
 		const flObj = bObj?.floors?.find((f) => f.name === flName);
@@ -1475,13 +1491,13 @@ export default function AreaListPage() {
 							type="button"
 							className="zone-toolbar__add-btn"
 							onClick={handleStartCreateOnMap}
-							title="Thêm khu vực từ block 3D"
+							title="Chọn phòng trống trên bản đồ để cấu hình khu vực"
 						>
 							<Plus
 								size={16}
 								strokeWidth={2.5}
 							/>
-							<span>Thêm khu vực</span>
+							<span>Cấu hình phòng</span>
 						</button>
 
 						<button

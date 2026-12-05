@@ -3224,7 +3224,7 @@ export default function CampusMapView({
 					) : isCreatingArea ? (
 						<div className="campus-rail-card campus-rail-card--create">
 							<div className="campus-rail-header">
-								<span className="campus-rail-title">Thêm khu vực</span>
+								<span className="campus-rail-title">Cấu hình phòng</span>
 								<button
 									type="button"
 									className="campus-rail-close-btn"

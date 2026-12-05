@@ -32,12 +32,14 @@ public class NotificationController {
     public ResponseEntity<ApiResponse<Page<NotificationResponse>>> getMyNotifications(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) Boolean isRead,
+            @RequestParam(required = false) String category,
             Authentication authentication
     ) {
         String email = authentication.getName();
         int cappedSize = Math.min(Math.max(1, size), 50);
         Pageable pageable = PageRequest.of(Math.max(0, page), cappedSize);
-        Page<NotificationResponse> result = inAppNotificationService.getMyNotifications(email, pageable);
+        Page<NotificationResponse> result = inAppNotificationService.getMyNotifications(email, isRead, category, pageable);
         return ResponseEntity.ok(ApiResponse.success(result, "Lấy danh sách thông báo thành công"));
     }
 

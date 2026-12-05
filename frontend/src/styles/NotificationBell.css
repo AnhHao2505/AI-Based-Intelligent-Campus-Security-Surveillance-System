@@ -313,3 +313,64 @@
 .notif-popover__view-all:hover {
   text-decoration: underline;
 }
+
+.notif-popover__cats {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--theme-border);
+  background: var(--theme-bg-surface);
+  scrollbar-width: none;
+}
+
+.notif-popover__cats::-webkit-scrollbar {
+  display: none;
+}
+
+.notif-popover__cat-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border);
+  background: transparent;
+  color: var(--theme-text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.notif-popover__cat-chip:hover:not(.notif-popover__cat-chip--active) {
+  border-color: var(--theme-border-hover);
+  color: var(--theme-text-primary);
+}
+
+.notif-popover__cat-chip--active {
+  background: var(--theme-text-primary);
+  color: var(--theme-bg-surface);
+  border-color: var(--theme-text-primary);
+}
+
+.notif-popover__load-more {
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-top: 1px solid var(--theme-border);
+  background: transparent;
+  color: var(--brand-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.notif-popover__load-more:hover:not(:disabled) {
+  background: var(--theme-bg-hover);
+}
+
+.notif-popover__load-more:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

@@ -19,6 +19,17 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
 
        Page<Notification> findByRecipientIdOrderByCreatedAtDesc(UUID recipientId, Pageable pageable);
 
+       @Query("SELECT n FROM Notification n WHERE n.recipient.id = :recipientId " +
+                     "AND (:isRead IS NULL OR n.isRead = :isRead) " +
+                     "AND (:filterByTypes = false OR n.type IN :types) " +
+                     "ORDER BY n.createdAt DESC")
+       Page<Notification> findFilteredNotifications(
+                     @Param("recipientId") UUID recipientId,
+                     @Param("isRead") Boolean isRead,
+                     @Param("filterByTypes") boolean filterByTypes,
+                     @Param("types") java.util.Collection<NotificationType> types,
+                     Pageable pageable);
+
        long countByRecipientIdAndIsReadFalse(UUID recipientId);
 
        boolean existsByReferenceIdAndType(UUID referenceId, NotificationType type);

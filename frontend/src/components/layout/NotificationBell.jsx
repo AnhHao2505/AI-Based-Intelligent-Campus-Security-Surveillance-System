@@ -6,6 +6,14 @@ import { formatDateTime } from "../../utils/formatDateTime";
 import { navigateForNotification } from "../../utils/notificationNavigation";
 import "../../styles/NotificationBell.css";
 
+const BELL_CATEGORIES = [
+	{ key: "ALL", label: "Tất cả" },
+	{ key: "CAMERA", label: "Camera" },
+	{ key: "INCIDENT", label: "Sự cố" },
+	{ key: "ACCESS", label: "Truy cập" },
+	{ key: "SYSTEM", label: "Hệ thống" },
+];
+
 export default function NotificationBell({
 	placement = "header",
 	unreadCount = 0,
@@ -17,27 +25,47 @@ export default function NotificationBell({
 	const wrapRef = useRef(null);
 
 	const [filter, setFilter] = useState("unread"); // "unread" | "all"
+	const [category, setCategory] = useState("ALL");
 	const [notifications, setNotifications] = useState([]);
+	const [page, setPage] = useState(0);
+	const [totalPages, setTotalPages] = useState(1);
 	const [loading, setLoading] = useState(false);
+	const [loadingMore, setLoadingMore] = useState(false);
 	const [markingAll, setMarkingAll] = useState(false);
 	const [errorMsg, setErrorMsg] = useState(null);
 
-	const loadNotifications = useCallback(async () => {
-		setLoading(true);
-		setErrorMsg(null);
-		try {
-			const res = await notificationService.getMyNotifications({ page: 0, size: 20 });
-			setNotifications(res?.content || []);
-		} catch (err) {
-			setErrorMsg(err?.message || "Không tải được thông báo.");
-		} finally {
-			setLoading(false);
-		}
-	}, []);
+	const loadNotifications = useCallback(
+		async (pageIndex = 0, append = false) => {
+			if (append) {
+				setLoadingMore(true);
+			} else {
+				setLoading(true);
+			}
+			setErrorMsg(null);
+			try {
+				const res = await notificationService.getMyNotifications({
+					page: pageIndex,
+					size: 12,
+					isRead: filter === "unread" ? false : undefined,
+					category,
+				});
+				const items = res?.content || [];
+				setNotifications((prev) => (append ? [...prev, ...items] : items));
+				setPage(res?.number ?? pageIndex);
+				setTotalPages(res?.totalPages ?? 1);
+			} catch (err) {
+				setErrorMsg(err?.message || "Không tải được thông báo.");
+			} finally {
+				setLoading(false);
+				setLoadingMore(false);
+			}
+		},
+		[filter, category],
+	);
 
 	useEffect(() => {
 		if (isOpen) {
-			loadNotifications();
+			loadNotifications(0, false);
 		}
 	}, [isOpen, loadNotifications]);
 
@@ -164,6 +192,19 @@ export default function NotificationBell({
 						</button>
 					</div>
 
+					<div className="notif-popover__cats" role="group" aria-label="Lọc loại thông báo">
+						{BELL_CATEGORIES.map((cat) => (
+							<button
+								key={cat.key}
+								type="button"
+								className={`notif-popover__cat-chip ${category === cat.key ? "notif-popover__cat-chip--active" : ""}`}
+								onClick={() => setCategory(cat.key)}
+							>
+								{cat.label}
+							</button>
+						))}
+					</div>
+
 					{errorMsg && <div className="notif-popover__error">{errorMsg}</div>}
 
 					<div className="notif-popover__list">
@@ -178,29 +219,41 @@ export default function NotificationBell({
 								<span>
 									{filter === "unread"
 										? "Không có thông báo chưa đọc"
-										: "Chưa có thông báo nào"}
+										: "Chưa có thông báo phù hợp"}
 								</span>
 							</div>
 						) : (
-							displayedList.map((notif) => (
-								<button
-									key={notif.id}
-									type="button"
-									className={`notif-popover__item ${!notif.isRead ? "notif-popover__item--unread" : ""}`}
-									onClick={() => handleItemClick(notif)}
-								>
-									<span
-										className={`notif-popover__dot ${notif.isRead ? "notif-popover__dot--read" : ""}`}
-									/>
-									<div className="notif-popover__item-body">
-										<span className="notif-popover__item-title">{notif.title}</span>
-										<span className="notif-popover__item-msg">{notif.message}</span>
-										<span className="notif-popover__item-time">
-											{formatDateTime(notif.createdAt)}
-										</span>
-									</div>
-								</button>
-							))
+							<>
+								{displayedList.map((notif) => (
+									<button
+										key={notif.id}
+										type="button"
+										className={`notif-popover__item ${!notif.isRead ? "notif-popover__item--unread" : ""}`}
+										onClick={() => handleItemClick(notif)}
+									>
+										<span
+											className={`notif-popover__dot ${notif.isRead ? "notif-popover__dot--read" : ""}`}
+										/>
+										<div className="notif-popover__item-body">
+											<span className="notif-popover__item-title">{notif.title}</span>
+											<span className="notif-popover__item-msg">{notif.message}</span>
+											<span className="notif-popover__item-time">
+												{formatDateTime(notif.createdAt)}
+											</span>
+										</div>
+									</button>
+								))}
+								{page + 1 < totalPages && (
+									<button
+										type="button"
+										className="notif-popover__load-more"
+										onClick={() => loadNotifications(page + 1, true)}
+										disabled={loadingMore}
+									>
+										{loadingMore ? "Đang tải thêm..." : "Tải thêm thông báo"}
+									</button>
+								)}
+							</>
 						)}
 					</div>
 

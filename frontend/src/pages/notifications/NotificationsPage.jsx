@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -48,13 +48,20 @@ export default function NotificationsPage() {
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [totalElements, setTotalElements] = useState(0);
+  const [readFilter, setReadFilter] = useState('ALL'); // 'ALL' | 'UNREAD' | 'READ'
+  const [categoryFilter, setCategoryFilter] = useState('ALL'); // 'ALL' | 'CAMERA' | 'INCIDENT' | 'ACCESS' | 'SYSTEM'
   const pageSize = 20;
 
-  const fetchNotifications = async (pageIndex = page) => {
+  const fetchNotifications = useCallback(async (pageIndex = 0) => {
     try {
       setLoading(true);
       setLoadError(null);
-      const res = await notificationService.getMyNotifications({ page: pageIndex, size: pageSize });
+      const res = await notificationService.getMyNotifications({
+        page: pageIndex,
+        size: pageSize,
+        isRead: readFilter === 'UNREAD' ? false : readFilter === 'READ' ? true : undefined,
+        category: categoryFilter,
+      });
       setNotifications(res.content || []);
       setPage(res.number ?? pageIndex);
       setTotalPages(res.totalPages ?? 1);
@@ -66,7 +73,7 @@ export default function NotificationsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [readFilter, categoryFilter]);
 
   const handleMarkAllAsRead = async () => {
     try {
@@ -101,7 +108,7 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     fetchNotifications(0);
-  }, []);
+  }, [fetchNotifications]);
 
 
   const renderIcon = (type) => {
@@ -322,6 +329,51 @@ export default function NotificationsPage() {
         }
       />
       <div className="notif-card">
+        <div className="notif-toolbar">
+          <div className="notif-toolbar__group" role="tablist" aria-label="Lọc trạng thái đọc">
+            {[
+              { key: 'ALL', label: 'Tất cả' },
+              { key: 'UNREAD', label: 'Chưa đọc' },
+              { key: 'READ', label: 'Đã đọc' },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={readFilter === tab.key}
+                className={`notif-filter-pill ${readFilter === tab.key ? 'notif-filter-pill--active' : ''}`}
+                onClick={() => {
+                  setReadFilter(tab.key);
+                  setPage(0);
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="notif-toolbar__group" role="group" aria-label="Lọc phân loại thông báo">
+            {[
+              { key: 'ALL', label: 'Mọi loại' },
+              { key: 'CAMERA', label: 'Camera' },
+              { key: 'INCIDENT', label: 'Sự cố' },
+              { key: 'ACCESS', label: 'Truy cập & Khách' },
+              { key: 'SYSTEM', label: 'Hệ thống' },
+            ].map((cat) => (
+              <button
+                key={cat.key}
+                type="button"
+                className={`notif-cat-pill ${categoryFilter === cat.key ? 'notif-cat-pill--active' : ''}`}
+                onClick={() => {
+                  setCategoryFilter(cat.key);
+                  setPage(0);
+                }}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* List / Empty State */}
         {loading && notifications.length === 0 ? (
@@ -332,8 +384,27 @@ export default function NotificationsPage() {
           <EmptyState
             size="sm"
             icon={BellOff}
-            title="Chưa có thông báo nào"
-            description="Thông báo về yêu cầu truy cập, lượt khách và các việc cần bạn xử lý sẽ hiện ở đây."
+            title={readFilter !== 'ALL' || categoryFilter !== 'ALL' ? 'Không có thông báo khớp bộ lọc' : 'Chưa có thông báo nào'}
+            description={
+              readFilter !== 'ALL' || categoryFilter !== 'ALL'
+                ? 'Thử chuyển bộ lọc trạng thái hoặc phân loại để xem các thông báo khác.'
+                : 'Thông báo về yêu cầu truy cập, lượt khách và các việc cần bạn xử lý sẽ hiện ở đây.'
+            }
+            action={
+              (readFilter !== 'ALL' || categoryFilter !== 'ALL') ? (
+                <button
+                  type="button"
+                  className="ui-btn ui-btn--secondary ui-btn--sm"
+                  onClick={() => {
+                    setReadFilter('ALL');
+                    setCategoryFilter('ALL');
+                    setPage(0);
+                  }}
+                >
+                  Đặt lại bộ lọc
+                </button>
+              ) : undefined
+            }
           />
         ) : (
           <>

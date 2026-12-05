@@ -513,7 +513,7 @@ export default function AreaListView({
 										style={{ marginTop: "10px" }}
 										onClick={onOpenCreateModal}
 									>
-										<span>Thêm khu vực đầu tiên</span>
+										<span>Cấu hình phòng đầu tiên</span>
 									</button>
 								)}
 							</div>

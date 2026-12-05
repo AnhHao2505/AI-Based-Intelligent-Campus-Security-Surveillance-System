@@ -206,9 +206,66 @@ public class InAppNotificationService {
 
     @Transactional(readOnly = true)
     public Page<NotificationResponse> getMyNotifications(String email, Pageable pageable) {
+        return getMyNotifications(email, null, null, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<NotificationResponse> getMyNotifications(String email, Boolean isRead, String category, Pageable pageable) {
         User user = getUser(email);
-        return notificationRepository.findByRecipientIdOrderByCreatedAtDesc(user.getId(), pageable)
+        List<NotificationType> types = resolveCategoryTypes(category);
+        boolean filterByTypes = types != null && !types.isEmpty();
+        if (!filterByTypes && isRead == null) {
+            return notificationRepository.findByRecipientIdOrderByCreatedAtDesc(user.getId(), pageable)
+                    .map(this::mapToResponse);
+        }
+        List<NotificationType> safeTypes = filterByTypes ? types : List.of(NotificationType.CAMERA_OFFLINE);
+        return notificationRepository.findFilteredNotifications(user.getId(), isRead, filterByTypes, safeTypes, pageable)
                 .map(this::mapToResponse);
+    }
+
+    private static List<NotificationType> resolveCategoryTypes(String category) {
+        if (category == null || category.isBlank() || "ALL".equalsIgnoreCase(category.trim())) {
+            return List.of();
+        }
+        return switch (category.trim().toUpperCase()) {
+            case "CAMERA" -> List.of(NotificationType.CAMERA_OFFLINE);
+            case "INCIDENT" -> List.of(
+                    NotificationType.INCIDENT_ESCALATED,
+                    NotificationType.INCIDENT_ESCALATION_NO_FM
+            );
+            case "ACCESS" -> List.of(
+                    NotificationType.REQUEST_APPROVED,
+                    NotificationType.REQUEST_REJECTED,
+                    NotificationType.EXPIRING_SOON,
+                    NotificationType.ACCESS_DENIED,
+                    NotificationType.ADDED_TO_GROUP,
+                    NotificationType.NEW_REQUEST_PENDING,
+                    NotificationType.REQUEST_CANCELLED,
+                    NotificationType.PENDING_OVERDUE,
+                    NotificationType.REQUEST_SYSTEM_CANCELLED,
+                    NotificationType.REQUEST_FINISHED,
+                    NotificationType.ACCESS_PERMISSION_REVOKED,
+                    NotificationType.GUEST_VISIT_PENDING,
+                    NotificationType.GUEST_VISIT_APPROVED,
+                    NotificationType.GUEST_VISIT_REJECTED,
+                    NotificationType.GUEST_VISIT_REVOKED,
+                    NotificationType.GUEST_VISIT_EXPIRED,
+                    NotificationType.GUEST_PHOTO_REQUIRED,
+                    NotificationType.GUEST_VISIT_CANCELLED_BY_SYSTEM
+            );
+            case "SYSTEM" -> List.of(
+                    NotificationType.EVENT_MODE_LIMIT_CHANGED,
+                    NotificationType.EVENT_MODE_CHANGED,
+                    NotificationType.EVENT_MODE_EXPIRING,
+                    NotificationType.EVENT_MODE_SCHEDULED,
+                    NotificationType.EVENT_MODE_SCHEDULE_STARTING,
+                    NotificationType.EVENT_MODE_SCHEDULE_FAILED,
+                    NotificationType.AREA_TYPE_CHANGED,
+                    NotificationType.ACCOUNT_LOCKED,
+                    NotificationType.SHIFT_PRESENCE_CONFIRMED
+            );
+            default -> List.of();
+        };
     }
 
     @Transactional(readOnly = true)

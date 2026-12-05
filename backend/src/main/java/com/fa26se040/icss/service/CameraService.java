@@ -915,46 +915,38 @@ public class CameraService {
     // === Helpers & Mapping ===
 
     public String previewNextCameraCode() {
-        Optional<Camera> latestCamera = cameraRepository.findTopByCameraCodeStartingWithOrderByCameraCodeDesc("CAM-");
-        if (latestCamera.isEmpty()) {
-            return "CAM-001";
-        }
-        String lastCode = latestCamera.get().getCameraCode();
-        if (lastCode != null && lastCode.length() > 4 && lastCode.startsWith("CAM-")) {
-            try {
-                int nextNumber = Integer.parseInt(lastCode.substring(4)) + 1;
-                return String.format("CAM-%03d", nextNumber);
-            } catch (NumberFormatException e) {
-                log.warn("Failed to parse numeric part of camera code for preview: {}", lastCode);
-            }
-        }
-        return "CAM-001";
+        return resolveNextAvailableCameraCode();
     }
 
     private String generateCameraCode() {
-        try {
-            Long nextSeq = cameraRepository.getNextCameraCodeSequence();
-            if (nextSeq != null) {
-                return String.format("CAM-%03d", nextSeq);
+        return resolveNextAvailableCameraCode();
+    }
+
+    private String resolveNextAvailableCameraCode() {
+        List<String> existingCodes = cameraRepository.findAllCamCodes();
+        java.util.Set<Integer> usedNumbers = new java.util.HashSet<>();
+        if (existingCodes != null) {
+            for (String code : existingCodes) {
+                if (code == null) continue;
+                String trimmed = code.trim().toUpperCase();
+                if (!trimmed.startsWith("CAM-")) continue;
+                String suffix = trimmed.substring(4);
+                if (!suffix.isEmpty() && suffix.chars().allMatch(Character::isDigit)) {
+                    try {
+                        int num = Integer.parseInt(suffix);
+                        if (num >= 1) {
+                            usedNumbers.add(num);
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
             }
-        } catch (Exception e) {
-            log.warn("Could not fetch next sequence from DB, falling back: {}", e.getMessage());
         }
-        Optional<Camera> latestCamera = cameraRepository.findTopByCameraCodeStartingWithOrderByCameraCodeDesc("CAM-");
-        if (latestCamera.isEmpty()) {
-            return "CAM-001";
+        int candidate = 1;
+        while (usedNumbers.contains(candidate)) {
+            candidate++;
         }
-        String lastCode = latestCamera.get().getCameraCode();
-        try {
-            if (lastCode.length() > 4 && lastCode.startsWith("CAM-")) {
-                String numericPart = lastCode.substring(4);
-                int nextNumber = Integer.parseInt(numericPart) + 1;
-                return String.format("CAM-%03d", nextNumber);
-            }
-        } catch (Exception e) {
-            log.warn("Failed to parse numeric part of camera code: {}, generating UUID-based code", lastCode, e);
-        }
-        return "CAM-" + UUID.randomUUID().toString().substring(0, 8);
+        return String.format("CAM-%04d", candidate);
     }
 
     private String resolveEffectiveCameraName(
