@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
 import Button from "../../components/ui/Button";
+import Pagination from "../../components/ui/Pagination";
 import {
   RECORDING_TIME_RANGES,
   EVENT_TYPE_OPTIONS,
@@ -32,6 +33,14 @@ import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import { toast } from "sonner";
 import "../../styles/RecordingPage.css";
 
+const PAGE_SIZE = 12;
+
+function formatLocalYyyyMmDd(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 function RecordingThumbnail({ recording, isSecurity }) {
   const { url } = useAuthorizedImage(recording.thumbnailUrl);
   const [imgError, setImgError] = useState(false);
@@ -40,7 +49,7 @@ function RecordingThumbnail({ recording, isSecurity }) {
     return (
       <img
         src={url}
-        alt={recording.filename || "Recording thumbnail"}
+        alt={recording.filename || "Ảnh thu nhỏ video"}
         className="recording-card__thumb"
         onError={() => setImgError(true)}
       />
@@ -65,7 +74,7 @@ function RecordingThumbnail({ recording, isSecurity }) {
     >
       {isSecurity ? <ShieldAlert size={30} /> : <Film size={30} />}
       <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.06em", opacity: 0.85 }}>
-        {recording.cameraId} • 480P 15FPS
+        {recording.resolution ? `${recording.cameraId} • ${recording.resolution}` : recording.cameraId}
       </span>
     </div>
   );
@@ -137,6 +146,7 @@ export default function RecordingPage() {
 
   // View mode: grid or table
   const [viewMode, setViewMode] = useState("grid");
+  const [currentPage, setCurrentPage] = useState(0);
 
   // Selected video for modal player
   const [activeVideo, setActiveVideo] = useState(null);
@@ -171,7 +181,27 @@ export default function RecordingPage() {
     }
   };
 
-  // Tải danh sách video thực tế trên ổ đĩa từ backend
+  const backendDateRange = useMemo(() => {
+    const now = new Date();
+    const todayStr = formatLocalYyyyMmDd(now);
+    if (timeRange === "today") {
+      return { fromDate: todayStr, toDate: todayStr };
+    }
+    if (timeRange === "last_24h") {
+      const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      return { fromDate: formatLocalYyyyMmDd(yesterday), toDate: todayStr };
+    }
+    if (timeRange === "last_7d") {
+      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      return { fromDate: formatLocalYyyyMmDd(weekAgo), toDate: todayStr };
+    }
+    if (timeRange === "custom") {
+      return { fromDate: customFromDate || "", toDate: customToDate || "" };
+    }
+    return { fromDate: "", toDate: "" };
+  }, [timeRange, customFromDate, customToDate]);
+
+  // Tải danh sách video từ kho lưu trữ của hệ thống
   const loadRecordings = useCallback(async () => {
     try {
       setLoading(true);
@@ -179,6 +209,8 @@ export default function RecordingPage() {
       const data = await fetchDiskRecordings({
         cameraId: selectedCameraId,
         search: searchKeyword,
+        fromDate: backendDateRange.fromDate,
+        toDate: backendDateRange.toDate,
       });
       setRecordings(data);
     } catch (err) {
@@ -187,7 +219,7 @@ export default function RecordingPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedCameraId, searchKeyword]);
+  }, [selectedCameraId, searchKeyword, backendDateRange.fromDate, backendDateRange.toDate]);
 
   useEffect(() => {
     loadRecordings();
@@ -278,6 +310,26 @@ export default function RecordingPage() {
     customToTime,
   ]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredRecordings.length / PAGE_SIZE));
+
+  const paginatedRecordings = useMemo(() => {
+    const start = currentPage * PAGE_SIZE;
+    return filteredRecordings.slice(start, start + PAGE_SIZE);
+  }, [filteredRecordings, currentPage]);
+
+  useEffect(() => {
+    setCurrentPage(0);
+  }, [
+    selectedCameraId,
+    selectedEventType,
+    searchKeyword,
+    timeRange,
+    customFromDate,
+    customToDate,
+    customFromTime,
+    customToTime,
+  ]);
+
   // Quick stats
   const totalVideos = filteredRecordings.length;
   const securityEventsCount = filteredRecordings.filter(
@@ -325,7 +377,7 @@ export default function RecordingPage() {
     <div className="recording-page">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
         <PageHeader
-          title="Kho Lưu Trữ Video Ghi Hình (Video Recordings)"
+          title="Kho lưu trữ video ghi hình"
         />
         <div style={{ marginTop: "4px" }}>
           <Button
@@ -333,7 +385,7 @@ export default function RecordingPage() {
             size="md"
             onClick={loadRecordings}
             disabled={loading}
-            title="Làm mới danh sách từ ổ cứng"
+            title="Làm mới danh sách"
           >
             <RefreshCw
               size={15}
@@ -342,7 +394,7 @@ export default function RecordingPage() {
                 animation: loading ? "spin 1s linear infinite" : "none",
               }}
             />
-            {loading ? "Đang quét..." : "Làm mới dữ liệu"}
+            {loading ? "Đang tải..." : "Làm mới dữ liệu"}
           </Button>
         </div>
       </div>
@@ -375,7 +427,7 @@ export default function RecordingPage() {
           </div>
           <div className="recording-stat-card__content">
             <span className="recording-stat-card__value" style={{ color: "#ef4444" }}>{securityEventsCount}</span>
-            <span className="recording-stat-card__label">Bằng chứng sự cố (evidence/)</span>
+            <span className="recording-stat-card__label">Bằng chứng sự cố</span>
           </div>
         </div>
 
@@ -395,7 +447,7 @@ export default function RecordingPage() {
           </div>
           <div className="recording-stat-card__content">
             <span className="recording-stat-card__value">{formattedTotalStorage}</span>
-            <span className="recording-stat-card__label">Dung lượng ổ đĩa sử dụng</span>
+            <span className="recording-stat-card__label">Tổng dung lượng lưu trữ</span>
           </div>
         </div>
       </div>
@@ -431,7 +483,7 @@ export default function RecordingPage() {
               onChange={(e) => setSelectedCameraId(e.target.value)}
               aria-label="Lọc theo Camera ID"
             >
-              <option value="">Tất cả Camera (All Cameras)</option>
+              <option value="">Tất cả camera</option>
               {cameraOptions.map((cam) => (
                 <option key={cam.value} value={cam.value}>
                   {cam.label}
@@ -523,7 +575,7 @@ export default function RecordingPage() {
       {/* Results Header with View Mode Switch */}
       <div className="recording-results-header">
         <div className="recording-results-count">
-          Tìm thấy <strong>{filteredRecordings.length}</strong> video ghi hình trên đĩa
+          Tìm thấy <strong>{filteredRecordings.length}</strong> video ghi hình
         </div>
 
         <div className="recording-view-mode-toggle">
@@ -531,7 +583,7 @@ export default function RecordingPage() {
             type="button"
             className={`recording-view-btn ${viewMode === "grid" ? "recording-view-btn--active" : ""}`}
             onClick={() => setViewMode("grid")}
-            title="Dạng lưới thẻ (Grid View)"
+            title="Dạng lưới"
           >
             <LayoutGrid size={16} />
           </button>
@@ -539,7 +591,7 @@ export default function RecordingPage() {
             type="button"
             className={`recording-view-btn ${viewMode === "table" ? "recording-view-btn--active" : ""}`}
             onClick={() => setViewMode("table")}
-            title="Dạng bảng danh sách (Table View)"
+            title="Dạng bảng"
           >
             <List size={16} />
           </button>
@@ -566,10 +618,10 @@ export default function RecordingPage() {
             }}
           />
           <h3 style={{ margin: "0 0 8px 0", color: "var(--theme-text-primary)" }}>
-            Đang quét đệ quy các tệp video từ ổ cứng...
+            Đang tải danh sách video ghi hình...
           </h3>
           <p style={{ margin: 0, fontSize: "14px", color: "var(--theme-text-secondary)" }}>
-            Đang tìm kiếm trong thư mục C:\DATN\...\recording
+            Đang truy xuất dữ liệu từ kho lưu trữ video...
           </p>
         </div>
       ) : error ? (
@@ -601,15 +653,16 @@ export default function RecordingPage() {
         >
           <FolderOpen size={48} style={{ color: "var(--theme-text-muted)", marginBottom: "16px" }} />
           <h3 style={{ margin: "0 0 8px 0", color: "var(--theme-text-primary)" }}>
-            Chưa có video ghi hình nào trong thư mục recording
+            Chưa có video ghi hình nào phù hợp
           </h3>
           <Button variant="outline" size="md" onClick={loadRecordings}>
-            <RefreshCw size={14} style={{ marginRight: "6px" }} /> Quét lại thư mục
+            <RefreshCw size={14} style={{ marginRight: "6px" }} /> Tải lại danh sách
           </Button>
         </div>
       ) : viewMode === "grid" ? (
-        <div className="recording-grid">
-          {filteredRecordings.map((recording) => {
+        <>
+          <div className="recording-grid">
+            {paginatedRecordings.map((recording) => {
             const isSecurity = recording.eventType === "SECURITY_EVENT";
 
             return (
@@ -704,25 +757,35 @@ export default function RecordingPage() {
               </div>
             );
           })}
-        </div>
+          </div>
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalElements={filteredRecordings.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setCurrentPage}
+            itemLabel="video"
+          />
+        </>
       ) : (
         /* Table View */
-        <div className="recording-table-container">
-          <table className="recording-table">
-            <thead>
-              <tr>
-                <th>Xem trước</th>
-                <th>Camera ID / Tên</th>
-                <th>Tên file trên đĩa</th>
-                <th>Thời gian bắt đầu</th>
-                <th>Thời lượng</th>
-                <th>Dung lượng</th>
-                <th>Vị trí</th>
-                <th style={{ textAlign: "right" }}>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRecordings.map((recording) => {
+        <>
+          <div className="recording-table-container">
+            <table className="recording-table">
+              <thead>
+                <tr>
+                  <th>Xem trước</th>
+                  <th>Camera ID / Tên</th>
+                  <th>Tên tệp video</th>
+                  <th>Thời gian bắt đầu</th>
+                  <th>Thời lượng</th>
+                  <th>Dung lượng</th>
+                  <th>Vị trí</th>
+                  <th style={{ textAlign: "right" }}>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedRecordings.map((recording) => {
                 return (
                   <tr key={recording.id}>
                     <td>
@@ -790,9 +853,18 @@ export default function RecordingPage() {
                   </tr>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
+              </tbody>
+            </table>
+          </div>
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalElements={filteredRecordings.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setCurrentPage}
+            itemLabel="video"
+          />
+        </>
       )}
 
       {/* Video Playback Modal Player */}
@@ -895,16 +967,16 @@ export default function RecordingPage() {
             <div className="recording-player-modal__footer">
               <div className="recording-player-modal__meta-grid">
                 <div>
-                  <strong>Phân loại:</strong> {activeVideo.eventType === "SECURITY_EVENT" ? "Bằng chứng sự cố an ninh (854x480 • CFR 15 FPS)" : "Video định kỳ (854x480 • CFR 15 FPS)"}
+                  <strong>Phân loại:</strong> {activeVideo.eventType === "SECURITY_EVENT" ? "Bằng chứng sự cố an ninh" : "Video ghi hình định kỳ"}
                 </div>
                 <div>
-                  <strong>Độ phân giải & Codec:</strong> {activeVideo.resolution} — {activeVideo.format}
+                  <strong>Độ phân giải & Định dạng:</strong> {activeVideo.resolution || "—"} — {activeVideo.format || "MP4"}
                 </div>
                 <div>
                   <strong>Vị trí:</strong> {activeVideo.building} - {activeVideo.areaName}
                 </div>
                 <div>
-                  <strong>Đường dẫn file:</strong> {activeVideo.storagePath}
+                  <strong>Tên tệp:</strong> {activeVideo.filename || "—"}
                 </div>
               </div>
 

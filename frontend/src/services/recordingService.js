@@ -13,17 +13,17 @@ function getHeaders() {
 }
 
 export const RECORDING_TIME_RANGES = [
-  { value: "all", label: "Tất cả thời gian (All Time)" },
-  { value: "today", label: "Hôm nay (Today)" },
-  { value: "last_24h", label: "24 giờ qua (Last 24 Hours)" },
-  { value: "last_7d", label: "7 ngày qua (Last 7 Days)" },
-  { value: "custom", label: "Tùy chỉnh khoảng thời gian (Custom Range)" },
+  { value: "all", label: "Tất cả thời gian" },
+  { value: "today", label: "Hôm nay" },
+  { value: "last_24h", label: "24 giờ qua" },
+  { value: "last_7d", label: "7 ngày qua" },
+  { value: "custom", label: "Tuỳ chỉnh khoảng thời gian" },
 ];
 
 export const EVENT_TYPE_OPTIONS = [
-  { value: "", label: "Tất cả sự kiện (All Events)" },
-  { value: "NORMAL_RECORDING", label: "Video định kỳ (Normal Periodic Recording)" },
-  { value: "SECURITY_EVENT", label: "Sự kiện an ninh (Security Event)" },
+  { value: "", label: "Tất cả phân loại" },
+  { value: "NORMAL_RECORDING", label: "Video định kỳ" },
+  { value: "SECURITY_EVENT", label: "Bằng chứng sự cố" },
 ];
 
 export const SECURITY_SEVERITY_LEVELS = {
@@ -34,7 +34,7 @@ export const SECURITY_SEVERITY_LEVELS = {
 };
 
 /**
- * Lấy danh sách toàn bộ video ghi hình thực tế trên ổ cứng (C:\DATN\...\recording)
+ * Lấy danh sách video ghi hình từ kho lưu trữ của hệ thống
  */
 export async function fetchDiskRecordings({ cameraId = "", search = "", fromDate = "", toDate = "" } = {}) {
   const params = new URLSearchParams();

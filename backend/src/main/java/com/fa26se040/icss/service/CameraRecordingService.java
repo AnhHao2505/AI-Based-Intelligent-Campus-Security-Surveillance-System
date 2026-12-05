@@ -56,10 +56,10 @@ public class CameraRecordingService {
     private final SecurityIncidentRepository securityIncidentRepository;
     private final MinioStorageService minioStorageService;
 
-    @Value("${recording.storage.path:C:/DATN/AI-Based-Intelligent-Campus-Security-Surveillance-System/recording}")
+    @Value("${recording.storage.path:./recording}")
     private String recordingStoragePath;
 
-    @Value("${recording.evidence.path:C:/DATN/AI-Based-Intelligent-Campus-Security-Surveillance-System/evidence}")
+    @Value("${recording.evidence.path:./evidence}")
     private String evidenceStoragePath;
 
     public Path getEffectiveRecordingPath() {
@@ -77,7 +77,7 @@ public class CameraRecordingService {
                 return direct;
             }
         }
-        Path repoPath = Paths.get("C:/DATN/AI-Based-Intelligent-Campus-Security-Surveillance-System", folderName).toAbsolutePath().normalize();
+        Path repoPath = Paths.get(folderName).toAbsolutePath().normalize();
         if (Files.exists(repoPath)) {
             return repoPath;
         }
