@@ -141,7 +141,7 @@ export default function SecurityReportPage() {
         actions={
           <div className="flex items-center gap-2">
             <Button
-              variant="secondary"
+              variant="outline"
               onClick={() => setIsFilterModalOpen(true)}
               className="inline-flex items-center gap-1.5 text-xs py-1.5 px-3"
             >
