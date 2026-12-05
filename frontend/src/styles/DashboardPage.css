@@ -497,7 +497,6 @@
   border: 1px solid var(--theme-border);
   border-radius: 8px;
   background: var(--theme-bg-subtle);
-  overflow: hidden;
 }
 
 .camera-area-footer {
@@ -518,10 +517,14 @@
 .camera-area-list {
   list-style: none;
   margin: 0;
-  /* chừa chỗ dưới để tooltip của ô ở dòng cuối không làm xuất hiện thanh cuộn */
-  padding: 0 0 2.4rem;
+  padding: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* Danh sách dài mới cuộn; lúc đó chừa chỗ dưới để tooltip của ô ở dòng cuối không tạo thanh cuộn */
+.camera-area-list--scroll {
+  padding-bottom: 2.4rem;
   max-height: 24rem;
   overflow-y: auto;
   /* tooltip ẩn của ô sát mép phải không được tạo thanh cuộn ngang */
@@ -535,6 +538,18 @@
   gap: 0.5rem 0.75rem;
   padding: 0.6rem 0.75rem;
   font-size: 0.82rem;
+}
+
+.camera-area-row:first-child {
+  border-radius: 7px 7px 0 0;
+}
+
+.camera-area-row:last-child {
+  border-radius: 0 0 7px 7px;
+}
+
+.camera-area-row:only-child {
+  border-radius: 7px;
 }
 
 .camera-area-row:nth-child(even) {

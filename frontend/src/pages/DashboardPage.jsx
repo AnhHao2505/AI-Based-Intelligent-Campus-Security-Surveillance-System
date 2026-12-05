@@ -488,7 +488,10 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel, 
 					))}
 				</ul>
 				<div className="camera-area-box">
-				<ul className="camera-area-list" aria-label="Camera theo khu vực">
+				<ul
+					className={grouped.length > 5 ? "camera-area-list camera-area-list--scroll" : "camera-area-list"}
+					aria-label="Camera theo khu vực"
+				>
 					{grouped.map(([groupName, cams]) => {
 						// Mẫu số chỉ gồm camera ACTIVE: camera ngừng sử dụng chỉ hiện ô xám.
 						const activeInGroup = cams.filter((c) => c?.status !== "DECOMMISSIONED");
