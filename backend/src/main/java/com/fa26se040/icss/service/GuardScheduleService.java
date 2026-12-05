@@ -655,7 +655,7 @@ public class GuardScheduleService {
     // 3. CONCRETE SHIFTS MANAGEMENT (ADMIN)
     // ==========================================
 
-    @Transactional
+    @Transactional(readOnly = true)
     public List<GuardShiftDto> getShifts(LocalDate startDate, LocalDate endDate, UUID guardId, String building, ShiftStatus status) {
         if (startDate == null) startDate = LocalDate.now().minusDays(7);
         if (endDate == null) endDate = LocalDate.now().plusDays(14);
@@ -665,7 +665,6 @@ public class GuardScheduleService {
                 : building.trim();
 
         List<GuardShift> list = shiftRepository.findShifts(startDate, endDate, guardId, normalizedBuilding, status);
-        autoMarkAbsentIfOverdue(list);
         return mapShiftsToDto(list);
     }
 
@@ -970,7 +969,7 @@ public class GuardScheduleService {
     // 4. GUARD PERSONAL SHIFTS & ATTENDANCE
     // ==========================================
 
-    @Transactional
+    @Transactional(readOnly = true)
     public List<GuardShiftDto> getMyShifts(String guardEmail, LocalDate startDate, LocalDate endDate) {
         User guard = userRepository.findByEmail(guardEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin tài khoản"));
@@ -981,7 +980,6 @@ public class GuardScheduleService {
         List<GuardShift> list = shiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(
                 guard.getId(), startDate, endDate
         );
-        autoMarkAbsentIfOverdue(list);
         return mapShiftsToDto(list);
     }
 
@@ -1149,11 +1147,6 @@ public class GuardScheduleService {
         return mapShiftToDto(effective);
     }
 
-    private void autoMarkAbsentIfOverdue(List<GuardShift> shifts) {
-        markAbsentIfOverdue(shifts, LocalDateTime.now(), AuditActor.system("GUARD_SHIFT_AUTO_ABSENT"),
-                "Tự động đánh vắng mặt do quá giờ nhận ca");
-    }
-
     /**
      * L4 (V154): job nền ({@code GuardShiftAbsentScanJob}). Ca SCHEDULED của hôm qua / hôm nay (giờ Việt Nam) có
      * now &gt; giờ bắt đầu + GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES -> ABSENT, audit MARK_ABSENT bởi SYSTEM.
@@ -1227,7 +1220,7 @@ public class GuardScheduleService {
     }
 
     /**
-     * Lõi dùng chung cho job và các chỗ gọi cũ ({@link #autoMarkAbsentIfOverdue}): ca SCHEDULED có
+     * Lõi đánh vắng mặt, chỉ job {@link #markOverdueShiftsAbsent} gọi (các API đọc lịch ca không ghi DB): ca SCHEDULED có
      * {@code nowLocal} &gt; giờ bắt đầu + N -> ABSENT, ghi audit MARK_ABSENT với {@code actor}.
      */
     private int markAbsentIfOverdue(List<GuardShift> shifts, LocalDateTime nowLocal, AuditActor actor, String reason) {

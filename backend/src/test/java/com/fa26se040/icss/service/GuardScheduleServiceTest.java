@@ -488,8 +488,8 @@ class GuardScheduleServiceTest {
     }
 
     @Test
-    @DisplayName("Checklist 6.1: Khung nhận ca lấy từ SystemConfigService (ví dụ 15 phút) cho checkIn, lỗi và autoMarkAbsentIfOverdue")
-    void testCheckInAndAutoAbsent_UseConfiguredWindow() {
+    @DisplayName("Checklist 6.1: Khung nhận ca lấy từ SystemConfigService (ví dụ 15 phút) cho checkIn, lỗi và job đánh vắng mặt")
+    void testCheckInAndAbsentScanJob_UseConfiguredWindow() {
         when(systemConfigService.getIntWithinBounds(ConfigKey.GUARD_SHIFT_CHECK_IN_WINDOW_MINUTES)).thenReturn(15);
 
         // 1. Check-in trước 10 phút (> 5 phút mặc định nhưng <= 15 phút cấu hình) -> thành công
@@ -571,7 +571,7 @@ class GuardScheduleServiceTest {
                 any(AuditActor.class)
         );
 
-        // 4. autoMarkAbsentIfOverdue trong getMyShifts: ca trễ 10 phút vẫn SCHEDULED, ca trễ 20 phút thành ABSENT + audit SYSTEM
+        // 4. markOverdueShiftsAbsent (job nền): ca trễ 10 phút vẫn SCHEDULED, ca trễ 20 phút thành ABSENT + audit SYSTEM của job
         LocalDateTime tenMinutesAgo = LocalDateTime.now().minusMinutes(10);
         GuardShift graceShift = GuardShift.builder()
                 .id(UUID.randomUUID())
@@ -591,10 +591,11 @@ class GuardScheduleServiceTest {
                 .endTime(twentyMinutesAgo.plusHours(8).toLocalTime())
                 .status(ShiftStatus.SCHEDULED)
                 .build();
-        when(shiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(any(), any(), any()))
+        when(shiftRepository.findByStatusAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(eq(ShiftStatus.SCHEDULED), any(), any()))
                 .thenReturn(List.of(graceShift, expiredShift));
 
-        guardScheduleService.getMyShifts(guardUser.getEmail(), LocalDate.now().minusDays(1), LocalDate.now().plusDays(1));
+        OffsetDateTime scanNow = LocalDateTime.now().atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toOffsetDateTime();
+        assertEquals(1, guardScheduleService.markOverdueShiftsAbsent(scanNow));
         assertEquals(ShiftStatus.SCHEDULED, graceShift.getStatus());
         assertEquals(ShiftStatus.ABSENT, expiredShift.getStatus());
         verify(auditService).record(
@@ -606,8 +607,40 @@ class GuardScheduleServiceTest {
                 any(GuardShiftAuditSnapshot.class),
                 any(GuardShiftAuditSnapshot.class),
                 anyString(),
-                argThat((AuditActor actor) -> actor != null && "SYSTEM".equals(actor.getActorType()) && "GUARD_SHIFT_AUTO_ABSENT".equals(actor.getActorSource()))
+                argThat((AuditActor actor) -> actor != null && "SYSTEM".equals(actor.getActorType()) && "GUARD_SHIFT_ABSENT_SCAN_JOB".equals(actor.getActorSource()))
         );
+    }
+
+    @Test
+    @DisplayName("GET lịch ca (getShifts, getMyShifts) chỉ đọc: ca SCHEDULED quá hạn nhận ca KHÔNG đổi trạng thái, KHÔNG ghi audit MARK_ABSENT")
+    void testReadShiftApis_DoNotMarkAbsent() {
+        LocalDateTime twentyMinutesAgo = LocalDateTime.now().minusMinutes(20);
+        GuardShift overdue = GuardShift.builder()
+                .id(UUID.randomUUID())
+                .guard(guardUser)
+                .shiftDate(twentyMinutesAgo.toLocalDate())
+                .shiftType(ShiftType.SHIFT_MORNING)
+                .startTime(twentyMinutesAgo.toLocalTime())
+                .endTime(twentyMinutesAgo.plusHours(8).toLocalTime())
+                .status(ShiftStatus.SCHEDULED)
+                .build();
+        LocalDate from = LocalDate.now().minusDays(1);
+        LocalDate to = LocalDate.now().plusDays(1);
+
+        when(shiftRepository.findShifts(from, to, null, null, null)).thenReturn(List.of(overdue));
+        when(userRepository.findByEmail(guardUser.getEmail())).thenReturn(Optional.of(guardUser));
+        when(shiftRepository.findByGuardIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(any(), eq(from), eq(to)))
+                .thenReturn(List.of(overdue));
+
+        List<GuardShiftDto> all = guardScheduleService.getShifts(from, to, null, null, null);
+        List<GuardShiftDto> mine = guardScheduleService.getMyShifts(guardUser.getEmail(), from, to);
+
+        assertEquals(ShiftStatus.SCHEDULED, all.get(0).getStatus());
+        assertEquals(ShiftStatus.SCHEDULED, mine.get(0).getStatus());
+        assertEquals(ShiftStatus.SCHEDULED, overdue.getStatus());
+        verify(shiftRepository, never()).save(any());
+        verify(auditService, never()).record(any(), eq(AuditAction.MARK_ABSENT), any(), any(), any(), any(), any(), any(), any(AuditActor.class));
+        verifyNoInteractions(auditService);
     }
 
     @Test
