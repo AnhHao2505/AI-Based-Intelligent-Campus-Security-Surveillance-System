@@ -1644,7 +1644,8 @@ class VideoPipeline:
             alerts = early_alerts + alerts
 
         if alerts and frame_captured_at is not None:
-            captured_iso = format_utc_iso_ms(frame_captured_at)
+            from ..utils.clock_sync import to_synced_epoch
+            captured_iso = format_utc_iso_ms(to_synced_epoch(frame_captured_at))
             for alert in alerts:
                 if getattr(alert, "frame_captured_at", None) is None:
                     alert.frame_captured_at = captured_iso

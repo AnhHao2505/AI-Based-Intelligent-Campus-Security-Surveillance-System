@@ -309,10 +309,17 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 		if (!enabled || !enableDvr || !displayCamCode) return [];
 		let backendHadSegments = false;
 		try {
+			const reqStartMs = Date.now();
 			const data = await fetchDvrSegments(displayCamCode);
+			const reqEndMs = Date.now();
 			if (data && typeof data === "object") {
 				if (Number.isFinite(data.serverNowMs)) {
-					setClockOffsetMs(data.serverNowMs - Date.now());
+					const rttMs = Math.max(0, reqEndMs - reqStartMs);
+					if (rttMs < 5000) {
+						setClockOffsetMs(data.serverNowMs - (reqStartMs + rttMs / 2));
+					} else {
+						setClockOffsetMs(data.serverNowMs - reqEndMs);
+					}
 				}
 				if (data.streamPath) {
 					setResolvedStreamPath(data.streamPath);

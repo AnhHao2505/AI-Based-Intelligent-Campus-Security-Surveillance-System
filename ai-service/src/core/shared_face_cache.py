@@ -206,6 +206,7 @@ class SharedFaceCache:
         """Đồng bộ khuôn mặt và cấu hình camera qua API nội bộ của Backend (không chạm DB)"""
         try:
             from ..config import INTERNAL_SERVICE_KEY_HEADER
+            from ..utils.clock_sync import synced_time, update_clock_offset_from_http_response
             from ..utils.http_client import get_http_session
 
             backend_url = getattr(settings, "BACKEND_API_URL", "http://localhost:8080").rstrip("/")
@@ -213,7 +214,10 @@ class SharedFaceCache:
             headers = {INTERNAL_SERVICE_KEY_HEADER: settings.INTERNAL_SERVICE_KEY}
 
             session = get_http_session()
+            t0 = time.time()
             resp = session.get(url, headers=headers, timeout=10.0)
+            t1 = time.time()
+            update_clock_offset_from_http_response(resp, t0, t1)
             if resp.status_code != 200:
                 raise RuntimeError(f"Backend HTTP {resp.status_code}: {resp.text[:200]}")
 
@@ -223,7 +227,7 @@ class SharedFaceCache:
             new_camera_area_map = data.get("cameraAreaMap") or {}
             new_public_camera_codes = set(data.get("publicCameraCodes") or [])
 
-            now_ms = time.time() * 1000.0
+            now_ms = synced_time() * 1000.0
             new_cache = []
             for item in raw_faces:
                 code = item.get("code")

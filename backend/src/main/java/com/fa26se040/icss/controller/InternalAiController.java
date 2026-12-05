@@ -49,4 +49,16 @@ public class InternalAiController {
                 "Lấy dữ liệu đồng bộ AI thành công"
         ));
     }
+
+    /**
+     * Trả thời gian hiện tại của Backend (epoch ms) để AI service đồng bộ clock offset,
+     * tránh lệch giờ giữa detected_at (AI) và đồng hồ Live (Backend serverNowMs).
+     */
+    @GetMapping("/time")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getServerTime() {
+        return ResponseEntity.ok(ApiResponse.success(
+                Map.of("serverNowMs", System.currentTimeMillis()),
+                "Lấy thời gian hệ thống thành công"
+        ));
+    }
 }
