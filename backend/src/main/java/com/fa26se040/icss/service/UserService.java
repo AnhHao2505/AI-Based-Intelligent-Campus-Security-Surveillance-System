@@ -701,9 +701,9 @@ public class UserService {
     }
 
     public String generateSampleCsv() {
-        return "user_code,full_name,email\n" +
-                "SV001,Nguyễn Văn A,nva@example.com\n" +
-                "SV002,Trần Thị B,ttb@example.com\n";
+        return "Số thứ tự,Mã người dùng,Tên người dùng,Email\n" +
+                "1,SV001,Nguyễn Văn A,nva@example.com\n" +
+                "2,SV002,Trần Thị B,ttb@example.com\n";
     }
 
     public byte[] generateSampleExcel() {
@@ -743,19 +743,22 @@ public class UserService {
                     "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n" +
                     "  <sheetData>\n" +
                     "    <row r=\"1\">\n" +
-                    "      <c r=\"A1\" t=\"inlineStr\"><is><t>user_code</t></is></c>\n" +
-                    "      <c r=\"B1\" t=\"inlineStr\"><is><t>full_name</t></is></c>\n" +
-                    "      <c r=\"C1\" t=\"inlineStr\"><is><t>email</t></is></c>\n" +
+                    "      <c r=\"A1\" t=\"inlineStr\"><is><t>Số thứ tự</t></is></c>\n" +
+                    "      <c r=\"B1\" t=\"inlineStr\"><is><t>Mã người dùng</t></is></c>\n" +
+                    "      <c r=\"C1\" t=\"inlineStr\"><is><t>Tên người dùng</t></is></c>\n" +
+                    "      <c r=\"D1\" t=\"inlineStr\"><is><t>Email</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"2\">\n" +
-                    "      <c r=\"A2\" t=\"inlineStr\"><is><t>SV001</t></is></c>\n" +
-                    "      <c r=\"B2\" t=\"inlineStr\"><is><t>Nguyễn Văn A</t></is></c>\n" +
-                    "      <c r=\"C2\" t=\"inlineStr\"><is><t>nva@example.com</t></is></c>\n" +
+                    "      <c r=\"A2\"><v>1</v></c>\n" +
+                    "      <c r=\"B2\" t=\"inlineStr\"><is><t>SV001</t></is></c>\n" +
+                    "      <c r=\"C2\" t=\"inlineStr\"><is><t>Nguyễn Văn A</t></is></c>\n" +
+                    "      <c r=\"D2\" t=\"inlineStr\"><is><t>nva@example.com</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"3\">\n" +
-                    "      <c r=\"A3\" t=\"inlineStr\"><is><t>SV002</t></is></c>\n" +
-                    "      <c r=\"B3\" t=\"inlineStr\"><is><t>Trần Thị B</t></is></c>\n" +
-                    "      <c r=\"C3\" t=\"inlineStr\"><is><t>ttb@example.com</t></is></c>\n" +
+                    "      <c r=\"A3\"><v>2</v></c>\n" +
+                    "      <c r=\"B3\" t=\"inlineStr\"><is><t>SV002</t></is></c>\n" +
+                    "      <c r=\"C3\" t=\"inlineStr\"><is><t>Trần Thị B</t></is></c>\n" +
+                    "      <c r=\"D3\" t=\"inlineStr\"><is><t>ttb@example.com</t></is></c>\n" +
                     "    </row>\n" +
                     "  </sheetData>\n" +
                     "</worksheet>");
@@ -803,37 +806,42 @@ public class UserService {
                     "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n" +
                     "  <sheetData>\n" +
                     "    <row r=\"1\">\n" +
-                    "      <c r=\"A1\" t=\"inlineStr\"><is><t>user_code</t></is></c>\n" +
-                    "      <c r=\"B1\" t=\"inlineStr\"><is><t>full_name</t></is></c>\n" +
-                    "      <c r=\"C1\" t=\"inlineStr\"><is><t>email</t></is></c>\n" +
-                    "      <c r=\"D1\" t=\"inlineStr\"><is><t>role</t></is></c>\n" +
+                    "      <c r=\"A1\" t=\"inlineStr\"><is><t>Số thứ tự</t></is></c>\n" +
+                    "      <c r=\"B1\" t=\"inlineStr\"><is><t>Mã nhân viên</t></is></c>\n" +
+                    "      <c r=\"C1\" t=\"inlineStr\"><is><t>Tên người dùng</t></is></c>\n" +
+                    "      <c r=\"D1\" t=\"inlineStr\"><is><t>Email</t></is></c>\n" +
+                    "      <c r=\"E1\" t=\"inlineStr\"><is><t>Vai trò</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"2\">\n" +
-                    "      <c r=\"A2\" t=\"inlineStr\"><is><t>SO001</t></is></c>\n" +
-                    "      <c r=\"B2\" t=\"inlineStr\"><is><t>Nguyễn Văn An</t></is></c>\n" +
-                    "      <c r=\"C2\" t=\"inlineStr\"><is><t>nva@fpt.edu.vn</t></is></c>\n" +
-                    "      <c r=\"D2\" t=\"inlineStr\"><is><t>GUARD</t></is></c>\n" +
+                    "      <c r=\"A2\"><v>1</v></c>\n" +
+                    "      <c r=\"B2\" t=\"inlineStr\"><is><t>SO001</t></is></c>\n" +
+                    "      <c r=\"C2\" t=\"inlineStr\"><is><t>Nguyễn Văn An</t></is></c>\n" +
+                    "      <c r=\"D2\" t=\"inlineStr\"><is><t>nva@fpt.edu.vn</t></is></c>\n" +
+                    "      <c r=\"E2\" t=\"inlineStr\"><is><t>GUARD</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"3\">\n" +
-                    "      <c r=\"A3\" t=\"inlineStr\"><is><t>FM001</t></is></c>\n" +
-                    "      <c r=\"B3\" t=\"inlineStr\"><is><t>Trần Thị Bình</t></is></c>\n" +
-                    "      <c r=\"C3\" t=\"inlineStr\"><is><t>ttb@fpt.edu.vn</t></is></c>\n" +
-                    "      <c r=\"D3\" t=\"inlineStr\"><is><t>FACILITY_MANAGER</t></is></c>\n" +
+                    "      <c r=\"A3\"><v>2</v></c>\n" +
+                    "      <c r=\"B3\" t=\"inlineStr\"><is><t>FM001</t></is></c>\n" +
+                    "      <c r=\"C3\" t=\"inlineStr\"><is><t>Trần Thị Bình</t></is></c>\n" +
+                    "      <c r=\"D3\" t=\"inlineStr\"><is><t>ttb@fpt.edu.vn</t></is></c>\n" +
+                    "      <c r=\"E3\" t=\"inlineStr\"><is><t>FACILITY_MANAGER</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"4\">\n" +
-                    "      <c r=\"A4\" t=\"inlineStr\"><is><t>SO002</t></is></c>\n" +
-                    "      <c r=\"B4\" t=\"inlineStr\"><is><t>Lê Hoàng Cường</t></is></c>\n" +
-                    "      <c r=\"C4\" t=\"inlineStr\"><is><t>lhc@fpt.edu.vn</t></is></c>\n" +
-                    "      <c r=\"D4\" t=\"inlineStr\"><is><t>GUARD</t></is></c>\n" +
+                    "      <c r=\"A4\"><v>3</v></c>\n" +
+                    "      <c r=\"B4\" t=\"inlineStr\"><is><t>SO002</t></is></c>\n" +
+                    "      <c r=\"C4\" t=\"inlineStr\"><is><t>Lê Hoàng Cường</t></is></c>\n" +
+                    "      <c r=\"D4\" t=\"inlineStr\"><is><t>lhc@fpt.edu.vn</t></is></c>\n" +
+                    "      <c r=\"E4\" t=\"inlineStr\"><is><t>GUARD</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"5\">\n" +
-                    "      <c r=\"A5\" t=\"inlineStr\"><is><t>FM002</t></is></c>\n" +
-                    "      <c r=\"B5\" t=\"inlineStr\"><is><t>Phạm Minh Đức</t></is></c>\n" +
-                    "      <c r=\"C5\" t=\"inlineStr\"><is><t>pmd@fpt.edu.vn</t></is></c>\n" +
-                    "      <c r=\"D5\" t=\"inlineStr\"><is><t>FACILITY_MANAGER</t></is></c>\n" +
+                    "      <c r=\"A5\"><v>4</v></c>\n" +
+                    "      <c r=\"B5\" t=\"inlineStr\"><is><t>FM002</t></is></c>\n" +
+                    "      <c r=\"C5\" t=\"inlineStr\"><is><t>Phạm Minh Đức</t></is></c>\n" +
+                    "      <c r=\"D5\" t=\"inlineStr\"><is><t>pmd@fpt.edu.vn</t></is></c>\n" +
+                    "      <c r=\"E5\" t=\"inlineStr\"><is><t>FACILITY_MANAGER</t></is></c>\n" +
                     "    </row>\n" +
                     "    <row r=\"7\">\n" +
-                    "      <c r=\"A7\" t=\"inlineStr\"><is><t>CHÚ THÍCH: Cột role bắt buộc nhập chính xác 1 trong các giá trị: FACILITY_MANAGER, GUARD. Không để trống. Không chấp nhận NORMAL_USER hoặc ADMIN. Xóa các dòng mẫu trước khi nạp.</t></is></c>\n" +
+                    "      <c r=\"A7\" t=\"inlineStr\"><is><t>CHÚ THÍCH: Cột Vai trò bắt buộc nhập chính xác 1 trong các giá trị: FACILITY_MANAGER, GUARD. Không để trống. Không chấp nhận NORMAL_USER hoặc ADMIN. Cột Số thứ tự là tuỳ chọn. Xóa các dòng mẫu trước khi nạp.</t></is></c>\n" +
                     "    </row>\n" +
                     "  </sheetData>\n" +
                     "</worksheet>");
