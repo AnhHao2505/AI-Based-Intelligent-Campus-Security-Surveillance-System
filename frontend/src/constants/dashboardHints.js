@@ -32,6 +32,6 @@ export const DASHBOARD_HINTS = {
 		recentIncidents:
 			"4 sự cố có thời điểm phát hiện mới nhất trong toàn bộ sự cố, mọi trạng thái; sự cố đã ẩn bằng “Dọn dẹp” không hiện. “Đang mở” là Chờ xử lý + Đang xử lý, “nghiêm trọng” là mức Nghiêm trọng.",
 		operations:
-			"Mỗi tab hiện 5 mục: Hoạt động quản trị và Nhật ký ra vào lấy 5 bản ghi mới nhất; Video ghi hình lấy 5 video có giờ bắt đầu mới nhất; Nhân sự trực ca lấy 5 bảo vệ đầu danh sách.",
+			"Mỗi tab hiện 5 mục: Hoạt động quản trị và Nhật ký ra vào là 5 bản ghi mới nhất; Video ghi hình là 5 video có giờ bắt đầu mới nhất; Nhân sự trực ca là 5 bảo vệ đầu danh sách (không xếp theo thời gian).",
 	},
 };

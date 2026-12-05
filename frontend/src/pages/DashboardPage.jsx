@@ -713,7 +713,7 @@ function TabbedOperationsDrawer({
 			icon={currentLink?.icon ?? History}
 			hint={DASHBOARD_HINTS.panel.operations}
 			title="Nhật ký & Vận hành gần đây"
-			subtitle="Chuyển tab để xem nhanh 5 mục mới nhất"
+			subtitle="Chuyển tab để xem nhanh 5 mục gần đây"
 			action={
 				<div className="dash-card__actions">
 					<StatusTabs items={tabs} value={currentTab} onChange={setActiveTab} ariaLabel="Danh mục vận hành" />
