@@ -461,22 +461,48 @@
   background: var(--theme-danger);
 }
 
-/* Camera khu vực: mỗi khu một dòng */
+/* Camera khu vực: mỗi khu một dòng (tên khu, số trực tuyến/tổng, dãy ô camera tự xuống dòng) */
+.camera-legend {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.76rem;
+  color: var(--theme-text-secondary);
+}
+
+.camera-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.camera-legend__swatch {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 3px;
+}
+
 .camera-area-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  /* chừa chỗ dưới để tooltip của ô ở dòng cuối không làm xuất hiện thanh cuộn */
+  padding: 0 0 2.4rem;
   display: flex;
   flex-direction: column;
   max-height: 24rem;
   overflow-y: auto;
+  /* tooltip ẩn của ô sát mép phải không được tạo thanh cuộn ngang */
+  overflow-x: hidden;
 }
 
 .camera-area-row {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1.1fr) minmax(0, 1.4fr) auto;
-  align-items: center;
-  gap: 0.75rem;
+  grid-template-columns: minmax(0, 9rem) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem 0.75rem;
   padding: 0.6rem 0;
   border-bottom: 1px solid var(--theme-border);
   font-size: 0.82rem;
@@ -486,22 +512,76 @@
   border-bottom: none;
 }
 
-.camera-area-row__dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+.camera-area-row__badges {
+  grid-column: 2;
+  grid-row: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
 }
 
-.camera-area-row__dot--online {
-  background: var(--theme-success);
+.camera-badge-item {
+  /* .info-hint đặt sẵn position: relative cho tooltip */
+  display: inline-flex;
 }
 
-.camera-area-row__dot--partial {
-  background: var(--theme-warning);
+.camera-badge,
+.camera-legend__swatch {
+  box-sizing: border-box;
+  border: 1.5px solid var(--theme-border);
 }
 
-.camera-area-row__dot--offline {
-  background: var(--theme-danger);
+.camera-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.9rem;
+  height: 1.7rem;
+  padding: 0 0.3rem;
+  border-radius: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.camera-badge:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: 1px;
+}
+
+.camera-badge--online {
+  background: var(--theme-success-bg);
+  border-color: var(--theme-success);
+  color: var(--theme-success-text);
+}
+
+.camera-badge--offline {
+  background: var(--theme-danger-bg);
+  border-color: var(--theme-danger);
+  color: var(--theme-danger-text);
+}
+
+.camera-badge--decommissioned {
+  background: var(--theme-bg-hover);
+  border-color: var(--theme-border-hover);
+  border-style: dashed;
+  color: var(--theme-text-muted);
+}
+
+.camera-badge__tip {
+  top: calc(100% + 4px);
+  left: 0;
+  white-space: nowrap;
+}
+
+/* ô sát mép phải: tooltip neo bên phải để không bị cắt (class gắn bằng JS lúc hover/focus) */
+.camera-badge-item--flip .camera-badge__tip {
+  left: auto;
+  right: 0;
 }
 
 .camera-area-row__name {
@@ -512,15 +592,9 @@
   text-overflow: ellipsis;
 }
 
-.camera-area-row__codes {
-  color: var(--theme-text-muted);
-  font-size: 0.76rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .camera-area-row__count {
+  grid-column: 3;
+  grid-row: 1;
   font-weight: 600;
   color: var(--theme-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -657,7 +731,8 @@
 @media (max-width: 1024px) {
   .dashboard-grid-analytics,
   .dashboard-grid-equal {
-    grid-template-columns: 1fr;
+    /* minmax(0, ...): một khung có dãy ô camera dài không được đẩy cột rộng hơn màn hình */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -671,11 +746,15 @@
   }
 
   .camera-area-row {
-    grid-template-columns: 10px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .camera-area-row__codes {
-    grid-column: 2 / -1;
+  .camera-area-row__count {
+    grid-column: 2;
+  }
+
+  .camera-area-row__badges {
+    grid-column: 1 / -1;
     grid-row: 2;
   }
 
