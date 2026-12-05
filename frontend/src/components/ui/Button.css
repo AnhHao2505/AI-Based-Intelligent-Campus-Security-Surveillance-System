@@ -117,6 +117,24 @@
   transform: scale(0.98);
 }
 
+/* Variant: Outline (nền trong suốt, viền rõ) */
+.ui-btn--outline {
+  background: transparent;
+  color: var(--theme-text-primary);
+  border: 1px solid var(--theme-border-hover);
+}
+
+.ui-btn--outline:hover:not(:disabled) {
+  background: var(--theme-bg-surface-elevated);
+  border-color: var(--theme-text-muted);
+  color: var(--theme-text-primary);
+}
+
+.ui-btn--outline:active:not(:disabled) {
+  background: var(--theme-bg-page);
+  transform: scale(0.98);
+}
+
 /* Disabled: nền + chữ xám, không làm mờ (vẫn đọc được, khác hẳn nút thường) */
 .ui-btn:disabled:not(.ui-btn--loading) {
   background: var(--action-disabled-bg);

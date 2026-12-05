@@ -2761,17 +2761,13 @@ export default function ManageAccountPage() {
 							) : (
 								<>
 									<div className="account-bulk-table-wrap">
-										<table className="account-bulk-table">
+										<table className="account-bulk-table account-bulk-table--batches">
 											<thead>
 												<tr>
-													<th style={{ width: "220px" }}>Mã lô (Batch ID)</th>
-													<th style={{ width: "150px" }}>Thời gian nạp</th>
-													<th style={{ width: "170px" }}>
-														Trạng thái tài khoản
-													</th>
-													<th style={{ width: "180px", textAlign: "right" }}>
-														Thao tác
-													</th>
+													<th>Mã lô (Batch ID)</th>
+													<th>Thời gian nạp</th>
+													<th>Trạng thái tài khoản</th>
+													<th className="account-bulk-table__col-actions">Thao tác</th>
 												</tr>
 											</thead>
 											<tbody>
@@ -2780,23 +2776,20 @@ export default function ManageAccountPage() {
 														batch.activeCount === 0 && batch.deletedCount > 0;
 													return (
 														<tr key={batch.importBatchId}>
-															<td>
+															<td data-label="Mã lô">
 																<code
 																	className="account-batch-code"
 																	title={batch.importBatchId}
+																	tabIndex={0}
+																	aria-label={`Mã lô ${batch.importBatchId}`}
 																>
 																	{batch.importBatchId}
 																</code>
 															</td>
-															<td
-																style={{
-																	fontSize: "0.8125rem",
-																	color: "var(--theme-text-secondary)",
-																}}
-															>
+															<td className="account-bulk-table__col-date" data-label="Thời gian nạp">
 																{formatDateTime(batch.createdAt)}
 															</td>
-															<td>
+															<td data-label="Trạng thái">
 																{isAllDeleted ? (
 																	<span
 																		className="account-badge account-badge--inactive"
@@ -2808,13 +2801,7 @@ export default function ManageAccountPage() {
 																		Đã gỡ ({batch.deletedCount})
 																	</span>
 																) : (
-																	<div
-																		style={{
-																			display: "flex",
-																			gap: "4px",
-																			flexWrap: "wrap",
-																		}}
-																	>
+																	<div className="account-batch-status">
 																		<span className="account-badge account-badge--active">
 																			{batch.activeCount} hoạt động
 																		</span>
@@ -2826,14 +2813,8 @@ export default function ManageAccountPage() {
 																	</div>
 																)}
 															</td>
-															<td>
-																<div
-																	style={{
-																		display: "flex",
-																		gap: "6px",
-																		justifyContent: "flex-end",
-																	}}
-																>
+															<td data-label="Thao tác">
+																<div className="account-batch-actions">
 																	<button
 																		type="button"
 																		className="account-modal-btn account-modal-btn--secondary"

@@ -325,9 +325,8 @@ export default function RecordingPage() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
         <PageHeader
           title="Kho Lưu Trữ Video Ghi Hình (Video Recordings)"
-          description="Quản lý và tra cứu video ghi hình định kỳ liên tục (recording/) và video bằng chứng sự cố an ninh (evidence/). Tự động phân đoạn ghi hình khi camera ONLINE và tự động ghi hình khi phát hiện sự cố đến khi Bảo vệ 'Xác nhận đã xem'."
         />
-        <div style={{ marginTop: "24px" }}>
+        <div style={{ marginTop: "4px" }}>
           <Button
             variant="outline"
             size="md"

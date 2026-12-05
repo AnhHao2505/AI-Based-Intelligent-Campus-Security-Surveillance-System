@@ -4,19 +4,16 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { format, formatDistanceToNow, parseISO } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
-	MapPin,
 	Camera,
 	AlertTriangle,
 	Calendar,
 	Users,
-	Layers,
 	History,
 	ArrowRight,
 	Siren,
 	ShieldCheck,
 	ChartColumnStacked,
 	MapPinned,
-	FileText,
 	Film,
 	UserCheck,
 	DoorOpen,
@@ -42,12 +39,13 @@ import { getAuditLogs } from "../services/accessControlService";
 import { searchAccessHistory } from "../services/accessHistoryService";
 import { fetchDiskRecordings } from "../services/recordingService";
 import { getGuardsForChat } from "../services/guardChatService";
+import { guardScheduleApi } from "../api/guardScheduleApi";
 import {
 	DEFAULT_SECURITY_STATS_RANGE,
 	SECURITY_STATS_RANGES,
+	getAllActiveCameras,
 	getSecurityStats,
 } from "../services/dashboardService";
-import { AREA_LEVEL_OPTIONS } from "../utils/areaHelpers";
 import {
 	ACCESS_RESULT_META,
 	CANONICAL_ACCESS_RESULTS,
@@ -57,38 +55,27 @@ import {
 	INCIDENT_EVENT_LABELS,
 	INCIDENT_SEVERITY_META,
 	INCIDENT_STATUS_META,
-	OPERATIONAL_STATUS_META,
 	SOC_CLEARED_STORAGE_KEY,
 	SOC_CLEARED_UPDATED_EVENT,
+	addDaysToIsoDate,
 	clearSocStoredSets,
 	filterOutClearedIncidents,
 	isIncidentPendingStatus,
+	isShiftOnDutyNow,
 	readSocClearedBefore,
 	readSocStoredSet,
 	summarizeGuardRoster,
 	summarizeIncidents,
 	summarizeRecordings,
+	vnDateTimeParts,
 	writeSocClearedBefore,
 } from "../utils/dashboardHelpers";
 import { formatDateTime, formatRange } from "../utils/formatDateTime";
 import { TARGET_TYPE_LABELS, getActionLabel, renderSystemActor } from "../utils/auditLabels";
-import { Button, EmptyState, ErrorState, LoadingState, PageHeader, StatusTabs } from "../components/ui";
-import ReportFilterModal from "../components/report/ReportFilterModal";
-import ReportPreviewModal from "../components/report/ReportPreviewModal";
+import { EmptyState, ErrorState, LoadingState, PageHeader, StatusTabs } from "../components/ui";
+import InfoHint from "../components/common/InfoHint";
+import { DASHBOARD_HINTS } from "../constants/dashboardHints";
 import "../styles/DashboardPage.css";
-
-const DASHBOARD_DESCRIPTIONS = {
-	[ROLES.ADMIN]: "Giám sát tình trạng camera, sự cố an ninh, lượt ra vào và hoạt động toàn khuôn viên",
-	[ROLES.FACILITY_MANAGER]: "Theo dõi khu vực, thiết bị camera, ca trực bảo vệ và thống kê an ninh",
-	[ROLES.GUARD]: "Tình trạng camera, sự cố cần xử lý và nhân sự trong ca trực",
-};
-const DEFAULT_DASHBOARD_DESCRIPTION = "Số liệu an ninh trong phạm vi vai trò của bạn";
-
-const AREA_TYPE_BAR_CLASS = {
-	PUBLIC: "area-type-bar__fill--public",
-	CONFIDENTIAL: "area-type-bar__fill--confidential",
-	HIGHLY_CONFIDENTIAL: "area-type-bar__fill--highly-confidential",
-};
 
 const RECENT_ACTIVITY_SIZE = 5;
 const STATS_RANGE_PARAM = "statsRange";
@@ -143,7 +130,7 @@ function KpiRing({ percent, color }) {
 	);
 }
 
-function DashboardPanel({ icon: Icon, title, subtitle, action, children }) {
+function DashboardPanel({ icon: Icon, title, subtitle, hint, action, children }) {
 	return (
 		<section className="dash-card">
 			<header className="dash-card__header">
@@ -152,7 +139,10 @@ function DashboardPanel({ icon: Icon, title, subtitle, action, children }) {
 						<Icon size={17} />
 					</span>
 					<div>
-						<h2 className="dash-card__title">{title}</h2>
+						<h2 className="dash-card__title">
+							{title}
+							{hint && <InfoHint text={hint} label={`Giải thích: ${title}`} className="dash-card__hint" />}
+						</h2>
 						{subtitle && <p className="dash-card__subtitle">{subtitle}</p>}
 					</div>
 				</div>
@@ -177,6 +167,7 @@ function AccessResultsPanel({ days, rangeLabel, subtitleRange }) {
 	return (
 		<DashboardPanel
 			icon={ChartColumnStacked}
+			hint={DASHBOARD_HINTS.panel.accessTrend}
 			title={`Xu hướng ra vào & cảnh báo (${rangeLabel})`}
 			subtitle={
 				total > 0
@@ -357,6 +348,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 	return (
 		<DashboardPanel
 			icon={MapPinned}
+			hint={DASHBOARD_HINTS.panel.incidentBreakdown}
 			title="Phân bổ sự cố & Khu vực rủi ro"
 			subtitle={
 				typeof rate === "number"
@@ -369,7 +361,9 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 	);
 }
 
-function CameraHealthMatrixPanel({ query, manageLink, manageLabel }) {
+const CAMERA_ONLINE_STATUSES = ["ONLINE", "LIVE", "CONNECTED"];
+
+function CameraAreaPanel({ query, manageLink, manageLabel }) {
 	const cameras = query.data?.content ?? [];
 	const total = totalOf(query.data) ?? cameras.length;
 
@@ -383,15 +377,9 @@ function CameraHealthMatrixPanel({ query, manageLink, manageLabel }) {
 		return Array.from(map.entries());
 	}, [cameras]);
 
-	const tileClass = (status) => {
-		if (["ONLINE", "LIVE", "CONNECTED"].includes(status)) return "camera-tile--online";
-		if (status === "MAINTENANCE") return "camera-tile--maintenance";
-		return "camera-tile--offline";
-	};
-
 	let body;
 	if (query.isLoading) {
-		body = <LoadingState size="sm" text="Đang tải ma trận camera..." />;
+		body = <LoadingState size="sm" text="Đang tải camera..." />;
 	} else if (query.isError) {
 		body = (
 			<ErrorState
@@ -407,47 +395,33 @@ function CameraHealthMatrixPanel({ query, manageLink, manageLabel }) {
 	} else {
 		body = (
 			<>
-				<div className="camera-matrix-legend">
-					<span className="camera-matrix-legend__item">
-						<span className="camera-matrix-legend__dot camera-tile--online" />
-						Trực tuyến
-					</span>
-					<span className="camera-matrix-legend__item">
-						<span className="camera-matrix-legend__dot camera-tile--offline" />
-						Ngoại tuyến
-					</span>
-				</div>
-				<div className="camera-matrix-groups">
-					{grouped.slice(0, 6).map(([groupName, cams]) => {
-						const onlineInGroup = cams.filter((c) =>
-							["ONLINE", "LIVE", "CONNECTED"].includes(c?.operationalStatus),
-						).length;
+				<ul className="camera-area-list" aria-label="Camera theo khu vực">
+					{grouped.map(([groupName, cams]) => {
+						const onlineInGroup = cams.filter((c) => CAMERA_ONLINE_STATUSES.includes(c?.operationalStatus)).length;
+						const tone = onlineInGroup === cams.length ? "online" : onlineInGroup === 0 ? "offline" : "partial";
+						const toneLabel = { online: "Tất cả trực tuyến", offline: "Tất cả ngoại tuyến", partial: "Một phần trực tuyến" }[tone];
+						const codes = cams.map((c) => c.cameraCode || c.name || "CAM").join(", ");
 						return (
-							<div key={groupName} className="camera-matrix-group">
-								<div className="camera-matrix-group__header">
-									<span>{groupName}</span>
-									<span className="camera-matrix-group__count">
-										{onlineInGroup}/{cams.length}
-									</span>
-								</div>
-								<div className="camera-matrix-tiles">
-									{cams.map((cam, idx) => {
-										const op = OPERATIONAL_STATUS_META[cam.operationalStatus]?.label || cam.operationalStatus;
-										return (
-											<span
-												key={cam.id || cam.cameraCode || idx}
-												className={`camera-tile ${tileClass(cam.operationalStatus)}`}
-												title={`${cam.cameraCode || "CAM"} ${cam.name ? `· ${cam.name}` : ""} (${op})`}
-											>
-												{(cam.cameraCode || `${idx + 1}`).replace(/[^0-9]/g, "").slice(-2) || idx + 1}
-											</span>
-										);
-									})}
-								</div>
-							</div>
+							<li key={groupName} className="camera-area-row">
+								<span
+									className={`camera-area-row__dot camera-area-row__dot--${tone}`}
+									role="img"
+									aria-label={toneLabel}
+									title={toneLabel}
+								/>
+								<span className="camera-area-row__name" title={groupName}>
+									{groupName}
+								</span>
+								<span className="camera-area-row__codes" title={codes}>
+									{codes}
+								</span>
+								<span className="camera-area-row__count" title="Trực tuyến / tổng camera">
+									{onlineInGroup}/{cams.length}
+								</span>
+							</li>
 						);
 					})}
-				</div>
+				</ul>
 			</>
 		);
 	}
@@ -455,7 +429,8 @@ function CameraHealthMatrixPanel({ query, manageLink, manageLabel }) {
 	return (
 		<DashboardPanel
 			icon={Camera}
-			title="Tình trạng Camera theo khu"
+			hint={DASHBOARD_HINTS.panel.cameraAreas}
+			title="Camera khu vực"
 			subtitle={`${total} camera đang bật trong cấu hình`}
 			action={
 				manageLink ? (
@@ -464,74 +439,6 @@ function CameraHealthMatrixPanel({ query, manageLink, manageLabel }) {
 						<ArrowRight size={14} aria-hidden="true" />
 					</Link>
 				) : undefined
-			}
-		>
-			{body}
-		</DashboardPanel>
-	);
-}
-
-function AreaTypePanel({ queries }) {
-	const loading = queries.some((q) => q.isLoading);
-	const failed = queries.find((q) => q.isError);
-	const rows = AREA_LEVEL_OPTIONS.map((level, i) => ({
-		code: level.code,
-		name: level.name,
-		count: totalOf(queries[i].data) ?? 0,
-	}));
-	const total = rows.reduce((sum, r) => sum + r.count, 0);
-
-	let body;
-	if (loading) {
-		body = <LoadingState size="sm" text="Đang tải khu vực..." />;
-	} else if (failed) {
-		body = (
-			<ErrorState
-				size="sm"
-				title="Không tải được khu vực theo loại"
-				message={failed.error?.message}
-				onRetry={() => queries.forEach((q) => q.refetch())}
-				retrying={queries.some((q) => q.isFetching)}
-			/>
-		);
-	} else if (total === 0) {
-		body = <EmptyState size="sm" icon={MapPin} title="Chưa có khu vực đang hoạt động" />;
-	} else {
-		body = (
-			<ul className="area-type-bars" aria-label="Số khu vực đang hoạt động theo loại">
-				{rows.map((r) => {
-					const pct = Math.round((r.count / total) * 100);
-					return (
-						<li key={r.code} className="area-type-bar">
-							<div className="area-type-bar__meta">
-								<span className="area-type-bar__name">{r.name}</span>
-								<span className="area-type-bar__value">
-									{r.count} <span className="area-type-bar__pct">· {pct}%</span>
-								</span>
-							</div>
-							<div className="area-type-bar__track" aria-hidden="true">
-								<div
-									className={`area-type-bar__fill ${AREA_TYPE_BAR_CLASS[r.code] ?? ""}`}
-									style={{ width: `${(r.count / total) * 100}%` }}
-								/>
-							</div>
-						</li>
-					);
-				})}
-			</ul>
-		);
-	}
-
-	return (
-		<DashboardPanel
-			icon={Layers}
-			title="Phân cấp khu vực"
-			subtitle={total > 0 ? `${total} khu vực đang hoạt động` : "Khu vực đang hoạt động"}
-			action={
-				<Link to="/admin/areas" className="dash-card__link">
-					Quản lý khu vực
-					<ArrowRight size={14} aria-hidden="true" />
-				</Link>
 			}
 		>
 			{body}
@@ -606,6 +513,7 @@ function RecentIncidentsPanel({
 	return (
 		<DashboardPanel
 			icon={Siren}
+			hint={DASHBOARD_HINTS.panel.recentIncidents}
 			title="Sự cố mới nhất"
 			subtitle={
 				summary.total > 0
@@ -807,8 +715,9 @@ function TabbedOperationsDrawer({
 	return (
 		<DashboardPanel
 			icon={currentLink?.icon ?? History}
+			hint={DASHBOARD_HINTS.panel.operations}
 			title="Nhật ký & Vận hành gần đây"
-			subtitle="Chuyển tab để xem nhanh 5 mục mới nhất"
+			subtitle="Chuyển tab để xem nhanh 5 mục gần đây"
 			action={
 				<div className="dash-card__actions">
 					<StatusTabs items={tabs} value={currentTab} onChange={setActiveTab} ariaLabel="Danh mục vận hành" />
@@ -827,15 +736,12 @@ function TabbedOperationsDrawer({
 }
 
 export default function DashboardPage() {
-	const [isReportFilterOpen, setIsReportFilterOpen] = useState(false);
-	const [isReportPreviewOpen, setIsReportPreviewOpen] = useState(false);
-	const [reportData, setReportData] = useState(null);
 	const [searchParams, setSearchParams] = useSearchParams();
 	const { user } = useAuth();
 	const role = user?.role;
 
 	const isAreaAuthorized = [ROLES.ADMIN, ROLES.FACILITY_MANAGER].includes(role);
-	const canCountCameras = [ROLES.ADMIN, ROLES.FACILITY_MANAGER, ROLES.GUARD].includes(role);
+	const canCountCameras = [ROLES.ADMIN, ROLES.GUARD].includes(role);
 	const canCountIncidents = [ROLES.ADMIN, ROLES.GUARD].includes(role);
 	const canSeeRecordings = [ROLES.ADMIN, ROLES.GUARD].includes(role);
 	const canSeeAccessHistory = [ROLES.ADMIN, ROLES.FACILITY_MANAGER].includes(role);
@@ -871,16 +777,9 @@ export default function DashboardPage() {
 		queryFn: () => getAreas({ page: 0, size: 1 }),
 		enabled: isAreaAuthorized,
 	});
-	const areaTypeQueries = useQueries({
-		queries: AREA_LEVEL_OPTIONS.map((level) => ({
-			queryKey: ["dashboard", "area-count", level.code],
-			queryFn: () => getAreas({ areaLevel: level.code, page: 0, size: 1 }),
-			enabled: isAreaAuthorized,
-		})),
-	});
 	const cameraQuery = useQuery({
-		queryKey: ["dashboard", "active-camera-count"],
-		queryFn: () => apiGet("/api/cameras?status=ACTIVE&page=0&size=24"),
+		queryKey: ["dashboard", "active-cameras"],
+		queryFn: getAllActiveCameras,
 		enabled: canCountCameras,
 	});
 	const incidentQuery = useQuery({
@@ -907,6 +806,15 @@ export default function DashboardPage() {
 		queryKey: ["dashboard", "guard-roster"],
 		queryFn: () => getGuardsForChat(),
 		enabled: canSeeGuardRoster,
+	});
+	// GUARD: danh sách bảo vệ tự loại chính mình, nên lấy thêm ca của chính mình (API ca cá nhân có sẵn) để cộng vào
+	const myShiftsQuery = useQuery({
+		queryKey: ["dashboard", "my-shifts"],
+		queryFn: () => {
+			const today = vnDateTimeParts().date;
+			return guardScheduleApi.getMyShifts({ startDate: addDaysToIsoDate(today, -1), endDate: today });
+		},
+		enabled: role === ROLES.GUARD,
 	});
 	const [normalAccountQuery, staffAccountQuery] = useQueries({
 		queries: ["NORMAL", "SYSTEM"].map((accountType) => ({
@@ -950,7 +858,19 @@ export default function DashboardPage() {
 
 	const incidentSummary = summarizeIncidents(visibleAllIncidents, 8);
 	const recordingSummary = summarizeRecordings(recordingsQuery.data, 6);
-	const guardSummary = summarizeGuardRoster(guardRosterQuery.data);
+	const rosterSummary = summarizeGuardRoster(guardRosterQuery.data);
+	const selfOnDuty =
+		role === ROLES.GUARD &&
+		Array.isArray(myShiftsQuery.data) &&
+		myShiftsQuery.data.some((shift) => isShiftOnDutyNow(shift));
+	const guardSummary =
+		role === ROLES.GUARD
+			? {
+					...rosterSummary,
+					totalGuards: rosterSummary.totalGuards + 1,
+					onDutyCount: rosterSummary.onDutyCount + (selfOnDuty ? 1 : 0),
+				}
+			: rosterSummary;
 	const cameraList = cameraQuery.data?.content ?? [];
 	const onlineCameraCount = cameraList.filter((c) =>
 		["ONLINE", "LIVE", "CONNECTED"].includes(c?.operationalStatus),
@@ -984,8 +904,9 @@ export default function DashboardPage() {
 	const kpiCards = [
 		{
 			id: "cameras",
-			visible: canCountCameras,
+			visible: role === ROLES.ADMIN,
 			label: "Camera trực tuyến",
+			hint: DASHBOARD_HINTS.kpi.cameras,
 			value: cameraQuery.isLoading
 				? "…"
 				: cameraList.length > 0
@@ -1003,6 +924,7 @@ export default function DashboardPage() {
 			id: "incidents",
 			visible: canCountIncidents,
 			label: "Sự cố đang mở",
+			hint: role === ROLES.GUARD ? DASHBOARD_HINTS.kpi.incidentsOpenGuard : DASHBOARD_HINTS.kpi.incidentsOpen,
 			value: incidentQuery.isLoading ? "…" : activeIncidentsCount ?? "—",
 			badge:
 				incidentSummary.criticalCount > 0
@@ -1023,6 +945,7 @@ export default function DashboardPage() {
 			id: "stats-incidents",
 			visible: !canCountIncidents && canSeeSecurityStats,
 			label: `Sự cố (${rangeLabel.toLowerCase()})`,
+			hint: DASHBOARD_HINTS.kpi.incidentsInRange,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(statsIncidentTotal),
 			badge:
 				statsPendingCount > 0
@@ -1043,6 +966,7 @@ export default function DashboardPage() {
 			id: "access-volume",
 			visible: canSeeSecurityStats,
 			label: `Lượt ra vào (${rangeLabel.toLowerCase()})`,
+			hint: DASHBOARD_HINTS.kpi.accessVolume,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(totalAccessInRange),
 			subtext:
 				totalAccessInRange > 0
@@ -1058,6 +982,7 @@ export default function DashboardPage() {
 			id: "recordings-kpi",
 			visible: !canSeeSecurityStats && canSeeRecordings,
 			label: "Video ghi hình",
+			hint: DASHBOARD_HINTS.kpi.recordings,
 			value: recordingsQuery.isLoading ? "…" : recordingSummary.total,
 			subtext: `${recordingSummary.securityCount} sự kiện · ${recordingSummary.normalCount} định kỳ`,
 			visual: (
@@ -1070,7 +995,8 @@ export default function DashboardPage() {
 			id: "guard-roster",
 			visible: canSeeGuardRoster,
 			label: "Bảo vệ trực ca",
-			value: guardRosterQuery.isLoading ? "…" : `${guardSummary.onDutyCount}/${guardSummary.totalGuards}`,
+			hint: role === ROLES.GUARD ? DASHBOARD_HINTS.kpi.guardRosterGuard : DASHBOARD_HINTS.kpi.guardRoster,
+			value: guardRosterQuery.isLoading || (role === ROLES.GUARD && myShiftsQuery.isLoading) ? "…" : `${guardSummary.onDutyCount}/${guardSummary.totalGuards}`,
 			subtext: `Trên tổng số ${guardSummary.totalGuards} nhân sự bảo vệ`,
 			visual: <KpiRing percent={guardCoveragePct} color="#034ea2" />,
 		},
@@ -1078,6 +1004,7 @@ export default function DashboardPage() {
 			id: "accounts",
 			visible: canCountAccounts && !canSeeGuardRoster,
 			label: "Tài khoản & Khu vực",
+			hint: DASHBOARD_HINTS.kpi.accounts,
 			value: normalAccountQuery.isLoading || staffAccountQuery.isLoading ? "…" : accountCount ?? "—",
 			subtext: `${normalCount ?? "—"} người dùng · ${staffCount ?? "—"} cán bộ · ${areaCount ?? "—"} khu`,
 			visual: (
@@ -1093,12 +1020,28 @@ export default function DashboardPage() {
 	const cameraManageLabel = role === ROLES.GUARD ? "Mở trung tâm" : "Quản lý camera";
 	const subtitleRange = stats ? formatRange(stats.from, stats.to) : "";
 
+	const operationsDrawer =
+		role === ROLES.GUARD ? null : (
+			<TabbedOperationsDrawer
+				canSeeAudit={canSeeAudit}
+				canSeeAccessHistory={canSeeAccessHistory}
+				canSeeRecordings={canSeeRecordings}
+				canSeeGuardRoster={canSeeGuardRoster}
+				canManageTeams={role === ROLES.FACILITY_MANAGER}
+				auditQuery={auditQuery}
+				accessHistoryQuery={accessHistoryQuery}
+				recordingsQuery={recordingsQuery}
+				recordingSummary={recordingSummary}
+				guardRosterQuery={guardRosterQuery}
+				guardSummary={guardSummary}
+			/>
+		);
+
 	return (
 		<div className="dashboard-page">
 			<div className="dashboard-container">
 				<PageHeader
 					title="Tổng quan An ninh"
-					description={DASHBOARD_DESCRIPTIONS[role] ?? DEFAULT_DASHBOARD_DESCRIPTION}
 					actions={
 						<div className="dashboard-header-actions">
 							{canSeeSecurityStats && (
@@ -1108,16 +1051,6 @@ export default function DashboardPage() {
 									onChange={changeRange}
 									ariaLabel="Khoảng thời gian thống kê"
 								/>
-							)}
-							{role === ROLES.ADMIN && (
-								<Button
-									variant="primary"
-									onClick={() => setIsReportFilterOpen(true)}
-									className="inline-flex items-center gap-1.5 shadow-sm text-xs py-1.5 px-3"
-								>
-									<FileText size={15} />
-									<span>Xuất báo cáo</span>
-								</Button>
 							)}
 							<div className="dashboard-date-badge">
 								<Calendar size={14} />
@@ -1132,7 +1065,10 @@ export default function DashboardPage() {
 					{kpiCards.map((card) => (
 						<article key={card.id} className="kpi-card">
 							<div className="kpi-card__content">
-								<span className="kpi-card__label">{card.label}</span>
+								<div className="kpi-card__label-row">
+									<span className="kpi-card__label">{card.label}</span>
+									<InfoHint text={card.hint} label={`Giải thích: ${card.label}`} />
+								</div>
 								<div className="kpi-card__value-row">
 									<span className="kpi-card__value">{card.value}</span>
 									{card.badge && (
@@ -1167,61 +1103,27 @@ export default function DashboardPage() {
 					</div>
 				)}
 
-				{/* Tầng 3: Ma trận Camera theo khu + Sự cố mới nhất / Phân cấp khu */}
-				<div className="dashboard-grid-equal">
-					{canCountCameras && (
-						<CameraHealthMatrixPanel
-							query={cameraQuery}
-							manageLink={cameraManageLink}
-							manageLabel={cameraManageLabel}
-						/>
-					)}
-					{canCountIncidents ? (
-						<RecentIncidentsPanel
-							query={allIncidentsQuery}
-							summary={incidentSummary}
-							canOpenGuardCenter={role === ROLES.GUARD}
-							hasCleared={
-								role === ROLES.GUARD &&
-								(clearedIncidentIds.size > 0 || clearedResolvedBeforeMs !== null)
-							}
-							onClearResolved={() => writeSocClearedBefore(Date.now(), user?.id ?? null)}
-							onRestoreCleared={() => clearSocStoredSets(user?.id ?? null)}
-						/>
-					) : (
-						isAreaAuthorized && <AreaTypePanel queries={areaTypeQueries} />
-					)}
-				</div>
+				{/* Tầng 3: Camera khu vực + (ADMIN: Nhật ký & Vận hành | GUARD: Sự cố mới nhất). FM không có tầng này */}
+				{canCountCameras && (
+					<div className="dashboard-grid-equal">
+						<CameraAreaPanel query={cameraQuery} manageLink={cameraManageLink} manageLabel={cameraManageLabel} />
+						{role === ROLES.GUARD ? (
+							<RecentIncidentsPanel
+								query={allIncidentsQuery}
+								summary={incidentSummary}
+								canOpenGuardCenter
+								hasCleared={clearedIncidentIds.size > 0 || clearedResolvedBeforeMs !== null}
+								onClearResolved={() => writeSocClearedBefore(Date.now(), user?.id ?? null)}
+								onRestoreCleared={() => clearSocStoredSets(user?.id ?? null)}
+							/>
+						) : (
+							operationsDrawer
+						)}
+					</div>
+				)}
 
-				{/* Tầng 4: Nhật ký & Vận hành gộp theo Tab gọn */}
-				<TabbedOperationsDrawer
-					canSeeAudit={canSeeAudit}
-					canSeeAccessHistory={canSeeAccessHistory}
-					canSeeRecordings={canSeeRecordings}
-					canSeeGuardRoster={canSeeGuardRoster}
-					canManageTeams={role === ROLES.FACILITY_MANAGER}
-					auditQuery={auditQuery}
-					accessHistoryQuery={accessHistoryQuery}
-					recordingsQuery={recordingsQuery}
-					recordingSummary={recordingSummary}
-					guardRosterQuery={guardRosterQuery}
-					guardSummary={guardSummary}
-				/>
-
-				<ReportFilterModal
-					isOpen={isReportFilterOpen}
-					onClose={() => setIsReportFilterOpen(false)}
-					onReportGenerated={(data) => {
-						setReportData(data);
-						setIsReportPreviewOpen(true);
-					}}
-				/>
-
-				<ReportPreviewModal
-					isOpen={isReportPreviewOpen}
-					onClose={() => setIsReportPreviewOpen(false)}
-					reportData={reportData}
-				/>
+				{/* Tầng 4 (chỉ FM): Nhật ký & Vận hành, vì FM không có khung Camera khu vực ở tầng 3 */}
+				{!canCountCameras && operationsDrawer}
 			</div>
 		</div>
 	);
