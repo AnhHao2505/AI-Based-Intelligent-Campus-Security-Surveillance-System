@@ -131,9 +131,9 @@ function KpiRing({ percent, color }) {
 	);
 }
 
-function DashboardPanel({ icon: Icon, title, subtitle, hint, action, children }) {
+function DashboardPanel({ icon: Icon, title, subtitle, hint, action, className, children }) {
 	return (
-		<section className="dash-card">
+		<section className={className ? `dash-card ${className}` : "dash-card"}>
 			<header className="dash-card__header">
 				<div className="dash-card__title-wrap">
 					<span className="dash-card__icon-box" aria-hidden="true">
@@ -418,7 +418,7 @@ function CameraBadge({ cam }) {
 	);
 }
 
-function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }) {
+function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel, manageFooterLabel }) {
 	const cameras = useMemo(() => query.data?.content ?? [], [query.data?.content]);
 	const decommissioned = useMemo(
 		() => decommissionedQuery?.data?.content ?? [],
@@ -427,17 +427,38 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }
 	// Số ở tiêu đề chỉ tính camera ACTIVE; camera ngừng sử dụng chỉ để vẽ ô xám.
 	const total = totalOf(query.data) ?? cameras.length;
 
+	// Thứ tự dòng: khu vực -> hành lang (theo tòa) -> camera chưa gán khu vực (gom theo tòa).
+	// Camera CORRIDOR không gán khu vực nên không có areaName; tên tòa lấy từ `building` của API danh sách camera.
 	const grouped = useMemo(() => {
-		const map = new Map();
+		const tiers = { area: new Map(), corridor: new Map(), building: new Map() };
 		for (const cam of [...cameras, ...decommissioned]) {
-			const groupName = cam.areaName || cam.building || "Chưa gán khu vực";
-			if (!map.has(groupName)) map.set(groupName, []);
-			map.get(groupName).push(cam);
+			let tier;
+			let groupName;
+			if (cam.areaName) {
+				tier = "area";
+				groupName = cam.areaName;
+			} else if (cam.cameraType === "CORRIDOR") {
+				tier = "corridor";
+				groupName = cam.building ? `Hành lang · ${cam.building}` : "Hành lang";
+			} else {
+				tier = "building";
+				groupName = cam.building || "Chưa gán khu vực";
+			}
+			if (!tiers[tier].has(groupName)) tiers[tier].set(groupName, []);
+			tiers[tier].get(groupName).push(cam);
 		}
-		for (const list of map.values()) {
+		const rows = [...tiers.area.entries(), ...tiers.corridor.entries(), ...tiers.building.entries()];
+		for (const [, list] of rows) {
 			list.sort((a, b) => (a.cameraCode ?? "").localeCompare(b.cameraCode ?? "", "vi", { numeric: true }));
 		}
-		return Array.from(map.entries());
+		return rows;
+	}, [cameras, decommissioned]);
+
+	// Đếm trên đúng tập camera đang vẽ ô (đang hoạt động + ngừng sử dụng), không gọi thêm API.
+	const stateCounts = useMemo(() => {
+		const counts = { online: 0, offline: 0, decommissioned: 0 };
+		for (const cam of [...cameras, ...decommissioned]) counts[getCameraBadgeState(cam)] += 1;
+		return counts;
 	}, [cameras, decommissioned]);
 
 	let body;
@@ -458,15 +479,19 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }
 	} else {
 		body = (
 			<>
-				<ul className="camera-legend" aria-label="Chú thích màu ô camera">
+				<ul className="camera-summary" aria-label="Số camera theo trạng thái">
 					{Object.entries(CAMERA_BADGE_STATES).map(([state, { label }]) => (
-						<li key={state} className="camera-legend__item">
-							<span className={`camera-legend__swatch camera-badge--${state}`} aria-hidden="true" />
-							{label}
+						<li key={state} className={`camera-summary__item camera-badge--${state}`}>
+							<span>{label}</span>
+							<strong>{stateCounts[state]}</strong>
 						</li>
 					))}
 				</ul>
-				<ul className="camera-area-list" aria-label="Camera theo khu vực">
+				<div className="camera-area-box">
+				<ul
+					className={grouped.length > 5 ? "camera-area-list camera-area-list--scroll" : "camera-area-list"}
+					aria-label="Camera theo khu vực"
+				>
 					{grouped.map(([groupName, cams]) => {
 						// Mẫu số chỉ gồm camera ACTIVE: camera ngừng sử dụng chỉ hiện ô xám.
 						const activeInGroup = cams.filter((c) => c?.status !== "DECOMMISSIONED");
@@ -490,6 +515,13 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }
 						);
 					})}
 				</ul>
+				</div>
+				{manageLink && (
+					<Link to={manageLink} className="camera-area-footer">
+						{manageFooterLabel}
+						<ArrowRight size={13} aria-hidden="true" />
+					</Link>
+				)}
 			</>
 		);
 	}
@@ -497,6 +529,7 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }
 	return (
 		<DashboardPanel
 			icon={Camera}
+			className="camera-area-card"
 			hint={DASHBOARD_HINTS.panel.cameraAreas}
 			title="Camera khu vực"
 			subtitle={`${total} camera đang bật trong cấu hình`}
@@ -1092,6 +1125,10 @@ export default function DashboardPage() {
 	const currentDateStr = format(new Date(), "EEEE, dd/MM/yyyy", { locale: vi });
 	const cameraManageLink = role === ROLES.GUARD ? "/guard" : isAreaAuthorized ? "/admin/areas" : null;
 	const cameraManageLabel = role === ROLES.GUARD ? "Mở trung tâm" : "Quản lý camera";
+	const cameraManageFooterLabel =
+		role === ROLES.GUARD
+			? "Xem toàn bộ camera ở Trung tâm Giám sát"
+			: "Xem toàn bộ camera ở Quản lý camera";
 	const subtitleRange = stats ? formatRange(stats.from, stats.to) : "";
 
 	const operationsDrawer =
@@ -1185,6 +1222,7 @@ export default function DashboardPage() {
 							decommissionedQuery={decommissionedCameraQuery}
 							manageLink={cameraManageLink}
 							manageLabel={cameraManageLabel}
+							manageFooterLabel={cameraManageFooterLabel}
 						/>
 						{role === ROLES.GUARD ? (
 							<RecentIncidentsPanel

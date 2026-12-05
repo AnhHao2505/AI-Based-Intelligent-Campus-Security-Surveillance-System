@@ -10,7 +10,10 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Builder
 public class BulkImportRowResult {
+    /** Chỉ số dòng nội bộ (= sequenceNo + 1, dòng tiêu đề là 1); dùng cho log và giữ tương thích. */
     private int rowIndex;
+    /** Số thứ tự (STT) hiển thị: thứ tự dòng dữ liệu trong file, dòng đầu dưới tiêu đề = 1 (= rowIndex - 1). */
+    private int sequenceNo;
     private String userCode;
     private String fullName;
     private String email;

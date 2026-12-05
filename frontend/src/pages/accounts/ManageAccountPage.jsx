@@ -2263,25 +2263,31 @@ export default function ManageAccountPage() {
 										{activeTab === "NORMAL" ? (
 											<ul className="account-guide-list">
 												<li>
-													<strong>user_code:</strong> Mã người dùng (vd: <code>SV001</code>,&nbsp;<code>GV001</code>)
+													<strong>Số thứ tự:</strong> Số thứ tự dòng (tuỳ chọn, không kiểm tra giá trị)
 												</li>
 												<li>
-													<strong>full_name:</strong> Họ và tên
+													<strong>Mã người dùng:</strong> Mã người dùng (vd: <code>SV001</code>,&nbsp;<code>GV001</code>)
 												</li>
 												<li>
-													<strong>email:</strong> Email liên hệ
+													<strong>Tên người dùng:</strong> Họ và tên
+												</li>
+												<li>
+													<strong>Email:</strong> Email liên hệ
 												</li>
 											</ul>
 										) : (
 											<ul className="account-guide-list">
 												<li>
-													<strong>role:</strong> Chọn <code>FACILITY_MANAGER</code> (Quản lý CSVC) hoặc <code>GUARD</code> (Bảo&nbsp;vệ)
+													<strong>Số thứ tự:</strong> Số thứ tự dòng (tuỳ chọn, không kiểm tra giá trị)
 												</li>
 												<li>
-													<strong>user_code:</strong> Viết liền <code>FM</code> + 3 chữ số (vd: <code>FM001</code>) hoặc <code>SO</code> + 3 chữ số (vd:&nbsp;<code>SO001</code>)
+													<strong>Vai trò:</strong> Chọn <code>FACILITY_MANAGER</code> (Quản lý CSVC) hoặc <code>GUARD</code> (Bảo&nbsp;vệ)
 												</li>
 												<li>
-													<strong>full_name &amp; email:</strong> Họ và tên, email liên&nbsp;hệ
+													<strong>Mã nhân viên:</strong> Viết liền <code>FM</code> + 3 chữ số (vd: <code>FM001</code>) hoặc <code>SO</code> + 3 chữ số (vd:&nbsp;<code>SO001</code>)
+												</li>
+												<li>
+													<strong>Tên người dùng &amp; Email:</strong> Họ và tên, email liên&nbsp;hệ
 												</li>
 											</ul>
 										)}
@@ -2295,7 +2301,7 @@ export default function ManageAccountPage() {
 											Chuẩn bị thư mục ảnh chân dung
 										</div>
 										<p className="account-guide-step__desc">
-											Tạo thư mục <code>images</code> cạnh file Excel. Mỗi người 1 ảnh chính diện ({faceImageLimitText(faceImageMaxKb)}), đặt tên file trùng với mã <code>user_code</code> (vd:{" "}
+											Tạo thư mục <code>images</code> cạnh file Excel. Mỗi người 1 ảnh chính diện ({faceImageLimitText(faceImageMaxKb)}), đặt tên file trùng với {activeTab === "NORMAL" ? "mã người dùng" : "mã nhân viên"} (vd:{" "}
 											{activeTab === "NORMAL" ? (
 												<>
 													<code>SV001.jpg</code>,&nbsp;<code>GV001.png</code>
@@ -2609,7 +2615,7 @@ export default function ManageAccountPage() {
 										<table className="account-table account-bulk-result-table">
 											<thead>
 												<tr>
-													<th style={{ width: "60px" }}>Dòng</th>
+													<th style={{ width: "60px" }}>STT</th>
 													<th>{activeTab === "NORMAL" ? "Mã ND" : "Mã NV"}</th>
 													<th>Họ và tên</th>
 													<th>Email</th>
@@ -2632,7 +2638,7 @@ export default function ManageAccountPage() {
 													})
 													.map((r, idx) => (
 														<tr key={idx}>
-															<td>{r.rowIndex}</td>
+															<td>{r.sequenceNo}</td>
 															<td>{r.userCode || "-"}</td>
 															<td>{r.fullName || "-"}</td>
 															<td>{r.email || "-"}</td>

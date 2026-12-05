@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.text.Normalizer;
 import java.util.*;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -74,6 +75,59 @@ public class UserBulkImportService {
         }
     }
 
+    /** Vị trí các cột trong dòng tiêu đề; -1 = không có cột đó. Cột STT không được đọc nên không lưu. */
+    private static class ImportColumns {
+        int userCode = -1;
+        int fullName = -1;
+        int email = -1;
+        int role = -1;
+    }
+
+    private static final Set<String> USER_CODE_HEADERS = Set.of(
+            "usercode", "code", "manguoidung", "mscanbo", "msnv", "manhanvien");
+    private static final Set<String> FULL_NAME_HEADERS = Set.of("fullname", "name", "hovaten", "tennguoidung");
+    private static final Set<String> EMAIL_HEADERS = Set.of("email");
+    private static final Set<String> ROLE_HEADERS = Set.of("role", "vaitro", "quyen");
+    /** Cột số thứ tự trong file mẫu: tuỳ chọn, không kiểm tra giá trị, bỏ qua khi đọc. */
+    private static final Set<String> SEQUENCE_HEADERS = Set.of("sothutu", "stt");
+
+    /**
+     * Chuẩn hoá tiêu đề cột trước khi so: bỏ dấu tiếng Việt (đ/Đ -> d), chữ thường, bỏ mọi khoảng trắng, "_" và "-".
+     * Ví dụ "Mã người dùng" -> "manguoidung", "user_code" -> "usercode".
+     */
+    static String normalizeHeader(String raw) {
+        if (raw == null) return "";
+        String s = raw.replace('đ', 'd').replace('Đ', 'D');
+        s = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
+        return s.toLowerCase(Locale.ROOT).replaceAll("[\\s_\\-\\u00A0\\uFEFF]+", "");
+    }
+
+    private static ImportColumns resolveColumns(String[] headers) {
+        ImportColumns cols = new ImportColumns();
+        for (int i = 0; i < headers.length; i++) {
+            String h = normalizeHeader(headers[i]);
+            if (SEQUENCE_HEADERS.contains(h)) {
+                continue;
+            } else if (USER_CODE_HEADERS.contains(h)) {
+                cols.userCode = i;
+            } else if (FULL_NAME_HEADERS.contains(h)) {
+                cols.fullName = i;
+            } else if (EMAIL_HEADERS.contains(h)) {
+                cols.email = i;
+            } else if (ROLE_HEADERS.contains(h)) {
+                cols.role = i;
+            }
+        }
+        return cols;
+    }
+
+    /** STT = thứ tự dòng dữ liệu trong file (dòng đầu dưới tiêu đề = 1) = rowIndex - 1; rowIndex giữ nguyên cho log. */
+    private static void assignSequenceNumbers(List<BulkImportRowResult> results) {
+        for (BulkImportRowResult r : results) {
+            r.setSequenceNo(r.getRowIndex() - 1);
+        }
+    }
+
     private static class ZipImageEntry {
         final String fileName;
         final byte[] bytes;
@@ -108,26 +162,14 @@ public class UserBulkImportService {
                 checkRowLimit(dataRowCount);
 
                 String[] headers = rows.get(0);
-                int colUserCode = -1;
-                int colFullName = -1;
-                int colEmail = -1;
-                int colRole = -1;
-
-                for (int i = 0; i < headers.length; i++) {
-                    String h = headers[i].trim().toLowerCase().replace("_", "");
-                    if (h.equals("usercode") || h.equals("code") || h.equals("manguoidung") || h.equals("mscanbo") || h.equals("msnv")) {
-                        colUserCode = i;
-                    } else if (h.equals("fullname") || h.equals("name") || h.equals("hovaten")) {
-                        colFullName = i;
-                    } else if (h.equals("email")) {
-                        colEmail = i;
-                    } else if (h.equals("role") || h.equals("vaitro") || h.equals("quyen")) {
-                        colRole = i;
-                    }
-                }
+                ImportColumns cols = resolveColumns(headers);
+                int colUserCode = cols.userCode;
+                int colFullName = cols.fullName;
+                int colEmail = cols.email;
+                int colRole = cols.role;
 
                 if (colUserCode == -1 || colFullName == -1 || colEmail == -1) {
-                    throw new IllegalArgumentException("File metadata thiếu cột bắt buộc. Luồng người dùng thường cần đủ 3 cột: user_code, full_name, email.");
+                    throw new IllegalArgumentException("File metadata thiếu cột bắt buộc. Luồng người dùng thường cần đủ 3 cột: Mã người dùng, Tên người dùng, Email (vẫn nhận tiêu đề cũ: user_code, full_name, email). Cột Số thứ tự là tuỳ chọn.");
                 }
 
                 Map<String, ZipImageEntry> imageMap = extractImagesFromZip(zf);
@@ -235,6 +277,7 @@ public class UserBulkImportService {
                     }
                     rowResults.add(result);
                 }
+                assignSequenceNumbers(rowResults);
                 notifyFaceCacheAfterImport(successCount);
 
                 log.info("Bulk import normal users batch {} finished: total={}, success={}, failed={}",
@@ -282,26 +325,14 @@ public class UserBulkImportService {
                 checkRowLimit(dataRowCount);
 
                 String[] headers = rows.get(0);
-                int colUserCode = -1;
-                int colFullName = -1;
-                int colEmail = -1;
-                int colRole = -1;
-
-                for (int i = 0; i < headers.length; i++) {
-                    String h = headers[i].trim().toLowerCase().replace("_", "");
-                    if (h.equals("usercode") || h.equals("code") || h.equals("manguoidung") || h.equals("mscanbo") || h.equals("msnv")) {
-                        colUserCode = i;
-                    } else if (h.equals("fullname") || h.equals("name") || h.equals("hovaten")) {
-                        colFullName = i;
-                    } else if (h.equals("email")) {
-                        colEmail = i;
-                    } else if (h.equals("role") || h.equals("vaitro") || h.equals("quyen")) {
-                        colRole = i;
-                    }
-                }
+                ImportColumns cols = resolveColumns(headers);
+                int colUserCode = cols.userCode;
+                int colFullName = cols.fullName;
+                int colEmail = cols.email;
+                int colRole = cols.role;
 
                 if (colUserCode == -1 || colFullName == -1 || colEmail == -1 || colRole == -1) {
-                    throw new IllegalArgumentException("File metadata thiếu cột bắt buộc. Luồng cán bộ / bảo vệ cần đủ 4 cột: user_code, full_name, email, role.");
+                    throw new IllegalArgumentException("File metadata thiếu cột bắt buộc. Luồng cán bộ / bảo vệ cần đủ 4 cột: Mã nhân viên, Tên người dùng, Email, Vai trò (vẫn nhận tiêu đề cũ: user_code, full_name, email, role). Cột Số thứ tự là tuỳ chọn.");
                 }
 
                 Map<String, ZipImageEntry> imageMap = extractImagesFromZip(zf);
@@ -441,6 +472,7 @@ public class UserBulkImportService {
                     }
                     rowResults.add(result);
                 }
+                assignSequenceNumbers(rowResults);
                 notifyFaceCacheAfterImport(successCount);
 
                 log.info("Bulk import staff users batch {} finished: total={}, success={}, failed={}",

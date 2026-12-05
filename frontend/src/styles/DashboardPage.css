@@ -462,36 +462,69 @@
 }
 
 /* Camera khu vực: mỗi khu một dòng (tên khu, số trực tuyến/tổng, dãy ô camera tự xuống dòng) */
-.camera-legend {
+/* Dải tóm tắt 3 trạng thái: cùng màu và kiểu viền với ô camera (ô xám viền nét đứt) */
+.camera-summary {
   list-style: none;
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.6rem;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1rem;
-  font-size: 0.76rem;
-  color: var(--theme-text-secondary);
+  gap: 0.4rem 0.5rem;
 }
 
-.camera-legend__item {
+.camera-summary__item {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border: 1.5px solid var(--theme-border);
+  border-radius: 5px;
+  font-size: 0.76rem;
 }
 
-.camera-legend__swatch {
-  width: 0.85rem;
-  height: 0.85rem;
-  border-radius: 3px;
+.camera-summary__item strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Khung co theo nội dung, không kéo giãn bằng khung bên cạnh; hàng lưới phía trên vẫn thẳng hàng */
+.camera-area-card {
+  align-self: start;
+}
+
+/* Vùng nền nhạt có viền bo chứa danh sách khu; các dòng xen kẽ nền để phân vùng */
+.camera-area-box {
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-bg-subtle);
+}
+
+.camera-area-footer {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.6rem;
+  font-size: 0.76rem;
+  color: var(--theme-text-secondary);
+  text-decoration: none;
+}
+
+.camera-area-footer:hover {
+  color: var(--brand-text);
+  text-decoration: underline;
 }
 
 .camera-area-list {
   list-style: none;
   margin: 0;
-  /* chừa chỗ dưới để tooltip của ô ở dòng cuối không làm xuất hiện thanh cuộn */
-  padding: 0 0 2.4rem;
+  padding: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* Danh sách dài mới cuộn; lúc đó chừa chỗ dưới để tooltip của ô ở dòng cuối không tạo thanh cuộn */
+.camera-area-list--scroll {
+  padding-bottom: 2.4rem;
   max-height: 24rem;
   overflow-y: auto;
   /* tooltip ẩn của ô sát mép phải không được tạo thanh cuộn ngang */
@@ -503,13 +536,24 @@
   grid-template-columns: minmax(0, 9rem) minmax(0, 1fr) auto;
   align-items: start;
   gap: 0.5rem 0.75rem;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid var(--theme-border);
+  padding: 0.6rem 0.75rem;
   font-size: 0.82rem;
 }
 
+.camera-area-row:first-child {
+  border-radius: 7px 7px 0 0;
+}
+
 .camera-area-row:last-child {
-  border-bottom: none;
+  border-radius: 0 0 7px 7px;
+}
+
+.camera-area-row:only-child {
+  border-radius: 7px;
+}
+
+.camera-area-row:nth-child(even) {
+  background: var(--theme-bg-hover);
 }
 
 .camera-area-row__badges {
@@ -529,7 +573,7 @@
 }
 
 .camera-badge,
-.camera-legend__swatch {
+.camera-summary__item {
   box-sizing: border-box;
   border: 1.5px solid var(--theme-border);
 }
