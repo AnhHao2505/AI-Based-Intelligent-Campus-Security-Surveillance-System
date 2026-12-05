@@ -31,6 +31,9 @@ public interface CameraRepository extends JpaRepository<Camera, UUID> {
 
     Optional<Camera> findTopByCameraCodeStartingWithOrderByCameraCodeDesc(String prefix);
 
+    @Query("SELECT c.cameraCode FROM Camera c WHERE UPPER(c.cameraCode) LIKE 'CAM-%'")
+    List<String> findAllCamCodes();
+
     @Query(value = "SELECT c FROM Camera c LEFT JOIN FETCH c.area WHERE " +
            "c.deletedAt IS NULL " +
            "AND (LOWER(c.cameraCode) LIKE :search OR LOWER(c.name) LIKE :search) " +

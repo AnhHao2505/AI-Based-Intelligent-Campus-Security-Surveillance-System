@@ -83,7 +83,7 @@ export default function CameraWorkspaceSidebar({
 				<input
 					type="text"
 					className="zone-sidebar-search-input"
-					placeholder="Tìm mã CAM, tên camera hoặc tên khu vực..."
+					placeholder="Tìm mã CAM hoặc tên khu vực..."
 					value={search}
 					onChange={(e) => setSearch(e.target.value)}
 					aria-label="Tìm camera trong danh sách"
@@ -224,8 +224,9 @@ export default function CameraWorkspaceSidebar({
 								: null;
 							const areaName = resolvedArea?.name || info.areaName;
 							const isCorridorCam =
-								String(cam.cameraType || info.cameraType || "").toUpperCase() ===
-								"CORRIDOR";
+								String(
+									cam.cameraType || info.cameraType || "",
+								).toUpperCase() === "CORRIDOR";
 							const locStr = formatLocation(
 								resolvedArea?.building || info.building,
 								resolvedArea?.floor || info.floor,
@@ -244,7 +245,7 @@ export default function CameraWorkspaceSidebar({
 									<button
 										type="button"
 										className="zone-item-row__hit-area"
-										aria-label={`Xem camera ${cam.name || cam.cameraCode}`}
+										aria-label={`Xem camera ${cam.cameraCode}`}
 										aria-pressed={isSelected}
 										onClick={() => onSelectCamera?.(cam)}
 									/>
@@ -267,12 +268,9 @@ export default function CameraWorkspaceSidebar({
 												}
 											/>
 											<span
-												className="zone-item-row__title"
-												title={cam.name}
+												className="zone-item-row__title font-mono"
+												title={cam.cameraCode}
 											>
-												{cam.name}
-											</span>
-											<span className="cam-sidebar-code-chip">
 												{cam.cameraCode}
 											</span>
 										</div>
@@ -286,29 +284,6 @@ export default function CameraWorkspaceSidebar({
 											/>
 											{displayLocationText}
 										</div>
-									</div>
-
-									<div
-										className="zone-item-row__meta"
-										onClick={(e) => e.stopPropagation()}
-									>
-										{cameraMapPlacements?.[cam.id] && (
-											<span
-												className="cam-sidebar-code-chip"
-												style={{
-													background: "rgba(16, 185, 129, 0.12)",
-													color: "#047857",
-													borderColor: "rgba(16, 185, 129, 0.3)",
-												}}
-												title="Đã đặt vị trí trên bản đồ"
-											>
-												<MapPin
-													size={10}
-													style={{ display: "inline", marginRight: 2 }}
-												/>
-												Map
-											</span>
-										)}
 									</div>
 								</div>
 							);

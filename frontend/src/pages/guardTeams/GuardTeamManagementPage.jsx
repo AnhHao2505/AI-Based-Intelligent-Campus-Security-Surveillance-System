@@ -548,45 +548,6 @@ export default function GuardTeamManagementPage() {
     return set;
   }, [displayShifts]);
 
-  // Teams that have active shifts or belong to the currently selected building
-  const activeTeamsForBuilding = useMemo(() => {
-    if (selectedBuilding === 'ALL') return [];
-
-    const guardTeamMap = new Map();
-    guards.forEach((g) => {
-      const tid = g.team?.id || g.teamId;
-      if (tid) guardTeamMap.set(g.id, tid);
-    });
-
-    const teamShiftCounts = new Map();
-    displayShifts.forEach((s) => {
-      const gid = s.guard?.id || s.guardId;
-      const tid = guardTeamMap.get(gid);
-      if (tid) {
-        teamShiftCounts.set(tid, (teamShiftCounts.get(tid) || 0) + 1);
-      }
-    });
-
-    return teams
-      .map((t) => ({
-        team: t,
-        shiftCount: teamShiftCounts.get(t.id) || 0,
-        isAssignedToBuilding: t.description === selectedBuilding
-      }))
-      .filter((item) => item.shiftCount > 0 || item.isAssignedToBuilding)
-      .sort((a, b) => b.shiftCount - a.shiftCount);
-  }, [selectedBuilding, displayShifts, guards, teams]);
-
-  // Map of teamId -> shiftCount for dropdown labels
-  const teamShiftCountsMap = useMemo(() => {
-    if (selectedBuilding === 'ALL') return new Map();
-    const map = new Map();
-    activeTeamsForBuilding.forEach(({ team, shiftCount }) => {
-      map.set(team.id, shiftCount);
-    });
-    return map;
-  }, [selectedBuilding, activeTeamsForBuilding]);
-
   // Filtered guards by team, building, search and hideEmptyGuards
   const filteredGuards = useMemo(() => {
     let result = guards;
@@ -636,7 +597,7 @@ export default function GuardTeamManagementPage() {
       );
     }
     return result;
-  }, [guards, selectedTeam, selectedBuilding, teams, searchKeyword, dispatches]);
+  }, [guards, selectedTeam, selectedBuilding, teams, searchKeyword, dispatches, guardIdsWithShiftsThisWeek]);
 
   // Group guards into official members vs dispatched members
   const { officialMembers, dispatchedMembers } = useMemo(() => {
@@ -721,7 +682,7 @@ export default function GuardTeamManagementPage() {
       return scheduledShifts.filter((s) => memberIds.has(s.guardId) || memberIds.has(s.guard?.id)).length;
     }
     return scheduledShifts.length;
-  }, [shifts, bulkClearScope, bulkClearSelectedTeamId, teams, dispatches]);
+  }, [displayShifts, bulkClearScope, bulkClearSelectedTeamId, teams, dispatches]);
 
   // Execute Bulk Clear
   const handleExecuteBulkClear = async () => {

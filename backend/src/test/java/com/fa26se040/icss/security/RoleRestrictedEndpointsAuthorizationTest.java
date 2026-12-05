@@ -94,6 +94,7 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
 
     /** Các endpoint Camera không có @Valid @RequestBody bắt buộc -> vai trò hợp lệ với UUID ngẫu nhiên trả 404/400/200 chứ không 403/500. */
     private static final Set<String> CAMERA_FLEXIBLE_BODY_ENDPOINTS = Set.of(
+            "PUT /api/cameras/{id}",
             "PATCH /api/cameras/{id}/decommission",
             "PATCH /api/cameras/{id}/reactivate",
             "DELETE /api/cameras/{id}",

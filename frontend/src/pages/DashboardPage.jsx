@@ -322,7 +322,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 					) : (
 						<ol className="area-type-bars" aria-label="Số sự cố theo khu vực">
 							{areas.slice(0, 4).map((a) => {
-								const name = a.areaName ?? a.cameraName ?? "Không xác định";
+								const name = a.areaName ?? "Không xác định";
 								return (
 									<li key={a.areaId ?? name} className="area-type-bar">
 										<div className="area-type-bar__meta">
@@ -364,7 +364,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 const CAMERA_ONLINE_STATUSES = ["ONLINE", "LIVE", "CONNECTED"];
 
 function CameraAreaPanel({ query, manageLink, manageLabel }) {
-	const cameras = query.data?.content ?? [];
+	const cameras = useMemo(() => query.data?.content ?? [], [query.data?.content]);
 	const total = totalOf(query.data) ?? cameras.length;
 
 	const grouped = useMemo(() => {
@@ -478,7 +478,7 @@ function RecentIncidentsPanel({
 				{visibleRows.map((inc) => {
 					const sev = INCIDENT_SEVERITY_META[inc.severity] || { label: inc.severity || "—", tone: "neutral" };
 					const st = INCIDENT_STATUS_META[inc.status] || { label: inc.status || "—", tone: "neutral" };
-					const locationLabel = [inc.areaName, inc.building, inc.cameraName || inc.cameraCode]
+					const locationLabel = [inc.areaName, inc.building, inc.cameraCode]
 						.filter(Boolean)
 						.join(" · ");
 					return (
@@ -660,7 +660,7 @@ function TabbedOperationsDrawer({
 		) : (
 			<ul className="activity-list">
 				{recs.map((rec) => {
-					const loc = [rec.cameraName || rec.cameraId, rec.areaName || rec.building].filter(Boolean).join(" · ");
+					const loc = [rec.cameraId, rec.areaName || rec.building].filter(Boolean).join(" · ");
 					const isSec = rec.eventType && rec.eventType !== "NORMAL_RECORDING";
 					return (
 						<li key={rec.id || rec.filename} className="activity-item">

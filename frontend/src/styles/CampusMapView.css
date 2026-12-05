@@ -1210,7 +1210,7 @@
 /* Floating Guide Pill for Area Creation */
 .campus-create-guide-pill {
   position: absolute;
-  bottom: 22px;
+  top: 60px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
@@ -1362,9 +1362,9 @@
 .campus-rail-card--create .campus-create-form-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  flex: 1;
+  gap: 14px;
+  padding: 16px;
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   box-sizing: border-box;
@@ -1639,7 +1639,7 @@
   padding: 12px 16px;
   border-top: 1px solid var(--theme-border);
   background: var(--theme-bg-surface-elevated, var(--theme-bg-surface));
-  margin-top: auto;
+  margin-top: 4px;
   flex-shrink: 0;
   box-sizing: border-box;
   width: 100%;

@@ -896,10 +896,10 @@ class SecurityIncidentServiceTest {
         assertEquals(3, result.getMapFloorOrder());
         assertEquals(10.84118, result.getMapLatitude());
         assertEquals(106.80985, result.getMapLongitude());
-        assertTrue(result.getResolutionNotes().contains("Hành lang Black"));
+        assertTrue(result.getResolutionNotes().contains("Hành lang"));
         verify(messagingTemplate).convertAndSend(eq("/topic/buildings/TÒA EPSILON/alerts"), any(Object.class));
         verify(cameraAccessLogService).recordAccessLog(argThat(entry ->
-                entry.getAreaId() == null && "Hành lang Black".equals(entry.getAreaName())), any());
+                entry.getAreaId() == null && "Hành lang".equals(entry.getAreaName())), any());
     }
 
     @Test

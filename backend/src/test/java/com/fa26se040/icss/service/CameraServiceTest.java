@@ -98,12 +98,12 @@ class CameraServiceTest {
     }
 
     @Test
-    @DisplayName("CreateCamera: should auto-generate camera code using sequence (CAM-%03d)")
+    @DisplayName("CreateCamera: should auto-generate 4-digit gap-filling camera code (CAM-%04d)")
     void testCreateCameraAutoCodeFromSequence() {
         UUID areaId = UUID.randomUUID();
         when(areaRepository.findByIdAndDeletedAtIsNull(areaId))
                 .thenReturn(Optional.of(Area.builder().id(areaId).isActive(true).build()));
-        when(cameraRepository.getNextCameraCodeSequence()).thenReturn(5L);
+        when(cameraRepository.findAllCamCodes()).thenReturn(List.of("CAM-001", "CAM-0002", "CAM-0004"));
         when(cameraRepository.save(any(Camera.class))).thenAnswer(invocation -> {
             Camera c = invocation.getArgument(0);
             c.setId(UUID.randomUUID());
@@ -118,11 +118,11 @@ class CameraServiceTest {
         CameraDetailResponse response = cameraService.createCamera(req);
 
         assertNotNull(response);
-        assertEquals("CAM-005", response.getCameraCode());
+        assertEquals("CAM-0003", response.getCameraCode());
         assertEquals("Camera Tòa Nhà Alpha", response.getName());
         assertEquals(CameraStatus.ACTIVE, response.getStatus());
         assertEquals(OperationalStatus.OFFLINE, response.getOperationalStatus());
-        verify(cameraRepository).getNextCameraCodeSequence();
+        verify(cameraRepository).findAllCamCodes();
     }
 
     @Test
@@ -526,7 +526,7 @@ class CameraServiceTest {
     @Test
     @DisplayName("Phase 2: CreateCamera CORRIDOR không cần areaId, lưu mapBuilding & mapFloorOrder")
     void createCamera_corridorType_succeedsWithoutAreaId() {
-        when(cameraRepository.getNextCameraCodeSequence()).thenReturn(25L);
+        when(cameraRepository.findAllCamCodes()).thenReturn(List.of("CAM-0001", "CAM-0002"));
         when(cameraRepository.save(any(Camera.class))).thenAnswer(inv -> {
             Camera c = inv.getArgument(0);
             c.setId(UUID.randomUUID());
@@ -716,5 +716,56 @@ class CameraServiceTest {
         assertEquals(CameraType.CORRIDOR, res.getCameraType());
         assertNull(res.getAssignedArea());
         verify(aiFaceCacheRefreshNotifier).notifyAfterCommit();
+    }
+
+    @Test
+    @DisplayName("CreateCamera without name falls back to cameraCode for room camera")
+    void createCamera_withoutName_roomFallsBackToCameraCode() {
+        UUID areaId = UUID.randomUUID();
+        when(cameraRepository.findAllCamCodes()).thenReturn(List.of("CAM-0001"));
+        when(areaRepository.findByIdAndDeletedAtIsNull(areaId))
+                .thenReturn(Optional.of(Area.builder()
+                        .id(areaId)
+                        .name("KT Điện")
+                        .areaLevel(AreaLevel.HIGHLY_CONFIDENTIAL)
+                        .building("Tòa Epsilon")
+                        .floor("Tầng 1")
+                        .isActive(true)
+                        .build()));
+        when(cameraRepository.save(any(Camera.class))).thenAnswer(inv -> {
+            Camera c = inv.getArgument(0);
+            c.setId(UUID.randomUUID());
+            return c;
+        });
+
+        CreateCameraRequest req = CreateCameraRequest.builder()
+                .cameraType(CameraType.RESTRICTED_AREA)
+                .areaId(areaId)
+                .build();
+
+        CameraDetailResponse res = cameraService.createCamera(req);
+        assertEquals("CAM-0002", res.getCameraCode());
+        assertEquals("CAM-0002", res.getName());
+    }
+
+    @Test
+    @DisplayName("CreateCamera CORRIDOR without name falls back to corridor location label")
+    void createCamera_corridorWithoutName_fallsBackToLocationLabel() {
+        when(cameraRepository.findAllCamCodes()).thenReturn(List.of("CAM-0001", "CAM-0002"));
+        when(cameraRepository.save(any(Camera.class))).thenAnswer(inv -> {
+            Camera c = inv.getArgument(0);
+            c.setId(UUID.randomUUID());
+            return c;
+        });
+
+        CreateCameraRequest req = CreateCameraRequest.builder()
+                .cameraType(CameraType.CORRIDOR)
+                .mapBuilding("Tòa Epsilon")
+                .mapFloorOrder(2)
+                .build();
+
+        CameraDetailResponse res = cameraService.createCamera(req);
+        assertEquals("CAM-0003", res.getCameraCode());
+        assertEquals("Hành lang · Tòa Epsilon · Tầng 2", res.getName());
     }
 }

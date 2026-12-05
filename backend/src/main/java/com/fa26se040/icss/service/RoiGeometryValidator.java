@@ -18,14 +18,12 @@ public class RoiGeometryValidator {
     private static final double MIN_NORMALIZED_AREA = 0.05;
 
     public void validate(RoiGeometry geometry) {
-        if (geometry == null) {
-            throw new CameraException(CameraErrorCode.ERR_ROI_007);
+        if (geometry == null || geometry.getPolygons() == null || geometry.getPolygons().isEmpty()) {
+            // 0 ROI = giám sát toàn khung hình
+            return;
         }
 
         List<RoiGeometry.RoiPolygon> polygons = geometry.getPolygons();
-        if (polygons == null || polygons.isEmpty()) {
-            throw new CameraException(CameraErrorCode.ERR_ROI_007);
-        }
 
         if (polygons.size() > 10) {
             throw new CameraException(CameraErrorCode.ERR_ROI_001);

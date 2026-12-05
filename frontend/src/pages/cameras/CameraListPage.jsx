@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
 	Video,
@@ -62,7 +62,10 @@ export default function CameraListPage() {
 	// Xác nhận trước khi tắt camera (trước đây bấm "Tắt" là gọi API ngay)
 	const [decommissionTarget, setDecommissionTarget] = useState(null);
 
-	const loadCameras = async () => {
+	const searchRef = useRef(search);
+	searchRef.current = search;
+
+	const loadCameras = useCallback(async () => {
 		setLoading(true);
 		setError(null);
 		try {
@@ -70,7 +73,7 @@ export default function CameraListPage() {
 				page,
 				size: 10,
 				sort: "cameraCode,asc",
-				search,
+				search: searchRef.current,
 				status: statusFilter || undefined,
 				operationalStatus: opStatusFilter || undefined,
 			});
@@ -83,11 +86,11 @@ export default function CameraListPage() {
 		} finally {
 			setLoading(false);
 		}
-	};
+	}, [page, statusFilter, opStatusFilter]);
 
 	useEffect(() => {
 		loadCameras();
-	}, [page, statusFilter, opStatusFilter]);
+	}, [loadCameras]);
 
 	const handleSearchSubmit = (e) => {
 		e.preventDefault();
@@ -114,7 +117,7 @@ export default function CameraListPage() {
 
 	const handleDeleteCamera = async (camera) => {
 		const confirmed = window.confirm(
-			`Bạn có chắc chắn muốn xóa camera ${camera.cameraCode} - ${camera.name}?\n\nCamera sẽ bị xóa khỏi danh sách giám sát và hủy luồng kết nối.`,
+			`Bạn có chắc chắn muốn xóa camera ${camera.cameraCode}?\n\nCamera sẽ bị xóa khỏi danh sách giám sát và hủy luồng kết nối.`,
 		);
 		if (!confirmed) return;
 
@@ -169,7 +172,7 @@ export default function CameraListPage() {
 						/>
 						<input
 							type="text"
-							placeholder="Tìm theo tên, mã camera, khu vực..."
+							placeholder="Tìm theo mã camera, khu vực..."
 							value={search}
 							onChange={(e) => setSearch(e.target.value)}
 						/>
@@ -236,7 +239,6 @@ export default function CameraListPage() {
 							<thead>
 								<tr>
 									<th>Mã Camera</th>
-									<th>Tên thiết bị</th>
 									<th>Khu vực</th>
 									<th>Trạng thái</th>
 									<th>Kết nối</th>
@@ -270,11 +272,6 @@ export default function CameraListPage() {
 										<tr key={cam.id}>
 											<td className="font-mono font-bold text-blue">
 												{cam.cameraCode}
-											</td>
-											<td>
-												<div className="camera-name-cell">
-													<span className="camera-name">{cam.name}</span>
-												</div>
 											</td>
 											<td>
 												{areaName ? (

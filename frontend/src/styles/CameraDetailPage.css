@@ -1087,15 +1087,21 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 }
 
 .test-conn-alert--success {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.3);
-  color: var(--theme-success);
+  background: var(--theme-success-bg, rgba(16, 185, 129, 0.12));
+  border: 1px solid var(--theme-success-border, rgba(16, 185, 129, 0.35));
+  color: var(--theme-success-text, #087532);
 }
 
 .test-conn-alert--error {
-  background: rgba(244, 63, 94, 0.12);
-  border: 1px solid rgba(244, 63, 94, 0.3);
-  color: #fb7185;
+  background: var(--theme-danger-bg, rgba(244, 63, 94, 0.12));
+  border: 1px solid var(--theme-danger-border, rgba(244, 63, 94, 0.35));
+  color: var(--theme-danger-text, #991b1b);
+}
+
+.test-conn-alert--warning {
+  background: var(--theme-warning-bg, rgba(245, 158, 11, 0.12));
+  border: 1px solid var(--theme-warning-border, rgba(245, 158, 11, 0.35));
+  color: var(--theme-warning-text, #92400e);
 }
 
 .test-conn-alert-content {
@@ -2167,10 +2173,11 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   overflow-y: hidden;
   white-space: nowrap;
   padding: 6px 2px;
-  font-family: 'JetBrains Mono', 'Consolas', monospace;
+  font-family: 'IBM Plex Mono', 'JetBrains Mono', 'Consolas', monospace;
   font-size: 0.85rem;
+  font-weight: 500;
   line-height: 1.4;
-  color: #38bdf8;
+  color: var(--theme-info-text, #023c7e);
   outline: none;
   cursor: grab;
   scrollbar-width: thin;

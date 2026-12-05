@@ -8,13 +8,9 @@ import {
 	AlertCircle,
 	X,
 	Loader2,
-	Layers,
 	Video,
 	MapPin,
-	Search,
 	AlertTriangle,
-	Info,
-	ExternalLink,
 	RotateCcw,
 	Crosshair,
 } from "lucide-react";
@@ -179,7 +175,6 @@ export default function AreaListPage() {
 	const [selectedBuilding, setSelectedBuilding] = useState("ALL");
 	const [selectedFloor, setSelectedFloor] = useState("ALL");
 	const [selectedAreaId, setSelectedAreaId] = useState(null);
-	const [cameraCounts, setCameraCounts] = useState({});
 
 	// Modal states
 	const [editModalOpen, setEditModalOpen] = useState(false);
@@ -315,8 +310,9 @@ export default function AreaListPage() {
 	useEffect(() => {
 		if (!selectedBuilding && availableBuildings.length > 0) {
 			const defaultB =
-				availableBuildings.find((b) => matchesBuilding(b.name, "Tòa Epsilon")) ||
-				availableBuildings[0];
+				availableBuildings.find((b) =>
+					matchesBuilding(b.name, "Tòa Epsilon"),
+				) || availableBuildings[0];
 			setSelectedBuilding(defaultB.name);
 		}
 	}, [availableBuildings, selectedBuilding]);
@@ -500,7 +496,7 @@ export default function AreaListPage() {
 		useMemo(() => buildCameraStatsByArea(cameras), [cameras]);
 
 	const mergedCameraCounts = useMemo(() => {
-		const counts = { ...cameraCounts };
+		const counts = {};
 		if (!camerasLoading && !camerasError) {
 			areas.forEach((a) => {
 				if (a?.id != null) {
@@ -512,7 +508,7 @@ export default function AreaListPage() {
 			counts[areaId] = count;
 		});
 		return counts;
-	}, [areas, cameraCounts, derivedCameraCounts, camerasLoading, camerasError]);
+	}, [areas, derivedCameraCounts, camerasLoading, camerasError]);
 
 	const syncCameraUrlParams = useCallback(
 		(nextMode, nextCameraId, nextCameraTab) => {
@@ -714,15 +710,28 @@ export default function AreaListPage() {
 	}, []);
 
 	const handleCameraLocationPicked = useCallback(
-		async ({ lng, lat, building, floorOrder, pickedAreaId = null }) => {
+		async ({
+			lng,
+			lat,
+			building,
+			floorOrder,
+			pickedAreaId = null,
+			pickedCameraType = null,
+		}) => {
 			if (!selectedCameraId || !isAdmin) return;
 			const targetCam = cameras.find((c) => c.id === selectedCameraId);
 			const activeDraftScope = isCameraGeneralEditing
 				? cameraEditDraftScope
 				: null;
-			const isCorridorCam = activeDraftScope
-				? String(activeDraftScope.cameraType || "").toUpperCase() === "CORRIDOR"
-				: String(targetCam?.cameraType || "").toUpperCase() === "CORRIDOR";
+			const resolvedPickedType = pickedCameraType
+				? String(pickedCameraType).toUpperCase()
+				: null;
+			const isCorridorCam = resolvedPickedType
+				? resolvedPickedType === "CORRIDOR"
+				: activeDraftScope
+					? String(activeDraftScope.cameraType || "").toUpperCase() ===
+						"CORRIDOR"
+					: String(targetCam?.cameraType || "").toUpperCase() === "CORRIDOR";
 			const areaInfo = targetCam
 				? extractCameraAreaInfo(targetCam, areaById)
 				: null;
@@ -771,6 +780,7 @@ export default function AreaListPage() {
 			) {
 				toast.error(
 					`Camera thuộc ${assignedBuilding}${assignedFloor ? ` · ${assignedFloor}` : ""}. Không thể đặt ở tòa nhà khác.`,
+					{ id: "camera-map-placement", duration: 3500 },
 				);
 				return;
 			}
@@ -781,6 +791,7 @@ export default function AreaListPage() {
 			) {
 				toast.error(
 					`Camera thuộc ${assignedBuilding || ""}${assignedFloor ? ` · ${assignedFloor}` : ""}. Không thể đặt ở tầng khác.`,
+					{ id: "camera-map-placement", duration: 3500 },
 				);
 				return;
 			}
@@ -798,7 +809,40 @@ export default function AreaListPage() {
 			}));
 			setPickingCameraLocation(false);
 
-			if (isCameraGeneralEditing && !isCorridorCam && pickedAreaId && matchedArea) {
+			if (
+				isCameraGeneralEditing &&
+				isCorridorCam &&
+				resolvedPickedType === "CORRIDOR"
+			) {
+				const originalType =
+					String(targetCam?.cameraType || "").toUpperCase() ||
+					"RESTRICTED_AREA";
+				const scopeChanged = originalType !== "CORRIDOR";
+				setCameraEditDraftScope(
+					scopeChanged
+						? { cameraType: "CORRIDOR", areaId: null, scopeChanged: true }
+						: null,
+				);
+				setPendingEditLocationDraft({
+					lng,
+					lat,
+					building: resolvedBuilding,
+					floorOrder: resolvedOrder,
+				});
+				setPickedAreaOverride({
+					id: null,
+					cameraType: "CORRIDOR",
+					skipClearPendingLocation: true,
+				});
+				return;
+			}
+
+			if (
+				isCameraGeneralEditing &&
+				!isCorridorCam &&
+				pickedAreaId &&
+				matchedArea
+			) {
 				const rawLvl =
 					typeof matchedArea.areaLevel === "string"
 						? matchedArea.areaLevel
@@ -813,11 +857,16 @@ export default function AreaListPage() {
 						? "PUBLIC_AREA"
 						: "RESTRICTED_AREA");
 				const scopeChanged =
-					String(pickedAreaId) !== originalAreaId || syncedType !== originalType;
+					String(pickedAreaId) !== originalAreaId ||
+					syncedType !== originalType;
 
 				setCameraEditDraftScope(
 					scopeChanged
-						? { cameraType: syncedType, areaId: String(pickedAreaId), scopeChanged: true }
+						? {
+								cameraType: syncedType,
+								areaId: String(pickedAreaId),
+								scopeChanged: true,
+							}
 						: null,
 				);
 				setPendingEditLocationDraft({
@@ -830,11 +879,9 @@ export default function AreaListPage() {
 					id: String(pickedAreaId),
 					name: matchedArea.name || "",
 					areaLevel: upperLvl,
+					cameraType: syncedType,
 					skipClearPendingLocation: true,
 				});
-				toast.success(
-					`Đã chọn ${matchedArea.name} và ghim vị trí mới — bấm Lưu thông tin để hoàn tất.`,
-				);
 				return;
 			}
 
@@ -845,9 +892,6 @@ export default function AreaListPage() {
 					building: resolvedBuilding,
 					floorOrder: resolvedOrder,
 				});
-				toast.success(
-					"Đã chọn vị trí ghim mới trên bản đồ — bấm Lưu thông tin để hoàn tất.",
-				);
 				return;
 			}
 
@@ -940,9 +984,6 @@ export default function AreaListPage() {
 					building: resolvedBuilding,
 					floorOrder: resolvedFloorOrder,
 				});
-				toast.success(
-					"Đã cập nhật ghim mới trên bản đồ — bấm Lưu thông tin để hoàn tất.",
-				);
 				return;
 			}
 
@@ -1066,9 +1107,7 @@ export default function AreaListPage() {
 			setCameraActionLoadingId(cam.id);
 			try {
 				await reactivateCamera(cam.id);
-				toast.success(
-					`Đã kích hoạt lại camera "${cam.name || cam.cameraCode}"`,
-				);
+				toast.success(`Đã kích hoạt lại camera ${cam.cameraCode}`);
 				await fetchAllCameras();
 			} catch (err) {
 				toast.error(
@@ -1087,9 +1126,7 @@ export default function AreaListPage() {
 		setCameraActionLoadingId(target.id);
 		try {
 			await decommissionCamera(target.id);
-			toast.success(
-				`Đã ngưng hoạt động camera "${target.name || target.cameraCode}"`,
-			);
+			toast.success(`Đã ngưng hoạt động camera ${target.cameraCode}`);
 			setSidebarDecommissionTarget(null);
 			await fetchAllCameras();
 		} catch (err) {
@@ -1107,7 +1144,7 @@ export default function AreaListPage() {
 		setCameraActionLoadingId(target.id);
 		try {
 			await deleteCamera(target.id);
-			toast.success(`Đã xóa camera "${target.name || target.cameraCode}"`);
+			toast.success(`Đã xóa camera ${target.cameraCode}`);
 			if (String(selectedCameraId || "") === String(target.id)) {
 				handleCloseCameraInspector();
 			}
@@ -1137,14 +1174,14 @@ export default function AreaListPage() {
 			areaLevel: String(rawLvl).toUpperCase(),
 		});
 		setPickingCameraArea(false);
-		toast.success(`Đã chọn khu vực "${pickedArea.name}" cho camera.`);
 	}, []);
 
 	const handleOpenEditModal = (targetArea = null) => {
 		const areaToEdit = targetArea || selectedArea;
 		if (!areaToEdit) return;
 		setSelectedAreaId(areaToEdit.id);
-		const bName = areaToEdit.building || availableBuildings[0]?.name || "Tòa Epsilon";
+		const bName =
+			areaToEdit.building || availableBuildings[0]?.name || "Tòa Epsilon";
 		const bObj = availableBuildings.find((b) => b.name === bName);
 		const flName = areaToEdit.floor || "Tầng Trệt";
 		const flObj = bObj?.floors?.find((f) => f.name === flName);
@@ -1454,13 +1491,13 @@ export default function AreaListPage() {
 							type="button"
 							className="zone-toolbar__add-btn"
 							onClick={handleStartCreateOnMap}
-							title="Thêm khu vực từ block 3D"
+							title="Chọn phòng trống trên bản đồ để cấu hình khu vực"
 						>
 							<Plus
 								size={16}
 								strokeWidth={2.5}
 							/>
-							<span>Thêm khu vực</span>
+							<span>Cấu hình phòng</span>
 						</button>
 
 						<button
@@ -1609,7 +1646,9 @@ export default function AreaListPage() {
 							allowRoomSwitchOnMapPick={isCameraGeneralEditing}
 							onCancelPickCameraLocation={() => setPickingCameraLocation(false)}
 							onCameraLocationPicked={handleCameraLocationPicked}
-							onCameraPlacementRejected={(msg) => toast.error(msg)}
+							onCameraPlacementRejected={(msg) =>
+								toast.error(msg, { id: "camera-map-placement", duration: 3500 })
+							}
 							onSelectCameraPin={handleSelectCameraPin}
 							onUpdateCameraMapLocation={handleUpdateCameraLocation}
 							onCommitCameraLocation={handleCommitCameraLocation}
@@ -1772,7 +1811,7 @@ export default function AreaListPage() {
 							onCameraCreated={async (created) => {
 								setIsCreateCameraOpen(false);
 								toast.success(
-									`Đã tạo camera "${created?.name || created?.cameraCode}" thành công.`,
+									`Đã tạo camera ${created?.cameraCode || ""} thành công.`,
 								);
 								await fetchAllCameras();
 								if (created?.id) {

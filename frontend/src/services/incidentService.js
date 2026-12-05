@@ -54,7 +54,7 @@ export async function resolveIncident(incidentId, payload) {
 /**
  * Nghiệp vụ SOC: Xác nhận đã xem sự cố & kết thúc ghi hình video bằng chứng
  */
-export async function acknowledgeIncident(incidentId, cameraCode = "") {
+export async function acknowledgeIncident(incidentId, _cameraCode = "") {
   return request(`/api/incidents/${incidentId}/acknowledge`, {
     method: 'POST',
   }).catch((err) => {

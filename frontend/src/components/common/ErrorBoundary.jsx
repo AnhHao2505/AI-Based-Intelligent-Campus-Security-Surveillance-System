@@ -22,7 +22,7 @@ export default class ErrorBoundary extends React.Component {
 				if (!u || u === "undefined" || u === "null") {
 					localStorage.removeItem("user");
 				}
-			} catch (_) {}
+			} catch {}
 		}
 		this.setState({ errorInfo });
 	}
@@ -36,7 +36,7 @@ export default class ErrorBoundary extends React.Component {
 		try {
 			localStorage.removeItem("user");
 			localStorage.removeItem("accessToken");
-		} catch (_) {}
+		} catch {}
 		this.setState({ hasError: false, error: null, errorInfo: null });
 		window.location.href = "/login";
 	};

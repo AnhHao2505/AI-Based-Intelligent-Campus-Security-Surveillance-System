@@ -48,32 +48,29 @@ class RoiGeometryValidatorTest {
     }
 
     @Test
-    @DisplayName("Validate: should throw ERR_ROI_007 with empty polygons (min 1 ROI required)")
-    void testValidateThrowsWithEmptyPolygons() {
+    @DisplayName("Validate: should allow empty polygons (0 ROI = full frame)")
+    void testValidateAllowsEmptyPolygons() {
         RoiGeometry geometry = RoiGeometry.builder()
                 .polygons(List.of())
                 .build();
 
-        CameraException ex = assertThrows(CameraException.class, () -> validator.validate(geometry));
-        assertEquals(CameraErrorCode.ERR_ROI_007, ex.getErrorCode());
+        assertDoesNotThrow(() -> validator.validate(geometry));
     }
 
     @Test
-    @DisplayName("Validate: should throw ERR_ROI_007 when polygons is null (min 1 ROI required)")
-    void testValidateThrowsWithNullPolygons() {
+    @DisplayName("Validate: should allow null polygons (0 ROI = full frame)")
+    void testValidateAllowsNullPolygons() {
         RoiGeometry geometry = RoiGeometry.builder()
                 .polygons(null)
                 .build();
 
-        CameraException ex = assertThrows(CameraException.class, () -> validator.validate(geometry));
-        assertEquals(CameraErrorCode.ERR_ROI_007, ex.getErrorCode());
+        assertDoesNotThrow(() -> validator.validate(geometry));
     }
 
     @Test
-    @DisplayName("Validate: should throw ERR_ROI_007 when geometry is null (min 1 ROI required)")
-    void testValidateThrowsWithNullGeometry() {
-        CameraException ex = assertThrows(CameraException.class, () -> validator.validate(null));
-        assertEquals(CameraErrorCode.ERR_ROI_007, ex.getErrorCode());
+    @DisplayName("Validate: should allow null geometry (0 ROI = full frame)")
+    void testValidateAllowsNullGeometry() {
+        assertDoesNotThrow(() -> validator.validate(null));
     }
 
     @Test

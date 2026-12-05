@@ -113,9 +113,18 @@ public class CameraService {
             effectiveType = requestedType != null ? requestedType : inferCameraTypeFromArea(area);
         }
 
+        String effectiveName = resolveEffectiveCameraName(
+                request.getName(),
+                effectiveType,
+                request.getMapBuilding() != null ? request.getMapBuilding() : (area != null ? area.getBuilding() : null),
+                request.getMapFloorOrder() != null ? request.getMapFloorOrder()
+                        : (area != null && area.getFloorEntity() != null ? area.getFloorEntity().getFloorOrder() : null),
+                cameraCode
+        );
+
         Camera camera = Camera.builder()
                 .cameraCode(cameraCode)
-                .name(request.getName().trim())
+                .name(effectiveName)
                 .cameraType(effectiveType)
                 .status(CameraStatus.ACTIVE)
                 .operationalStatus(OperationalStatus.OFFLINE)
@@ -406,7 +415,11 @@ public class CameraService {
                         ? inferCameraTypeFromArea(camera.getArea())
                         : null);
 
-        camera.setName(request.getName().trim());
+        if (request.getName() != null && !request.getName().isBlank()) {
+            camera.setName(request.getName().trim());
+        } else if (camera.getName() == null || camera.getName().isBlank()) {
+            camera.setName(camera.getCameraCode());
+        }
         CameraType requestedType = request.getCameraType();
 
         if (requestedType == CameraType.CORRIDOR) {
@@ -901,30 +914,64 @@ public class CameraService {
 
     // === Helpers & Mapping ===
 
+    public String previewNextCameraCode() {
+        return resolveNextAvailableCameraCode();
+    }
+
     private String generateCameraCode() {
-        try {
-            Long nextSeq = cameraRepository.getNextCameraCodeSequence();
-            if (nextSeq != null) {
-                return String.format("CAM-%03d", nextSeq);
+        return resolveNextAvailableCameraCode();
+    }
+
+    private String resolveNextAvailableCameraCode() {
+        List<String> existingCodes = cameraRepository.findAllCamCodes();
+        java.util.Set<Integer> usedNumbers = new java.util.HashSet<>();
+        if (existingCodes != null) {
+            for (String code : existingCodes) {
+                if (code == null) continue;
+                String trimmed = code.trim().toUpperCase();
+                if (!trimmed.startsWith("CAM-")) continue;
+                String suffix = trimmed.substring(4);
+                if (!suffix.isEmpty() && suffix.chars().allMatch(Character::isDigit)) {
+                    try {
+                        int num = Integer.parseInt(suffix);
+                        if (num >= 1) {
+                            usedNumbers.add(num);
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
             }
-        } catch (Exception e) {
-            log.warn("Could not fetch next sequence from DB, falling back: {}", e.getMessage());
         }
-        Optional<Camera> latestCamera = cameraRepository.findTopByCameraCodeStartingWithOrderByCameraCodeDesc("CAM-");
-        if (latestCamera.isEmpty()) {
-            return "CAM-001";
+        int candidate = 1;
+        while (usedNumbers.contains(candidate)) {
+            candidate++;
         }
-        String lastCode = latestCamera.get().getCameraCode();
-        try {
-            if (lastCode.length() > 4 && lastCode.startsWith("CAM-")) {
-                String numericPart = lastCode.substring(4);
-                int nextNumber = Integer.parseInt(numericPart) + 1;
-                return String.format("CAM-%03d", nextNumber);
+        return String.format("CAM-%04d", candidate);
+    }
+
+    private String resolveEffectiveCameraName(
+            String rawName,
+            CameraType type,
+            String building,
+            Integer floorOrder,
+            String cameraCode
+    ) {
+        if (rawName != null && !rawName.isBlank()) {
+            String trimmed = rawName.trim();
+            return trimmed.length() > 100 ? trimmed.substring(0, 100) : trimmed;
+        }
+        if (type == CameraType.CORRIDOR) {
+            StringBuilder sb = new StringBuilder("Hành lang");
+            if (building != null && !building.isBlank()) {
+                sb.append(" · ").append(building.trim());
             }
-        } catch (Exception e) {
-            log.warn("Failed to parse numeric part of camera code: {}, generating UUID-based code", lastCode, e);
+            if (floorOrder != null) {
+                sb.append(" · ").append(floorOrder == 0 ? "Tầng Trệt" : "Tầng " + floorOrder);
+            }
+            String built = sb.toString();
+            return built.length() > 100 ? built.substring(0, 100) : built;
         }
-        return "CAM-" + UUID.randomUUID().toString().substring(0, 8);
+        return cameraCode != null && !cameraCode.isBlank() ? cameraCode.trim() : "CAM";
     }
 
     private CameraListResponse mapToListResponse(Camera camera) {

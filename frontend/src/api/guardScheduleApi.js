@@ -122,10 +122,10 @@ export const guardScheduleApi = {
       try {
         const errJson = await response.json();
         errDetail = errJson.message || errJson.error || '';
-      } catch (_) {
+      } catch {
         try {
           errDetail = await response.text();
-        } catch (_) {}
+        } catch {}
       }
       throw new Error(errDetail || `Không thể tải file báo cáo chấm công (Mã lỗi ${response.status}).`);
     }

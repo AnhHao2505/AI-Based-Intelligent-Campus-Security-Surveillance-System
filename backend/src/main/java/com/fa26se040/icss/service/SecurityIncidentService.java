@@ -239,7 +239,7 @@ public class SecurityIncidentService {
             throw new IllegalStateException("Camera " + camera.getCameraCode() + " chưa có thông tin tòa nhà để ghi nhận sự cố!");
         }
         String locationName = area != null ? area.getName()
-                : (camera.getName() != null && !camera.getName().isBlank() ? camera.getName() : camera.getCameraCode());
+                : (effectiveType == CameraType.CORRIDOR ? "Hành lang" : camera.getCameraCode());
 
         // Normalize MinIO image URL for web clients
         String imageUrl = normalizeImageUrl(eventDto.getImageUrl());

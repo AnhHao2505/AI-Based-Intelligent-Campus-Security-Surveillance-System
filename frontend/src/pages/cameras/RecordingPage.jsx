@@ -13,7 +13,6 @@ import {
   LayoutGrid,
   List,
   X,
-  ExternalLink,
   ShieldAlert,
   Film,
   Camera,
@@ -26,7 +25,6 @@ import Button from "../../components/ui/Button";
 import {
   RECORDING_TIME_RANGES,
   EVENT_TYPE_OPTIONS,
-  SECURITY_SEVERITY_LEVELS,
   fetchDiskRecordings,
   withRecordingStreamToken,
 } from "../../services/recordingService";
@@ -200,7 +198,10 @@ export default function RecordingPage() {
     const map = new Map();
     recordings.forEach((rec) => {
       if (rec.cameraId && !map.has(rec.cameraId)) {
-        map.set(rec.cameraId, `${rec.cameraId} - ${rec.cameraName || rec.cameraId}`);
+        map.set(
+          rec.cameraId,
+          rec.areaName ? `${rec.cameraId} - ${rec.areaName}` : rec.cameraId,
+        );
       }
     });
     return Array.from(map.entries()).map(([value, label]) => ({
@@ -663,7 +664,7 @@ export default function RecordingPage() {
                         {recording.cameraId}
                       </span>
                       <h4 className="recording-card__cam-name">
-                        {recording.cameraName}
+                        {recording.areaName || recording.building || recording.cameraId}
                       </h4>
                     </div>
                   </div>
@@ -738,7 +739,9 @@ export default function RecordingPage() {
                       >
                         {recording.cameraId}
                       </span>
-                      <div style={{ fontWeight: 600 }}>{recording.cameraName}</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {recording.areaName || recording.building || recording.cameraId}
+                      </div>
                     </td>
                     <td>
                       <span style={{ fontSize: "12px", fontFamily: "monospace", color: "var(--theme-text-muted)" }}>
@@ -807,7 +810,10 @@ export default function RecordingPage() {
                 <Video size={18} style={{ color: "#00a3ff" }} />
                 <div>
                   <div className="recording-player-modal__title" style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <span>[{activeVideo.cameraId}] {activeVideo.cameraName}</span>
+                    <span>
+                      [{activeVideo.cameraId}]{" "}
+                      {activeVideo.areaName || activeVideo.building || ""}
+                    </span>
                     {activeVideo.status === "RECORDING" && (
                       <span className="recording-card__live-badge" style={{ position: "static", padding: "2px 6px", fontSize: "10px" }}>
                         <span className="recording-live-pulse-dot" /> Đang ghi hình
