@@ -101,24 +101,24 @@ class CameraRequestValidationTest {
     @Test
     @DisplayName("5. Exception / Domain Error: CreateCameraRequest và UpdateCameraRequest báo lỗi tiếng Việt")
     void testCameraRequest_VietnameseMessages() {
-        // CreateCameraRequest thiếu name, code quá dài
+        // CreateCameraRequest: code quá 50 ký tự, name quá 100 ký tự, thiếu areaId
         CreateCameraRequest createReq = CreateCameraRequest.builder()
                 .cameraCode("A".repeat(51))
-                .name("  ")
+                .name("B".repeat(101))
                 .areaId(null)
                 .build();
 
         Set<ConstraintViolation<CreateCameraRequest>> createViolations = validator.validate(createReq);
-        assertTrue(createViolations.stream().anyMatch(v -> v.getMessage().contains("Tên camera không được để trống")));
+        assertTrue(createViolations.stream().anyMatch(v -> v.getMessage().contains("Tên camera không được vượt quá 100 ký tự")));
         assertTrue(createViolations.stream().anyMatch(v -> v.getMessage().contains("Mã camera không được vượt quá 50 ký tự")));
         assertTrue(createViolations.stream().anyMatch(v -> v.getMessage().contains("Camera phải được gán vào một khu vực")));
 
-        // UpdateCameraRequest thiếu name
+        // UpdateCameraRequest: name quá 100 ký tự
         UpdateCameraRequest updateReq = UpdateCameraRequest.builder()
-                .name("")
+                .name("B".repeat(101))
                 .build();
 
         Set<ConstraintViolation<UpdateCameraRequest>> updateViolations = validator.validate(updateReq);
-        assertTrue(updateViolations.stream().anyMatch(v -> v.getMessage().contains("Tên camera không được để trống")));
+        assertTrue(updateViolations.stream().anyMatch(v -> v.getMessage().contains("Tên camera không được vượt quá 100 ký tự")));
     }
 }
