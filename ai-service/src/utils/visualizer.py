@@ -184,28 +184,29 @@ class FrameVisualizer:
                 else:
                     state = "UNKNOWN"
 
+            id_prefix = f"ID:{p.track_id}"
             if state == "NEUTRAL":
                 box_color = (180, 180, 180)  # Xám trung tính (ngoài ROI, chưa vào)
-                label = f"ID:#{p.track_id} | {matched_name}" if matched_name else f"ID:#{p.track_id}"
+                label = f"{id_prefix} | {matched_name}" if matched_name else id_prefix
             elif state == "VERIFYING":
                 box_color = (0, 165, 255)  # Vàng cam (vừa chạm ROI, đang quét mặt đệm 1.5s)
                 if is_identified:
                     target = matched_name or (p.face_info.matched_code if p.face_info else None)
-                    label = f"ID:#{p.track_id} | {target} - Đang kiểm tra quyền"
+                    label = f"{id_prefix} | {target} - Đang kiểm tra quyền"
                 else:
-                    label = f"ID:#{p.track_id} | DANG XAC THUC..."
+                    label = f"{id_prefix} | DANG XAC THUC..."
             elif state == "AUTHORIZED":
                 box_color = (0, 255, 0)  # Xanh lá: Hợp lệ
-                label = f"ID:#{p.track_id} | {matched_name}" if matched_name else f"ID:#{p.track_id} | AUTHORIZED_PERSON"
+                label = f"{id_prefix} | {matched_name}" if matched_name else f"{id_prefix} | AUTHORIZED_PERSON"
             elif state == "UNAUTHORIZED":
                 box_color = (0, 0, 255)  # Đỏ: Vi phạm không có quyền
-                label = f"ID:#{p.track_id} | {matched_name} | UNAUTHORIZED_PERSON" if matched_name else f"ID:#{p.track_id} | UNAUTHORIZED_PERSON"
+                label = f"{id_prefix} | {matched_name} | UNAUTHORIZED_PERSON" if matched_name else f"{id_prefix} | UNAUTHORIZED_PERSON"
             elif state == "INTRUSION":
                 box_color = (0, 0, 255)  # Đỏ: Đột nhập ngoài giờ
-                label = f"ID:#{p.track_id} | {matched_name} | PERSON_INTRUSION" if matched_name else f"ID:#{p.track_id} | PERSON_INTRUSION"
+                label = f"{id_prefix} | {matched_name} | PERSON_INTRUSION" if matched_name else f"{id_prefix} | PERSON_INTRUSION"
             else:  # UNKNOWN
                 box_color = (0, 0, 255)  # Đỏ: Người lạ trong ROI
-                label = f"ID:#{p.track_id} | UNKNOWN_PERSON"
+                label = f"{id_prefix} | UNKNOWN_PERSON"
 
             label = remove_vietnamese_accents(label)
 
