@@ -29,6 +29,7 @@ import {
 	Select,
 } from "../../components/ui";
 import { formatLocation } from "../../utils/formatLocation";
+import { formatCameraCodeOrUnknown } from "../../utils/cameraGridHelpers";
 import "../../styles/cameraShared.css";
 import "../../styles/CameraListPage.css";
 
@@ -435,7 +436,7 @@ export default function CameraListPage() {
 					<p>
 						Tắt camera{" "}
 						<strong>
-							{decommissionTarget.cameraCode} - {decommissionTarget.name}
+							{formatCameraCodeOrUnknown(decommissionTarget)}
 						</strong>
 						? Camera sẽ ngừng giám sát cho tới khi được bật lại.
 					</p>
