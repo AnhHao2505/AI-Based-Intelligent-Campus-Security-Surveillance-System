@@ -199,10 +199,12 @@ public class SecurityReportService {
                         inc.getSeverity() != null ? inc.getSeverity().name() : "MEDIUM",
                         getStatusLabel(inc.getStatus()),
                         reportSubject(inc),
-                        inc.getClaimedBy() != null ? inc.getClaimedBy().getFullName() : "—",
-                        inc.getResolvedBy() != null ? inc.getResolvedBy().getFullName() : "—",
-                        inc.getResolutionNotes() != null ? SecurityIncidentService.hideInternalIds(inc.getResolutionNotes()) : "—",
-                        inc.getResolutionCategory() != null ? getResolutionCategoryLabel(inc.getResolutionCategory().name()) : "—"
+                        inc.getClaimedBy() != null ? inc.getClaimedBy().getFullName() : "Không xác định",
+                        inc.getResolvedBy() != null ? inc.getResolvedBy().getFullName() : "Không xác định",
+                        inc.getResolutionNotes() != null && !inc.getResolutionNotes().isBlank()
+                                ? SecurityIncidentService.hideInternalIds(inc.getResolutionNotes())
+                                : "Không xác định",
+                        inc.getResolutionCategory() != null ? getResolutionCategoryLabel(inc.getResolutionCategory().name()) : "Không xác định"
                 ))
                 .toList();
 

@@ -340,7 +340,7 @@ class SecurityReportServiceTest {
         assertThat(itemOf(report, normalUser).resolutionNotes())
                 .isEqualTo("Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Cấp độ không đủ");
         assertThat(itemOf(report, stranger).subjectUserCode()).isEqualTo("Người lạ / Chưa rõ");
-        assertThat(itemOf(report, stranger).resolutionNotes()).isEqualTo("—");
+        assertThat(itemOf(report, stranger).resolutionNotes()).isEqualTo("Không xác định");
 
         // Không trường hiển thị nào (Đối tượng, ghi chú) của báo cáo còn UUID
         assertThat(report.significantIncidents()).allSatisfy(item -> {
