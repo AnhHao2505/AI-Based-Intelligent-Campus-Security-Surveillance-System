@@ -350,4 +350,27 @@ class CameraStreamLifecycleServiceTest {
         verify(mediaMtxService).deleteCameraPath("CAM-001");
         verify(cameraRepository).save(argThat(c -> c.getOperationalStatus() == OperationalStatus.OFFLINE));
     }
+
+    @Test
+    @DisplayName("Edge stale ONLINE (AI vừa tắt) nhưng Backend tự đồng bộ MediaMTX thành công -> giữ ONLINE với aiWorkerRunning=false")
+    void startStream_WhenEdgeOnlineStaleAndMediaMtxFallbackReady_ShouldSetOnline() {
+        when(cameraRepository.findById(cameraId)).thenReturn(Optional.of(camera));
+        when(streamConfigRepo.findByCameraId(cameraId)).thenReturn(Optional.of(streamConfig));
+        when(cameraService.buildRtspUrl(streamConfig)).thenReturn("rtsp://192.168.1.50:554/stream1");
+        when(edgeMqttControlService.isConnected()).thenReturn(true);
+        when(edgeStatusService.hasActiveOnlineEdge()).thenReturn(true);
+        when(mediaMtxService.awaitPathReady("CAM-001", 3000L))
+                .thenReturn(MediaMtxService.PathReadinessState.NOT_READY)
+                .thenReturn(MediaMtxService.PathReadinessState.READY);
+
+        CameraStreamLifecycleResponse response = cameraStreamLifecycleService.startStream(cameraId);
+
+        assertNotNull(response);
+        assertTrue(response.isSuccess());
+        assertFalse(response.isAiWorkerRunning());
+        assertEquals(OperationalStatus.ONLINE, response.getOperationalStatus());
+        verify(mediaMtxService).syncCameraPath("CAM-001", "rtsp://192.168.1.50:554/stream1");
+        verify(edgeMqttControlService, never()).publishCameraStreamConfig(eq("CAM-001"), eq(""), eq(false), any());
+        verify(cameraRepository).save(argThat(c -> c.getOperationalStatus() == OperationalStatus.ONLINE));
+    }
 }

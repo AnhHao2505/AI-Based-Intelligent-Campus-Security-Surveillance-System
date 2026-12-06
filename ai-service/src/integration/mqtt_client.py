@@ -105,7 +105,7 @@ class SecurityMqttClient:
             offline_payload = json.dumps({
                 "edge_id": client_id,
                 "status": "OFFLINE",
-                "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+                "ts": format_utc_iso_ms()
             })
             try:
                 self.client.will_set(status_topic, payload=offline_payload, qos=1, retain=True)

@@ -144,12 +144,16 @@ async def sync_ai_config_from_backend(max_retries: int = 10, retry_delay: float 
     for attempt in range(1, max_retries + 1):
         try:
             import requests
+            from .utils.clock_sync import update_clock_offset_from_http_response
+            t0 = time.time()
             resp = await asyncio.to_thread(
                 requests.get,
                 endpoint,
                 headers={INTERNAL_SERVICE_KEY_HEADER: settings.INTERNAL_SERVICE_KEY},
                 timeout=3.0
             )
+            t1 = time.time()
+            update_clock_offset_from_http_response(resp, t0, t1)
             if resp.status_code == 401:
                 logger.warning("⚠️ Backend từ chối X-Service-Key khi kéo cấu hình AI: kiểm tra INTERNAL_SERVICE_KEY hai bên có trùng nhau")
             if resp.status_code == 200:
@@ -222,6 +226,17 @@ async def sync_ai_config_from_backend(max_retries: int = 10, retry_delay: float 
         await asyncio.sleep(retry_delay)
     logger.warning("⚠️ Không thể kết nối Backend để lấy cấu hình runtime, sử dụng cấu hình mặc định cục bộ.")
     return False
+
+
+async def sync_clock_with_backend_loop(interval_seconds: float = 60.0):
+    """Định kỳ đồng bộ clock offset với Backend để tránh trôi giờ giữa AI và hệ thống deploy."""
+    from .utils.clock_sync import sync_clock_with_backend
+    while True:
+        try:
+            await asyncio.to_thread(sync_clock_with_backend)
+        except Exception as e:
+            logger.debug(f"Lỗi khi đồng bộ giờ định kỳ với Backend: {e}")
+        await asyncio.sleep(interval_seconds)
 
 
 _retry_upload_thread: Optional[threading.Thread] = None
@@ -413,6 +428,7 @@ async def startup_event():
     except Exception as e:
         logger.warning(f"⚠️ Không thể khởi tạo EdgeMqttAgent: {e}")
     asyncio.create_task(sync_ai_config_from_backend())
+    asyncio.create_task(sync_clock_with_backend_loop())
     asyncio.create_task(sync_online_cameras_worker())
     global _db_health_task
     _db_health_task = asyncio.create_task(monitor_db_health())

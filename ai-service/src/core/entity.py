@@ -3,11 +3,13 @@ from typing import List, Tuple, Optional, Dict, Any
 from datetime import datetime, timezone
 import time
 import uuid
+from ..utils.clock_sync import synced_time
 
 
 def format_utc_iso_ms(ts: Optional[float] = None) -> str:
-    """Format epoch seconds (or current UTC time) as ISO-8601 UTC millisecond string."""
-    dt = datetime.fromtimestamp(ts, timezone.utc) if ts is not None else datetime.now(timezone.utc)
+    """Format epoch seconds (or synced server UTC time) as ISO-8601 UTC millisecond string."""
+    effective_ts = ts if ts is not None else synced_time()
+    dt = datetime.fromtimestamp(effective_ts, timezone.utc)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 @dataclass

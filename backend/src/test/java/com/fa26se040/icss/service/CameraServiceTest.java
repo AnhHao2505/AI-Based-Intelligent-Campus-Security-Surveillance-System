@@ -476,7 +476,7 @@ class CameraServiceTest {
     }
 
     @Test
-    @DisplayName("F-04: Cloud-Edge mode đánh OFFLINE khi worker trên Edge ngừng chạy quá cửa sổ grace")
+    @DisplayName("F-04: Cloud-Edge mode đánh OFFLINE khi worker trên Edge ngừng chạy quá cửa sổ grace và MediaMTX không có luồng")
     void syncLiveOperationalStatuses_cloudEdgeWorkerStoppedPastGrace_marksOffline() {
         EdgeMqttControlService mockMqtt = mock(EdgeMqttControlService.class);
         EdgeStatusService mockEdgeStatus = mock(EdgeStatusService.class);
@@ -496,6 +496,56 @@ class CameraServiceTest {
 
         assertEquals(OperationalStatus.OFFLINE, testCamera.getOperationalStatus());
         verify(cameraRepository).save(argThat(c -> c.getOperationalStatus() == OperationalStatus.OFFLINE));
+    }
+
+    @Test
+    @DisplayName("Edge ONLINE nhưng AI worker dừng/chưa chạy trong khi MediaMTX vẫn ready=true -> giữ camera ONLINE cho livestream")
+    void syncLiveOperationalStatuses_edgeWorkerStoppedButMediaMtxReady_keepsOnline() {
+        EdgeMqttControlService mockMqtt = mock(EdgeMqttControlService.class);
+        EdgeStatusService mockEdgeStatus = mock(EdgeStatusService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeMqttControlService", mockMqtt);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeStatusService", mockEdgeStatus);
+
+        testCamera.setStatus(CameraStatus.ACTIVE);
+        testCamera.setOperationalStatus(OperationalStatus.ONLINE);
+        testCamera.setUpdatedAt(java.time.OffsetDateTime.now().minusMinutes(5));
+
+        when(mockMqtt.isConnected()).thenReturn(true);
+        when(mockEdgeStatus.hasActiveOnlineEdge()).thenReturn(true);
+        when(mockEdgeStatus.getOnlineEdgeCameraStatuses()).thenReturn(Collections.emptyMap());
+        when(mediaMtxService.formatPathName("CAM-001")).thenReturn("cam-001");
+        when(mediaMtxService.getLivePathStatuses()).thenReturn(Map.of("cam-001", true));
+        when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera));
+
+        cameraService.syncLiveOperationalStatuses();
+
+        assertEquals(OperationalStatus.ONLINE, testCamera.getOperationalStatus());
+        verify(cameraRepository, never()).save(any());
+        verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), anyString(), eq(false), any());
+    }
+
+    @Test
+    @DisplayName("SyncLiveStatus: Khi MediaMTX mất tín hiệu tạm thời (ready=false), chuyển OFFLINE nhưng KHÔNG gửi MQTT retained enabled=false")
+    void syncLiveOperationalStatuses_mediaMtxDropPastGrace_doesNotDisableMqttRetainedConfig() {
+        EdgeMqttControlService mockMqtt = mock(EdgeMqttControlService.class);
+        EdgeStatusService mockEdgeStatus = mock(EdgeStatusService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeMqttControlService", mockMqtt);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeStatusService", mockEdgeStatus);
+
+        testCamera.setStatus(CameraStatus.ACTIVE);
+        testCamera.setOperationalStatus(OperationalStatus.ONLINE);
+        testCamera.setUpdatedAt(java.time.OffsetDateTime.now().minusSeconds(60));
+
+        when(mockMqtt.isConnected()).thenReturn(true);
+        when(mockEdgeStatus.hasActiveOnlineEdge()).thenReturn(false);
+        when(mediaMtxService.formatPathName("CAM-001")).thenReturn("cam-001");
+        when(mediaMtxService.getLivePathStatuses()).thenReturn(Map.of("cam-001", false));
+        when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera));
+
+        cameraService.syncLiveOperationalStatuses();
+
+        assertEquals(OperationalStatus.OFFLINE, testCamera.getOperationalStatus());
+        verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), anyString(), eq(false), any());
     }
 
     @Test

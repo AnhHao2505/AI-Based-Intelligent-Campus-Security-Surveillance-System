@@ -156,10 +156,11 @@ class EdgeMqttAgent:
         except Exception:
             gpu = False
 
+        from ..core.entity import format_utc_iso_ms
         return {
             "edge_id": edge_id,
             "status": status,
-            "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            "ts": format_utc_iso_ms(),
             "cameras": cameras,
             "gpu": gpu,
             "version": "1.0.0"

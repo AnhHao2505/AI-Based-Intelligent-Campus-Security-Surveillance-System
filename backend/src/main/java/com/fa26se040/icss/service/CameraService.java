@@ -287,15 +287,10 @@ public class CameraService {
                     .findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE);
 
             for (Camera cam : activeCameras) {
-                String pathName = mediaMtxService.formatPathName(cam.getCameraCode());
-                boolean isSubReady = !gatewayUnreachable && Boolean.TRUE.equals(liveStatuses.get(pathName));
-                boolean isMainReady = !gatewayUnreachable && Boolean.TRUE.equals(liveStatuses.get(pathName + "_main"));
-                boolean isReady = isSubReady || isMainReady;
-                boolean hasPathInMediaMtx = !gatewayUnreachable
-                        && (liveStatuses.containsKey(pathName) || liveStatuses.containsKey(pathName + "_main"));
+                MediaMtxPathStatus mtxStatus = resolveMediaMtxPathStatus(cam.getCameraCode(), liveStatuses);
                 OperationalStatus currentStatus = cam.getOperationalStatus();
 
-                if (!gatewayUnreachable && !hasPathInMediaMtx && currentStatus == OperationalStatus.ONLINE) {
+                if (!gatewayUnreachable && !mtxStatus.hasPath() && currentStatus == OperationalStatus.ONLINE) {
                     if (reregisterMissingMediaMtxPath(cam)) {
                         cam.setUpdatedAt(now);
                         cameraRepository.save(cam);
@@ -304,9 +299,9 @@ public class CameraService {
                 }
 
                 OperationalStatus newStatus;
-                if (isReady) {
+                if (mtxStatus.isReady()) {
                     newStatus = OperationalStatus.ONLINE;
-                } else if (hasPathInMediaMtx && currentStatus == OperationalStatus.ONLINE && isWithinStreamStartupGrace(cam)) {
+                } else if (mtxStatus.hasPath() && currentStatus == OperationalStatus.ONLINE && isWithinStreamStartupGrace(cam)) {
                     newStatus = OperationalStatus.ONLINE;
                 } else {
                     newStatus = OperationalStatus.OFFLINE;
@@ -320,7 +315,9 @@ public class CameraService {
                     if (newStatus == OperationalStatus.ONLINE) {
                         startAiStreamWorkerSafely(cam.getCameraCode());
                     } else if (newStatus == OperationalStatus.OFFLINE) {
-                        stopAiStreamWorkerSafely(cam.getCameraCode());
+                        // Chỉ dừng local AI worker tạm thời qua REST (nếu có); không ghi đè MQTT retained enabled=false
+                        // để livestream MediaMTX và Edge AI tự phục hồi khi luồng RTSP/AI quay lại.
+                        stopLocalAiWorkerViaRestSafely(cam.getCameraCode());
                     }
                 } else if (newStatus == OperationalStatus.ONLINE) {
                     ensureAiWorkerRunningIfNeeded(cam.getCameraCode());
@@ -356,12 +353,28 @@ public class CameraService {
         return true;
     }
 
+    private record MediaMtxPathStatus(boolean isReady, boolean hasPath) {}
+
+    private MediaMtxPathStatus resolveMediaMtxPathStatus(String cameraCode, Map<String, Boolean> liveStatuses) {
+        if (liveStatuses == null) {
+            return new MediaMtxPathStatus(false, false);
+        }
+        String pathName = mediaMtxService.formatPathName(cameraCode);
+        boolean isSubReady = Boolean.TRUE.equals(liveStatuses.get(pathName));
+        boolean isMainReady = Boolean.TRUE.equals(liveStatuses.get(pathName + "_main"));
+        boolean hasPath = liveStatuses.containsKey(pathName) || liveStatuses.containsKey(pathName + "_main");
+        return new MediaMtxPathStatus(isSubReady || isMainReady, hasPath);
+    }
+
     private void syncOperationalStatusesFromEdgeHeartbeat(OffsetDateTime now) {
         Map<String, Boolean> edgeCamStatuses = edgeStatusService.getOnlineEdgeCameraStatuses();
         if (edgeCamStatuses == null) {
             return;
         }
         List<Camera> activeCameras = cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE);
+        boolean mediaMtxFetched = false;
+        Map<String, Boolean> liveStatuses = null;
+
         for (Camera cam : activeCameras) {
             String code = cam.getCameraCode() != null ? cam.getCameraCode().trim().toUpperCase(Locale.ROOT) : "";
             Boolean edgeConnected = edgeCamStatuses.get(code);
@@ -370,11 +383,35 @@ public class CameraService {
             OperationalStatus newStatus;
             if (Boolean.TRUE.equals(edgeConnected)) {
                 newStatus = OperationalStatus.ONLINE;
-            } else if (edgeConnected == null && currentStatus == OperationalStatus.ONLINE
-                    && isWithinGraceSeconds(cam, CLOUD_EDGE_STARTUP_GRACE_SECONDS)) {
-                newStatus = OperationalStatus.ONLINE;
             } else {
-                newStatus = OperationalStatus.OFFLINE;
+                // Nếu AI worker chưa bật / dừng / mất heartbeat cục bộ, ưu tiên kiểm tra MediaMTX
+                // để livestream không bị tắt oan khi MediaMTX vẫn đang kéo RTSP từ camera.
+                if (!mediaMtxFetched) {
+                    liveStatuses = mediaMtxService.getLivePathStatuses();
+                    mediaMtxFetched = true;
+                }
+                if (liveStatuses != null) {
+                    MediaMtxPathStatus mtxStatus = resolveMediaMtxPathStatus(cam.getCameraCode(), liveStatuses);
+                    if (!mtxStatus.hasPath() && currentStatus == OperationalStatus.ONLINE) {
+                        if (reregisterMissingMediaMtxPath(cam)) {
+                            cam.setUpdatedAt(now);
+                            cameraRepository.save(cam);
+                            continue;
+                        }
+                    }
+                    if (mtxStatus.isReady()) {
+                        newStatus = OperationalStatus.ONLINE;
+                    } else if (mtxStatus.hasPath() && currentStatus == OperationalStatus.ONLINE && isWithinStreamStartupGrace(cam)) {
+                        newStatus = OperationalStatus.ONLINE;
+                    } else {
+                        newStatus = OperationalStatus.OFFLINE;
+                    }
+                } else if (edgeConnected == null && currentStatus == OperationalStatus.ONLINE
+                        && isWithinGraceSeconds(cam, CLOUD_EDGE_STARTUP_GRACE_SECONDS)) {
+                    newStatus = OperationalStatus.ONLINE;
+                } else {
+                    newStatus = OperationalStatus.OFFLINE;
+                }
             }
 
             if (currentStatus != newStatus) {
@@ -900,6 +937,10 @@ public class CameraService {
                 return;
             }
         }
+        stopLocalAiWorkerViaRestSafely(cameraCode);
+    }
+
+    private void stopLocalAiWorkerViaRestSafely(String cameraCode) {
         if (cameraCode == null || cameraCode.isBlank() || aiServiceUrl == null || aiServiceUrl.isBlank()) {
             return;
         }

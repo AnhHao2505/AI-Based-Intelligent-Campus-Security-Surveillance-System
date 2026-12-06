@@ -111,6 +111,22 @@ public class CameraStreamLifecycleService {
                 aiWorkerRunning = true;
                 MediaMtxService.PathReadinessState readiness = mediaMtxService.awaitPathReady(camera.getCameraCode(), 3000L);
                 if (readiness == MediaMtxService.PathReadinessState.NOT_READY) {
+                    // Fallback nếu AI vừa tắt đột ngột (edge_device_status còn ONLINE trong 90s):
+                    // tự đăng ký path trực tiếp lên MediaMTX để livestream vẫn khởi động được.
+                    if (hasSub) {
+                        mediaMtxService.syncCameraPath(camera.getCameraCode(), subRtspUrl);
+                        mediaMtxService.syncCameraPath(camera.getCameraCode() + "_main", mainRtspUrl);
+                    } else {
+                        mediaMtxService.syncCameraPath(camera.getCameraCode(), mainRtspUrl);
+                    }
+                    readiness = mediaMtxService.awaitPathReady(camera.getCameraCode(), 3000L);
+                    if (readiness == MediaMtxService.PathReadinessState.READY) {
+                        aiWorkerRunning = false;
+                        log.warn("⚠️ [MediaMTX Fallback] Edge chưa tạo path cho camera [{}], Backend đã tự đồng bộ MediaMTX.",
+                                camera.getCameraCode());
+                    }
+                }
+                if (readiness == MediaMtxService.PathReadinessState.NOT_READY) {
                     edgeMqttControlService.publishCameraStreamConfig(
                             camera.getCameraCode(),
                             "",
@@ -238,8 +254,8 @@ public class CameraStreamLifecycleService {
                     camera.getCameraCode(), edgeOnline);
         }
 
+        mediaMtxService.deleteCameraPath(camera.getCameraCode());
         if (!edgeOnline) {
-            mediaMtxService.deleteCameraPath(camera.getCameraCode());
             if (aiServiceUrl != null && !aiServiceUrl.isBlank()) {
                 try {
                     String streamStopUrl = aiServiceUrl + "/api/v1/stream/stop?camera_code=" + camera.getCameraCode();
