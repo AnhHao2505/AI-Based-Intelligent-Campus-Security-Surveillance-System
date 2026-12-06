@@ -260,8 +260,14 @@ public class SecurityReportPdfService {
                     addTd(tLog, inc.eventType(), fontTd, Element.ALIGN_LEFT);
                     addTd(tLog, inc.severity(), fontTdBold, Element.ALIGN_CENTER);
                     addTd(tLog, inc.subjectUserCode(), fontTd, Element.ALIGN_LEFT);
-                    addTd(tLog, inc.resolvedByName(), fontTd, Element.ALIGN_LEFT);
-                    addTd(tLog, inc.resolutionCategory() + ": " + inc.resolutionNotes(), fontTd, Element.ALIGN_LEFT);
+                    String resolvedBy = (inc.resolvedByName() == null || inc.resolvedByName().isBlank() || "—".equals(inc.resolvedByName()))
+                            ? "Không xác định" : inc.resolvedByName();
+                    String resCategory = (inc.resolutionCategory() == null || inc.resolutionCategory().isBlank() || "—".equals(inc.resolutionCategory()))
+                            ? "Không xác định" : inc.resolutionCategory();
+                    String resNotes = (inc.resolutionNotes() == null || inc.resolutionNotes().isBlank() || "—".equals(inc.resolutionNotes()))
+                            ? "Không xác định" : inc.resolutionNotes();
+                    addTd(tLog, resolvedBy, fontTd, Element.ALIGN_LEFT);
+                    addTd(tLog, resCategory + ": " + resNotes, fontTd, Element.ALIGN_LEFT);
                 }
             } else {
                 PdfPCell emptyCell = new PdfPCell(new Phrase("Không ghi nhận sự cố vi phạm nghiêm trọng trong chu kỳ báo cáo.", fontTd));

@@ -446,9 +446,10 @@ export default function ReportDocumentView({ reportData }) {
                     <span className="report-marker">{inc.severity}</span>
                   </td>
                   <td className="font-mono">{inc.subjectUserCode}</td>
-                  <td>{inc.resolvedByName}</td>
+                  <td>{!inc.resolvedByName || inc.resolvedByName === "—" ? "Không xác định" : inc.resolvedByName}</td>
                   <td className="text-[10.5px]">
-                    <strong>{inc.resolutionCategory}:</strong> {inc.resolutionNotes}
+                    <strong>{!inc.resolutionCategory || inc.resolutionCategory === "—" ? "Không xác định" : inc.resolutionCategory}:</strong>{" "}
+                    {!inc.resolutionNotes || inc.resolutionNotes === "—" ? "Không xác định" : inc.resolutionNotes}
                   </td>
                 </tr>
               ))
