@@ -74,6 +74,7 @@ import {
 import { formatDateTime } from "../utils/formatDateTime";
 import { TARGET_TYPE_LABELS, getActionLabel, renderSystemActor } from "../utils/auditLabels";
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusTabs } from "../components/ui";
+import "../components/common/InfoHint.css";
 import "../styles/DashboardPage.css";
 
 const RECENT_ACTIVITY_SIZE = 5;
@@ -968,10 +969,6 @@ export default function DashboardPage() {
 		(sum, d) => sum + ACCESS_RESULT_CODES.reduce((s, code) => s + (d.counts?.[code] ?? 0), 0),
 		0,
 	);
-	const authorizedInRange = (stats?.accessResultsByDay ?? []).reduce(
-		(sum, d) => sum + (d.counts?.AUTHORIZED_PERSON ?? 0),
-		0,
-	);
 	const activeIncidentsCount = Array.isArray(visibleActiveIncidents) ? visibleActiveIncidents.length : null;
 	const guardCoveragePct =
 		guardSummary.totalGuards > 0 ? (guardSummary.onDutyCount / guardSummary.totalGuards) * 100 : 0;
@@ -1045,10 +1042,6 @@ export default function DashboardPage() {
 			visible: canSeeSecurityStats,
 			label: `Lượt vào khu vực ghi nhận (${rangeLabel.toLowerCase()})`,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(totalAccessInRange),
-			subtext:
-				totalAccessInRange > 0
-					? `${Math.round((authorizedInRange / totalAccessInRange) * 100)}% hợp lệ · ${areaCount ?? "—"} khu vực`
-					: `${areaCount ?? "—"} khu vực đang hoạt động`,
 			visual: (
 				<span className="kpi-icon-badge kpi-icon-badge--blue">
 					<DoorOpen size={20} />
