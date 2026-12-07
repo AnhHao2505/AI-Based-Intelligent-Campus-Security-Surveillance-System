@@ -58,6 +58,7 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
     private User normalUser;
     private SecurityIncident inc1;
     private SecurityIncident inc2;
+    private SecurityIncident mergedTempInc;
 
     @BeforeEach
     void setUp() {
@@ -125,6 +126,8 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
                 .eventType("UNAUTHORIZED_PERSON")
                 .subjectUserCode("SE99" + suffix.substring(0, 4))
                 .subjectFullName("Nguyễn Minh Khôi " + suffix)
+                .claimedBy(guardUser)
+                .resolvedBy(guardUser)
                 .status(IncidentStatus.NEW)
                 .detectedAt(now.minusHours(2))
                 .version(0)
@@ -140,10 +143,23 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
                 .detectedAt(now.minusDays(10))
                 .version(0)
                 .build());
+
+        mergedTempInc = incidentRepository.save(SecurityIncident.builder()
+                .eventId("SRCH-MERGED-" + suffix)
+                .cameraCode("CAM-SRCH-A-" + suffix)
+                .area(areaA)
+                .building("TOA_BETA")
+                .eventType("UNKNOWN_PERSON")
+                .status(IncidentStatus.RESOLVED_DISMISSED)
+                .resolutionNotes("Đã gộp vào sự cố #" + inc1.getId())
+                .detectedAt(now.minusHours(1))
+                .version(0)
+                .build());
     }
 
     @AfterEach
     void tearDown() {
+        incidentRepository.deleteById(mergedTempInc.getId());
         incidentRepository.deleteById(inc1.getId());
         incidentRepository.deleteById(inc2.getId());
         areaRepository.deleteById(areaA.getId());
@@ -168,14 +184,24 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("GET /api/incidents/search lọc theo người (họ tên / mã), khu vực, khoảng ngày và phân trang; GUARD & NORMAL_USER bị 403")
     void searchIncidents_filtersByPersonAreaTimeAndEnforcesRbac() throws Exception {
-        // 1. Lọc theo họ tên người vi phạm trong 7 ngày mặc định (FM gọi được)
+        // 1. Lọc theo họ tên người vi phạm trong 7 ngày mặc định (FM gọi được) + trả kèm mã người xử lý
         mockMvc.perform(get("/api/incidents/search")
                         .param("search", "Minh Khôi " + suffix)
                         .header("Authorization", bearer(fmUser)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].id").value(inc1.getId().toString()))
-                .andExpect(jsonPath("$.data.content[0].subjectFullName").value("Nguyễn Minh Khôi " + suffix));
+                .andExpect(jsonPath("$.data.content[0].subjectFullName").value("Nguyễn Minh Khôi " + suffix))
+                .andExpect(jsonPath("$.data.content[0].claimedByCode").value(guardUser.getUserCode()))
+                .andExpect(jsonPath("$.data.content[0].resolvedByCode").value(guardUser.getUserCode()));
+
+        // 1b. Bản ghi tạm "Đã gộp vào sự cố #..." bị ẩn khỏi Tra cứu sự cố khi lọc theo khu vực areaA
+        mockMvc.perform(get("/api/incidents/search")
+                        .param("areaId", areaA.getId().toString())
+                        .header("Authorization", bearer(fmUser)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].id").value(inc1.getId().toString()));
 
         // 2. Lọc theo khu vực areaB nhưng mặc định 7 ngày -> inc2 (10 ngày trước) không nằm trong 7 ngày
         mockMvc.perform(get("/api/incidents/search")

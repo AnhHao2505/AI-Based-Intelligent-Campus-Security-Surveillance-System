@@ -101,6 +101,7 @@ class SecurityIncidentServiceTest {
         guardUser = User.builder()
                 .id(UUID.randomUUID())
                 .fullName("Trần Văn Bảo")
+                .userCode("BV-001")
                 .email("guard.bao@fpt.edu.vn")
                 .role(Role.GUARD)
                 .build();
@@ -1370,6 +1371,7 @@ class SecurityIncidentServiceTest {
             assertEquals("REMINDED_DISPERSED", payload.get("resolutionCategory"));
             assertEquals("Đã nhắc nhở", payload.get("resolutionNotes"));
             assertEquals(guardUser.getId(), payload.get("resolvedById"));
+            assertEquals("BV-001", payload.get("resolvedByCode"));
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
@@ -1400,5 +1402,63 @@ class SecurityIncidentServiceTest {
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
+    }
+
+    @Test
+    @DisplayName("searchIncidents: loại trừ bản ghi 'Đã gộp vào sự cố%' và trả kèm claimedByCode / resolvedByCode")
+    @SuppressWarnings("unchecked")
+    void searchIncidents_excludesMergedAndMapsHandlerCodes() {
+        incident.setStatus(IncidentStatus.RESOLVED_VERIFIED);
+        incident.setClaimedBy(guardUser);
+        incident.setResolvedBy(guardUser);
+        incident.setResolutionNotes("Đã xong");
+        org.springframework.data.domain.Page<SecurityIncident> page =
+                new org.springframework.data.domain.PageImpl<>(List.of(incident));
+        when(incidentRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(page);
+        when(cameraRepository.findByCameraCodeIn(anyCollection()))
+                .thenReturn(List.of(Camera.builder().cameraCode("CAM-001").name("Camera Sảnh").build()));
+
+        org.springframework.data.domain.Page<IncidentDetailResponse> result =
+                incidentService.searchIncidents(null, null, null, null, null, null, 0, 20);
+
+        assertEquals(1, result.getTotalElements());
+        IncidentDetailResponse item = result.getContent().get(0);
+        assertEquals("Trần Văn Bảo", item.getClaimedByName());
+        assertEquals("BV-001", item.getClaimedByCode());
+        assertEquals("Trần Văn Bảo", item.getResolvedByName());
+        assertEquals("BV-001", item.getResolvedByCode());
+
+        ArgumentCaptor<org.springframework.data.jpa.domain.Specification<SecurityIncident>> specCaptor =
+                ArgumentCaptor.forClass(org.springframework.data.jpa.domain.Specification.class);
+        verify(incidentRepository).findAll(specCaptor.capture(), any(org.springframework.data.domain.Pageable.class));
+
+        jakarta.persistence.criteria.Root<SecurityIncident> root = mock(jakarta.persistence.criteria.Root.class);
+        jakarta.persistence.criteria.CriteriaQuery<?> query = mock(jakarta.persistence.criteria.CriteriaQuery.class);
+        jakarta.persistence.criteria.CriteriaBuilder cb = mock(jakarta.persistence.criteria.CriteriaBuilder.class);
+        jakarta.persistence.criteria.Path<Object> notesPath = mock(jakarta.persistence.criteria.Path.class);
+        jakarta.persistence.criteria.Path<Object> detectedPath = mock(jakarta.persistence.criteria.Path.class);
+        jakarta.persistence.criteria.Expression<String> lowerExpr = mock(jakarta.persistence.criteria.Expression.class);
+        jakarta.persistence.criteria.Predicate p1 = mock(jakarta.persistence.criteria.Predicate.class);
+        jakarta.persistence.criteria.Predicate p2 = mock(jakarta.persistence.criteria.Predicate.class);
+        jakarta.persistence.criteria.Predicate p3 = mock(jakarta.persistence.criteria.Predicate.class);
+        jakarta.persistence.criteria.Predicate p4 = mock(jakarta.persistence.criteria.Predicate.class);
+        jakarta.persistence.criteria.Predicate p5 = mock(jakarta.persistence.criteria.Predicate.class);
+
+        when(root.get("resolutionNotes")).thenReturn(notesPath);
+        when(root.get("detectedAt")).thenReturn(detectedPath);
+        when(cb.greaterThanOrEqualTo(any(), any(OffsetDateTime.class))).thenReturn(p1);
+        when(cb.lessThanOrEqualTo(any(), any(OffsetDateTime.class))).thenReturn(p2);
+        when(cb.isNull(notesPath)).thenReturn(p3);
+        when(cb.lower(any())).thenReturn(lowerExpr);
+        when(cb.notLike(lowerExpr, "đã gộp vào sự cố%")).thenReturn(p4);
+        when(cb.or(p3, p4)).thenReturn(p5);
+        when(cb.and(any(jakarta.persistence.criteria.Predicate[].class))).thenReturn(mock(jakarta.persistence.criteria.Predicate.class));
+
+        specCaptor.getValue().toPredicate(root, query, cb);
+
+        verify(cb).isNull(notesPath);
+        verify(cb).notLike(lowerExpr, "đã gộp vào sự cố%");
+        verify(cb).or(p3, p4);
     }
 }
