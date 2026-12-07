@@ -38,6 +38,8 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import WebRtcPlayer from "../../components/video/WebRtcPlayer";
+import EvidenceImage from "../../components/incidents/EvidenceImage";
+import { formatEvidenceImageUrl } from "../../utils/evidenceHelpers";
 import {
 	SOC_ACK_STORAGE_KEY,
 	SOC_CLEARED_STORAGE_KEY,
@@ -530,56 +532,6 @@ function getSeverityMeta(eventType) {
 			color: "#8b5cf6",
 			icon: AlertTriangle,
 		}
-	);
-}
-
-function formatEvidenceImageUrl(rawUrl) {
-	if (!rawUrl) return "";
-	const url = String(rawUrl).trim();
-	if (url.startsWith("/api/media/")) return url;
-	const minioMatch = url.match(/^https?:\/\/[^/]+(?::\d+)?\/([^/]+)\/(.+)$/);
-	if (minioMatch) {
-		const bucket = minioMatch[1];
-		const path = minioMatch[2];
-		return `/api/media/${bucket}/${path}`;
-	}
-	if (
-		url.startsWith("security-evidence/") ||
-		url.startsWith("face-profiles/")
-	) {
-		return `/api/media/${url}`;
-	}
-	return url;
-}
-
-function EvidenceImage({ src, alt, className }) {
-	const formatted = formatEvidenceImageUrl(src);
-	const { url, loading, error } = useAuthorizedImage(formatted);
-	if (error) {
-		return (
-			<div className="soc-evidence-error">
-				<AlertTriangle size={24} />
-				<span>Không tải được ảnh bằng chứng sự cố</span>
-			</div>
-		);
-	}
-	if (loading || !url) {
-		return (
-			<div className="soc-evidence-loading">
-				<Loader2
-					size={24}
-					className="animate-spin"
-				/>
-				<span>Đang tải ảnh bằng chứng...</span>
-			</div>
-		);
-	}
-	return (
-		<img
-			src={url}
-			alt={alt || "Ảnh bằng chứng vi phạm"}
-			className={className}
-		/>
 	);
 }
 

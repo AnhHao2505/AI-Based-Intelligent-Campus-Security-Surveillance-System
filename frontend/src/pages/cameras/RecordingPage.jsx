@@ -5,6 +5,7 @@ import React, {
 	useCallback,
 	useRef,
 } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
 	Video,
 	Search,
@@ -162,19 +163,24 @@ function RecordingTableThumbnail({ recording, onClick, label }) {
 }
 
 export default function RecordingPage() {
+	const [searchParams] = useSearchParams();
+	const initialCameraId = searchParams.get("cameraId") || "";
+	const rawInitialDate = searchParams.get("date") || "";
+	const initialDate = /^\d{4}-\d{2}-\d{2}$/.test(rawInitialDate) ? rawInitialDate : "";
+
 	const [recordings, setRecordings] = useState([]);
 	const [knownCameras, setKnownCameras] = useState(() => new Map());
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState(null);
 
 	// Filters state
-	const [timeRange, setTimeRange] = useState("all");
-	const [customFromDate, setCustomFromDate] = useState("");
-	const [customToDate, setCustomToDate] = useState("");
+	const [timeRange, setTimeRange] = useState(initialDate ? "custom" : "all");
+	const [customFromDate, setCustomFromDate] = useState(initialDate);
+	const [customToDate, setCustomToDate] = useState(initialDate);
 	const [customFromTime, setCustomFromTime] = useState("00:00");
 	const [customToTime, setCustomToTime] = useState("23:59");
 
-	const [selectedCameraId, setSelectedCameraId] = useState("");
+	const [selectedCameraId, setSelectedCameraId] = useState(initialCameraId);
 	const [selectedEventType, setSelectedEventType] = useState("");
 	const [onlyLiveRecording, setOnlyLiveRecording] = useState(false);
 	const [searchKeyword, setSearchKeyword] = useState("");

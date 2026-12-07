@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { RotateCcw, Search, ShieldAlert } from "lucide-react";
+import { Camera as CameraIcon, CirclePlay, RotateCcw, Search, ShieldAlert } from "lucide-react";
 import "../../styles/AccessHistoryPage.css";
 import PageHeader from "../../components/ui/PageHeader";
 import { Badge, Button, EmptyState, ErrorState, Input, LoadingState, Pagination, Select, Table } from "../../components/ui";
 import AccessResultBadge from "../../components/accessHistory/AccessResultBadge";
+import IncidentEvidenceModal from "../../components/incidents/IncidentEvidenceModal";
 import { incidentApi } from "../../api/incidentApi";
+import { useAuth } from "../../context/AuthContext";
+import { ROLES } from "../../constants/roles";
 import {
 	dateRangeError,
 	defaultDateRange,
@@ -48,6 +51,9 @@ export default function IncidentHistoryPage({
 	areaOptions: externalAreaOptions,
 	sharedFilters,
 }) {
+	const { user } = useAuth();
+	const canViewVideo = user?.role === ROLES.ADMIN || user?.role === ROLES.GUARD;
+
 	const [localAreaOptions, setLocalAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
 	const [localAreaId, setLocalAreaId] = useState("");
 	const [searchInput, setSearchInput] = useState("");
@@ -68,6 +74,7 @@ export default function IncidentHistoryPage({
 	const [totalElements, setTotalElements] = useState(0);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState(null);
+	const [evidenceModal, setEvidenceModal] = useState(null);
 
 	const rangeError = dateRangeError(fromDate, toDate);
 
@@ -261,6 +268,51 @@ export default function IncidentHistoryPage({
 				);
 			},
 		},
+		{
+			key: "media",
+			title: "Ảnh / Video",
+			align: "center",
+			width: "110px",
+			render: (_, record) => {
+				const hasImage = Boolean(record.imageUrl || record.evidenceImageUrl);
+				const canOpenVideo = canViewVideo && Boolean(record.cameraCode);
+				if (!hasImage && !canOpenVideo) {
+					return <span className="ahp-muted">—</span>;
+				}
+				return (
+					<div className="inc-media-actions">
+						{hasImage && (
+							<button
+								type="button"
+								className="inc-media-icon-btn inc-media-icon-btn--image"
+								onClick={(e) => {
+									e.stopPropagation();
+									setEvidenceModal({ incident: record, tab: "image" });
+								}}
+								title="Xem ảnh chụp bằng chứng sự cố"
+								aria-label="Xem ảnh sự cố"
+							>
+								<CameraIcon size={14} />
+							</button>
+						)}
+						{canOpenVideo && (
+							<button
+								type="button"
+								className="inc-media-icon-btn inc-media-icon-btn--video"
+								onClick={(e) => {
+									e.stopPropagation();
+									setEvidenceModal({ incident: record, tab: "video" });
+								}}
+								title="Xem video hiện trường sự cố"
+								aria-label="Xem video sự cố"
+							>
+								<CirclePlay size={14} />
+							</button>
+						)}
+					</div>
+				);
+			},
+		},
 	];
 
 	const renderBody = () => {
@@ -315,6 +367,14 @@ export default function IncidentHistoryPage({
 				</div>
 			</div>
 			<div className="ahp-body">{renderBody()}</div>
+			{evidenceModal && (
+				<IncidentEvidenceModal
+					incident={evidenceModal.incident}
+					initialTab={evidenceModal.tab}
+					canViewVideo={canViewVideo}
+					onClose={() => setEvidenceModal(null)}
+				/>
+			)}
 		</>
 	);
 
