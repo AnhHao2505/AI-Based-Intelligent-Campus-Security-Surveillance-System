@@ -109,9 +109,7 @@ function RecordingThumbnail({ recording, isSecurity }) {
 					opacity: 0.9,
 				}}
 			>
-				{recording.resolution
-					? `${recording.cameraId} • ${recording.resolution}`
-					: recording.cameraId}
+				{recording.cameraId}
 			</span>
 		</div>
 	);
@@ -996,10 +994,6 @@ export default function RecordingPage() {
 												hình
 											</span>
 										)}
-
-										<span className="recording-card__duration-badge">
-											<Clock size={11} /> {recording.duration}
-										</span>
 									</button>
 
 									<div className="recording-card__body">
@@ -1074,7 +1068,6 @@ export default function RecordingPage() {
 									<th>Phân loại</th>
 									<th>Tên tệp video</th>
 									<th>Thời gian bắt đầu</th>
-									<th>Thời lượng</th>
 									<th>Dung lượng</th>
 									<th>Vị trí</th>
 									<th style={{ textAlign: "right" }}>Thao tác</th>
@@ -1137,25 +1130,6 @@ export default function RecordingPage() {
 											</td>
 											<td className="tabular-nums">
 												{formatDisplayTime(recording.startTime)}
-											</td>
-											<td className="tabular-nums">
-												<span
-													style={{
-														fontWeight: 600,
-														color:
-															recording.status === "RECORDING"
-																? "var(--theme-danger-text, #991b1b)"
-																: "var(--theme-success-text, #087532)",
-														display: "inline-flex",
-														alignItems: "center",
-														gap: "6px",
-													}}
-												>
-													{recording.status === "RECORDING" && (
-														<span className="recording-live-pulse-dot recording-live-pulse-dot--danger" />
-													)}
-													{recording.duration}
-												</span>
 											</td>
 											<td className="tabular-nums">{recording.fileSize}</td>
 											<td>{locLabel}</td>
@@ -1255,8 +1229,7 @@ export default function RecordingPage() {
 										className="tabular-nums"
 										style={{ fontSize: "12px", color: "#cbd5e1" }}
 									>
-										{formatDisplayTime(activeVideo.startTime)} — Thời lượng:{" "}
-										{measuredDurationText || activeVideo.duration} (
+										{formatDisplayTime(activeVideo.startTime)} (
 										{activeVideo.fileSize})
 									</div>
 								</div>
@@ -1437,11 +1410,6 @@ export default function RecordingPage() {
 									{activeVideo.eventType === "SECURITY_EVENT"
 										? "Bằng chứng sự cố an ninh"
 										: "Video ghi hình định kỳ"}
-								</div>
-								<div>
-									<strong>Độ phân giải & Định dạng:</strong>{" "}
-									{activeVideo.resolution || "—"} —{" "}
-									{activeVideo.format || "MP4"}
 								</div>
 								<div>
 									<strong>Vị trí:</strong>{" "}
