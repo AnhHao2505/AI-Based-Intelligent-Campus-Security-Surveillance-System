@@ -95,7 +95,8 @@ public class CameraRecordingService {
     }
 
     private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final long MAX_RANGE_CHUNK_BYTES = 4L * 1024 * 1024; // 4MB chunk cho HTTP 206 Partial Content
+    private static final long MAX_RANGE_CHUNK_BYTES = 4L * 1024 * 1024; // 4MB chunk cho disk fallback
+    private static final long MAX_MINIO_RANGE_CHUNK_BYTES = 16L * 1024 * 1024; // 16MB streaming chunk cho MinIO (không buffer RAM)
     private static final List<DateTimeFormatter> DATE_TIME_FORMATTERS = List.of(
             DateTimeFormatter.ofPattern("dd-MM-yyyy - HH-mm-ss"),
             DateTimeFormatter.ofPattern("dd-MM-yyyy-HH-mm-ss"),
@@ -816,23 +817,26 @@ public class CameraRecordingService {
                         HttpRange range = ranges.get(0);
                         long start = range.getRangeStart(totalLength);
                         long end = range.getRangeEnd(totalLength);
-                        if (end - start + 1 > MAX_RANGE_CHUNK_BYTES) {
-                            end = start + MAX_RANGE_CHUNK_BYTES - 1;
+                        if (end - start + 1 > MAX_MINIO_RANGE_CHUNK_BYTES) {
+                            end = start + MAX_MINIO_RANGE_CHUNK_BYTES - 1;
                         }
                         long rangeLength = end - start + 1;
 
-                        byte[] data;
-                        try (InputStream is = minioStorageService.getObject(bucket, relativePathStr, start, rangeLength)) {
-                            data = is.readAllBytes();
-                        }
-                        long actualEnd = start + Math.max(0, data.length - 1);
+                        // Stream trực tiếp từ MinIO xuống client thay vì readAllBytes() vào RAM
+                        InputStream rangeStream = minioStorageService.getObject(bucket, relativePathStr, start, rangeLength);
+                        Resource rangeResource = new InputStreamResource(rangeStream) {
+                            @Override
+                            public long contentLength() {
+                                return rangeLength;
+                            }
+                        };
 
                         return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
                                 .contentType(MediaType.valueOf("video/mp4"))
                                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                                .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + actualEnd + "/" + totalLength)
-                                .contentLength(data.length)
-                                .body(new ByteArrayResource(data));
+                                .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + totalLength)
+                                .contentLength(rangeLength)
+                                .body(rangeResource);
                     }
 
                     InputStream inputStream = minioStorageService.getObject(bucket, relativePathStr);
