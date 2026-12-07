@@ -69,9 +69,42 @@ function formatRecordingLocation(rec) {
 	return parts.length > 0 ? parts.join(" • ") : "Chưa gán vị trí";
 }
 
+function useVideoFirstFrameFallback(videoUrl, shouldFallback) {
+	const [signedUrl, setSignedUrl] = useState(null);
+	const [videoError, setVideoError] = useState(false);
+
+	useEffect(() => {
+		setVideoError(false);
+		if (!shouldFallback || !videoUrl) {
+			setSignedUrl(null);
+			return undefined;
+		}
+		let cancelled = false;
+		withRecordingStreamToken(videoUrl)
+			.then((tokenUrl) => {
+				if (!cancelled && tokenUrl) {
+					setSignedUrl(tokenUrl.includes("#") ? tokenUrl : `${tokenUrl}#t=0.1`);
+				}
+			})
+			.catch(() => {
+				if (!cancelled) setVideoError(true);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [videoUrl, shouldFallback]);
+
+	return { signedUrl, videoError, setVideoError };
+}
+
 function RecordingThumbnail({ recording, isSecurity }) {
-	const { url } = useAuthorizedImage(recording.thumbnailUrl);
+	const { url, loading, error } = useAuthorizedImage(recording.thumbnailUrl);
 	const [imgError, setImgError] = useState(false);
+	const needsFallback = !loading && (Boolean(error) || imgError || !url);
+	const { signedUrl, videoError, setVideoError } = useVideoFirstFrameFallback(
+		recording.videoUrl,
+		needsFallback,
+	);
 
 	if (url && !imgError) {
 		return (
@@ -80,6 +113,29 @@ function RecordingThumbnail({ recording, isSecurity }) {
 				alt={`Ảnh thu nhỏ ${recording.cameraId}`}
 				className="recording-card__thumb"
 				onError={() => setImgError(true)}
+			/>
+		);
+	}
+
+	if (needsFallback && signedUrl && !videoError) {
+		return (
+			<video
+				src={signedUrl}
+				preload="metadata"
+				muted
+				playsInline
+				className="recording-card__thumb"
+				style={{ objectFit: "cover", pointerEvents: "none" }}
+				onLoadedData={(e) => {
+					try {
+						if (e.currentTarget.currentTime === 0) {
+							e.currentTarget.currentTime = 0.1;
+						}
+					} catch {
+						// Ignore seek errors on unbuffered streams
+					}
+				}}
+				onError={() => setVideoError(true)}
 			/>
 		);
 	}
@@ -116,9 +172,14 @@ function RecordingThumbnail({ recording, isSecurity }) {
 }
 
 function RecordingTableThumbnail({ recording, onClick, label }) {
-	const { url } = useAuthorizedImage(recording.thumbnailUrl);
+	const { url, loading, error } = useAuthorizedImage(recording.thumbnailUrl);
 	const [imgError, setImgError] = useState(false);
 	const isSecurity = recording.eventType === "SECURITY_EVENT";
+	const needsFallback = !loading && (Boolean(error) || imgError || !url);
+	const { signedUrl, videoError, setVideoError } = useVideoFirstFrameFallback(
+		recording.videoUrl,
+		needsFallback,
+	);
 
 	return (
 		<button
@@ -134,6 +195,16 @@ function RecordingTableThumbnail({ recording, onClick, label }) {
 					alt={recording.filename || recording.cameraId}
 					className="recording-table-thumb"
 					onError={() => setImgError(true)}
+				/>
+			) : needsFallback && signedUrl && !videoError ? (
+				<video
+					src={signedUrl}
+					preload="metadata"
+					muted
+					playsInline
+					className="recording-table-thumb"
+					style={{ objectFit: "cover", pointerEvents: "none" }}
+					onError={() => setVideoError(true)}
 				/>
 			) : (
 				<span
