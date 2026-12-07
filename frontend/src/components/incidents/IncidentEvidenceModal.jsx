@@ -19,6 +19,7 @@ import EvidenceImage from "./EvidenceImage";
 import {
 	findMatchingRecording,
 	formatEvidenceImageUrl,
+	formatIncidentCameraDisplay,
 	toLocalYyyyMmDd,
 } from "../../utils/evidenceHelpers";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
@@ -218,9 +219,10 @@ export default function IncidentEvidenceModal({
 		.toLowerCase()
 		.replace(/[^a-z0-9_-]/g, "")
 		.trim();
-	const cameraDisplay = incident.cameraName
-		? `${incident.cameraName} (${incident.cameraCode})`
-		: incident.cameraCode || "—";
+	const cameraDisplay = formatIncidentCameraDisplay(
+		incident.cameraName,
+		incident.cameraCode,
+	);
 	const areaDisplay =
 		incident.areaName ||
 		(String(incident.cameraType || "").toUpperCase() === "CORRIDOR"
@@ -466,7 +468,7 @@ export default function IncidentEvidenceModal({
 											streamPath={cleanCamCode}
 											cameraCode={incident.cameraCode || ""}
 											cameraName={cameraDisplay}
-											displayLabel={cameraDisplay}
+											displayLabel={areaDisplay !== "—" ? areaDisplay : ""}
 											cameraSubLabel={incident.cameraCode || ""}
 											enabled={Boolean(cleanCamCode || incident.cameraCode)}
 											enableDvr={true}

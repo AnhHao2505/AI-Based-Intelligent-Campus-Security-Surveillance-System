@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
 	findMatchingRecording,
 	formatEvidenceImageUrl,
+	formatIncidentCameraDisplay,
 	toLocalYyyyMmDd,
 } from "../evidenceHelpers.js";
 
@@ -67,5 +68,17 @@ describe("findMatchingRecording", () => {
 		};
 		assert.equal(findMatchingRecording([far, nearby], target)?.id, "near");
 		assert.equal(findMatchingRecording([far], target), null);
+	});
+});
+
+describe("formatIncidentCameraDisplay", () => {
+	it("avoids duplicating camera code when cameraName matches or mirrors cameraCode", () => {
+		assert.equal(formatIncidentCameraDisplay("CAM-0001", "CAM-0001"), "CAM-0001");
+		assert.equal(formatIncidentCameraDisplay("Camera-0001", "CAM-0001"), "CAM-0001");
+		assert.equal(formatIncidentCameraDisplay("", "CAM-0001"), "CAM-0001");
+		assert.equal(formatIncidentCameraDisplay("Camera giám sát", "CAM-0001"), "CAM-0001");
+		assert.equal(formatIncidentCameraDisplay("Cổng chính (CAM-0001)", "CAM-0001"), "Cổng chính (CAM-0001)");
+		assert.equal(formatIncidentCameraDisplay("Cổng chính", "CAM-0001"), "Cổng chính (CAM-0001)");
+		assert.equal(formatIncidentCameraDisplay("", ""), "—");
 	});
 });
