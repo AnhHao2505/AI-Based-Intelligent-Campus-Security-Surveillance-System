@@ -909,7 +909,7 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                           child: Text(
                             isClaimLocked
                                 ? 'Đang mời bảo vệ khác'
-                                : 'Cần nhận ca trực',
+                                : 'Chưa có ca trực',
                             style: TextStyle(
                               fontSize: 12,
                               color: AppColors.txtSecondary(context),
