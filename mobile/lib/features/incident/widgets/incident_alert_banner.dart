@@ -360,7 +360,7 @@ class IncidentAlertBanner extends StatelessWidget {
                           isClaimLocked
                               ? 'Đang mời bảo vệ khác'
                               : !canClaimByShift
-                              ? 'Cần nhận ca trực'
+                              ? 'Chưa có ca trực'
                               : provider.isClaimLoading
                               ? 'Đang nhận...'
                               : 'Tiếp nhận & Đi',
