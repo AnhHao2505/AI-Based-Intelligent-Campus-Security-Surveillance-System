@@ -250,10 +250,10 @@ void main() {
           ),
         );
 
-        expect(find.text('Cần nhận ca trực'), findsOneWidget);
+        expect(find.text('Chưa có ca trực'), findsOneWidget);
         final btn = tester.widget<ButtonStyleButton>(
           find.ancestor(
-            of: find.text('Cần nhận ca trực'),
+            of: find.text('Chưa có ca trực'),
             matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
           ),
         );
