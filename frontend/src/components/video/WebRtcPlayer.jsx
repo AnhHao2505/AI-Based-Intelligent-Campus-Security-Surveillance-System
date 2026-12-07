@@ -1306,14 +1306,19 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 					>
 						{displayLabel || displayCamCode || "Không xác định"}
 					</span>
-					{floorCode && (
-						<span
-							className="cctv-floor-badge"
-							title={`Tầng ${floorCode === "G" ? "Trệt" : floorCode.replace(/^T/i, "")}`}
-						>
-							{floorCode}
-						</span>
-					)}
+					{floorCode && (() => {
+						const floorLabel =
+							floorCode === "G"
+								? "Tầng trệt"
+								: /^T\d+$/i.test(floorCode)
+									? `Tầng ${floorCode.slice(1)}`
+									: floorCode;
+						return (
+							<span className="cctv-floor-badge" title={floorLabel}>
+								{floorLabel}
+							</span>
+						);
+					})()}
 					{incidentCount > 0 && (
 						<span className={`cctv-incident-pill ${incidentSeverityClass}`}>
 							<Flame size={11} />

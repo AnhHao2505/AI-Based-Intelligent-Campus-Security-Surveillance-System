@@ -54,14 +54,10 @@ import {
 } from "../utils/accessHistoryHelpers";
 import {
 	INCIDENT_EVENT_LABELS,
-	INCIDENT_SEVERITY_META,
-	INCIDENT_STATUS_META,
 	SOC_CLEARED_STORAGE_KEY,
 	SOC_CLEARED_UPDATED_EVENT,
 	addDaysToIsoDate,
-	clearSocStoredSets,
 	filterOutClearedIncidents,
-	isIncidentPendingStatus,
 	isShiftOnDutyNow,
 	readSocClearedBefore,
 	readSocStoredSet,
@@ -69,9 +65,7 @@ import {
 	summarizeIncidents,
 	summarizeRecordings,
 	vnDateTimeParts,
-	writeSocClearedBefore,
 } from "../utils/dashboardHelpers";
-import { formatDateTime } from "../utils/formatDateTime";
 import { TARGET_TYPE_LABELS, getActionLabel, renderSystemActor } from "../utils/auditLabels";
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusTabs } from "../components/ui";
 import "../components/common/InfoHint.css";
@@ -525,105 +519,6 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }
 	);
 }
 
-function RecentIncidentsPanel({
-	query,
-	summary,
-	canOpenGuardCenter,
-	hasCleared = false,
-	onClearResolved,
-	onRestoreCleared,
-}) {
-	const visibleRows = summary.recent.slice(0, 4);
-	const hasVisibleResolved = summary.recent.some((inc) => !isIncidentPendingStatus(inc?.status));
-
-	let body;
-	if (query.isLoading) {
-		body = <LoadingState size="sm" text="Đang tải sự cố..." />;
-	} else if (query.isError) {
-		body = (
-			<ErrorState
-				size="sm"
-				title="Không tải được sự cố gần đây"
-				message={query.error?.message}
-				onRetry={() => query.refetch()}
-				retrying={query.isFetching}
-			/>
-		);
-	} else if (visibleRows.length === 0) {
-		body = <EmptyState size="sm" icon={AlertTriangle} title="Chưa có sự cố an ninh nào" />;
-	} else {
-		body = (
-			<ul className="activity-list">
-				{visibleRows.map((inc) => {
-					const sev = INCIDENT_SEVERITY_META[inc.severity] || { label: inc.severity || "—", tone: "neutral" };
-					const st = INCIDENT_STATUS_META[inc.status] || { label: inc.status || "—", tone: "neutral" };
-					const locationLabel = [inc.areaName, inc.building, inc.cameraCode]
-						.filter(Boolean)
-						.join(" · ");
-					return (
-						<li key={inc.id} className="activity-item">
-							<div className="activity-item__main">
-								<span className="activity-item__action">
-									{INCIDENT_EVENT_LABELS[inc.eventType] || inc.eventType}
-								</span>
-								<span className="activity-item__object">{locationLabel || "Chưa rõ vị trí"}</span>
-								<div className="dash-row-tags">
-									<span className={`dash-pill dash-pill--${sev.tone}`}>{sev.label}</span>
-									<span className={`dash-pill dash-pill--${st.tone}`}>{st.label}</span>
-								</div>
-							</div>
-							<div className="activity-item__meta">
-								<span className="activity-item__actor">
-									{inc.resolvedByName || inc.claimedByName || "Chưa tiếp nhận"}
-								</span>
-								{inc.detectedAt && (
-									<time className="activity-item__time" dateTime={inc.detectedAt} title={formatDateTime(inc.detectedAt)}>
-										{formatDistanceToNow(new Date(inc.detectedAt), { addSuffix: true, locale: vi })}
-									</time>
-								)}
-							</div>
-						</li>
-					);
-				})}
-			</ul>
-		);
-	}
-
-	return (
-		<DashboardPanel
-			icon={Siren}
-			title="Sự cố mới nhất"
-			subtitle={
-				summary.total > 0
-					? `${summary.pendingCount} đang mở · ${summary.criticalCount} nghiêm trọng`
-					: "Theo dõi cảnh báo mới nhất"
-			}
-			action={
-				canOpenGuardCenter ? (
-					<div className="dash-card__actions">
-						{hasVisibleResolved && onClearResolved && (
-							<button type="button" className="dash-card__action-btn" onClick={onClearResolved}>
-								Dọn dẹp
-							</button>
-						)}
-						{hasCleared && onRestoreCleared && (
-							<button type="button" className="dash-card__action-btn" onClick={onRestoreCleared}>
-								Khôi phục
-							</button>
-						)}
-						<Link to="/guard" className="dash-card__link">
-							Mở trung tâm
-							<ArrowRight size={14} aria-hidden="true" />
-						</Link>
-					</div>
-				) : undefined
-			}
-		>
-			{body}
-		</DashboardPanel>
-	);
-}
-
 function auditActor(log) {
 	return log.actorType === "SYSTEM" ? renderSystemActor(log.actorSource) : log.changedByName || "—";
 }
@@ -1022,11 +917,6 @@ export default function DashboardPage() {
 			visible: !canCountIncidents && canSeeSecurityStats,
 			label: `Sự cố (${rangeLabel.toLowerCase()})`,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(statsIncidentTotal),
-			badge:
-				statsPendingCount > 0
-					? { text: `${statsPendingCount} Chưa xong`, tone: "danger" }
-					: null,
-			subtext: `${statsByStatus.NEW ?? 0} chờ xử lý · ${statsByStatus.CLAIMED ?? 0} đang xử lý`,
 			visual: (
 				<span
 					className={`kpi-icon-badge ${
@@ -1053,7 +943,7 @@ export default function DashboardPage() {
 			visible: !canSeeSecurityStats && canSeeRecordings,
 			label: "Video ghi hình",
 			value: recordingsQuery.isLoading ? "…" : recordingSummary.total,
-			subtext: `${recordingSummary.securityCount} sự kiện · ${recordingSummary.normalCount} định kỳ`,
+			subtext: `${recordingSummary.securityCount} sự cố · ${recordingSummary.normalCount} định kỳ`,
 			visual: (
 				<span className="kpi-icon-badge kpi-icon-badge--orange">
 					<Film size={20} />
@@ -1065,7 +955,6 @@ export default function DashboardPage() {
 			visible: canSeeGuardRoster,
 			label: "Bảo vệ trực ca",
 			value: guardRosterQuery.isLoading || (role === ROLES.GUARD && myShiftsQuery.isLoading) ? "…" : `${guardSummary.onDutyCount}/${guardSummary.totalGuards}`,
-			subtext: `Trên tổng số ${guardSummary.totalGuards} nhân sự bảo vệ`,
 			visual: <KpiRing percent={guardCoveragePct} color="#034ea2" />,
 		},
 		{
@@ -1167,27 +1056,16 @@ export default function DashboardPage() {
 					</div>
 				)}
 
-				{/* Tầng 3: Camera khu vực + (ADMIN: Nhật ký & Vận hành | GUARD: Sự cố mới nhất). FM không có tầng này */}
+				{/* Tầng 3: Camera khu vực + (ADMIN: Nhật ký & Vận hành). FM không có tầng này */}
 				{canCountCameras && (
-					<div className="dashboard-grid-equal">
+					<div className={operationsDrawer ? "dashboard-grid-equal" : undefined}>
 						<CameraAreaPanel
 							query={cameraQuery}
 							decommissionedQuery={decommissionedCameraQuery}
 							manageLink={cameraManageLink}
 							manageLabel={cameraManageLabel}
 						/>
-						{role === ROLES.GUARD ? (
-							<RecentIncidentsPanel
-								query={allIncidentsQuery}
-								summary={incidentSummary}
-								canOpenGuardCenter
-								hasCleared={clearedIncidentIds.size > 0 || clearedResolvedBeforeMs !== null}
-								onClearResolved={() => writeSocClearedBefore(Date.now(), user?.id ?? null)}
-								onRestoreCleared={() => clearSocStoredSets(user?.id ?? null)}
-							/>
-						) : (
-							operationsDrawer
-						)}
+						{operationsDrawer}
 					</div>
 				)}
 
