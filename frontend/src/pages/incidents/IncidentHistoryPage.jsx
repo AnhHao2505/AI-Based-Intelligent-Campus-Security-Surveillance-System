@@ -233,10 +233,12 @@ export default function IncidentHistoryPage({
 		},
 		{
 			key: "resolutionNotes",
-			title: "Ghi chú / Người xử lý",
+			title: "Ghi chú",
 			render: (v, record) => {
 				const parsed = parseIncidentNotes(v);
 				const handler = record.resolvedByName || record.claimedByName;
+				const handlerCode = record.resolvedByName ? record.resolvedByCode : record.claimedByCode;
+				const handlerDisplay = handler ? (handlerCode ? `${handler} (${handlerCode})` : handler) : null;
 				const fallbackLocation = !record.areaName && parsed.location ? parsed.location : null;
 				const hasPrimary = Boolean(parsed.reason || parsed.extraLines.length > 0 || fallbackLocation);
 
@@ -257,11 +259,11 @@ export default function IncidentHistoryPage({
 								<span className="ahp-note__value">{fallbackLocation}</span>
 							</span>
 						)}
-						{!hasPrimary && !handler && <span className="ahp-muted">—</span>}
-						{handler && (
+						{!hasPrimary && !handlerDisplay && <span className="ahp-muted">—</span>}
+						{handlerDisplay && (
 							<span className="ahp-note__handler">
-								<span className="ahp-note__label">Xử lý:</span>{" "}
-								<span className="ahp-note__handler-name">{handler}</span>
+								<span className="ahp-note__label">Người xử lý:</span>{" "}
+								<span className="ahp-note__handler-name">{handlerDisplay}</span>
 							</span>
 						)}
 					</div>

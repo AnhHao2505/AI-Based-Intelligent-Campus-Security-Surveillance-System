@@ -827,6 +827,7 @@ public class SecurityIncidentService {
         payload.put("resolutionNotes", hideInternalIds(saved.getResolutionNotes()));
         payload.put("resolvedById", null);
         payload.put("resolvedByName", null);
+        payload.put("resolvedByCode", null);
         payload.put("resolvedAt", saved.getResolvedAt());
         payload.put("autoResolved", true);
         if (saved.getImageUrl() != null) {
@@ -1151,6 +1152,11 @@ public class SecurityIncidentService {
             }
             predicates.add(cb.greaterThanOrEqualTo(root.get("detectedAt"), start));
             predicates.add(cb.lessThanOrEqualTo(root.get("detectedAt"), end));
+            // Ẩn các bản ghi tạm đã được gộp vào sự cố đang mở khác để tránh hiện dòng trùng lặp ở Tra cứu sự cố
+            predicates.add(cb.or(
+                    cb.isNull(root.get("resolutionNotes")),
+                    cb.notLike(cb.lower(root.get("resolutionNotes")), "đã gộp vào sự cố%")
+            ));
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         };
 
@@ -1241,6 +1247,7 @@ public class SecurityIncidentService {
             updatePayload.put("status", saved.getStatus().name());
             updatePayload.put("claimedById", guard.getId());
             updatePayload.put("claimedByName", guard.getFullName());
+            updatePayload.put("claimedByCode", guard.getUserCode());
             updatePayload.put("claimedAt", saved.getClaimedAt());
             updatePayload.put("severity", severityName(saved));
             updatePayload.put("dispatchStage", dispatchStageName(saved));
@@ -1381,6 +1388,7 @@ public class SecurityIncidentService {
         updatePayload.put("resolutionNotes", hideInternalIds(saved.getResolutionNotes()));
         updatePayload.put("resolvedById", guard.getId());
         updatePayload.put("resolvedByName", guard.getFullName());
+        updatePayload.put("resolvedByCode", guard.getUserCode());
         updatePayload.put("resolvedAt", saved.getResolvedAt());
         updatePayload.put("severity", severityName(saved));
         updatePayload.put("dispatchStage", dispatchStageName(saved));
@@ -1485,9 +1493,11 @@ public class SecurityIncidentService {
                 .status(i.getStatus())
                 .claimedById(i.getClaimedBy() != null ? i.getClaimedBy().getId() : null)
                 .claimedByName(i.getClaimedBy() != null ? i.getClaimedBy().getFullName() : null)
+                .claimedByCode(i.getClaimedBy() != null ? i.getClaimedBy().getUserCode() : null)
                 .claimedAt(i.getClaimedAt())
                 .resolvedById(i.getResolvedBy() != null ? i.getResolvedBy().getId() : null)
                 .resolvedByName(i.getResolvedBy() != null ? i.getResolvedBy().getFullName() : null)
+                .resolvedByCode(i.getResolvedBy() != null ? i.getResolvedBy().getUserCode() : null)
                 .resolvedAt(i.getResolvedAt())
                 .outcome(i.getOutcome())
                 .resolutionCategory(i.getResolutionCategory())

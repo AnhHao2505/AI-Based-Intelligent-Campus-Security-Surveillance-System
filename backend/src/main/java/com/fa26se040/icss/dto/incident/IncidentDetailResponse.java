@@ -37,9 +37,11 @@ public class IncidentDetailResponse {
     private IncidentStatus status;
     private UUID claimedById;
     private String claimedByName;
+    private String claimedByCode;
     private OffsetDateTime claimedAt;
     private UUID resolvedById;
     private String resolvedByName;
+    private String resolvedByCode;
     private OffsetDateTime resolvedAt;
     private IncidentOutcome outcome;
     private IncidentResolutionCategory resolutionCategory;

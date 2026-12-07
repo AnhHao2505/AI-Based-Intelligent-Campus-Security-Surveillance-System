@@ -49,11 +49,8 @@ export default function AccessRequestPage() {
 	const [requestType, setRequestType] = useState("INDIVIDUAL"); // 'INDIVIDUAL' | 'GROUP'
 	// V83: khu xin được theo từng loại đơn (available-areas?type=INDIVIDUAL|GROUP)
 	const [areasByType, setAreasByType] = useState({ INDIVIDUAL: [], GROUP: [] });
-	const [requestDate, setRequestDate] = useState("");
-	// UI-15: ngày kết thúc riêng để đặt được đơn qua nửa đêm (mặc định = ngày bắt đầu)
-	const [endDate, setEndDate] = useState("");
-	const [startHour, setStartHour] = useState("08:00");
-	const [endHour, setEndHour] = useState("11:00");
+	const [startTime, setStartTime] = useState("");
+	const [endTime, setEndTime] = useState("");
 	const [purpose, setPurpose] = useState("");
 	// Việc 7: mục đích dùng chung giới hạn với ô lý do (REASON_MIN_LENGTH / REASON_MAX_LENGTH); chưa đọc được thì không chặn
 	const reasonLimits = useReasonLimits();
@@ -102,45 +99,31 @@ export default function AccessRequestPage() {
 	// Ref to scroll down to history card upon successful submission
 	const historyCardRef = useRef(null);
 
-	// Helper: Default times (tomorrow 08:00 to 11:00)
-	const initDefaultTimes = () => {
-		const tomorrow = new Date();
-		tomorrow.setDate(tomorrow.getDate() + 1);
-		const yyyy = tomorrow.getFullYear();
-		const mm = String(tomorrow.getMonth() + 1).padStart(2, "0");
-		const dd = String(tomorrow.getDate()).padStart(2, "0");
-
-		setRequestDate(`${yyyy}-${mm}-${dd}`);
-		setEndDate(`${yyyy}-${mm}-${dd}`);
-		setStartHour("08:00");
-		setEndHour("11:00");
+	// Thời điểm bắt đầu / kết thúc từ input datetime-local (theo giờ trình duyệt)
+	const parseLocalDateTime = (value) => {
+		if (!value) return null;
+		const dt = new Date(value);
+		return Number.isNaN(dt.getTime()) ? null : dt;
 	};
 
-	// Thời điểm bắt đầu / kết thúc theo giờ trình duyệt (ngày kết thúc mặc định = ngày bắt đầu)
-	const getStartDateTime = () => new Date(`${requestDate}T${startHour}:00`);
-	const getEndDateTime = () => new Date(`${endDate || requestDate}T${endHour}:00`);
+	const formatClockHHmm = (dt) =>
+		`${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
 
 	// Check if chosen time range is valid
 	const isTimeValid = () => {
-		if (!requestDate || !startHour || !endHour) return false;
-		return getEndDateTime() > getStartDateTime();
-	};
-
-	// Đổi ngày bắt đầu: ngày kết thúc đi theo nếu đang trùng ngày cũ hoặc sớm hơn ngày mới
-	const handleStartDateChange = (value) => {
-		if (!endDate || endDate === requestDate || endDate < value) {
-			setEndDate(value);
-		}
-		setRequestDate(value);
+		const start = parseLocalDateTime(startTime);
+		const end = parseLocalDateTime(endTime);
+		if (!start || !end) return false;
+		return end > start;
 	};
 
 	// Real-time summary text for date & time
 	const getTimeSummary = () => {
-		if (!requestDate || !startHour || !endHour) {
+		const startDateTime = parseLocalDateTime(startTime);
+		const endDateTime = parseLocalDateTime(endTime);
+		if (!startDateTime || !endDateTime) {
 			return { isError: false, text: "" };
 		}
-		const startDateTime = getStartDateTime();
-		const endDateTime = getEndDateTime();
 
 		if (endDateTime <= startDateTime) {
 			return {
@@ -176,12 +159,14 @@ export default function AccessRequestPage() {
 		const describeDay = (dt) =>
 			`${daysOfWeek[dt.getDay()] || ""}, ${String(dt.getDate()).padStart(2, "0")}/${String(dt.getMonth() + 1).padStart(2, "0")}/${dt.getFullYear()}`;
 		const sameDay = startDateTime.toDateString() === endDateTime.toDateString();
+		const startClock = formatClockHHmm(startDateTime);
+		const endClock = formatClockHHmm(endDateTime);
 
 		return {
 			isError: false,
 			text: sameDay
-				? `${describeDay(startDateTime)} · ${startHour} – ${endHour} (${durationStr})`
-				: `${describeDay(startDateTime)} ${startHour} → ${describeDay(endDateTime)} ${endHour} (${durationStr})`,
+				? `${describeDay(startDateTime)} · ${startClock} – ${endClock} (${durationStr})`
+				: `${describeDay(startDateTime)} ${startClock} → ${describeDay(endDateTime)} ${endClock} (${durationStr})`,
 		};
 	};
 
@@ -253,7 +238,6 @@ export default function AccessRequestPage() {
 
 	useEffect(() => {
 		loadAreas();
-		initDefaultTimes();
 	}, [loadAreas]);
 
 	useEffect(() => {
@@ -429,19 +413,20 @@ export default function AccessRequestPage() {
 			return;
 		}
 
-		if (!requestDate || !startHour || !endHour) {
-			setFormError("Vui lòng chọn đầy đủ ngày và khung thời gian");
+		const start = parseLocalDateTime(startTime);
+		const end = parseLocalDateTime(endTime);
+
+		if (!start || !end) {
+			setFormError("Vui lòng chọn đầy đủ thời gian bắt đầu và kết thúc");
 			return;
 		}
 
-		if (!isTimeValid()) {
+		if (end <= start) {
 			setFormError("Thời điểm kết thúc phải sau thời điểm bắt đầu");
 			return;
 		}
 
 		// A-07: kiểm "giờ bắt đầu ở quá khứ" để BE làm (ngưỡng theo cấu hình), lỗi hiện qua setFormError ở catch
-		const start = getStartDateTime();
-		const end = getEndDateTime();
 
 		let cleanMemberCodes = [];
 		if (requestType === "GROUP") {
@@ -509,7 +494,8 @@ export default function AccessRequestPage() {
 			setSelectedAreaId("");
 			setPurpose("");
 			setMemberList([]);
-			initDefaultTimes();
+			setStartTime("");
+			setEndTime("");
 
 			// Refresh history list and smooth scroll down
 			loadMyRequests(0, historyStatusFilter, historyAreaFilter);
@@ -554,8 +540,8 @@ export default function AccessRequestPage() {
 	// UX-03: lý do nút "Gửi yêu cầu" đang khoá — cùng điều kiện với isFormValid
 	const submitBlockers = [];
 	if (!selectedAreaId) submitBlockers.push("chọn khu vực cần truy cập");
-	if (!requestDate || !startHour || !endHour) {
-		submitBlockers.push("chọn ngày và khung giờ");
+	if (!startTime || !endTime) {
+		submitBlockers.push("chọn thời gian bắt đầu và kết thúc");
 	} else if (!isTimeValid()) {
 		submitBlockers.push("thời điểm kết thúc phải sau thời điểm bắt đầu");
 	}
@@ -760,56 +746,32 @@ export default function AccessRequestPage() {
 
 					{/* TRƯỜNG 3: Khung thời gian */}
 					<div className="arp-form-group">
-						<label className="arp-label">
+						<div className="arp-label">
 							<span>Khung thời gian truy cập</span>
 							<span className="arp-required">*</span>
-						</label>
-						<div className="arp-time-grid arp-time-grid--range">
+						</div>
+						<div className="arp-time-grid">
 							<div>
-								<label className="arp-sub-label" htmlFor="arp-start-date">Từ ngày</label>
-								<input
-									id="arp-start-date"
-									type="date"
-									className="arp-input"
-									value={requestDate}
-									onChange={(e) => handleStartDateChange(e.target.value)}
-									disabled={submitting}
-									required
-								/>
-							</div>
-							<div>
-								<label className="arp-sub-label" htmlFor="arp-start-time">Từ giờ</label>
+								<label className="arp-sub-label" htmlFor="arp-start-time">Bắt đầu</label>
 								<input
 									id="arp-start-time"
-									type="time"
+									type="datetime-local"
 									className="arp-input"
-									value={startHour}
-									onChange={(e) => setStartHour(e.target.value)}
+									value={startTime}
+									onChange={(e) => setStartTime(e.target.value)}
 									disabled={submitting}
 									required
 								/>
 							</div>
 							<div>
-								<label className="arp-sub-label" htmlFor="arp-end-date">Đến ngày</label>
-								<input
-									id="arp-end-date"
-									type="date"
-									className="arp-input"
-									value={endDate || requestDate}
-									min={requestDate || undefined}
-									onChange={(e) => setEndDate(e.target.value)}
-									disabled={submitting}
-									required
-								/>
-							</div>
-							<div>
-								<label className="arp-sub-label" htmlFor="arp-end-time">Đến giờ</label>
+								<label className="arp-sub-label" htmlFor="arp-end-time">Kết thúc</label>
 								<input
 									id="arp-end-time"
-									type="time"
+									type="datetime-local"
 									className="arp-input"
-									value={endHour}
-									onChange={(e) => setEndHour(e.target.value)}
+									value={endTime}
+									min={startTime || undefined}
+									onChange={(e) => setEndTime(e.target.value)}
 									disabled={submitting}
 									required
 								/>

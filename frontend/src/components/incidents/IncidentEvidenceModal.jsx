@@ -238,6 +238,12 @@ export default function IncidentEvidenceModal({
 
 	const parsedNotes = parseIncidentNotes(incident.resolutionNotes);
 	const handlerName = incident.resolvedByName || incident.claimedByName;
+	const handlerCode = incident.resolvedByName ? incident.resolvedByCode : incident.claimedByCode;
+	const handlerDisplay = handlerName
+		? handlerCode
+			? `${handlerName} (${handlerCode})`
+			: handlerName
+		: null;
 	const statusMeta = STATUS_BADGE_META[incident.status] || {
 		label: incident.status || "—",
 		variant: "neutral",
@@ -504,14 +510,14 @@ export default function IncidentEvidenceModal({
 							</div>
 							{(parsedNotes.reason ||
 								parsedNotes.extraLines.length > 0 ||
-								handlerName) && (
+								handlerDisplay) && (
 								<div className="inc-evidence-meta-row">
 									<span className="inc-evidence-meta-label">Ghi chú:</span>
 									<span className="inc-evidence-meta-val">
 										{[
 											parsedNotes.reason,
 											...parsedNotes.extraLines,
-											handlerName ? `Người xử lý: ${handlerName}` : null,
+											handlerDisplay ? `Người xử lý: ${handlerDisplay}` : null,
 										]
 											.filter(Boolean)
 											.join(" • ")}
