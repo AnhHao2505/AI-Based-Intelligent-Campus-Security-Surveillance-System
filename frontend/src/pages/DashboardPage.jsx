@@ -418,7 +418,7 @@ function CameraBadge({ cam }) {
 	);
 }
 
-function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel, manageFooterLabel }) {
+function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }) {
 	const cameras = useMemo(() => query.data?.content ?? [], [query.data?.content]);
 	const decommissioned = useMemo(
 		() => decommissionedQuery?.data?.content ?? [],
@@ -516,12 +516,6 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel, 
 					})}
 				</ul>
 				</div>
-				{manageLink && (
-					<Link to={manageLink} className="camera-area-footer">
-						{manageFooterLabel}
-						<ArrowRight size={13} aria-hidden="true" />
-					</Link>
-				)}
 			</>
 		);
 	}
@@ -1072,7 +1066,7 @@ export default function DashboardPage() {
 		{
 			id: "access-volume",
 			visible: canSeeSecurityStats,
-			label: `Lượt ra vào (${rangeLabel.toLowerCase()})`,
+			label: `Lượt vào khu vực ghi nhận (${rangeLabel.toLowerCase()})`,
 			hint: DASHBOARD_HINTS.kpi.accessVolume,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(totalAccessInRange),
 			subtext:
@@ -1125,10 +1119,6 @@ export default function DashboardPage() {
 	const currentDateStr = format(new Date(), "EEEE, dd/MM/yyyy", { locale: vi });
 	const cameraManageLink = role === ROLES.GUARD ? "/guard" : isAreaAuthorized ? "/admin/areas" : null;
 	const cameraManageLabel = role === ROLES.GUARD ? "Mở trung tâm" : "Quản lý camera";
-	const cameraManageFooterLabel =
-		role === ROLES.GUARD
-			? "Xem toàn bộ camera ở Trung tâm Giám sát"
-			: "Xem toàn bộ camera ở Quản lý camera";
 	const subtitleRange = stats ? formatRange(stats.from, stats.to) : "";
 
 	const operationsDrawer =
@@ -1222,7 +1212,6 @@ export default function DashboardPage() {
 							decommissionedQuery={decommissionedCameraQuery}
 							manageLink={cameraManageLink}
 							manageLabel={cameraManageLabel}
-							manageFooterLabel={cameraManageFooterLabel}
 						/>
 						{role === ROLES.GUARD ? (
 							<RecentIncidentsPanel

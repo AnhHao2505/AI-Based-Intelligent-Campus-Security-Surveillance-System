@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
 	Users,
@@ -92,6 +92,67 @@ export default function AreaListView({
 	const [searchFilter, setSearchFilter] = useState("");
 	const [selectedLevelFilter, setSelectedLevelFilter] = useState("ALL");
 	const [collapsedSections, setCollapsedSections] = useState({});
+	const sidebarContentRef = useRef(null);
+	const prevSelectedAreaIdRef = useRef(selectedAreaId);
+	const pendingScrollAreaIdRef = useRef(null);
+
+	// Khi selectedAreaId thay đổi (ví dụ click phòng trên bản đồ), tự mở section tương ứng và đánh dấu cần cuộn tới
+	useEffect(() => {
+		if (selectedAreaId == null || showDeactivated) {
+			prevSelectedAreaIdRef.current = selectedAreaId;
+			pendingScrollAreaIdRef.current = null;
+			return;
+		}
+		if (prevSelectedAreaIdRef.current === selectedAreaId) return;
+		prevSelectedAreaIdRef.current = selectedAreaId;
+
+		const targetArea = floorAreas.find((a) => a.id === selectedAreaId);
+		if (!targetArea) return;
+
+		pendingScrollAreaIdRef.current = selectedAreaId;
+
+		if (selectedLevelFilter !== "ALL") {
+			const matchesLevel = LEVEL_SECTIONS.some(
+				(sec) => sec.levelNumber === selectedLevelFilter && sec.filter(targetArea),
+			);
+			if (!matchesLevel) {
+				setSelectedLevelFilter("ALL");
+			}
+		}
+
+		const matchedSection = LEVEL_SECTIONS.find((sec) => sec.filter(targetArea));
+		const sectionKey = matchedSection ? matchedSection.key : "OTHER";
+		setCollapsedSections((prev) =>
+			prev[sectionKey] ? { ...prev, [sectionKey]: false } : prev,
+		);
+	}, [selectedAreaId, showDeactivated, floorAreas, selectedLevelFilter]);
+
+	// Cuộn danh sách bên trái tới khu vực đang chọn sau khi section/filter đã cập nhật trong DOM
+	useEffect(() => {
+		const targetId = pendingScrollAreaIdRef.current;
+		if (targetId == null || showDeactivated) return;
+
+		const container = sidebarContentRef.current;
+		if (!container) return;
+
+		const selector = `[data-area-id="${CSS.escape(String(targetId))}"]`;
+		const row = container.querySelector(selector);
+		if (!row) {
+			if (searchFilter.trim()) {
+				pendingScrollAreaIdRef.current = null;
+			}
+			return;
+		}
+
+		pendingScrollAreaIdRef.current = null;
+		const containerRect = container.getBoundingClientRect();
+		const rowRect = row.getBoundingClientRect();
+		const isVisible =
+			rowRect.top >= containerRect.top && rowRect.bottom <= containerRect.bottom;
+		if (!isVisible) {
+			row.scrollIntoView({ behavior: "smooth", block: "center" });
+		}
+	}, [selectedAreaId, showDeactivated, collapsedSections, selectedLevelFilter, searchFilter, floorAreas]);
 
 	// Đếm số lượng khu vực theo từng cấp độ bảo mật cho thanh pill bộ lọc
 	const levelCounts = useMemo(() => {
@@ -150,6 +211,7 @@ export default function AreaListView({
 		return (
 			<div
 				key={area.id}
+				data-area-id={area.id}
 				className={`zone-item-row ${isSelected ? "zone-item-row--selected" : ""}`}
 			>
 				<button
@@ -427,7 +489,7 @@ export default function AreaListView({
 			)}
 
 			{/* 3. Nội dung danh sách: Đang hoạt động hoặc Đã vô hiệu hóa */}
-			<div className="zone-sidebar-content">
+			<div className="zone-sidebar-content" ref={sidebarContentRef}>
 				{showDeactivated && isAdmin ? (
 					/* Danh sách khu vực đã vô hiệu hóa */
 					<div className="zone-deactivated-list">
