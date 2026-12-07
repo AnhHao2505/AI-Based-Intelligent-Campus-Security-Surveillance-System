@@ -893,7 +893,33 @@ class _IncidentListScreenState extends State<IncidentListScreen>
 
                 const SizedBox(height: 14),
 
-                // 6. Action buttons
+                // 6. Action buttons (tách nhãn trạng thái ca trực ra dòng riêng để không bị cắt chữ trên màn hình nhỏ)
+                if (isPending && (isClaimLocked || !canClaimByShift))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.lock_clock_outlined,
+                          size: 14,
+                          color: AppColors.txtSecondary(context),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            isClaimLocked
+                                ? 'Đang mời bảo vệ khác'
+                                : 'Cần nhận ca trực',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.txtSecondary(context),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
                 Row(
                   children: [
                     // Nút xem vị trí trên Bản đồ
@@ -919,37 +945,6 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                     ),
 
                     const Spacer(),
-
-                    // K8: sự cố đang mời bảo vệ khác (STEP1) hoặc chưa nhận ca trực → nhãn cạnh nút tiếp nhận
-                    if (isPending && (isClaimLocked || !canClaimByShift))
-                      Flexible(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.lock_clock_outlined,
-                                size: 14,
-                                color: AppColors.txtSecondary(context),
-                              ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  isClaimLocked
-                                      ? 'Đang mời bảo vệ khác'
-                                      : 'Cần nhận ca trực',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: AppColors.txtSecondary(context),
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
 
                     // Nút tiếp nhận hoặc giải quyết
                     if (isPending)
