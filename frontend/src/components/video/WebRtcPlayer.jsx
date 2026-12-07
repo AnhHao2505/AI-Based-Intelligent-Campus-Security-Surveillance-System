@@ -1300,12 +1300,14 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 			{/* Thanh OSD Phía Trên */}
 			<div className="cctv-osd-top-bar">
 				<div className="cctv-osd-top-left">
-					<span
-						className="cctv-spec-code"
-						title={displayLabel || displayCamCode || "Không xác định"}
-					>
-						{displayLabel || displayCamCode || "Không xác định"}
-					</span>
+					{displayLabel !== "" && (
+						<span
+							className="cctv-spec-code"
+							title={displayLabel || displayCamCode || "Không xác định"}
+						>
+							{displayLabel || displayCamCode || "Không xác định"}
+						</span>
+					)}
 					{floorCode && (() => {
 						const floorLabel =
 							floorCode === "G"

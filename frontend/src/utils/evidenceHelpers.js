@@ -33,6 +33,38 @@ export function toLocalYyyyMmDd(ms) {
 }
 
 /**
+ * Định dạng nhãn Camera cho modal bằng chứng sự cố, tránh lặp mã camera (vd: CAM-0001 (CAM-0001) hoặc Camera-0001 (CAM-0001)).
+ */
+export function formatIncidentCameraDisplay(cameraName, cameraCode) {
+	const name = String(cameraName || "").trim();
+	const code = String(cameraCode || "").trim();
+	if (!code) return name || "—";
+	if (!name) return code;
+
+	const upperName = name.toUpperCase();
+	const upperCode = code.toUpperCase();
+	if (
+		upperName === upperCode ||
+		upperName === "CAMERA GIÁM SÁT" ||
+		upperName === "KHU VỰC CAMERA"
+	) {
+		return code;
+	}
+
+	const normName = upperName.replace(/^CAMERA[-_\s]*/, "").replace(/^CAM[-_\s]*/, "");
+	const normCode = upperCode.replace(/^CAM[-_\s]*/, "");
+	if (normName && normName === normCode) {
+		return code;
+	}
+
+	if (upperName.includes(upperCode)) {
+		return name;
+	}
+
+	return `${name} (${code})`;
+}
+
+/**
  * Tìm bản ghi video MP4 khớp thời điểm sự cố (ưu tiên đoạn phủ đúng detectedAt và loại SECURITY_EVENT).
  */
 export function findMatchingRecording(recordings, detectedAtMs) {
