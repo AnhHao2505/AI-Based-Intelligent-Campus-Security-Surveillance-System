@@ -71,11 +71,9 @@ import {
 	vnDateTimeParts,
 	writeSocClearedBefore,
 } from "../utils/dashboardHelpers";
-import { formatDateTime, formatRange } from "../utils/formatDateTime";
+import { formatDateTime } from "../utils/formatDateTime";
 import { TARGET_TYPE_LABELS, getActionLabel, renderSystemActor } from "../utils/auditLabels";
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusTabs } from "../components/ui";
-import InfoHint from "../components/common/InfoHint";
-import { DASHBOARD_HINTS } from "../constants/dashboardHints";
 import "../styles/DashboardPage.css";
 
 const RECENT_ACTIVITY_SIZE = 5;
@@ -103,7 +101,6 @@ const ACCESS_RESULT_FILL = {
 
 const ACCESS_RESULT_CODES = CANONICAL_ACCESS_RESULTS;
 const byAccessResultOrder = (item) => ACCESS_RESULT_CODES.indexOf(item?.dataKey);
-const percentFormat = new Intl.NumberFormat("vi-VN", { style: "percent", maximumFractionDigits: 1 });
 const numberFormat = new Intl.NumberFormat("vi-VN");
 const totalOf = (page) => (typeof page?.totalElements === "number" ? page.totalElements : null);
 
@@ -131,7 +128,7 @@ function KpiRing({ percent, color }) {
 	);
 }
 
-function DashboardPanel({ icon: Icon, title, subtitle, hint, action, className, children }) {
+function DashboardPanel({ icon: Icon, title, subtitle, action, className, children }) {
 	return (
 		<section className={className ? `dash-card ${className}` : "dash-card"}>
 			<header className="dash-card__header">
@@ -142,7 +139,6 @@ function DashboardPanel({ icon: Icon, title, subtitle, hint, action, className, 
 					<div>
 						<h2 className="dash-card__title">
 							{title}
-							{hint && <InfoHint text={hint} label={`Giải thích: ${title}`} className="dash-card__hint" />}
 						</h2>
 						{subtitle && <p className="dash-card__subtitle">{subtitle}</p>}
 					</div>
@@ -154,7 +150,7 @@ function DashboardPanel({ icon: Icon, title, subtitle, hint, action, className, 
 	);
 }
 
-function AccessResultsPanel({ days, rangeLabel, subtitleRange }) {
+function AccessResultsPanel({ days, rangeLabel }) {
 	const rows = days.map((d) => ({
 		date: d.date,
 		label: format(parseISO(d.date), "dd/MM"),
@@ -168,12 +164,11 @@ function AccessResultsPanel({ days, rangeLabel, subtitleRange }) {
 	return (
 		<DashboardPanel
 			icon={ChartColumnStacked}
-			hint={DASHBOARD_HINTS.panel.accessTrend}
-			title={`Xu hướng ra vào & cảnh báo (${rangeLabel})`}
+			title={`Xu hướng vào khu vực & cảnh báo (${rangeLabel})`}
 			subtitle={
 				total > 0
-					? `${numberFormat.format(total)} lượt nhận diện · ${subtitleRange}`
-					: subtitleRange || "Chia theo kết quả kiểm soát"
+					? `${numberFormat.format(total)} lượt nhận diện`
+					: "Chia theo kết quả kiểm soát"
 			}
 		>
 			{total === 0 ? (
@@ -237,8 +232,6 @@ function AccessResultsPanel({ days, rangeLabel, subtitleRange }) {
 function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRetry, isFetching }) {
 	const byStatus = stats?.incidentsByStatus ?? {};
 	const areas = stats?.topAreas ?? [];
-	const rate = stats?.dismissedRate;
-	const resolvedCount = stats?.resolvedCount ?? 0;
 
 	const donutRows = INCIDENT_STATUS_DONUT.map((item) => ({
 		...item,
@@ -349,13 +342,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 	return (
 		<DashboardPanel
 			icon={MapPinned}
-			hint={DASHBOARD_HINTS.panel.incidentBreakdown}
 			title="Phân bổ sự cố & Khu vực rủi ro"
-			subtitle={
-				typeof rate === "number"
-					? `Tỉ lệ bác bỏ: ${percentFormat.format(rate)} (${resolvedCount} đã kết luận)`
-					: "Theo dõi trạng thái và điểm nóng"
-			}
 		>
 			{body}
 		</DashboardPanel>
@@ -424,8 +411,6 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }
 		() => decommissionedQuery?.data?.content ?? [],
 		[decommissionedQuery?.data?.content],
 	);
-	// Số ở tiêu đề chỉ tính camera ACTIVE; camera ngừng sử dụng chỉ để vẽ ô xám.
-	const total = totalOf(query.data) ?? cameras.length;
 
 	// Thứ tự dòng: khu vực -> hành lang (theo tòa) -> camera chưa gán khu vực (gom theo tòa).
 	// Camera CORRIDOR không gán khu vực nên không có areaName; tên tòa lấy từ `building` của API danh sách camera.
@@ -524,9 +509,7 @@ function CameraAreaPanel({ query, decommissionedQuery, manageLink, manageLabel }
 		<DashboardPanel
 			icon={Camera}
 			className="camera-area-card"
-			hint={DASHBOARD_HINTS.panel.cameraAreas}
 			title="Camera khu vực"
-			subtitle={`${total} camera đang bật trong cấu hình`}
 			action={
 				manageLink ? (
 					<Link to={manageLink} className="dash-card__link">
@@ -608,7 +591,6 @@ function RecentIncidentsPanel({
 	return (
 		<DashboardPanel
 			icon={Siren}
-			hint={DASHBOARD_HINTS.panel.recentIncidents}
 			title="Sự cố mới nhất"
 			subtitle={
 				summary.total > 0
@@ -810,7 +792,6 @@ function TabbedOperationsDrawer({
 	return (
 		<DashboardPanel
 			icon={currentLink?.icon ?? History}
-			hint={DASHBOARD_HINTS.panel.operations}
 			title="Nhật ký & Vận hành gần đây"
 			subtitle="Chuyển tab để xem nhanh 5 mục gần đây"
 			action={
@@ -1007,13 +988,11 @@ export default function DashboardPage() {
 			id: "cameras",
 			visible: role === ROLES.ADMIN,
 			label: "Camera trực tuyến",
-			hint: DASHBOARD_HINTS.kpi.cameras,
 			value: cameraQuery.isLoading
 				? "…"
 				: cameraList.length > 0
 					? `${onlineCameraCount}/${cameraList.length}`
 					: totalOf(cameraQuery.data) ?? "—",
-			subtext: `${cameraList.length - onlineCameraCount} ngoại tuyến · ${totalOf(cameraQuery.data) ?? cameraList.length} cấu hình`,
 			visual: (
 				<KpiRing
 					percent={cameraPct}
@@ -1025,12 +1004,11 @@ export default function DashboardPage() {
 			id: "incidents",
 			visible: canCountIncidents,
 			label: "Sự cố đang mở",
-			hint: role === ROLES.GUARD ? DASHBOARD_HINTS.kpi.incidentsOpenGuard : DASHBOARD_HINTS.kpi.incidentsOpen,
 			value: incidentQuery.isLoading ? "…" : activeIncidentsCount ?? "—",
 			badge:
 				incidentSummary.criticalCount > 0
 					? { text: `${incidentSummary.criticalCount} Nghiêm trọng`, tone: "danger" }
-					: { text: "Ổn định", tone: "success" },
+					: null,
 			subtext: `Tổng ${incidentSummary.total} ghi nhận trong hệ thống`,
 			visual: (
 				<span
@@ -1046,12 +1024,11 @@ export default function DashboardPage() {
 			id: "stats-incidents",
 			visible: !canCountIncidents && canSeeSecurityStats,
 			label: `Sự cố (${rangeLabel.toLowerCase()})`,
-			hint: DASHBOARD_HINTS.kpi.incidentsInRange,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(statsIncidentTotal),
 			badge:
 				statsPendingCount > 0
 					? { text: `${statsPendingCount} Chưa xong`, tone: "danger" }
-					: { text: "Ổn định", tone: "success" },
+					: null,
 			subtext: `${statsByStatus.NEW ?? 0} chờ xử lý · ${statsByStatus.CLAIMED ?? 0} đang xử lý`,
 			visual: (
 				<span
@@ -1067,7 +1044,6 @@ export default function DashboardPage() {
 			id: "access-volume",
 			visible: canSeeSecurityStats,
 			label: `Lượt vào khu vực ghi nhận (${rangeLabel.toLowerCase()})`,
-			hint: DASHBOARD_HINTS.kpi.accessVolume,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(totalAccessInRange),
 			subtext:
 				totalAccessInRange > 0
@@ -1083,7 +1059,6 @@ export default function DashboardPage() {
 			id: "recordings-kpi",
 			visible: !canSeeSecurityStats && canSeeRecordings,
 			label: "Video ghi hình",
-			hint: DASHBOARD_HINTS.kpi.recordings,
 			value: recordingsQuery.isLoading ? "…" : recordingSummary.total,
 			subtext: `${recordingSummary.securityCount} sự kiện · ${recordingSummary.normalCount} định kỳ`,
 			visual: (
@@ -1096,7 +1071,6 @@ export default function DashboardPage() {
 			id: "guard-roster",
 			visible: canSeeGuardRoster,
 			label: "Bảo vệ trực ca",
-			hint: role === ROLES.GUARD ? DASHBOARD_HINTS.kpi.guardRosterGuard : DASHBOARD_HINTS.kpi.guardRoster,
 			value: guardRosterQuery.isLoading || (role === ROLES.GUARD && myShiftsQuery.isLoading) ? "…" : `${guardSummary.onDutyCount}/${guardSummary.totalGuards}`,
 			subtext: `Trên tổng số ${guardSummary.totalGuards} nhân sự bảo vệ`,
 			visual: <KpiRing percent={guardCoveragePct} color="#034ea2" />,
@@ -1105,7 +1079,6 @@ export default function DashboardPage() {
 			id: "accounts",
 			visible: canCountAccounts && !canSeeGuardRoster,
 			label: "Tài khoản & Khu vực",
-			hint: DASHBOARD_HINTS.kpi.accounts,
 			value: normalAccountQuery.isLoading || staffAccountQuery.isLoading ? "…" : accountCount ?? "—",
 			subtext: `${normalCount ?? "—"} người dùng · ${staffCount ?? "—"} cán bộ · ${areaCount ?? "—"} khu`,
 			visual: (
@@ -1119,7 +1092,6 @@ export default function DashboardPage() {
 	const currentDateStr = format(new Date(), "EEEE, dd/MM/yyyy", { locale: vi });
 	const cameraManageLink = role === ROLES.GUARD ? "/guard" : isAreaAuthorized ? "/admin/areas" : null;
 	const cameraManageLabel = role === ROLES.GUARD ? "Mở trung tâm" : "Quản lý camera";
-	const subtitleRange = stats ? formatRange(stats.from, stats.to) : "";
 
 	const operationsDrawer =
 		role === ROLES.GUARD ? null : (
@@ -1168,7 +1140,6 @@ export default function DashboardPage() {
 							<div className="kpi-card__content">
 								<div className="kpi-card__label-row">
 									<span className="kpi-card__label">{card.label}</span>
-									<InfoHint text={card.hint} label={`Giải thích: ${card.label}`} />
 								</div>
 								<div className="kpi-card__value-row">
 									<span className="kpi-card__value">{card.value}</span>
@@ -1178,7 +1149,7 @@ export default function DashboardPage() {
 										</span>
 									)}
 								</div>
-								<span className="kpi-card__subtext">{card.subtext}</span>
+								{card.subtext && <span className="kpi-card__subtext">{card.subtext}</span>}
 							</div>
 							<div className="kpi-card__visual">{card.visual}</div>
 						</article>
@@ -1191,7 +1162,6 @@ export default function DashboardPage() {
 						<AccessResultsPanel
 							days={stats?.accessResultsByDay ?? []}
 							rangeLabel={rangeLabel}
-							subtitleRange={subtitleRange}
 						/>
 						<IncidentBreakdownAndRiskPanel
 							stats={stats}

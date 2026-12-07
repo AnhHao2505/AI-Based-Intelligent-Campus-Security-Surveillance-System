@@ -86,9 +86,7 @@
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--theme-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
 }
 
 .kpi-card__value-row {
