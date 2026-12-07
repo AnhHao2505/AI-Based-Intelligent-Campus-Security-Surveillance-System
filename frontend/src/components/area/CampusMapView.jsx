@@ -3402,7 +3402,7 @@ export default function CampusMapView({
 											<span>Đang tạo...</span>
 										</>
 									) : (
-										"Tạo khu vực"
+										"Xác nhận"
 									)}
 								</button>
 							</div>
