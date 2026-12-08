@@ -188,11 +188,16 @@ export default function IncidentHistoryPage({
 			render: (v, record) => {
 				const placeholder = placeholderUserCodeLabel(v);
 				if (!v || placeholder) {
+					const isObjectIncident =
+						String(record.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
+					const fallbackText =
+						record.subjectFullName || placeholder || (isObjectIncident ? null : "Người lạ");
+					if (!fallbackText) {
+						return <span className="ahp-muted">—</span>;
+					}
 					return (
 						<span className="ahp-person">
-							<span className="ahp-person__placeholder">
-								{record.subjectFullName || placeholder || "Người lạ"}
-							</span>
+							<span className="ahp-person__placeholder">{fallbackText}</span>
 						</span>
 					);
 				}
