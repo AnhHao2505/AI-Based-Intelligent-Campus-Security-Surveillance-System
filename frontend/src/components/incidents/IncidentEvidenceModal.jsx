@@ -231,9 +231,11 @@ export default function IncidentEvidenceModal({
 		incident.building ||
 		"—";
 	const placeholderSubject = placeholderUserCodeLabel(incident.subjectUserCode);
+	const isObjectIncident =
+		String(incident.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
 	const subjectDisplay =
 		!incident.subjectUserCode || placeholderSubject
-			? incident.subjectFullName || placeholderSubject || "Người lạ"
+			? incident.subjectFullName || placeholderSubject || (isObjectIncident ? "—" : "Người lạ")
 			: incident.subjectFullName
 				? `${incident.subjectUserCode} — ${incident.subjectFullName}`
 				: incident.subjectUserCode;
