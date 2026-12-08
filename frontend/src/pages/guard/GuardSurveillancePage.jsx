@@ -2650,7 +2650,7 @@ export function SecuritySurveillancePage() {
 																className="soc-resolved-label"
 																title="Sự cố đã được bảo vệ giải quyết tại hiện trường"
 															>
-																<CheckCircle2 size={12} /> Hiện trường đã đóng
+																<CheckCircle2 size={12} /> Sự cố đã đóng
 															</span>
 														) : status === "CLAIMED" ? (
 															<div className="soc-action-group">
