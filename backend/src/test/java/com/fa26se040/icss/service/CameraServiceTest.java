@@ -623,6 +623,7 @@ class CameraServiceTest {
 
         when(mockMqtt.isConnected()).thenReturn(true);
         when(mockEdgeStatus.hasActiveOnlineEdge()).thenReturn(false);
+        when(mediaMtxService.isControlApiConfigured()).thenReturn(false);
         when(mediaMtxService.getLivePathStatuses()).thenReturn(null);
         lenient().when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera));
 
@@ -631,6 +632,39 @@ class CameraServiceTest {
         assertEquals(OperationalStatus.ONLINE, testCamera.getOperationalStatus());
         verify(cameraRepository, never()).save(any());
         verifyNoWorkerDisable(mockMqtt);
+    }
+
+    @Test
+    @DisplayName("Local: MEDIAMTX_API_URL có cấu hình nhưng gateway không phản hồi -> camera ONLINE sang OFFLINE + recordStatus, KHÔNG tắt worker, KHÔNG đổi stream_desired_enabled")
+    void syncLiveOperationalStatuses_gatewayConfiguredButUnreachable_marksOfflineWithoutDisablingWorker() {
+        EdgeMqttControlService mockMqtt = mock(EdgeMqttControlService.class);
+        EdgeStatusService mockEdgeStatus = mock(EdgeStatusService.class);
+        CameraHealthAlertService mockAlert = mock(CameraHealthAlertService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeMqttControlService", mockMqtt);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeStatusService", mockEdgeStatus);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "cameraHealthAlertService", mockAlert);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "aiServiceUrl", "http://ai-service:8000");
+
+        testCamera.setStatus(CameraStatus.ACTIVE);
+        testCamera.setOperationalStatus(OperationalStatus.ONLINE);
+        testCamera.setStreamDesiredEnabled(true);
+        testCamera.setUpdatedAt(java.time.OffsetDateTime.now().minusMinutes(5));
+
+        when(mockMqtt.isConnected()).thenReturn(true);
+        when(mockEdgeStatus.hasActiveOnlineEdge()).thenReturn(false);
+        when(mediaMtxService.isControlApiConfigured()).thenReturn(true);
+        when(mediaMtxService.getLivePathStatuses()).thenReturn(null);
+        when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera));
+
+        cameraService.syncLiveOperationalStatuses();
+
+        assertEquals(OperationalStatus.OFFLINE, testCamera.getOperationalStatus());
+        assertTrue(testCamera.isStreamDesiredEnabled());
+        verify(cameraRepository).save(argThat(c -> c.getOperationalStatus() == OperationalStatus.OFFLINE
+                && c.isStreamDesiredEnabled()));
+        verify(mockAlert).recordStatus(eq(testCamera), eq(OperationalStatus.ONLINE), eq(OperationalStatus.OFFLINE), any());
+        verifyNoWorkerDisable(mockMqtt);
+        verify(restTemplate, never()).postForObject(anyString(), any(), eq(Map.class));
     }
 
     @Test

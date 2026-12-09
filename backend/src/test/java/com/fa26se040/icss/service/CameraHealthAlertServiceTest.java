@@ -291,6 +291,7 @@ class CameraHealthAlertServiceTest {
 
         alphaCamera.setOperationalStatus(OperationalStatus.ONLINE);
         alphaCamera.setUpdatedAt(T0.minusMinutes(5));
+        when(mediaMtx.isControlApiConfigured()).thenReturn(true);
         when(mediaMtx.getLivePathStatuses()).thenReturn(null);
         when(camRepo.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(alphaCamera));
 

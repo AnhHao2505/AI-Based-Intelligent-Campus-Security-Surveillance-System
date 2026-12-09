@@ -234,6 +234,13 @@ public class MediaMtxService {
         UNAVAILABLE
     }
 
+    /**
+     * true khi đã cấu hình MEDIAMTX_API_URL (có gateway cục bộ để hỏi). Cloud mode để rỗng -> false.
+     */
+    public boolean isControlApiConfigured() {
+        return mediaMtxApiUrl != null && !mediaMtxApiUrl.isBlank();
+    }
+
     @SuppressWarnings("unchecked")
     public Map<String, Boolean> getLivePathStatuses() {
         if (mediaMtxApiUrl == null || mediaMtxApiUrl.isBlank()) {

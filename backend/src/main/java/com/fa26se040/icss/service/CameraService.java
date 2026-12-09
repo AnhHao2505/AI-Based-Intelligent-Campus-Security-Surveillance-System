@@ -289,12 +289,16 @@ public class CameraService {
             }
 
             java.util.Map<String, Boolean> liveStatuses = mediaMtxService.getLivePathStatuses();
-            if (liveStatuses == null) {
-                // Cloud mode (MEDIAMTX_API_URL rỗng) hoặc gateway không phản hồi, lại không có edge ONLINE:
-                // không có nguồn sự thật nào -> giữ nguyên trạng thái camera thay vì lật hàng loạt sang OFFLINE.
-                log.warn("⚠️ [Camera Sync] Không có edge ONLINE và không đọc được MediaMTX (MEDIAMTX_API_URL rỗng hoặc gateway không phản hồi) -> bỏ qua lượt đồng bộ, giữ nguyên trạng thái camera");
+            boolean gatewayUnreachable = (liveStatuses == null);
+            if (gatewayUnreachable && !mediaMtxService.isControlApiConfigured()) {
+                // (a) Cloud mode (MEDIAMTX_API_URL rỗng) và không có edge ONLINE: không có nguồn sự thật nào
+                // -> giữ nguyên trạng thái camera thay vì lật hàng loạt sang OFFLINE.
+                log.warn("⚠️ [Camera Sync] Không có edge ONLINE và MEDIAMTX_API_URL rỗng -> bỏ qua lượt đồng bộ, giữ nguyên trạng thái camera");
                 return;
             }
+            // (b) Gateway có cấu hình nhưng không phản hồi (MediaMTX cục bộ sập): giữ luật V151, camera ONLINE -> OFFLINE
+            // và báo Video Loss qua recordStatus. Vẫn chỉ đổi trạng thái hiển thị (không dừng AI worker, không đụng
+            // stream_desired_enabled, không publish enabled=false).
 
             List<Camera> activeCameras = cameraRepository
                     .findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE);
@@ -303,7 +307,7 @@ public class CameraService {
                 MediaMtxPathStatus mtxStatus = resolveMediaMtxPathStatus(cam.getCameraCode(), liveStatuses);
                 OperationalStatus currentStatus = cam.getOperationalStatus();
 
-                if (!mtxStatus.hasPath() && currentStatus == OperationalStatus.ONLINE) {
+                if (!gatewayUnreachable && !mtxStatus.hasPath() && currentStatus == OperationalStatus.ONLINE) {
                     if (reregisterMissingMediaMtxPath(cam)) {
                         cam.setUpdatedAt(now);
                         cameraRepository.save(cam);
