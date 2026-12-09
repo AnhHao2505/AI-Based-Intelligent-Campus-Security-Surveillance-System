@@ -139,6 +139,8 @@ public class CameraStreamLifecycleService {
                         mediaMtxService.deleteCameraPath(camera.getCameraCode() + "_main");
                     }
                     camera.setOperationalStatus(OperationalStatus.OFFLINE);
+                    // V168: bật stream thất bại (đã gửi enabled=false) -> ý định người dùng = tắt, khớp với broker
+                    camera.setStreamDesiredEnabled(false);
                     camera.setUpdatedAt(OffsetDateTime.now());
                     cameraRepository.save(camera);
                     log.warn("❌ [Cloud-Edge] Camera [{}] chưa có luồng video trên MediaMTX (state={}) -> rollback MQTT & giữ OFFLINE",
@@ -171,6 +173,8 @@ public class CameraStreamLifecycleService {
             if (readiness != MediaMtxService.PathReadinessState.READY) {
                 mediaMtxService.deleteCameraPath(camera.getCameraCode());
                 camera.setOperationalStatus(OperationalStatus.OFFLINE);
+                // V168: bật stream thất bại -> ý định người dùng = tắt
+                camera.setStreamDesiredEnabled(false);
                 camera.setUpdatedAt(OffsetDateTime.now());
                 cameraRepository.save(camera);
                 log.warn("❌ [MediaMTX] Camera [{}] chưa sẵn sàng sau khi kết nối RTSP (state={}) -> giữ OFFLINE",
@@ -403,7 +407,7 @@ public class CameraStreamLifecycleService {
                 }
 
                 syncedCount++;
-                if (cam.getOperationalStatus() == OperationalStatus.ONLINE && aiServiceUrl != null && !aiServiceUrl.isBlank()) {
+                if (cam.isStreamDesiredEnabled() && aiServiceUrl != null && !aiServiceUrl.isBlank()) {
                     try {
                         String streamStartUrl = aiServiceUrl + "/api/v1/stream/start";
                         String workerRtspUrl = hasSub
