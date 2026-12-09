@@ -53,6 +53,11 @@ public class Camera {
     @Column(name = "operational_status", nullable = false, length = 50)
     private OperationalStatus operationalStatus;
 
+    // V168: ý định bật stream của người dùng (bật stream thành công = true; ngắt / tắt / xoá = false).
+    // Job đồng bộ trạng thái và heartbeat edge KHÔNG được ghi cột này.
+    @Column(name = "stream_desired_enabled", nullable = false)
+    private boolean streamDesiredEnabled;
+
     @Column(name = "created_at")
     private OffsetDateTime createdAt;
 

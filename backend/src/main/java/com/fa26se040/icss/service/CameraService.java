@@ -263,8 +263,16 @@ public class CameraService {
     private static final long CLOUD_EDGE_STARTUP_GRACE_SECONDS = 40L;
 
     /**
+     * Mốc đầu tiên heartbeat edge báo camera mất kết nối (key: mã camera viết hoa). Camera đang ONLINE chỉ chuyển
+     * OFFLINE khi mất kết nối liên tục >= {@link ConfigKey#CAMERA_OFFLINE_CONFIRM_SECONDS}; nhận lại kết nối thì xoá mốc.
+     */
+    private final Map<String, OffsetDateTime> edgeDisconnectedSince = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
      * Tự động kiểm tra trạng thái luồng video từ MediaMTX (hoặc Edge Heartbeat ở chế độ Cloud-Edge)
      * và cập nhật operational_status cho các camera đang ACTIVE.
+     * Job này CHỈ cập nhật trạng thái hiển thị: không bao giờ tắt AI worker hay publish enabled=false.
+     * Tắt worker chỉ đến từ hành động người dùng (stream/stop, decommission, delete).
      */
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 15000)
     @Transactional
@@ -282,6 +290,15 @@ public class CameraService {
 
             java.util.Map<String, Boolean> liveStatuses = mediaMtxService.getLivePathStatuses();
             boolean gatewayUnreachable = (liveStatuses == null);
+            if (gatewayUnreachable && !mediaMtxService.isControlApiConfigured()) {
+                // (a) Cloud mode (MEDIAMTX_API_URL rỗng) và không có edge ONLINE: không có nguồn sự thật nào
+                // -> giữ nguyên trạng thái camera thay vì lật hàng loạt sang OFFLINE.
+                log.warn("⚠️ [Camera Sync] Không có edge ONLINE và MEDIAMTX_API_URL rỗng -> bỏ qua lượt đồng bộ, giữ nguyên trạng thái camera");
+                return;
+            }
+            // (b) Gateway có cấu hình nhưng không phản hồi (MediaMTX cục bộ sập): giữ luật V151, camera ONLINE -> OFFLINE
+            // và báo Video Loss qua recordStatus. Vẫn chỉ đổi trạng thái hiển thị (không dừng AI worker, không đụng
+            // stream_desired_enabled, không publish enabled=false).
 
             List<Camera> activeCameras = cameraRepository
                     .findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE);
@@ -314,11 +331,9 @@ public class CameraService {
 
                     if (newStatus == OperationalStatus.ONLINE) {
                         startAiStreamWorkerSafely(cam.getCameraCode());
-                    } else if (newStatus == OperationalStatus.OFFLINE) {
-                        // Chỉ dừng local AI worker tạm thời qua REST (nếu có); không ghi đè MQTT retained enabled=false
-                        // để livestream MediaMTX và Edge AI tự phục hồi khi luồng RTSP/AI quay lại.
-                        stopLocalAiWorkerViaRestSafely(cam.getCameraCode());
                     }
+                    // OFFLINE: chỉ cập nhật trạng thái hiển thị, không dừng AI worker (REST) và không ghi đè MQTT
+                    // retained enabled=false, để livestream MediaMTX và AI tự phục hồi khi luồng RTSP quay lại.
                 } else if (newStatus == OperationalStatus.ONLINE) {
                     ensureAiWorkerRunningIfNeeded(cam.getCameraCode());
                 }
@@ -374,6 +389,7 @@ public class CameraService {
         List<Camera> activeCameras = cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE);
         boolean mediaMtxFetched = false;
         Map<String, Boolean> liveStatuses = null;
+        int confirmSeconds = -1;
 
         for (Camera cam : activeCameras) {
             String code = cam.getCameraCode() != null ? cam.getCameraCode().trim().toUpperCase(Locale.ROOT) : "";
@@ -412,6 +428,24 @@ public class CameraService {
                 } else {
                     newStatus = OperationalStatus.OFFLINE;
                 }
+            }
+
+            if (currentStatus == OperationalStatus.ONLINE && newStatus == OperationalStatus.OFFLINE) {
+                // Chỉ chuyển OFFLINE khi edge báo mất kết nối liên tục >= CAMERA_OFFLINE_CONFIRM_SECONDS
+                if (confirmSeconds < 0) {
+                    confirmSeconds = systemConfigService.getIntWithinBounds(ConfigKey.CAMERA_OFFLINE_CONFIRM_SECONDS);
+                }
+                OffsetDateTime since = edgeDisconnectedSince.computeIfAbsent(code, k -> now);
+                long disconnectedSeconds = java.time.Duration.between(since, now).getSeconds();
+                if (disconnectedSeconds < confirmSeconds) {
+                    newStatus = OperationalStatus.ONLINE;
+                    log.debug("[Cloud-Edge Sync] Camera [{}] mất kết nối {}s < {}s, giữ ONLINE chờ xác nhận",
+                            cam.getCameraCode(), disconnectedSeconds, confirmSeconds);
+                } else {
+                    edgeDisconnectedSince.remove(code);
+                }
+            } else {
+                edgeDisconnectedSince.remove(code);
             }
 
             if (currentStatus != newStatus) {
@@ -632,6 +666,7 @@ public class CameraService {
 
         camera.setStatus(CameraStatus.DECOMMISSIONED);
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
+        camera.setStreamDesiredEnabled(false);
 
         Camera saved = cameraRepository.save(camera);
         notifyAiCacheRefreshAfterCommit();
@@ -664,6 +699,7 @@ public class CameraService {
 
         camera.setStatus(CameraStatus.DECOMMISSIONED);
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
+        camera.setStreamDesiredEnabled(false);
         camera.setDeletedAt(OffsetDateTime.now());
 
         Camera saved = cameraRepository.save(camera);

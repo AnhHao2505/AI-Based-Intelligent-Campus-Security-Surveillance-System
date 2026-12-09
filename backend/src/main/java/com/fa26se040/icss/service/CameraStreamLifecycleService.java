@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import com.fa26se040.icss.config.AiServiceRestTemplate;
 
@@ -138,6 +139,8 @@ public class CameraStreamLifecycleService {
                         mediaMtxService.deleteCameraPath(camera.getCameraCode() + "_main");
                     }
                     camera.setOperationalStatus(OperationalStatus.OFFLINE);
+                    // V168: bật stream thất bại (đã gửi enabled=false) -> ý định người dùng = tắt, khớp với broker
+                    camera.setStreamDesiredEnabled(false);
                     camera.setUpdatedAt(OffsetDateTime.now());
                     cameraRepository.save(camera);
                     log.warn("❌ [Cloud-Edge] Camera [{}] chưa có luồng video trên MediaMTX (state={}) -> rollback MQTT & giữ OFFLINE",
@@ -170,6 +173,8 @@ public class CameraStreamLifecycleService {
             if (readiness != MediaMtxService.PathReadinessState.READY) {
                 mediaMtxService.deleteCameraPath(camera.getCameraCode());
                 camera.setOperationalStatus(OperationalStatus.OFFLINE);
+                // V168: bật stream thất bại -> ý định người dùng = tắt
+                camera.setStreamDesiredEnabled(false);
                 camera.setUpdatedAt(OffsetDateTime.now());
                 cameraRepository.save(camera);
                 log.warn("❌ [MediaMTX] Camera [{}] chưa sẵn sàng sau khi kết nối RTSP (state={}) -> giữ OFFLINE",
@@ -213,6 +218,7 @@ public class CameraStreamLifecycleService {
         }
 
         camera.setOperationalStatus(OperationalStatus.ONLINE);
+        camera.setStreamDesiredEnabled(true);
         camera.setUpdatedAt(OffsetDateTime.now());
         cameraRepository.save(camera);
         if (cameraHealthAlertService != null) {
@@ -269,6 +275,7 @@ public class CameraStreamLifecycleService {
         }
 
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
+        camera.setStreamDesiredEnabled(false);
         camera.setUpdatedAt(OffsetDateTime.now());
         Camera saved = cameraRepository.save(camera);
         Camera effective = saved != null ? saved : camera;
@@ -310,6 +317,63 @@ public class CameraStreamLifecycleService {
         }
     }
 
+    /**
+     * Gửi lại cấu hình stream retained enabled=true cho mọi camera ACTIVE mà người dùng đang muốn bật
+     * (stream_desired_enabled = true). Gọi khi một edge chuyển từ OFFLINE / chưa thấy sang ONLINE.
+     * Chạy sau commit của heartbeat nên cần transaction riêng (REQUIRES_NEW).
+     *
+     * @return số camera đã gửi lại cấu hình
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public int republishDesiredStreamConfigs() {
+        if (edgeMqttControlService == null || !edgeMqttControlService.isConnected()) {
+            return 0;
+        }
+        int count = 0;
+        List<Camera> cameras = cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE);
+        for (Camera cam : cameras) {
+            if (!cam.isStreamDesiredEnabled() || cam.getStreamConfiguration() == null) {
+                continue;
+            }
+            try {
+                CameraStreamConfiguration cfg = cam.getStreamConfiguration();
+                String mainRtspUrl = cameraService.buildRtspUrl(cfg);
+                if (mainRtspUrl == null || mainRtspUrl.isBlank()) {
+                    continue;
+                }
+                String subRtspUrl = cameraService.buildSubRtspUrl(cfg);
+                publishRetainedStreamConfig(cam, subRtspUrl, mainRtspUrl, true);
+                count++;
+            } catch (Exception ex) {
+                log.warn("⚠️ [Edge Reconnect] Không gửi lại được cấu hình stream cho camera [{}]: {}",
+                        cam.getCameraCode(), ex.getMessage());
+            }
+        }
+        log.info("📡 [Edge Reconnect] Đã gửi lại cấu hình stream retained enabled=true cho {} camera người dùng đang bật", count);
+        return count;
+    }
+
+    /** Publish cấu hình stream retained qua MQTT, cùng URL (sub/main) và ROI dùng khi khởi động. */
+    private void publishRetainedStreamConfig(Camera cam, String subRtspUrl, String mainRtspUrl, boolean enabled) {
+        boolean hasSub = (subRtspUrl != null && !subRtspUrl.isBlank());
+        if (hasSub) {
+            edgeMqttControlService.publishCameraStreamConfig(
+                    cam.getCameraCode(),
+                    subRtspUrl,
+                    mainRtspUrl,
+                    enabled,
+                    cam.getRoiGeometry()
+            );
+        } else {
+            edgeMqttControlService.publishCameraStreamConfig(
+                    cam.getCameraCode(),
+                    mainRtspUrl,
+                    enabled,
+                    cam.getRoiGeometry()
+            );
+        }
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     @Transactional(readOnly = true)
     public void autoSyncActiveCamerasOnStartup() {
@@ -337,27 +401,13 @@ public class CameraStreamLifecycleService {
                 }
 
                 if (edgeMqttControlService != null && edgeMqttControlService.isConnected()) {
-                    boolean active = cam.getOperationalStatus() == OperationalStatus.ONLINE;
-                    if (hasSub) {
-                        edgeMqttControlService.publishCameraStreamConfig(
-                                cam.getCameraCode(),
-                                subRtspUrl,
-                                mainRtspUrl,
-                                active,
-                                cam.getRoiGeometry()
-                        );
-                    } else {
-                        edgeMqttControlService.publishCameraStreamConfig(
-                                cam.getCameraCode(),
-                                mainRtspUrl,
-                                active,
-                                cam.getRoiGeometry()
-                        );
-                    }
+                    // V168: enabled theo ý định người dùng, không theo operational_status (camera đang mất tín hiệu
+                    // vẫn phải giữ enabled=true để edge tự chạy lại khi có hình).
+                    publishRetainedStreamConfig(cam, subRtspUrl, mainRtspUrl, cam.isStreamDesiredEnabled());
                 }
 
                 syncedCount++;
-                if (cam.getOperationalStatus() == OperationalStatus.ONLINE && aiServiceUrl != null && !aiServiceUrl.isBlank()) {
+                if (cam.isStreamDesiredEnabled() && aiServiceUrl != null && !aiServiceUrl.isBlank()) {
                     try {
                         String streamStartUrl = aiServiceUrl + "/api/v1/stream/start";
                         String workerRtspUrl = hasSub

@@ -168,4 +168,86 @@ class EdgeStatusServiceTest {
 
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> service.hasActiveOnlineEdge());
     }
+
+    @SuppressWarnings("unchecked")
+    private CameraStreamLifecycleService wireLifecycleMock() {
+        CameraStreamLifecycleService lifecycle = org.mockito.Mockito.mock(CameraStreamLifecycleService.class);
+        org.springframework.beans.factory.ObjectProvider<CameraStreamLifecycleService> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        org.mockito.Mockito.lenient().when(provider.getIfAvailable()).thenReturn(lifecycle);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "cameraStreamLifecycleServiceProvider", provider);
+        return lifecycle;
+    }
+
+    private static final String ONLINE_PAYLOAD = """
+            {"edge_id": "edge-cam-01", "status": "ONLINE",
+             "cameras": [{"camera_code": "CAM-001", "connected": true}]}
+            """;
+
+    @Test
+    @DisplayName("V168: edge OFFLINE -> ONLINE thì publish lại cấu hình stream cho camera muốn bật; heartbeat ONLINE kế tiếp không publish lặp")
+    void processHeartbeat_EdgeOfflineToOnline_RepublishesOnceOnly() {
+        CameraStreamLifecycleService lifecycle = wireLifecycleMock();
+        EdgeDeviceStatus existing = EdgeDeviceStatus.builder()
+                .edgeId("edge-cam-01")
+                .status("OFFLINE")
+                .lastSeen(OffsetDateTime.now().minusMinutes(2))
+                .build();
+        when(repository.findById("edge-cam-01")).thenReturn(Optional.of(existing));
+
+        // Nhịp 1: OFFLINE -> ONLINE
+        service.processHeartbeat("campus/edge/status/edge-cam-01", ONLINE_PAYLOAD);
+        assertEquals("ONLINE", existing.getStatus());
+        verify(lifecycle, org.mockito.Mockito.times(1)).republishDesiredStreamConfigs();
+
+        // Nhịp 2, 3: ONLINE -> ONLINE (vừa thấy) -> không publish thêm
+        service.processHeartbeat("campus/edge/status/edge-cam-01", ONLINE_PAYLOAD);
+        service.processHeartbeat("campus/edge/status/edge-cam-01", ONLINE_PAYLOAD);
+        verify(lifecycle, org.mockito.Mockito.times(1)).republishDesiredStreamConfigs();
+    }
+
+    @Test
+    @DisplayName("V168: edge chưa từng thấy gửi ONLINE lần đầu -> publish lại cấu hình stream")
+    void processHeartbeat_NewEdgeOnline_Republishes() {
+        CameraStreamLifecycleService lifecycle = wireLifecycleMock();
+        when(repository.findById("edge-cam-01")).thenReturn(Optional.empty());
+
+        service.processHeartbeat("campus/edge/status/edge-cam-01", ONLINE_PAYLOAD);
+
+        verify(lifecycle).republishDesiredStreamConfigs();
+    }
+
+    @Test
+    @DisplayName("V168: bản ghi còn ONLINE nhưng quá 90s không heartbeat (chưa bị checkOfflineEdges đánh dấu) -> coi như nối lại, publish lại")
+    void processHeartbeat_StaleOnlineRecord_Republishes() {
+        CameraStreamLifecycleService lifecycle = wireLifecycleMock();
+        EdgeDeviceStatus existing = EdgeDeviceStatus.builder()
+                .edgeId("edge-cam-01")
+                .status("ONLINE")
+                .lastSeen(OffsetDateTime.now().minusSeconds(120))
+                .build();
+        when(repository.findById("edge-cam-01")).thenReturn(Optional.of(existing));
+
+        service.processHeartbeat("campus/edge/status/edge-cam-01", ONLINE_PAYLOAD);
+
+        verify(lifecycle).republishDesiredStreamConfigs();
+    }
+
+    @Test
+    @DisplayName("V168: edge gửi OFFLINE (LWT) -> không publish lại")
+    void processHeartbeat_OfflineMessage_DoesNotRepublish() {
+        CameraStreamLifecycleService lifecycle = wireLifecycleMock();
+        EdgeDeviceStatus existing = EdgeDeviceStatus.builder()
+                .edgeId("edge-cam-01")
+                .status("ONLINE")
+                .lastSeen(OffsetDateTime.now().minusSeconds(5))
+                .build();
+        when(repository.findById("edge-cam-01")).thenReturn(Optional.of(existing));
+
+        service.processHeartbeat("campus/edge/status/edge-cam-01", """
+                {"edge_id": "edge-cam-01", "status": "OFFLINE"}
+                """);
+
+        verify(lifecycle, never()).republishDesiredStreamConfigs();
+    }
 }
