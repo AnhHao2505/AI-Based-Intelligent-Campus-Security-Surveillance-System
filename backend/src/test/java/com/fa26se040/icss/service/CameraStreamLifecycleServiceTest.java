@@ -231,6 +231,21 @@ class CameraStreamLifecycleServiceTest {
     }
 
     @Test
+    @DisplayName("Cloud-Edge: stopStream do người dùng bấm vẫn publish cấu hình retained enabled=false qua MQTT")
+    void stopStream_MqttConnected_StillPublishesEnabledFalse() {
+        camera.setOperationalStatus(OperationalStatus.ONLINE);
+        when(cameraRepository.findById(cameraId)).thenReturn(Optional.of(camera));
+        when(edgeMqttControlService.isConnected()).thenReturn(true);
+        when(edgeStatusService.hasActiveOnlineEdge()).thenReturn(true);
+
+        CameraStreamLifecycleResponse response = cameraStreamLifecycleService.stopStream(cameraId);
+
+        assertTrue(response.isSuccess());
+        assertEquals(OperationalStatus.OFFLINE, response.getOperationalStatus());
+        verify(edgeMqttControlService).publishCameraStreamConfig(eq("CAM-001"), eq(""), eq(false), any());
+    }
+
+    @Test
     @DisplayName("Phân tầng 2 (Idempotency): Gọi stopStream khi camera đã OFFLINE vẫn dọn dẹp và trả về thành công an toàn")
     void stopStream_AlreadyOffline_ShouldRemainIdempotent() {
         camera.setOperationalStatus(OperationalStatus.OFFLINE);

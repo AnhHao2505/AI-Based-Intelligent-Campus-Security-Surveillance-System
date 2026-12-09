@@ -548,6 +548,102 @@ class CameraServiceTest {
         verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), anyString(), eq(false), any());
     }
 
+    private void verifyNoWorkerDisable(EdgeMqttControlService mockMqtt) {
+        verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), nullable(String.class), eq(false), any());
+        verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), nullable(String.class), nullable(String.class), eq(false), any());
+        verify(restTemplate, never()).postForObject(contains("/api/v1/stream/stop"), any(), eq(Map.class));
+    }
+
+    @Test
+    @DisplayName("Cloud mode: không có edge ONLINE và không đọc được MediaMTX -> bỏ qua lượt đồng bộ, camera giữ ONLINE, không tắt worker")
+    void syncLiveOperationalStatuses_cloudModeNoEdgeOnlineMediaMtxUnavailable_skipsSyncAndNeverDisables() {
+        EdgeMqttControlService mockMqtt = mock(EdgeMqttControlService.class);
+        EdgeStatusService mockEdgeStatus = mock(EdgeStatusService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeMqttControlService", mockMqtt);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeStatusService", mockEdgeStatus);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "aiServiceUrl", "http://ai-service:8000");
+
+        testCamera.setStatus(CameraStatus.ACTIVE);
+        testCamera.setOperationalStatus(OperationalStatus.ONLINE);
+        testCamera.setUpdatedAt(java.time.OffsetDateTime.now().minusMinutes(5));
+
+        when(mockMqtt.isConnected()).thenReturn(true);
+        when(mockEdgeStatus.hasActiveOnlineEdge()).thenReturn(false);
+        when(mediaMtxService.getLivePathStatuses()).thenReturn(null);
+        lenient().when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera));
+
+        cameraService.syncLiveOperationalStatuses();
+
+        assertEquals(OperationalStatus.ONLINE, testCamera.getOperationalStatus());
+        verify(cameraRepository, never()).save(any());
+        verifyNoWorkerDisable(mockMqtt);
+    }
+
+    @Test
+    @DisplayName("Job đồng bộ (nhánh MediaMTX): camera chuyển OFFLINE nhưng KHÔNG gọi stream/stop tắt AI worker")
+    void syncLiveOperationalStatuses_mediaMtxNotReadyPastGrace_marksOfflineWithoutStoppingWorker() {
+        EdgeMqttControlService mockMqtt = mock(EdgeMqttControlService.class);
+        EdgeStatusService mockEdgeStatus = mock(EdgeStatusService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeMqttControlService", mockMqtt);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeStatusService", mockEdgeStatus);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "aiServiceUrl", "http://ai-service:8000");
+
+        testCamera.setStatus(CameraStatus.ACTIVE);
+        testCamera.setOperationalStatus(OperationalStatus.ONLINE);
+        testCamera.setUpdatedAt(java.time.OffsetDateTime.now().minusSeconds(60));
+
+        when(mockMqtt.isConnected()).thenReturn(true);
+        when(mockEdgeStatus.hasActiveOnlineEdge()).thenReturn(false);
+        when(mediaMtxService.formatPathName("CAM-001")).thenReturn("cam-001");
+        when(mediaMtxService.getLivePathStatuses()).thenReturn(Map.of("cam-001", false));
+        when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera));
+
+        cameraService.syncLiveOperationalStatuses();
+
+        assertEquals(OperationalStatus.OFFLINE, testCamera.getOperationalStatus());
+        verifyNoWorkerDisable(mockMqtt);
+    }
+
+    @Test
+    @DisplayName("Cloud-Edge: heartbeat báo connected=false lần đầu -> giữ ONLINE; liên tục >= CAMERA_OFFLINE_CONFIRM_SECONDS -> OFFLINE; không tắt worker")
+    void syncLiveOperationalStatuses_edgeReportsDisconnected_offlineOnlyAfterConfirmWindow() {
+        EdgeMqttControlService mockMqtt = mock(EdgeMqttControlService.class);
+        EdgeStatusService mockEdgeStatus = mock(EdgeStatusService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeMqttControlService", mockMqtt);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "edgeStatusService", mockEdgeStatus);
+        org.springframework.test.util.ReflectionTestUtils.setField(cameraService, "aiServiceUrl", "http://ai-service:8000");
+
+        testCamera.setStatus(CameraStatus.ACTIVE);
+        testCamera.setOperationalStatus(OperationalStatus.ONLINE);
+        testCamera.setUpdatedAt(java.time.OffsetDateTime.now().minusMinutes(5));
+
+        when(mockMqtt.isConnected()).thenReturn(true);
+        when(mockEdgeStatus.hasActiveOnlineEdge()).thenReturn(true);
+        when(mockEdgeStatus.getOnlineEdgeCameraStatuses()).thenReturn(Map.of("CAM-001", false));
+        when(mediaMtxService.getLivePathStatuses()).thenReturn(null);
+        when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera));
+        lenient().when(systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.CAMERA_OFFLINE_CONFIRM_SECONDS))
+                .thenReturn(20);
+
+        // Nhịp 1: lần đầu edge báo mất kết nối -> chưa đủ 20s, vẫn ONLINE
+        cameraService.syncLiveOperationalStatuses();
+        assertEquals(OperationalStatus.ONLINE, testCamera.getOperationalStatus());
+        verify(cameraRepository, never()).save(any());
+
+        // Giả lập mất kết nối đã kéo dài 25s (>= 20s): dời mốc bắt đầu mất kết nối về quá khứ
+        @SuppressWarnings("unchecked")
+        Map<String, java.time.OffsetDateTime> disconnectedSince = (Map<String, java.time.OffsetDateTime>)
+                org.springframework.test.util.ReflectionTestUtils.getField(cameraService, "edgeDisconnectedSince");
+        assertNotNull(disconnectedSince);
+        disconnectedSince.put("CAM-001", java.time.OffsetDateTime.now().minusSeconds(25));
+
+        // Nhịp 2: quá N giây -> OFFLINE
+        cameraService.syncLiveOperationalStatuses();
+        assertEquals(OperationalStatus.OFFLINE, testCamera.getOperationalStatus());
+        verify(cameraRepository).save(argThat(c -> c.getOperationalStatus() == OperationalStatus.OFFLINE));
+        verifyNoWorkerDisable(mockMqtt);
+    }
+
     @Test
     @DisplayName("F-08: upsertStreamConfig ném ERR_STREAM_005 (409) khi (host, port, mainStreamPath) đã bị camera ACTIVE khác sử dụng")
     void upsertStreamConfig_duplicateRtspEndpoint_throwsErrStream005() {
