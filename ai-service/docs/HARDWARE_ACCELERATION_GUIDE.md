@@ -36,16 +36,19 @@ Hệ thống **không hard-code** cấu hình của bất kỳ máy thử nghi�
 
 ### 3.1 Cảnh báo Xung đột Thư viện
 > [!CAUTION]
-> **Tuyệt đối KHÔNG cài đặt cùng lúc `onnxruntime` và `onnxruntime-gpu` trong cùng một môi trường Python / Docker container!**
-> Việc cài song song cả hai gói sẽ gây xung đột thư viện động (DLL/SO symbol collision), dẫn đến crash tiến trình bất ngờ hoặc vô hiệu hóa bộ tăng tốc CUDA.
+> **Tuyệt đối KHÔNG cài đặt cùng lúc `onnxruntime`, `onnxruntime-gpu` và `onnxruntime-directml` trong cùng một môi trường Python / Docker container!**
+> Các gói này dùng chung namespace `onnxruntime`; cài đè lên nhau sẽ gây xung đột thư viện động (DLL/SO symbol collision), dẫn đến crash tiến trình hoặc mất bộ tăng tốc phần cứng. Chọn **đúng 1 gói** phù hợp với máy:
+> - Máy có NVIDIA GPU (CUDA): `onnxruntime-gpu` (+ PyTorch CUDA)
+> - Máy Windows dùng Intel Iris Xe / AMD Radeon (không có CUDA): `onnxruntime-directml` (hoặc `onnxruntime-openvino` + `openvino`)
+> - Máy/Container chỉ dùng CPU: `onnxruntime`
 
-### 3.2 Cơ chế Tự động Chọn Provider (Auto-Fallback)
-Trong module trích xuất đặc trưng khuôn mặt ArcFace (`FaceEmbedder`), hệ thống tự động kiểm tra danh sách provider khả dụng:
-1. **Ưu tiên:** `CUDAExecutionProvider` nếu môi trường đã cài đặt `onnxruntime-gpu` và phát hiện GPU CUDA.
-2. **Fallback:** Tự động fallback về `CPUExecutionProvider` nếu không có GPU hoặc thiếu driver CUDA.
-3. **Logging minh bạch:** Ghi log rõ ràng provider thực tế đang được kích hoạt:
-   - `⚡ [FaceEmbedder] Kích hoạt GPU Acceleration qua ONNX CUDAExecutionProvider!`
-   - `💻 [FaceEmbedder] Sử dụng ONNX CPUExecutionProvider (CPU inference).`
+### 3.2 Cơ chế Tự động Chọn Provider & Chia tải Đa GPU (`hardware_accel.py`)
+Trong cả hai module ONNX (`FaceDetector` SCRFD và `FaceEmbedder` ArcFace), hệ thống tự động kiểm tra danh sách provider khả dụng theo thứ tự ưu tiên:
+1. **`CUDAExecutionProvider`** (NVIDIA GPU rời; nếu máy có `>= 2` GPU CUDA hoặc đặt `AI_DEVICE=0,1`, các `VideoPipeline` tự động chia tải round-robin qua từng `device_id`, mỗi GPU giữ đúng 1 phiên SCRFD + 1 phiên ArcFace dùng chung cho các camera thuộc GPU đó).
+2. **`OpenVINOExecutionProvider`** (Intel Iris Xe iGPU / Intel CPU; nếu cạnh file `yolo26n.pt` có sẵn thư mục export `yolo26n_openvino_model` và đã cài `openvino`, `HumanDetector` cũng tự chuyển sang OpenVINO `intel:gpu`).
+3. **`DmlExecutionProvider`** (DirectML DirectX 12 cho Intel Iris Xe / AMD / NVIDIA trên Windows; tự động tắt `enable_mem_pattern` và bật `ORT_SEQUENTIAL` để tương thích input động).
+4. **`CoreMLExecutionProvider`** (Apple Silicon macOS).
+5. **`CPUExecutionProvider`** (Fallback an toàn nếu không có GPU hoặc driver lỗi).
 
 ---
 
@@ -96,7 +99,7 @@ COPY config/ ./config/
 COPY models/ ./models/
 COPY yolo26n.pt* ./
 
-ENV AI_DEVICE=0
+ENV AI_DEVICE=auto
 ENV AI_HALF=true
 EXPOSE 8000
 

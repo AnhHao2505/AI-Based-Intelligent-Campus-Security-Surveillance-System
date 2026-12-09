@@ -1,7 +1,7 @@
 import logging
 import os
 import torch
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Union
 import numpy as np
 from ultralytics import YOLO
 from .entity import BoundingBox
@@ -9,6 +9,11 @@ from .entity import BoundingBox
 import tempfile
 import yaml
 from ..config import settings
+from ..utils.hardware_accel import (
+    allocate_worker_device,
+    resolve_yolo_model_and_device,
+    supports_fp16_on_device,
+)
 
 # Cấu hình ByteTrack riêng cho giám sát (ai-service/config/), tính theo vị trí file thay vì đường dẫn tuyệt đối của một máy
 _BYTETRACK_CONFIG_PATH = os.path.join(
@@ -82,7 +87,7 @@ class HumanDetector:
         self,
         model_path: str = "yolo26n.pt",
         conf_threshold: float = 0.35,
-        device: Optional[str] = None,
+        device: Optional[Union[str, int]] = None,
         analysis_fps: Optional[float] = None
     ):
         self.model_path = model_path
@@ -91,26 +96,54 @@ class HumanDetector:
         self.tracker_config = get_tracker_config_path(self.analysis_fps)
         self.track_buffer = compute_track_buffer(self.analysis_fps)
         
-        # Tự động phát hiện GPU rời (CUDA) hoặc fallback về CPU
-        if device is not None and device != "auto":
-            self.device = device
-        else:
-            if torch.cuda.is_available():
-                self.device = 0
-                gpu_name = torch.cuda.get_device_name(0)
-                logger.info(f"🚀 [HumanDetector] Phát hiện GPU rời: [{gpu_name}]. Kích hoạt suy luận YOLO26 trên CUDA.")
-            else:
-                self.device = "cpu"
-                logger.info("ℹ️ [HumanDetector] Không phát hiện CUDA GPU, sử dụng CPU.")
+        # Tự động phân bổ thiết bị suy luận (Multi-GPU CUDA round-robin / OpenVINO / MPS / CPU fallback)
+        cfg_device = getattr(settings, "AI_DEVICE", "auto")
+        explicit_cpu = (
+            (device is not None and str(device).strip().lower() == "cpu")
+            or (device is None and str(cfg_device).strip().lower() == "cpu")
+        )
+        resolved_dev, cuda_idx = allocate_worker_device(device)
+        eff_model_path, resolved_dev = resolve_yolo_model_and_device(
+            model_path, resolved_dev, explicit_cpu_requested=explicit_cpu
+        )
+        self.device = resolved_dev
 
-        self.half = bool(getattr(settings, "AI_HALF", False)) and (str(self.device).lower() != "cpu")
+        if cuda_idx is not None and torch.cuda.is_available():
+            try:
+                gpu_name = torch.cuda.get_device_name(cuda_idx)
+            except Exception:
+                gpu_name = f"CUDA:{cuda_idx}"
+            logger.info(
+                f"🚀 [HumanDetector] Phát hiện GPU rời #{cuda_idx}: [{gpu_name}]. Kích hoạt suy luận YOLO26 trên CUDA."
+            )
+        elif str(self.device).lower().startswith("intel:"):
+            logger.info(
+                f"🚀 [HumanDetector] Kích hoạt suy luận YOLO26 qua OpenVINO [{self.device}] ({eff_model_path})."
+            )
+        elif str(self.device).lower() == "mps":
+            logger.info("🚀 [HumanDetector] Kích hoạt suy luận YOLO26 trên Apple Silicon MPS.")
+        else:
+            logger.info("ℹ️ [HumanDetector] Không phát hiện CUDA GPU, sử dụng CPU.")
+
+        self.half = bool(getattr(settings, "AI_HALF", False)) and supports_fp16_on_device(self.device)
         if self.half:
             logger.info("⚡ [HumanDetector] Kích hoạt chế độ suy luận nửa chính xác (FP16/half) cho YOLO trên GPU.")
         else:
             logger.info("ℹ️ [HumanDetector] Chế độ suy luận FP32 chuẩn cho YOLO (AI_HALF=False).")
         self._precision_kwargs = self._build_precision_kwargs(self.half)
 
-        self.model = YOLO(model_path)
+        if eff_model_path != model_path:
+            try:
+                self.model = YOLO(eff_model_path)
+                self.model_path = eff_model_path
+            except Exception as ov_err:
+                logger.warning(
+                    f"⚠️ [HumanDetector] Không thể nạp model OpenVINO '{eff_model_path}': {ov_err}. Fallback về '{model_path}' trên CPU."
+                )
+                self.device = "cpu"
+                self.model = YOLO(model_path)
+        else:
+            self.model = YOLO(model_path)
 
     @staticmethod
     def _build_precision_kwargs(half: bool) -> dict:

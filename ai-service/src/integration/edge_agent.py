@@ -149,12 +149,8 @@ class EdgeMqttAgent:
                     "fps": fps,
                     "connected": connected
                 })
-        gpu = False
-        try:
-            import torch
-            gpu = torch.cuda.is_available()
-        except Exception:
-            gpu = False
+        from ..utils.hardware_accel import has_hardware_accelerator
+        gpu = has_hardware_accelerator()
 
         from ..core.entity import format_utc_iso_ms
         return {
