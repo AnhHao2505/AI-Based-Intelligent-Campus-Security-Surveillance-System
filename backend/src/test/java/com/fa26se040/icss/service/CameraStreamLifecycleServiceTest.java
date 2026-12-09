@@ -231,6 +231,98 @@ class CameraStreamLifecycleServiceTest {
     }
 
     @Test
+    @DisplayName("V168: startStream thành công -> stream_desired_enabled = true")
+    void startStream_Success_SetsStreamDesiredEnabledTrue() {
+        camera.setStreamDesiredEnabled(false);
+        when(cameraRepository.findById(cameraId)).thenReturn(Optional.of(camera));
+        when(streamConfigRepo.findByCameraId(cameraId)).thenReturn(Optional.of(streamConfig));
+        when(cameraService.buildRtspUrl(streamConfig)).thenReturn("rtsp://192.168.1.50:554/stream1");
+        when(edgeMqttControlService.isConnected()).thenReturn(true);
+        when(edgeStatusService.hasActiveOnlineEdge()).thenReturn(false);
+        when(mediaMtxService.awaitPathReady("CAM-001", 3000L)).thenReturn(MediaMtxService.PathReadinessState.READY);
+
+        CameraStreamLifecycleResponse response = cameraStreamLifecycleService.startStream(cameraId);
+
+        assertTrue(response.isSuccess());
+        assertTrue(camera.isStreamDesiredEnabled());
+        verify(cameraRepository).save(argThat(Camera::isStreamDesiredEnabled));
+    }
+
+    @Test
+    @DisplayName("V168: stopStream -> stream_desired_enabled = false")
+    void stopStream_SetsStreamDesiredEnabledFalse() {
+        camera.setOperationalStatus(OperationalStatus.ONLINE);
+        camera.setStreamDesiredEnabled(true);
+        when(cameraRepository.findById(cameraId)).thenReturn(Optional.of(camera));
+
+        cameraStreamLifecycleService.stopStream(cameraId);
+
+        assertFalse(camera.isStreamDesiredEnabled());
+        verify(cameraRepository).save(argThat(c -> !c.isStreamDesiredEnabled()));
+    }
+
+    @Test
+    @DisplayName("V168: autoSync khi khởi động - camera muốn bật nhưng đang OFFLINE vẫn publish enabled=true")
+    void autoSync_DesiredTrueButOffline_PublishesEnabledTrue() {
+        camera.setOperationalStatus(OperationalStatus.OFFLINE);
+        camera.setStreamDesiredEnabled(true);
+        when(streamConfigRepo.findAll()).thenReturn(java.util.List.of(streamConfig));
+        when(cameraService.buildRtspUrl(streamConfig)).thenReturn("rtsp://192.168.1.50:554/stream1");
+        when(edgeMqttControlService.isConnected()).thenReturn(true);
+
+        cameraStreamLifecycleService.autoSyncActiveCamerasOnStartup();
+
+        verify(edgeMqttControlService).publishCameraStreamConfig(eq("CAM-001"), eq("rtsp://192.168.1.50:554/stream1"), eq(true), any());
+        verify(edgeMqttControlService, never()).publishCameraStreamConfig(eq("CAM-001"), anyString(), eq(false), any());
+    }
+
+    @Test
+    @DisplayName("V168: autoSync khi khởi động - camera người dùng không muốn bật (dù đang ONLINE) publish enabled=false")
+    void autoSync_DesiredFalse_PublishesEnabledFalse() {
+        camera.setOperationalStatus(OperationalStatus.ONLINE);
+        camera.setStreamDesiredEnabled(false);
+        when(streamConfigRepo.findAll()).thenReturn(java.util.List.of(streamConfig));
+        when(cameraService.buildRtspUrl(streamConfig)).thenReturn("rtsp://192.168.1.50:554/stream1");
+        when(edgeMqttControlService.isConnected()).thenReturn(true);
+
+        cameraStreamLifecycleService.autoSyncActiveCamerasOnStartup();
+
+        verify(edgeMqttControlService).publishCameraStreamConfig(eq("CAM-001"), eq("rtsp://192.168.1.50:554/stream1"), eq(false), any());
+        verify(edgeMqttControlService, never()).publishCameraStreamConfig(eq("CAM-001"), anyString(), eq(true), any());
+    }
+
+    @Test
+    @DisplayName("V168: edge nối lại -> publish lại enabled=true (cùng URL như autoSync) chỉ cho camera muốn bật")
+    void republishDesiredStreamConfigs_OnlyDesiredCameras() {
+        camera.setOperationalStatus(OperationalStatus.OFFLINE);
+        camera.setStreamDesiredEnabled(true);
+        camera.setStreamConfiguration(streamConfig);
+
+        Camera notDesired = Camera.builder()
+                .id(UUID.randomUUID())
+                .cameraCode("CAM-002")
+                .status(CameraStatus.ACTIVE)
+                .operationalStatus(OperationalStatus.ONLINE)
+                .streamDesiredEnabled(false)
+                .build();
+        CameraStreamConfiguration notDesiredCfg = CameraStreamConfiguration.builder()
+                .camera(notDesired).host("192.168.1.51").port(554).mainStreamPath("/stream1").build();
+        notDesired.setStreamConfiguration(notDesiredCfg);
+
+        when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE))
+                .thenReturn(java.util.List.of(camera, notDesired));
+        when(cameraService.buildRtspUrl(streamConfig)).thenReturn("rtsp://192.168.1.50:554/stream1");
+        when(edgeMqttControlService.isConnected()).thenReturn(true);
+
+        int count = cameraStreamLifecycleService.republishDesiredStreamConfigs();
+
+        assertEquals(1, count);
+        verify(edgeMqttControlService).publishCameraStreamConfig(eq("CAM-001"), eq("rtsp://192.168.1.50:554/stream1"), eq(true), any());
+        verify(edgeMqttControlService, never()).publishCameraStreamConfig(eq("CAM-002"), any(), anyBoolean(), any());
+        verify(edgeMqttControlService, never()).publishCameraStreamConfig(eq("CAM-002"), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
     @DisplayName("Cloud-Edge: stopStream do người dùng bấm vẫn publish cấu hình retained enabled=false qua MQTT")
     void stopStream_MqttConnected_StillPublishesEnabledFalse() {
         camera.setOperationalStatus(OperationalStatus.ONLINE);

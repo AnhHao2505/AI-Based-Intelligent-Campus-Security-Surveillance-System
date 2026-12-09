@@ -662,6 +662,7 @@ public class CameraService {
 
         camera.setStatus(CameraStatus.DECOMMISSIONED);
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
+        camera.setStreamDesiredEnabled(false);
 
         Camera saved = cameraRepository.save(camera);
         notifyAiCacheRefreshAfterCommit();
@@ -694,6 +695,7 @@ public class CameraService {
 
         camera.setStatus(CameraStatus.DECOMMISSIONED);
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
+        camera.setStreamDesiredEnabled(false);
         camera.setDeletedAt(OffsetDateTime.now());
 
         Camera saved = cameraRepository.save(camera);

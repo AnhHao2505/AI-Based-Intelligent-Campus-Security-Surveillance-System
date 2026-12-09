@@ -6,9 +6,13 @@ import com.fa26se040.icss.repository.EdgeDeviceStatusRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -21,6 +25,12 @@ public class EdgeStatusService {
 
     private final EdgeDeviceStatusRepository edgeDeviceStatusRepository;
     private final ObjectMapper objectMapper;
+
+    /**
+     * Lấy lười để tránh vòng phụ thuộc bean (CameraService / CameraStreamLifecycleService đều phụ thuộc EdgeStatusService).
+     */
+    @Autowired(required = false)
+    private ObjectProvider<CameraStreamLifecycleService> cameraStreamLifecycleServiceProvider;
 
     /**
      * Xử lý tin nhắn heartbeat / status từ thiết bị biên qua MQTT topic campus/edge/status/{edge_id}
@@ -79,6 +89,11 @@ public class EdgeStatusService {
                             .createdAt(eventTime)
                             .build());
 
+            // Edge đang được coi là ONLINE trước tin này? (bản ghi mới, OFFLINE hoặc quá 90s không heartbeat -> không)
+            boolean wasOnline = "ONLINE".equalsIgnoreCase(deviceStatus.getStatus())
+                    && deviceStatus.getLastSeen() != null
+                    && deviceStatus.getLastSeen().isAfter(eventTime.minusSeconds(90));
+
             deviceStatus.setStatus(status);
             deviceStatus.setLastSeen(eventTime);
             if (camerasJson != null) {
@@ -95,8 +110,44 @@ public class EdgeStatusService {
             edgeDeviceStatusRepository.save(deviceStatus);
             log.debug("💓 [EdgeStatusService] Đã cập nhật trạng thái edge [{}] -> {} (last seen: {})",
                     edgeId, status, eventTime);
+
+            if (!wasOnline && "ONLINE".equals(status)) {
+                // Chỉ lúc chuyển OFFLINE / chưa thấy -> ONLINE, không phải mỗi heartbeat
+                log.info("🔌 [EdgeStatusService] Edge [{}] kết nối lại -> gửi lại cấu hình stream cho camera người dùng đang bật", edgeId);
+                republishDesiredStreamConfigsAfterCommit();
+            }
         } catch (Exception e) {
             log.error("❌ [EdgeStatusService] Lỗi khi xử lý heartbeat edge từ topic [{}]: {}", topic, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Gửi lại cấu hình stream retained sau khi transaction heartbeat commit (không có transaction thì gửi ngay).
+     * Lỗi khi gửi chỉ log, không làm hỏng việc lưu trạng thái edge.
+     */
+    private void republishDesiredStreamConfigsAfterCommit() {
+        if (cameraStreamLifecycleServiceProvider == null) {
+            return;
+        }
+        Runnable task = () -> {
+            try {
+                CameraStreamLifecycleService lifecycle = cameraStreamLifecycleServiceProvider.getIfAvailable();
+                if (lifecycle != null) {
+                    lifecycle.republishDesiredStreamConfigs();
+                }
+            } catch (Exception ex) {
+                log.warn("⚠️ [EdgeStatusService] Không gửi lại được cấu hình stream khi edge kết nối lại: {}", ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
         }
     }
 

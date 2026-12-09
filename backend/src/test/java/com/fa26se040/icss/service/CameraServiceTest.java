@@ -548,6 +548,60 @@ class CameraServiceTest {
         verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), anyString(), eq(false), any());
     }
 
+    @Test
+    @DisplayName("V168: job đồng bộ đổi operational_status nhưng KHÔNG đổi stream_desired_enabled (cả hai chiều)")
+    void syncLiveOperationalStatuses_neverChangesStreamDesiredEnabled() {
+        testCamera.setStatus(CameraStatus.ACTIVE);
+        testCamera.setOperationalStatus(OperationalStatus.ONLINE);
+        testCamera.setStreamDesiredEnabled(true);
+        testCamera.setUpdatedAt(java.time.OffsetDateTime.now().minusSeconds(60));
+
+        Camera userStopped = Camera.builder()
+                .id(UUID.randomUUID())
+                .cameraCode("CAM-002")
+                .status(CameraStatus.ACTIVE)
+                .operationalStatus(OperationalStatus.OFFLINE)
+                .streamDesiredEnabled(false)
+                .build();
+
+        when(mediaMtxService.formatPathName("CAM-001")).thenReturn("cam-001");
+        when(mediaMtxService.formatPathName("CAM-002")).thenReturn("cam-002");
+        when(mediaMtxService.getLivePathStatuses()).thenReturn(Map.of("cam-001", false, "cam-002", true));
+        when(cameraRepository.findActiveWithStreamConfigByStatus(CameraStatus.ACTIVE)).thenReturn(List.of(testCamera, userStopped));
+
+        cameraService.syncLiveOperationalStatuses();
+
+        assertEquals(OperationalStatus.OFFLINE, testCamera.getOperationalStatus());
+        assertTrue(testCamera.isStreamDesiredEnabled());
+        assertEquals(OperationalStatus.ONLINE, userStopped.getOperationalStatus());
+        assertFalse(userStopped.isStreamDesiredEnabled());
+    }
+
+    @Test
+    @DisplayName("V168: decommission camera -> stream_desired_enabled = false")
+    void decommissionCamera_setsStreamDesiredEnabledFalse() {
+        testCamera.setStreamDesiredEnabled(true);
+        when(cameraRepository.findById(testCameraId)).thenReturn(Optional.of(testCamera));
+        when(cameraRepository.save(any(Camera.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        cameraService.decommissionCamera(testCameraId);
+
+        assertFalse(testCamera.isStreamDesiredEnabled());
+        verify(cameraRepository).save(argThat(c -> !c.isStreamDesiredEnabled()));
+    }
+
+    @Test
+    @DisplayName("V168: xoá camera -> stream_desired_enabled = false")
+    void deleteCamera_setsStreamDesiredEnabledFalse() {
+        testCamera.setStreamDesiredEnabled(true);
+        when(cameraRepository.findById(testCameraId)).thenReturn(Optional.of(testCamera));
+
+        cameraService.deleteCamera(testCameraId);
+
+        assertFalse(testCamera.isStreamDesiredEnabled());
+        verify(cameraRepository).save(argThat(c -> !c.isStreamDesiredEnabled()));
+    }
+
     private void verifyNoWorkerDisable(EdgeMqttControlService mockMqtt) {
         verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), nullable(String.class), eq(false), any());
         verify(mockMqtt, never()).publishCameraStreamConfig(anyString(), nullable(String.class), nullable(String.class), eq(false), any());
