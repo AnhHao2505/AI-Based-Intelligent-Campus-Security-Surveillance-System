@@ -61,7 +61,8 @@ class FaceMatcher:
         db_user: Optional[str] = None,
         db_pass: Optional[str] = None,
         db_name: Optional[str] = None,
-        cache: Optional[SharedFaceCache] = None
+        cache: Optional[SharedFaceCache] = None,
+        device_id: Optional[int] = None
     ):
         has_custom_db = any([db_host, db_port, db_user, db_pass, db_name])
         if cache is not None:
@@ -79,8 +80,12 @@ class FaceMatcher:
             self.cache = get_shared_face_cache()
 
         self.db_params = self.cache.db_params
-        # Dùng chung 1 phiên ArcFace cho mọi camera (không nạp lại model 174MB theo từng VideoPipeline)
-        self.embedder = get_shared_face_embedder()
+        # Dùng chung phiên ArcFace theo device_id (1 bản model mỗi GPU/CPU, không nạp lại theo từng VideoPipeline)
+        self.embedder = (
+            get_shared_face_embedder()
+            if not device_id
+            else get_shared_face_embedder(device_id=device_id)
+        )
         self.access_cache: Dict[str, Tuple[bool, str, Optional[str], float, Optional[str], Optional[str]]] = {}
         self._access_cache_lock = threading.Lock()
         self.last_best_score: float = 0.0

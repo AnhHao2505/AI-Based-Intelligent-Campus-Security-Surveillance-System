@@ -358,7 +358,9 @@ class CameraStreamWorker:
                 frame_captured_ts = None
                 with self.raw_frame_lock:
                     if self.raw_frame is not None and self.frame_id != last_processed_frame_id:
-                        frame = self.raw_frame.copy()
+                        # Zero-copy handoff: cap.read() cấp phát mảng mới mỗi frame và VideoPipeline/Recorder
+                        # không bao giờ ghi đè in-place lên frame gốc -> lấy trực tiếp tham chiếu, không tốn ~6MB memcpy trong lock.
+                        frame = self.raw_frame
                         frame_captured_ts = self.raw_frame_captured_ts
                         last_processed_frame_id = self.frame_id
                     else:

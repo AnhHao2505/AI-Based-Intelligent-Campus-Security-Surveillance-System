@@ -3,7 +3,7 @@ import logging
 import threading
 import cv2
 import numpy as np
-from typing import List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 try:
     import onnxruntime as ort
@@ -11,6 +11,11 @@ except ImportError:
     ort = None
 
 from ..config import settings
+from ..utils.hardware_accel import (
+    HARDWARE_ORT_PROVIDERS,
+    create_onnx_session,
+    ensure_cuda_dlls_loaded as _ensure_cuda_dlls_loaded,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,42 +28,21 @@ ARCFACE_CANONICAL_5PTS = np.array([
     [70.7299, 92.2041]
 ], dtype=np.float32)
 
-def _ensure_cuda_dlls_loaded():
-    """Tự động phát hiện và nạp đường dẫn thư viện CUDA 12/cuDNN trên Windows (từ torch hoặc CUDA Toolkit)"""
-    if os.name != "nt":
-        return
-    candidates = []
-    try:
-        import torch
-        torch_lib = os.path.join(os.path.dirname(torch.__file__), "lib")
-        if os.path.exists(torch_lib):
-            candidates.append(torch_lib)
-    except Exception:
-        pass
-
-    cuda_path = os.environ.get("CUDA_PATH")
-    if cuda_path and os.path.exists(os.path.join(cuda_path, "bin")):
-        candidates.append(os.path.join(cuda_path, "bin"))
-
-    for p in candidates:
-        if hasattr(os, "add_dll_directory"):
-            try:
-                os.add_dll_directory(p)
-            except Exception:
-                pass
-        if p not in os.environ.get("PATH", ""):
-            os.environ["PATH"] = p + os.pathsep + os.environ.get("PATH", "")
-
-
 class FaceEmbedder:
     """
     Module trích xuất đặc trưng khuôn mặt (Face Embedding) dạng Vector 512 chiều.
     Sử dụng mô hình Deep Learning chuẩn quốc tế ArcFace ResNet-50 (w600k_r50.onnx).
     Vector được chuẩn hóa L2 (L2-norm = 1.0) phục vụ so khớp Cosine Similarity / pgvector.
     """
-    def __init__(self, model_path: Optional[str] = None, embedding_dim: int = 512):
+    def __init__(
+        self,
+        model_path: Optional[str] = None,
+        embedding_dim: int = 512,
+        device_id: Optional[int] = None,
+    ):
         self.embedding_dim = embedding_dim
         self.model_path = model_path or getattr(settings, "MODEL_ARCFACE_PATH", "models/w600k_r50.onnx")
+        self.device_id = device_id
         self.session: Optional[any] = None
         self.input_name: Optional[str] = None
         self.output_name: Optional[str] = None
@@ -82,37 +66,24 @@ class FaceEmbedder:
 
         try:
             available_providers = ort.get_available_providers()
-            # Ưu tiên GPU CUDA trước, nếu không có hoặc lỗi thì tự động fallback về CPU
-            prefer_gpu = getattr(settings, "AI_PREFER_GPU", True)
-            providers = []
-            if prefer_gpu and "CUDAExecutionProvider" in available_providers:
-                providers.append("CUDAExecutionProvider")
-            elif prefer_gpu:
+            prefer_gpu = bool(getattr(settings, "AI_PREFER_GPU", True))
+            if prefer_gpu and not any(ep in available_providers for ep in HARDWARE_ORT_PROVIDERS):
                 self._warn_if_gpu_unused()
-            providers.append("CPUExecutionProvider")
-            
-            from ..utils.system_threads import configure_system_threads
-            opts = ort.SessionOptions()
-            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            num_threads = configure_system_threads()
-            opts.intra_op_num_threads = num_threads
 
-            try:
-                self.session = ort.InferenceSession(self.model_path, sess_options=opts, providers=providers)
-            except Exception as e_cuda:
-                if "CUDAExecutionProvider" in providers:
-                    logger.warning(f"⚠️ [FaceEmbedder] Không thể khởi tạo GPU CUDA: {e_cuda}. Tự động fallback sang CPUExecutionProvider.")
-                    self.session = ort.InferenceSession(self.model_path, sess_options=opts, providers=["CPUExecutionProvider"])
-                else:
-                    raise
+            self.session = create_onnx_session(
+                model_path=self.model_path,
+                prefer_gpu=prefer_gpu,
+                device_id=self.device_id,
+                component_name="FaceEmbedder",
+            )
 
             self.input_name = self.session.get_inputs()[0].name
             self.output_name = self.session.get_outputs()[0].name
             active_p = self.get_active_provider()
-            if "CUDAExecutionProvider" in active_p:
-                logger.info(f"⚡ [FaceEmbedder] Kích hoạt GPU Acceleration qua ONNX CUDAExecutionProvider!")
+            if any(ep in active_p for ep in HARDWARE_ORT_PROVIDERS):
+                logger.info(f"⚡ [FaceEmbedder] Kích hoạt GPU Acceleration qua ONNX {active_p} (device_id={self.device_id})!")
             else:
-                logger.info(f"💻 [FaceEmbedder] Sử dụng ONNX CPUExecutionProvider (CPU fallback).")
+                logger.info("💻 [FaceEmbedder] Sử dụng ONNX CPUExecutionProvider (CPU fallback).")
             logger.info(f"✅ [FaceEmbedder] Đã nạp thành công mô hình ArcFace ONNX [{self.model_path}] (Active Provider: {active_p})")
         except Exception as e:
             logger.error(f"❌ [FaceEmbedder] Lỗi khi nạp mô hình ArcFace: {e}")
@@ -295,18 +266,45 @@ class FaceEmbedder:
 
 
 _shared_embedder: Optional[FaceEmbedder] = None
+_shared_embedders_by_device: Dict[int, FaceEmbedder] = {}
 _shared_embedder_lock = threading.Lock()
 
 
-def get_shared_face_embedder() -> FaceEmbedder:
+def _supports_multi_device_ort() -> bool:
+    """Chỉ tách riêng phiên ArcFace theo device_id > 0 khi ONNX Runtime thực sự có provider hỗ trợ device_id (CUDA / DirectML)."""
+    if not ort or not bool(getattr(settings, "AI_PREFER_GPU", True)):
+        return False
+    try:
+        avail = set(ort.get_available_providers() or [])
+        return "CUDAExecutionProvider" in avail or "DmlExecutionProvider" in avail
+    except Exception:
+        return False
+
+
+def get_shared_face_embedder(device_id: Optional[int] = None) -> FaceEmbedder:
     """
-    Một phiên ArcFace ONNX dùng chung cho toàn process (mọi camera + API đăng ký khuôn mặt).
-    Tránh nạp N bản model 174MB và N nhóm luồng CPU/CUDA tranh nhau khi chạy nhiều camera.
-    InferenceSession.run() của onnxruntime an toàn khi gọi đồng thời từ nhiều luồng.
+    Pool phiên ArcFace ONNX dùng chung theo từng `device_id` (mặc định GPU/CPU 0).
+    - Máy 1 GPU / CPU: toàn bộ camera + API đăng ký dùng chung đúng 1 bản model 174MB.
+    - Máy nhiều GPU (có CUDA/DirectML EP): mỗi GPU có đúng 1 phiên ArcFace riêng, chia tải song song.
+    - Nếu onnxruntime chỉ có CPU EP dù máy có nhiều GPU PyTorch: tự gộp về pool 0 để không nhân đôi 174MB RAM trên CPU.
     """
     global _shared_embedder
-    if _shared_embedder is None:
-        with _shared_embedder_lock:
+    raw_id = int(device_id) if device_id is not None else 0
+    norm_id = raw_id if (raw_id > 0 and _supports_multi_device_ort()) else 0
+
+    if norm_id == 0 and _shared_embedder is not None:
+        return _shared_embedder
+    if norm_id != 0 and norm_id in _shared_embedders_by_device:
+        return _shared_embedders_by_device[norm_id]
+
+    with _shared_embedder_lock:
+        if norm_id == 0:
             if _shared_embedder is None:
-                _shared_embedder = FaceEmbedder(embedding_dim=512)
-    return _shared_embedder
+                _shared_embedder = FaceEmbedder(embedding_dim=512, device_id=None)
+            return _shared_embedder
+        if norm_id not in _shared_embedders_by_device:
+            _shared_embedders_by_device[norm_id] = FaceEmbedder(
+                embedding_dim=512,
+                device_id=norm_id,
+            )
+        return _shared_embedders_by_device[norm_id]

@@ -19,6 +19,7 @@ from ..integration.mqtt_client import get_security_mqtt_client
 from ..integration.storage_service import StorageService
 from ..utils.visualizer import FrameVisualizer
 from ..utils.geometry import is_point_in_polygon, scale_polygon_to_frame, normalize_polygon_to_unit
+from ..utils.hardware_accel import allocate_worker_device
 from .incident_recorder import incident_recording_manager
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,8 @@ class VideoPipeline:
         after_hour_end: Optional[str] = None,
         enable_motion_gating: bool = True,
         max_motion_track_hold_seconds: Optional[float] = None,
-        analysis_max_fps: Optional[float] = None
+        analysis_max_fps: Optional[float] = None,
+        device: Optional[Any] = None
     ):
         self.analysis_max_fps = analysis_max_fps if analysis_max_fps is not None else getattr(settings, "ANALYSIS_MAX_FPS", 10.0)
         self.camera_code = camera_code
@@ -72,10 +74,32 @@ class VideoPipeline:
         ah_start = after_hour_start or settings.DEFAULT_AFTER_HOUR_START
         ah_end = after_hour_end or settings.DEFAULT_AFTER_HOUR_END
 
-        logger.info(f"Khởi tạo VideoPipeline cho Camera [{camera_code}]...")
-        self.human_detector = HumanDetector(model_path=yolo_path, conf_threshold=detector_conf, analysis_fps=self.analysis_max_fps)
-        self.face_detector = FaceDetector(model_path=face_path, score_threshold=settings.DEFAULT_FACE_CONFIDENCE)
-        self.face_matcher = FaceMatcher()
+        yolo_device, onnx_device_id = allocate_worker_device(device)
+        self.assigned_device = yolo_device
+        self.assigned_device_id = onnx_device_id
+
+        req_dev_str = str(device if device is not None else getattr(settings, "AI_DEVICE", "auto")).strip().lower()
+        hd_device = yolo_device if (yolo_device != "cpu" or req_dev_str == "cpu") else "auto"
+
+        logger.info(
+            f"Khởi tạo VideoPipeline cho Camera [{camera_code}] (device={yolo_device}, onnx_device_id={onnx_device_id})..."
+        )
+        self.human_detector = HumanDetector(
+            model_path=yolo_path,
+            conf_threshold=detector_conf,
+            device=hd_device,
+            analysis_fps=self.analysis_max_fps,
+        )
+        self.face_detector = FaceDetector(
+            model_path=face_path,
+            score_threshold=settings.DEFAULT_FACE_CONFIDENCE,
+            device_id=onnx_device_id,
+        )
+        self.face_matcher = (
+            FaceMatcher()
+            if not onnx_device_id
+            else FaceMatcher(device_id=onnx_device_id)
+        )
         self.analysis_engine = FrameAnalysisEngine(after_hour_start=ah_start, after_hour_end=ah_end)
 
         # Khởi tạo module Motion Detector & State Machine

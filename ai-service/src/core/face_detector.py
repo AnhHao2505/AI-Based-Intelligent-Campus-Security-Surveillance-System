@@ -1,24 +1,20 @@
 import os
-import sys
 import logging
 from typing import Callable, Optional, List, Tuple
-from unittest.mock import MagicMock
 import cv2
 import numpy as np
 
-# Thêm thư mục torch/lib vào DLL search path nếu có để hỗ trợ CUDAExecutionProvider
-_site_packages = os.path.join(sys.prefix, 'Lib', 'site-packages')
-_torch_lib = os.path.join(_site_packages, 'torch', 'lib')
-if os.path.exists(_torch_lib):
-    try:
-        os.add_dll_directory(_torch_lib)
-        os.environ['PATH'] = _torch_lib + os.pathsep + os.environ['PATH']
-    except Exception:
-        pass
+from ..config import settings
+from ..utils.hardware_accel import (
+    create_onnx_session,
+    ensure_cuda_dlls_loaded,
+    get_or_create_shared_onnx_session,
+)
+
+ensure_cuda_dlls_loaded()
 
 import onnxruntime as ort
 
-from ..config import settings
 from .entity import BoundingBox, FaceDetectionResult
 
 logger = logging.getLogger(__name__)
@@ -89,9 +85,11 @@ class FaceDetector:
         nms_threshold: Optional[float] = None,
         upscale_threshold: Optional[int] = None,
         max_dim: Optional[int] = None,
-        use_cuda: bool = True,
+        use_cuda: Optional[bool] = None,
         fixed_input_size: Optional[int] = None,
-        registration_max_dim: Optional[int] = None
+        registration_max_dim: Optional[int] = None,
+        device_id: Optional[int] = None,
+        share_session: bool = True
     ):
         # Mặc định sử dụng SCRFD-2.5G
         default_model = getattr(settings, "MODEL_FACE_DETECTOR_PATH", settings.MODEL_SCRFD_PATH)
@@ -102,7 +100,9 @@ class FaceDetector:
         self.max_dim = max_dim if max_dim is not None else int(getattr(settings, "FACE_CROP_MAX_DIM", 480))
         raw_reg_max = registration_max_dim if registration_max_dim is not None else getattr(settings, "FACE_REGISTRATION_MAX_DIM", 640)
         self.registration_max_dim = int(raw_reg_max) if raw_reg_max is not None else 640
-        self.use_cuda = use_cuda
+        self.use_cuda = bool(getattr(settings, "AI_PREFER_GPU", True)) if use_cuda is None else bool(use_cuda)
+        self.device_id = device_id
+        self.share_session = bool(share_session)
         # ONNX Runtime CUDA lập lại kế hoạch tính toán mỗi khi kích thước input đổi (~50ms/lần thay vì ~10ms).
         # Crop người mỗi frame một cỡ -> đệm mọi ảnh vừa khung về đúng 1 kích thước vuông cố định.
         # Ảnh lớn hơn khung (vd ảnh đăng ký toàn khung hình) giữ đường cũ, không thu nhỏ để khỏi mất mặt nhỏ. 0 = tắt.
@@ -140,7 +140,7 @@ class FaceDetector:
             logger.warning(f"⚠️ Không thể tự động tải mô hình SCRFD: {e}")
 
     def _init_detector(self):
-        # Khởi tạo mô hình SCRFD-2.5G qua ONNX Runtime
+        # Khởi tạo mô hình SCRFD-2.5G qua ONNX Runtime (dùng chung session theo model + thiết bị)
         self.backend = "scrfd"
         if not os.path.exists(self.model_path):
             self._download_scrfd_if_needed()
@@ -148,13 +148,38 @@ class FaceDetector:
         if not os.path.exists(self.model_path):
             raise FileNotFoundError(f"Không tìm thấy mô hình SCRFD tại: {self.model_path}")
 
-        providers = ['CPUExecutionProvider']
-        if self.use_cuda and 'CUDAExecutionProvider' in ort.get_available_providers():
-            providers.insert(0, 'CUDAExecutionProvider')
-            
-        self.session = ort.InferenceSession(self.model_path, providers=providers)
+        if self.share_session:
+            self.session = get_or_create_shared_onnx_session(
+                model_path=self.model_path,
+                prefer_gpu=self.use_cuda,
+                device_id=self.device_id,
+                component_name="FaceDetector",
+            )
+        else:
+            self.session = create_onnx_session(
+                model_path=self.model_path,
+                prefer_gpu=self.use_cuda,
+                device_id=self.device_id,
+                component_name="FaceDetector",
+            )
         self.input_name = self.session.get_inputs()[0].name
         self.output_names = [o.name for o in self.session.get_outputs()]
+        active_p = self.get_active_provider()
+        logger.info(
+            f"✅ [FaceDetector] Đã sẵn sàng mô hình SCRFD ONNX [{self.model_path}] "
+            f"(Active Provider: {active_p}, shared={self.share_session})"
+        )
+
+    def get_active_provider(self) -> str:
+        """Trả về ONNX Execution Provider đang chạy thực tế của SCRFD."""
+        if self.session and hasattr(self.session, "get_providers"):
+            try:
+                providers = self.session.get_providers()
+                if providers:
+                    return str(providers[0])
+            except Exception:
+                pass
+        return "None"
 
     def _get_anchor_centers(self, height: int, width: int, stride: int) -> np.ndarray:
         key = (height, width, stride)
