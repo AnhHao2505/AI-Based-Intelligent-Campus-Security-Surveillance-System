@@ -2,11 +2,12 @@
 G1 (TH9): không mất cảnh báo người thứ hai.
 - Cảnh báo "đi qua nhanh" (Early Exit / biến mất / cắt ngang) không áp camera_unknown_min_interval, chỉ cooldown theo track.
 - Anchor cảnh báo người lạ theo vị trí: track từng hiển thị CÙNG LÚC với track của anchor là người khác -> không ghép.
-  Một người khuất rồi người khác xuất hiện đúng chỗ đó (không cùng lúc) -> vẫn ghép như cũ.
+  Anchor của người đã rời ROI: chỉ ghép khi track mới xuất hiện trong TRACK_COASTING_SECONDS kể từ lúc track cũ mất
+  dấu (đổi ID); muộn hơn là người khác -> cảnh báo riêng. Người đứng / biến mất trong ROI: giữ cách ghép cũ.
 - details thêm "Cùng lúc có N người trong vùng" khi N >= 2.
 """
 from src.core.entity import BoundingBox, Point
-from src.core.frame_analysis_engine import FAST_PASS_REASON, FrameAnalysisEngine
+from src.core.frame_analysis_engine import FAST_PASS_REASON, FrameAnalysisEngine, TRACK_COASTING_SECONDS
 
 CAM = "CAM-G1-2P"
 ROI = [Point(200, 50), Point(400, 50), Point(400, 300), Point(200, 300)]
@@ -64,7 +65,8 @@ def test_single_person_has_no_count_line():
     assert len(alerts) == 1 and "Cùng lúc" not in alerts[0].details
 
 
-def test_not_concurrent_person_at_same_spot_still_merged_into_anchor():
+def test_other_person_10s_later_at_same_spot_gets_own_alert():
+    # A chạy qua, 10 s sau B chạy qua đúng chỗ đó (không cùng lúc, muộn hơn TRACK_COASTING_SECONDS) -> 2 cảnh báo
     engine = _engine()
     _step(engine, 0.0, [(1, A_LEFT)])
     _step(engine, 0.1, [(1, A_IN)])
@@ -73,12 +75,35 @@ def test_not_concurrent_person_at_same_spot_still_merged_into_anchor():
     _step(engine, 4.6, [])                       # A bị xoá khỏi active_tracks (quá max_inactive_seconds)
     assert 1 not in engine.active_tracks
     alerts = []
-    alerts += _step(engine, 5.0, [(7, A_LEFT)])  # người khác, không hiển thị cùng lúc với A
-    alerts += _step(engine, 5.1, [(7, A_IN)])
-    alerts += _step(engine, 5.4, [(7, A_RIGHT)])
-    assert alerts == []
-    p = engine.active_tracks[7]
-    assert p.alert_unknown_sent and p.unknown_verdict_session_id == first[0].roi_session_id
+    alerts += _step(engine, 10.4, [(7, A_LEFT)])
+    alerts += _step(engine, 10.5, [(7, A_IN)])
+    alerts += _step(engine, 10.8, [(7, A_RIGHT)])
+    assert [(a.event_type, a.track_id) for a in alerts] == [("UNKNOWN_PERSON", 7)]
+    assert alerts[0].roi_session_id != first[0].roi_session_id
+
+
+def test_id_switch_within_half_second_stays_one_alert():
+    # Một người đứng trong ROI bị chốt UNKNOWN, ByteTrack đổi ID (mất dấu 0.5 s ở cùng chỗ) -> vẫn 1 cảnh báo
+    engine = _engine()
+    alerts = []
+    for t in (0.0, 0.5, 1.0, 1.6, 2.0):
+        alerts += _step(engine, t, [(1, A_IN)])
+    assert [a.track_id for a in alerts] == [1]
+    for t in (2.5, 3.0, 4.0, 5.0, 6.0):
+        alerts += _step(engine, t, [(2, A_IN)])
+    assert [a.track_id for a in alerts] == [1]
+
+
+def test_anchor_merge_window_is_track_coasting_seconds():
+    engine = _engine()
+    _step(engine, 0.0, [(1, A_LEFT)])
+    _step(engine, 0.1, [(1, A_IN)])
+    _step(engine, 0.4, [(1, A_RIGHT)])         # anchor, track 1 thấy lần cuối ở 0.4
+    engine.active_tracks.pop(1)
+    find = engine._find_active_zone_unknown_anchor
+    assert find(CAM, "Vùng ROI", A_RIGHT, 2.0, track_id=9, track_first_seen=0.4 + 0.5) is not None
+    assert find(CAM, "Vùng ROI", A_RIGHT, 2.0, track_id=9, track_first_seen=0.4 + TRACK_COASTING_SECONDS) is not None
+    assert find(CAM, "Vùng ROI", A_RIGHT, 12.0, track_id=9, track_first_seen=0.4 + 10.0) is None
 
 
 def test_anchor_skips_track_seen_together_with_anchor_track():
