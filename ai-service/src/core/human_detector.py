@@ -1,7 +1,7 @@
 import logging
 import os
 import torch
-from typing import List, Tuple, Optional, Union
+from typing import Any, Dict, List, NamedTuple, Tuple, Optional, Union
 import numpy as np
 from ultralytics import YOLO
 from .entity import BoundingBox
@@ -78,6 +78,34 @@ def get_tracker_config_path(analysis_fps: Optional[float] = None) -> str:
 
 logger = logging.getLogger(__name__)
 
+# G4 P3: chính sách cho từng lớp KHÁC person của model (person luôn đi luồng hiện tại)
+CLASS_POLICY_IGNORE = "IGNORE"
+CLASS_POLICY_LOG_ONLY = "LOG_ONLY"
+CLASS_POLICY_ALERT = "ALERT"
+CLASS_POLICIES = (CLASS_POLICY_IGNORE, CLASS_POLICY_LOG_ONLY, CLASS_POLICY_ALERT)
+PERSON_CLASS_NAME = "person"
+
+
+class DetectedObject(NamedTuple):
+    """Vật thể không phải người (lớp có chính sách LOG_ONLY / ALERT) thấy ở frame gần nhất."""
+    class_name: str
+    policy: str
+    track_id: int
+    bbox: BoundingBox
+
+
+def _names_to_dict(names: Any) -> Dict[int, str]:
+    if isinstance(names, dict):
+        return {int(k): str(v) for k, v in names.items()}
+    if isinstance(names, (list, tuple)):
+        return {i: str(v) for i, v in enumerate(names)}
+    return {}
+
+
+def _is_onnx_path(path: Any) -> bool:
+    return str(path or "").lower().endswith(".onnx")
+
+
 class HumanDetector:
     """
     Module phát hiện & theo dõi con người sử dụng YOLO26 và thuật toán ByteTrack.
@@ -89,8 +117,14 @@ class HumanDetector:
         model_path: str = "yolo26n.pt",
         conf_threshold: float = 0.35,
         device: Optional[Union[str, int]] = None,
-        analysis_fps: Optional[float] = None
+        analysis_fps: Optional[float] = None,
+        class_policies: Optional[Dict[str, str]] = None,
+        register_info: bool = True,
     ):
+        """
+        class_policies (G4 P3): {tên lớp: IGNORE | LOG_ONLY | ALERT} cho lớp khác person; lớp không có trong dict = IGNORE.
+        register_info=False: không ghi model này vào heartbeat lúc nạp (dùng khi chuẩn bị đổi model, ghi sau khi đổi xong).
+        """
         self.model_path = model_path
         self.conf_threshold = conf_threshold
         self.analysis_fps = analysis_fps if analysis_fps is not None else settings.ANALYSIS_MAX_FPS
@@ -108,6 +142,9 @@ class HumanDetector:
             model_path, resolved_dev, explicit_cpu_requested=explicit_cpu
         )
         self.device = resolved_dev
+        if _is_onnx_path(model_path) and not str(self.device).lower().startswith("cuda") and not isinstance(self.device, int):
+            # ONNX qua ultralytics chạy bằng ONNX Runtime: chỉ CUDA hoặc CPU (MPS / OpenVINO không áp cho file .onnx)
+            self.device = "cpu"
 
         if cuda_idx is not None and torch.cuda.is_available():
             try:
@@ -144,8 +181,43 @@ class HumanDetector:
                 self.device = "cpu"
                 self.model = YOLO(model_path)
         else:
-            self.model = YOLO(model_path)
-        self._register_model_info()
+            self.model = YOLO(model_path, task="detect") if _is_onnx_path(model_path) else YOLO(model_path)
+        self.last_objects: List[DetectedObject] = []
+        self._init_class_map(class_policies)
+        if register_info:
+            self._register_model_info()
+
+    def _init_class_map(self, class_policies: Optional[Dict[str, str]]) -> None:
+        """Tìm chỉ số lớp person và các lớp cần đưa vào YOLO (person + lớp không IGNORE)."""
+        self.class_names: Dict[int, str] = _names_to_dict(getattr(self.model, "names", None))
+        person_ids = [i for i, n in self.class_names.items() if n.strip().lower() == PERSON_CLASS_NAME]
+        if person_ids:
+            self.person_class_id = person_ids[0]
+        elif not self.class_names:
+            # Không đọc được names (model giả trong test): giữ hành vi cũ, lớp 0 = person
+            self.person_class_id = 0
+        else:
+            raise ValueError("Model không có lớp 'person'")
+        self.set_class_policies(class_policies)
+
+    def set_class_policies(self, class_policies: Optional[Dict[str, str]]) -> None:
+        """Đổi chính sách lớp (không cần nạp lại model). person luôn được giữ, không theo chính sách."""
+        policies: Dict[str, str] = {}
+        for name, policy in (class_policies or {}).items():
+            key = str(name).strip().lower()
+            pol = str(policy).strip().upper()
+            if key and key != PERSON_CLASS_NAME and pol in CLASS_POLICIES:
+                policies[key] = pol
+        self.class_policies = policies
+        extra = sorted(
+            i for i, n in self.class_names.items()
+            if i != self.person_class_id and policies.get(n.strip().lower(), CLASS_POLICY_IGNORE) != CLASS_POLICY_IGNORE
+        )
+        self.track_classes: List[int] = [self.person_class_id] + extra
+
+    def policy_for_class_id(self, class_id: int) -> str:
+        name = self.class_names.get(class_id, "")
+        return self.class_policies.get(name.strip().lower(), CLASS_POLICY_IGNORE)
 
     def _register_model_info(self):
         """G4: ghi tên / sha256 / định dạng file model vừa nạp (băm một lần, heartbeat chỉ đọc lại)."""
@@ -186,7 +258,7 @@ class HumanDetector:
 
         results = self.model(
             source=frame,
-            classes=[0],
+            classes=[self.person_class_id],
             conf=self.conf_threshold,
             device=self.device,
             **self._precision_kwargs,
@@ -245,14 +317,19 @@ class HumanDetector:
         Trả về danh sách tuple: [(track_id, BoundingBox), ...]
         """
         if frame is None or frame.size == 0:
+            self.last_objects = []
             return []
 
-        # Chạy YOLO26 tracking chỉ với class=0 (person)
+        # Chạy YOLO26 tracking với person + các lớp không IGNORE (G4 P3); model gốc không có chính sách = chỉ person
         # tracker="bytetrack.yaml" được tích hợp sẵn trong Ultralytics
+        track_classes = list(self.track_classes)
+        multi_class = len(track_classes) > 1
+        objects: List[DetectedObject] = []
+        self.last_objects = objects
         results = self.model.track(
             source=frame,
             persist=persist,
-            classes=[0],
+            classes=track_classes,
             conf=self.conf_threshold,
             tracker=self.tracker_config,
             device=self.device,
@@ -284,6 +361,21 @@ class HumanDetector:
             
             # Lấy track_id nếu có từ tracker, nếu chưa có (frame đầu) thì gán tạm -1
             track_id = int(box.id[0].cpu().numpy()) if box.id is not None else -1
+
+            # Chỉ đọc lớp khi YOLO được hỏi nhiều lớp: model gốc chỉ có person, giữ y hệt hành vi cũ
+            if multi_class and box.cls is not None:
+                class_id = int(box.cls[0].cpu().numpy())
+                if class_id != self.person_class_id:
+                    policy = self.policy_for_class_id(class_id)
+                    if policy != CLASS_POLICY_IGNORE:
+                        objects.append(DetectedObject(
+                            class_name=self.class_names.get(class_id, str(class_id)),
+                            policy=policy,
+                            track_id=track_id,
+                            bbox=BoundingBox(x1=float(xyxy[0]), y1=float(xyxy[1]), x2=float(xyxy[2]), y2=float(xyxy[3]),
+                                             confidence=conf),
+                        ))
+                    continue
 
             x1 = float(xyxy[0])
             y1 = float(xyxy[1])

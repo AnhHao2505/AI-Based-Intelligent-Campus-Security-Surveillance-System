@@ -301,6 +301,7 @@ class SystemConfigCheck(NamedTuple):
     values: Dict[str, Any]                 # khoá runtime đã kiểm (cùng dạng parse_runtime_config)
     version: Optional[int]                 # ai_profile_version trong payload, None nếu backend cũ không gửi
     errors: List[Tuple[str, str]]          # [(khoá, thông điệp)], rỗng = hợp lệ
+    model: Optional[Dict[str, Any]] = None  # G4 P3: khoá "model" đã chuẩn hoá (model_switcher.parse_model_spec), None = không đổi
 
     @property
     def ok(self) -> bool:
@@ -313,6 +314,7 @@ _OTHER_KNOWN_SYSTEM_KEYS = frozenset({
     "after_hour_start",
     "after_hour_end",
     "ai_profile_version",
+    "model",
 })
 
 
@@ -336,7 +338,13 @@ def validate_system_config(data: Dict[str, Any]) -> SystemConfigCheck:
     version, version_err = parse_profile_version(data)
     if version_err:
         errors.append(version_err)
-    return SystemConfigCheck(values, version, errors)
+    model_spec = None
+    if data.get("model") is not None:
+        from .model_switcher import parse_model_spec
+        model_spec, model_err = parse_model_spec(data.get("model"))
+        if model_err:
+            errors.append(("model", model_err))
+    return SystemConfigCheck(values, version, errors, model_spec)
 
 
 def format_apply_error(key: str, message: str) -> str:
@@ -364,11 +372,17 @@ def commit_system_config(check: SystemConfigCheck) -> None:
 _SYSTEM_CONFIG_APPLY_LOCK = threading.Lock()
 
 
-def apply_system_config_atomic(data: Dict[str, Any], apply_fn: Callable[[], None]) -> SystemConfigCheck:
+def apply_system_config_atomic(
+    data: Dict[str, Any],
+    apply_fn: Callable[[], None],
+    model_prepare: Optional[Callable[[Dict[str, Any]], Optional[Callable[[], None]]]] = None,
+) -> SystemConfigCheck:
     """
     Đường áp cấu hình dùng chung cho MQTT (EdgeMqttAgent) và HTTP (/api/v1/system-config/ai-runtime):
     kiểm NGUYÊN KHỐI -> sai: không áp khoá nào, giữ version cũ, ghi apply_error; đúng: gọi apply_fn,
     lỗi khi áp -> apply_error "apply: ..." rồi ném lại; xong -> running_profile_version = ai_profile_version, apply_error = None.
+    G4 P3: có khoá "model" và model_prepare -> nạp model mới TRƯỚC khi áp khoá nào (chậm, có thể lỗi); lỗi -> không áp
+    gì, giữ model + version cũ, apply_error "model: ..."; được -> áp các khoá rồi mới đổi model (hàm commit model_prepare trả).
     Trả SystemConfigCheck để caller biết kết quả (check.ok).
     """
     with _SYSTEM_CONFIG_APPLY_LOCK:
@@ -376,11 +390,22 @@ def apply_system_config_atomic(data: Dict[str, Any], apply_fn: Callable[[], None
         if not check.ok:
             reject_system_config(check)
             return check
+        commit_model: Optional[Callable[[], None]] = None
+        if check.model is not None and model_prepare is not None:
+            try:
+                commit_model = model_prepare(check.model)
+            except Exception as e:
+                failed = check._replace(errors=[("model", str(e))])
+                ai_profile.set_apply_error(format_apply_error("model", str(e)))
+                logger.warning(f"⚠️ [RuntimeConfig] Không đổi được model, giữ model + cấu hình cũ: {e}")
+                return failed
         try:
             apply_fn()
         except Exception as e:
             ai_profile.set_apply_error(f"apply: {e}")
             raise
+        if commit_model is not None:
+            commit_model()
         commit_system_config(check)
         return check
 
