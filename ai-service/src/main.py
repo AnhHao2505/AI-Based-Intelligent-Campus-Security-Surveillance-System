@@ -560,23 +560,36 @@ class AIRuntimeConfigRequest(BaseModel):
     recording_segment_seconds: Optional[int] = None
     # V150: danh sách nguồn quyền được miễn giờ giới nghiêm
     night_allowed_access_sources: Optional[List[str]] = None
+    # G1 (V175): thời gian xác nhận cảnh báo chuyển động lạ; G4: thời gian giữ dấu / nhãn người lạ
+    suspicious_motion_confirm_seconds: Optional[float] = None
+    unknown_marker_seconds: Optional[float] = None
+    # G4: phiên bản AI Profile; Any để kiểu sai (chuỗi, bool) đi tới validate_system_config và thành apply_error như MQTT
+    ai_profile_version: Optional[Any] = None
 
 @app.post("/api/v1/system-config/ai-runtime", dependencies=[Depends(require_service_key)])
 async def update_ai_runtime_config(req: AIRuntimeConfigRequest):
-    # Dùng chung với đường MQTT (EdgeMqttAgent._handle_system_config). Khoảng min/max do Backend kiểm khi admin lưu;
-    # ở đây chỉ chặn giá trị vô nghĩa, và kiểm tất cả trước khi áp để không áp dở dang.
-    from .pipeline.runtime_config import apply_runtime_config, current_runtime_config, parse_runtime_config
+    # Áp giống hệt đường MQTT (EdgeMqttAgent._handle_system_config): cùng apply_system_config_atomic -> kiểm nguyên khối,
+    # sai một khoá thì không áp khoá nào, cập nhật running_profile_version / apply_error. Khoảng min/max do Backend kiểm
+    # khi admin lưu; ở đây chỉ chặn giá trị vô nghĩa.
+    from .pipeline.runtime_config import apply_runtime_config, apply_system_config_atomic, current_runtime_config
     payload = req.model_dump(exclude_none=True)
-    _, errors = parse_runtime_config(payload)
-    if errors:
-        raise HTTPException(status_code=400, detail="; ".join(errors))
 
-    with active_workers_lock:
-        workers = list(active_workers.values())
-    values, _ = apply_runtime_config(payload, default_pipeline, workers)
-    if "face_confidence" in values and face_detector is not None:
-        face_detector.score_threshold = values["face_confidence"]
-    return {"success": True, **current_runtime_config()}
+    def _apply() -> None:
+        with active_workers_lock:
+            workers = list(active_workers.values())
+        values, _ = apply_runtime_config(payload, default_pipeline, workers)
+        if "face_confidence" in values and face_detector is not None:
+            face_detector.score_threshold = values["face_confidence"]
+
+    try:
+        check = apply_system_config_atomic(payload, _apply)
+    finally:
+        # Như MQTT: báo ngay version / apply_error trong heartbeat nếu đang chạy chế độ edge
+        if edge_agent is not None and hasattr(edge_agent, "_publish_status_after_apply"):
+            edge_agent._publish_status_after_apply()
+    if not check.ok:
+        raise HTTPException(status_code=400, detail="; ".join(msg for _, msg in check.errors))
+    return {"success": True, **current_runtime_config(), "ai_profile_version": check.version}
 
 @app.post("/api/v1/cameras/configure", dependencies=[Depends(require_service_key)])
 async def configure_camera(req: ROIConfigRequest):

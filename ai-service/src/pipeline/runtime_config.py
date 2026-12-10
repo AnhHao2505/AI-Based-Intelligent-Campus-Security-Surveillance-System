@@ -12,8 +12,9 @@ cùng mọi worker đang chạy, không cần khởi động lại.
 """
 import logging
 import math
+import threading
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from ..config import settings
 from ..core import ai_profile
@@ -349,6 +350,31 @@ def reject_system_config(check: SystemConfigCheck) -> str:
 def commit_system_config(check: SystemConfigCheck) -> None:
     """Payload hợp lệ và đã áp xong: running_profile_version = ai_profile_version (None nếu backend cũ), apply_error = None."""
     ai_profile.set_profile_state(check.version, None)
+
+
+# MQTT và HTTP có thể áp cùng lúc: một lần áp (kiểm -> áp -> ghi version) không được xen với lần khác
+_SYSTEM_CONFIG_APPLY_LOCK = threading.Lock()
+
+
+def apply_system_config_atomic(data: Dict[str, Any], apply_fn: Callable[[], None]) -> SystemConfigCheck:
+    """
+    Đường áp cấu hình dùng chung cho MQTT (EdgeMqttAgent) và HTTP (/api/v1/system-config/ai-runtime):
+    kiểm NGUYÊN KHỐI -> sai: không áp khoá nào, giữ version cũ, ghi apply_error; đúng: gọi apply_fn,
+    lỗi khi áp -> apply_error "apply: ..." rồi ném lại; xong -> running_profile_version = ai_profile_version, apply_error = None.
+    Trả SystemConfigCheck để caller biết kết quả (check.ok).
+    """
+    with _SYSTEM_CONFIG_APPLY_LOCK:
+        check = validate_system_config(data)
+        if not check.ok:
+            reject_system_config(check)
+            return check
+        try:
+            apply_fn()
+        except Exception as e:
+            ai_profile.set_apply_error(f"apply: {e}")
+            raise
+        commit_system_config(check)
+        return check
 
 
 def current_runtime_config() -> Dict[str, Any]:
