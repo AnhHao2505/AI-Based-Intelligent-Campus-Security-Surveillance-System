@@ -685,6 +685,57 @@ class FrameAnalysisEngine:
             del self.fast_pass_markers[sid]
         return list(self.fast_pass_markers.values())
 
+    def _start_crossing_access_check(
+        self,
+        person: TrackedPerson,
+        roi_label: str,
+        is_public_area: bool,
+        after_hours: bool,
+        camera_code: str,
+        current_time: float,
+        roi_access_events: List[Dict[str, Any]],
+    ) -> None:
+        """
+        G1: người ĐÃ nhận ra mặt cắt ngang ROI giữa 2 frame = một lần vào ROI. Gửi ENTRY (check-entry, Backend ghi nhật ký)
+        kèm track_id + force_recheck để pipeline áp kết quả vào đúng track. Kết quả về -> khối Late Identity Upgrade xét:
+        có quyền -> AUTHORIZED; không quyền -> cảnh báo như bình thường. Không về kịp -> _fail_close_crossing_check.
+        """
+        face = person.face_info
+        person.entered_roi_label = roi_label
+        roi_access_events.append({
+            "user_code": face.matched_code,
+            "roi_label": roi_label,
+            "direction": "ENTRY",
+            "duration": 0.0,
+            "track_id": person.track_id,
+            "force_recheck": True,
+        })
+        person.roi_entry_logged = True
+        if is_public_area and not after_hours:
+            self._set_security_display_state(person, "AUTHORIZED", camera_code, "Khu công khai trong giờ")
+            return
+        if getattr(person, "security_display_state", "NEUTRAL") not in ("UNAUTHORIZED", "INTRUSION"):
+            self._set_security_display_state(person, "VERIFYING", camera_code, "Cắt ngang ROI, đang xét quyền")
+        if not getattr(face, "access_checked", False):
+            person.crossing_check_since = current_time
+
+    def _fail_close_crossing_check(self, person: TrackedPerson, current_time: float) -> None:
+        since = getattr(person, "crossing_check_since", None)
+        if since is None:
+            return
+        face = person.face_info
+        if not (person.face_detected and face and face.matched_code) or getattr(face, "access_checked", False):
+            person.crossing_check_since = None
+            return
+        wait = float(getattr(settings, "ACCESS_CHECK_TIMEOUT_SECONDS", 1.5)) + ACCESS_DECISION_EXTRA_WAIT_SECONDS
+        if (current_time - since) < wait:
+            return
+        face.is_authorized = False
+        face.access_checked = True
+        face.access_verification_status = "UNVERIFIED_TIMEOUT"
+        face.access_reason = "Không thể xác thực quyền (Backend không phản hồi / quá thời gian)"
+        person.crossing_check_since = None
+
     def _count_people_in_roi_with(self, person: TrackedPerson, current_time: float) -> int:
         """Số người trong vùng cùng lúc với `person` (tính cả person): người đang hiển thị trong ROI hoặc vừa ra ở frame này."""
         count = 1
@@ -1236,9 +1287,13 @@ class FrameAnalysisEngine:
                         f"🏃 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id} cắt ngang ROI "
                         f"'{crossed_label or active_roi_label}' giữa 2 frame (đã nhận ra mặt: {is_identified})"
                     )
-                    if (
-                        not is_identified
-                        and getattr(person, "security_display_state", "NEUTRAL") in ("NEUTRAL", "VERIFYING")
+                    if is_identified:
+                        self._start_crossing_access_check(
+                            person, crossed_label or active_roi_label, is_public_area, after_hours, camera_code,
+                            current_time, roi_access_events
+                        )
+                    elif (
+                        getattr(person, "security_display_state", "NEUTRAL") in ("NEUTRAL", "VERIFYING")
                         and not person.alert_unknown_sent
                         and ((not is_public_area) or after_hours)
                     ):
@@ -1497,6 +1552,8 @@ class FrameAnalysisEngine:
                     )
                     if self._consume_window_recheck_result(person, after_hours, camera_code, current_time):
                         self._set_security_display_state(person, "VERIFYING", camera_code, "Kết quả xét lại quyền theo mốc thời gian")
+                    # G1: người đã nhận ra mặt cắt ngang ROI mà check-entry không về kịp -> fail-closed như UNVERIFIED_TIMEOUT
+                    self._fail_close_crossing_check(person, current_time)
 
                     # 1. Late Identity Upgrade: CHỈ nâng cấp nếu trước đó là UNKNOWN, VERIFYING, hoặc INTRUSION (người lạ ngoài giờ),
                     # VÀ danh tính mới được xác thực CÓ QUYỀN (is_night_authorized == True và access_checked == True)

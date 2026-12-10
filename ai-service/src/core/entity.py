@@ -131,6 +131,8 @@ class TrackedPerson:
     roi_exit_time: Optional[float] = None
     # G1-a: bbox cuối cùng của track khi còn trong ROI (vị trí dấu đỏ "Đi qua nhanh" trên AI View)
     last_roi_bbox: Optional[BoundingBox] = None
+    # G1: người ĐÃ nhận ra mặt cắt ngang ROI giữa 2 frame -> đã gửi check-entry lúc này, đang chờ kết quả
+    crossing_check_since: Optional[float] = None
     
     # Thông tin khuôn mặt
     face_detected: bool = False
