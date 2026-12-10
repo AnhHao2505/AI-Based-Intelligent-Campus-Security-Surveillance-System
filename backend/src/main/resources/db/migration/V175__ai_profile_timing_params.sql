@@ -5,6 +5,8 @@
 --   suspicious_motion_confirm_seconds(B) thời gian xác nhận không có người sau khi thấy chuyển động; gửi edge (khoá MỚI ở ai-service)
 --   alert_target_seconds             (A) mục tiêu tổng thời gian từ lúc thấy người tới lúc cảnh báo; CHỈ để kiểm, KHÔNG gửi edge
 --   Luật tổng (AiProfileService): identity_grace_seconds + identity_hold_seconds + access_check_timeout_seconds <= alert_target_seconds.
+--   alert_target_seconds = 4.0 (Lucas chốt 11/12): bằng tổng mặc định 1.5 + 1.0 + 1.5 trong trường hợp xấu nhất
+--   (backend không phản hồi, chờ hết timeout); thực tế thường khoảng 2 s.
 --
 -- Giá trị đi kèm một version MỚI tạo từ version ACTIVE (ai_profile_versions chỉ được thêm: trigger V171 chặn sửa / xoá,
 -- chỉ cho ACTIVE -> SUPERSEDED), không sửa version cũ. Không có version ACTIVE (DB thiếu seed V171) thì không tạo version.
@@ -18,7 +20,7 @@ INSERT INTO ai_profile_param_specs (param_key, data_type, min_value, max_value, 
      true),
     ('alert_target_seconds', 'DECIMAL', 1.0, 10.0, 'giây', 'A', 7,
      'Mục tiêu tổng thời gian ra cảnh báo',
-     'Tổng "thời gian chờ xác định danh tính" + "thời gian giữ thêm khi chưa khớp khuôn mặt" + "thời gian chờ kiểm tra quyền vào khu vực" không được vượt số giây này. Chỉ dùng để kiểm tra khi lưu, không gửi xuống camera. Khuyến nghị 3 s.',
+     'Tổng "thời gian chờ xác định danh tính" + "thời gian giữ thêm khi chưa khớp khuôn mặt" + "thời gian chờ kiểm tra quyền vào khu vực" không được vượt số giây này. Đây là thời gian tối đa trong trường hợp xấu nhất (backend không phản hồi); thường khoảng 2 s. Chỉ dùng để kiểm tra khi lưu, không gửi xuống camera. Khuyến nghị 4 s.',
      true),
     ('suspicious_motion_min_duration', 'DECIMAL', 0.2, 3.0, 'giây', 'B', 3,
      'Thời gian chuyển động tối thiểu',
@@ -51,7 +53,7 @@ BEGIN
                 'access_check_timeout_seconds', 1.5,
                 'suspicious_motion_min_duration', 0.5,
                 'suspicious_motion_confirm_seconds', 1.0,
-                'alert_target_seconds', 3.0),
+                'alert_target_seconds', 4.0),
             cur.class_policies,
             'G1: add timing parameters',
             cur.version_no,

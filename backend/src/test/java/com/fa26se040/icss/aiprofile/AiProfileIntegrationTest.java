@@ -316,6 +316,10 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
             assertTrue(g1.get("p").toString().contains(key), key + " thiếu trong " + g1.get("p"));
         }
         int g1No = ((Number) g1.get("version_no")).intValue();
+        // Lucas chốt 11/12: alert_target_seconds = 4.0 = tổng mặc định grace 1.5 + hold 1.0 + timeout 1.5 (trường hợp xấu nhất)
+        assertEquals(0, new BigDecimal("4.0").compareTo(jdbc.queryForObject(
+                "SELECT (params ->> 'alert_target_seconds')::numeric FROM ai_profile_versions WHERE version_no = ?",
+                BigDecimal.class, g1No)));
         assertEquals(g1No - 1, ((Number) g1.get("based_on_version_no")).intValue());
         assertEquals("SUPERSEDED", jdbc.queryForObject("SELECT status FROM ai_profile_versions WHERE version_no = ?", String.class, g1No - 1));
 

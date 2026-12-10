@@ -107,8 +107,8 @@ public class AiProfileService {
     /** Ba thời gian chờ cộng lại phải &lt;= alert_target_seconds (luật tổng G1). */
     private static final List<String> TIMING_BUDGET_KEYS = List.of(
             PARAM_IDENTITY_GRACE_SECONDS, PARAM_IDENTITY_HOLD_SECONDS, PARAM_ACCESS_CHECK_TIMEOUT_SECONDS);
-    /** Giá trị dùng khi version đang chạy thiếu khoá (version cũ trước V175): chỉ để kiểm luật tổng. */
-    private static final BigDecimal DEFAULT_ALERT_TARGET_SECONDS = new BigDecimal("3.0");
+    /** Giá trị dùng khi version đang chạy thiếu khoá (version cũ trước V175): chỉ để kiểm luật tổng; trùng seed V175. */
+    private static final BigDecimal DEFAULT_ALERT_TARGET_SECONDS = new BigDecimal("4.0");
 
     private final AiProfileVersionRepository versionRepository;
     private final AiProfileParamSpecRepository specRepository;
