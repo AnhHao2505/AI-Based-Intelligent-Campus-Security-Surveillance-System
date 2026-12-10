@@ -83,7 +83,8 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     private static final List<String> LEGACY_PAYLOAD_KEYS = List.of(
             "face_match_threshold", "detection_confidence", "face_confidence", "after_hour_start", "after_hour_end",
             "night_allowed_access_sources", "unknown_alert_cooldown", "unauthorized_alert_cooldown",
-            "suspicious_motion_cooldown", "recording_retention_hours", "incident_no_detection_timeout_seconds");
+            "suspicious_motion_cooldown", "suspicious_motion_enabled", "recording_retention_hours",
+            "incident_no_detection_timeout_seconds");
 
     @MockBean private EdgeMqttControlService edgeMqttControlService;
 
