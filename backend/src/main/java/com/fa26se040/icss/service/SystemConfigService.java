@@ -115,10 +115,8 @@ public class SystemConfigService {
     );
 
     /** Khoá cấu hình runtime của AI (trừ giờ ngoài giờ): đổi khoá nào trong tập này thì đồng bộ ngay xuống AI. */
+    // V171 (G4 P1): 3 ngưỡng AI chuyển sang AI Profile (AiProfileService), không còn là khoá cấu hình hệ thống
     static final Set<String> AI_RUNTIME_KEYS = Set.of(
-            ConfigKey.AI_FACE_MATCH_THRESHOLD.getKey(),
-            ConfigKey.AI_DETECTION_CONFIDENCE.getKey(),
-            ConfigKey.AI_FACE_CONFIDENCE.getKey(),
             ConfigKey.AI_NIGHT_ALLOWED_ACCESS_SOURCES.getKey(),
             ConfigKey.AI_UNKNOWN_ALERT_COOLDOWN_SECONDS.getKey(),
             ConfigKey.AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS.getKey(),
@@ -139,6 +137,13 @@ public class SystemConfigService {
     /** PR-AUDIT: field injection để giữ constructor (test dựng service bằng tay); null thì không ghi audit. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AuditService auditService;
+
+    /**
+     * G4 P1: phần AI Profile của payload runtime (3 ngưỡng, thời gian chốt danh tính, ai_profile_version). Lấy lười vì
+     * AiProfileService phụ thuộc ngược lại SystemConfigService; null (test dựng tay) -> giá trị dự phòng của AiProfileService.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<AiProfileService> aiProfileServiceProvider;
 
     @Value("${ai.service.url:http://localhost:8000}")
     private String aiServiceUrl;
@@ -457,6 +462,16 @@ public class SystemConfigService {
         }
     }
 
+    /**
+     * G4 P1: gửi lại toàn bộ cấu hình runtime AI (MQTT retained campus/edge/config/system + REST nếu có ai.service.url).
+     * Dùng khi kích hoạt / rollback / gửi lại AI Profile. Trả true nếu đã gửi được qua MQTT.
+     */
+    public boolean publishAiRuntimeConfig() {
+        boolean mqtt = edgeMqttControlService != null && edgeMqttControlService.isConnected();
+        syncAiRuntimeConfig();
+        return mqtt;
+    }
+
     private void syncAiRuntimeConfig() {
         if (edgeMqttControlService != null && edgeMqttControlService.isConnected()) {
             edgeMqttControlService.publishSystemConfig(getAiRuntimeConfigMap());
@@ -491,9 +506,9 @@ public class SystemConfigService {
 
     public Map<String, Object> getAiRuntimeConfigMap() {
         Map<String, Object> map = new HashMap<>();
-        map.put("face_match_threshold", getDouble(ConfigKey.AI_FACE_MATCH_THRESHOLD));
-        map.put("detection_confidence", getDouble(ConfigKey.AI_DETECTION_CONFIDENCE));
-        map.put("face_confidence", getDouble(ConfigKey.AI_FACE_CONFIDENCE));
+        // G4 P1 (V171): face_match_threshold, detection_confidence, face_confidence (giữ tên khoá cũ) cùng
+        // identity_grace_seconds, identity_hold_seconds, unknown_marker_seconds, ai_profile_version lấy từ AI Profile ACTIVE
+        map.putAll(aiProfileRuntimePart());
         map.put("after_hour_start", getString(ConfigKey.AI_AFTER_HOUR_START));
         map.put("after_hour_end", getString(ConfigKey.AI_AFTER_HOUR_END));
         map.put("night_allowed_access_sources", getNightAllowedAccessSources());
@@ -505,6 +520,19 @@ public class SystemConfigService {
         // camera_unknown_min_interval, recording_segment_seconds, incident_start_delay) AI đọc từ .env, không gửi nữa
         map.put("incident_no_detection_timeout_seconds", getDouble(ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS));
         return map;
+    }
+
+    private Map<String, Object> aiProfileRuntimePart() {
+        AiProfileService aiProfileService = aiProfileServiceProvider != null ? aiProfileServiceProvider.getIfAvailable() : null;
+        if (aiProfileService == null) {
+            return AiProfileService.fallbackRuntimePart();
+        }
+        try {
+            return aiProfileService.getRuntimeConfigPart();
+        } catch (Exception e) {
+            log.warn("Không đọc được AI Profile ACTIVE, gửi tham số AI dự phòng: {}", e.getMessage());
+            return AiProfileService.fallbackRuntimePart();
+        }
     }
 
     @Transactional(readOnly = true)

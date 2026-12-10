@@ -1,6 +1,5 @@
 package com.fa26se040.icss.service;
 
-import com.fa26se040.icss.enums.ConfigKey;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -18,8 +17,8 @@ import java.util.UUID;
  * <p>
  * Cách tính giống bên nhận diện camera: cosine giữa hai vector 512 chiều (pgvector {@code 1 - (a <=> b)}, tương đương
  * tích vô hướng của hai vector đã chuẩn hoá), trùng khi cosine ≥ {@link #threshold()}. Ngưỡng đọc một chỗ:
- * {@code AI_FACE_MATCH_THRESHOLD} trong System Configuration, cùng getter mà {@code SystemConfigService#getAiRuntimeConfigMap}
- * gửi sang dịch vụ nhận diện ({@code face_match_threshold}).
+ * {@code face_match_threshold} của AI Profile ACTIVE (G4 P1, trước V171 là {@code AI_FACE_MATCH_THRESHOLD} trong System
+ * Configuration), cùng giá trị {@code SystemConfigService#getAiRuntimeConfigMap} gửi sang dịch vụ nhận diện.
  * <p>
  * Kho so sánh:
  * <ul>
@@ -51,7 +50,7 @@ public class FaceDuplicateCheckService {
     static final long FACE_REGISTRATION_LOCK_KEY = 0x1C55_FACE_0001L;
 
     private final JdbcTemplate jdbcTemplate;
-    private final SystemConfigService systemConfigService;
+    private final AiProfileService aiProfileService;
 
     /** USER: người dùng; GUEST: khách của lượt khác; GUEST_SAME_VISIT: khách khác trong cùng lượt. */
     public enum Kind { USER, GUEST, GUEST_SAME_VISIT }
@@ -83,7 +82,7 @@ public class FaceDuplicateCheckService {
 
     /** Ngưỡng cosine dùng chung với bên nhận diện. */
     public double threshold() {
-        return systemConfigService.getDouble(ConfigKey.AI_FACE_MATCH_THRESHOLD);
+        return aiProfileService.getActiveDouble(AiProfileService.PARAM_FACE_MATCH_THRESHOLD);
     }
 
     /**

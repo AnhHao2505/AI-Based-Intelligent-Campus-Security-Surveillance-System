@@ -262,7 +262,9 @@ public class InAppNotificationService {
                     NotificationType.EVENT_MODE_SCHEDULE_FAILED,
                     NotificationType.AREA_TYPE_CHANGED,
                     NotificationType.ACCOUNT_LOCKED,
-                    NotificationType.SHIFT_PRESENCE_CONFIRMED
+                    NotificationType.SHIFT_PRESENCE_CONFIRMED,
+                    NotificationType.AI_PROFILE_ACTIVATED,
+                    NotificationType.AI_PROFILE_APPLY_FAILED
             );
             default -> List.of();
         };
