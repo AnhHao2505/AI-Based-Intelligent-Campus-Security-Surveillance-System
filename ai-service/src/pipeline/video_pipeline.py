@@ -1,10 +1,11 @@
+import copy
 import threading
 import time
 import logging
 from concurrent.futures import TimeoutError as FutureTimeoutError
 import cv2
 import numpy as np
-from typing import List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Tuple, Any
 
 from ..config import settings
 from ..core.entity import Point, TrackedPerson, SecurityAlertEvent, RoiPolygonConfig, BoundingBox, MotionResult, format_utc_iso_ms
@@ -146,6 +147,17 @@ class VideoPipeline:
         self._suspicious_motion_cooldown: float = float(getattr(settings, "SUSPICIOUS_MOTION_COOLDOWN_SECONDS", 30.0))
         self.suspicious_motion_min_duration: float = float(getattr(settings, "SUSPICIOUS_MOTION_MIN_DURATION", 0.5))
         self.suspicious_motion_gap_tolerance: float = float(getattr(settings, "SUSPICIOUS_MOTION_GAP_TOLERANCE", 0.6))
+        # G1 (TH4): chuyển động đủ min_duration -> PENDING, chờ thêm suspicious_motion_confirm_seconds; YOLO thấy người
+        # trùng vùng chuyển động trong lúc chờ -> huỷ. Hết giờ chờ -> phát với detected_at = lúc bắt đầu chuyển động,
+        # ảnh = frame có tổng diện tích chuyển động trong ROI lớn nhất từ lúc bắt đầu tới lúc phát.
+        self.suspicious_motion_confirm_seconds: float = float(getattr(settings, "SUSPICIOUS_MOTION_CONFIRM_SECONDS", 1.0))
+        self._suspicious_pending_since: Optional[float] = None
+        self._suspicious_region_boxes: List[BoundingBox] = []
+        self._suspicious_best_area: float = 0.0
+        self._suspicious_best_frame: Optional[np.ndarray] = None
+        self._suspicious_best_boxes: List[BoundingBox] = []
+        # event_id -> ảnh bằng chứng riêng của cảnh báo (thay cho frame lúc phát)
+        self._alert_snapshot_overrides: Dict[str, np.ndarray] = {}
         self._pending_access_checks = set()
         self._pending_checks_lock = threading.Lock()
         self._invalidated_users_lock = threading.Lock()
@@ -971,6 +983,101 @@ class VideoPipeline:
 
         return False
 
+    # ------------------------------------------------------------------
+    # G1 (TH4): chờ xác nhận cảnh báo chuyển động lạ
+    # ------------------------------------------------------------------
+    _SUSPICIOUS_REGION_MAX_BOXES = 64
+
+    def _clear_suspicious_evidence(self) -> None:
+        self._suspicious_pending_since = None
+        self._suspicious_region_boxes = []
+        self._suspicious_best_area = 0.0
+        self._suspicious_best_frame = None
+        self._suspicious_best_boxes = []
+
+    def _reset_suspicious_episode(self) -> None:
+        """Bỏ cả đợt chuyển động: lần sau phải đủ lại SUSPICIOUS_MOTION_MIN_DURATION."""
+        self._suspicious_motion_start_time = None
+        self._last_suspicious_candidate_time = None
+        self._clear_suspicious_evidence()
+
+    def _track_suspicious_evidence(self, frame: np.ndarray, motion_boxes: List[BoundingBox]) -> None:
+        """Ghi vùng chuyển động (để huỷ khi YOLO thấy người trùng vùng) và giữ frame có tổng diện tích chuyển động lớn nhất."""
+        if not motion_boxes:
+            return
+        self._suspicious_region_boxes.extend(copy.copy(b) for b in motion_boxes)
+        if len(self._suspicious_region_boxes) > self._SUSPICIOUS_REGION_MAX_BOXES:
+            self._suspicious_region_boxes = self._suspicious_region_boxes[-self._SUSPICIOUS_REGION_MAX_BOXES:]
+        area = float(sum(max(0.0, b.width) * max(0.0, b.height) for b in motion_boxes))
+        if self._suspicious_best_frame is None or area > self._suspicious_best_area:
+            self._suspicious_best_area = area
+            self._suspicious_best_frame = frame.copy()
+            self._suspicious_best_boxes = [copy.copy(b) for b in motion_boxes]
+
+    def _person_overlaps_suspicious_region(self, detected_tracks: List[Tuple[int, BoundingBox]]) -> bool:
+        """Tiêu chí như khi lọc chuyển động của người: trong / gần 80px quanh người, hoặc IoU / intersection_ratio."""
+        person_boxes = [b for _, b in detected_tracks]
+        if not person_boxes:
+            return False
+        for mb in self._suspicious_region_boxes:
+            if self._is_box_overlapping_any(mb, person_boxes, overlap_threshold=0.08, margin=80.0):
+                return True
+            if any(mb.iou(pb) > 0.25 or mb.intersection_ratio(pb) > 0.45 for pb in person_boxes):
+                return True
+        return False
+
+    def _flush_suspicious_pending(
+        self,
+        current_time: float,
+        detected_tracks: List[Tuple[int, BoundingBox]],
+        alerts_out: List[SecurityAlertEvent],
+    ) -> None:
+        """PENDING: người trùng vùng chuyển động -> huỷ; hết suspicious_motion_confirm_seconds -> phát SUSPICIOUS_MOVING_OBJECT."""
+        if self._suspicious_pending_since is None:
+            return
+        if not bool(getattr(settings, "SUSPICIOUS_MOTION_ENABLED", True)):
+            self._reset_suspicious_episode()
+            return
+        if self._person_overlaps_suspicious_region(detected_tracks):
+            logger.info(
+                f"🙋 [VideoPipeline:{self.camera_code}] [SuspiciousMotion] Huỷ cảnh báo chờ xác nhận: "
+                f"phát hiện người trùng vùng chuyển động"
+            )
+            self._reset_suspicious_episode()
+            return
+        if (current_time - self._suspicious_pending_since) < float(self.suspicious_motion_confirm_seconds):
+            return
+
+        from ..utils.clock_sync import to_synced_epoch
+        start_t = self._suspicious_motion_start_time if self._suspicious_motion_start_time is not None else self._suspicious_pending_since
+        cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
+        loc_name = cam_area_name or "Khu vực giám sát"
+        logger.warning(
+            f"🕵️ [VideoPipeline:{self.camera_code}] [SuspiciousMotion] CẢNH BÁO: Chuyển động nghi vấn ngụy trang trong ROI (Vị trí: {loc_name})"
+        )
+        anomaly_alert = SecurityAlertEvent(
+            camera_code=self.camera_code,
+            event_type="SUSPICIOUS_MOVING_OBJECT",
+            details=f"[SUSPICIOUS_MOVING_OBJECT] Vị trí: {loc_name}",
+            confidence=0.9,
+            track_id=-1,
+            detected_at=format_utc_iso_ms(to_synced_epoch(start_t)),
+        )
+        if self._suspicious_best_frame is not None:
+            evidence = FrameVisualizer.draw_all_rois(
+                self._suspicious_best_frame,
+                polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None)
+            )
+            evidence = FrameVisualizer.draw_motion_boxes(evidence, self._suspicious_best_boxes)
+            self._alert_snapshot_overrides[anomaly_alert.event_id] = evidence
+        self._last_suspicious_motion_time = current_time
+        alerts_out.append(anomaly_alert)
+        self._clear_suspicious_evidence()
+
+    def _snapshot_for_alert(self, alert: SecurityAlertEvent, default_frame: np.ndarray) -> np.ndarray:
+        override = self._alert_snapshot_overrides.pop(alert.event_id, None)
+        return override if override is not None else default_frame
+
     def _render_overlay(
         self,
         base_frame: np.ndarray,
@@ -1011,8 +1118,7 @@ class VideoPipeline:
         self._track_face_scan_times.clear()
         self._track_arcface_times.clear()
         self._track_identify_stats.clear()
-        self._suspicious_motion_start_time = None
-        self._last_suspicious_candidate_time = None
+        self._reset_suspicious_episode()
         self._cached_motion_res = None
         if hasattr(self, "state_machine") and self.state_machine is not None:
             self.state_machine.reset()
@@ -1140,11 +1246,14 @@ class VideoPipeline:
                     logger.debug(
                         f"💤 [VideoPipeline:{self.camera_code}] [Motion-Gating] Trạng thái IDLE (phòng trống) -> Bỏ qua Deep Learning để tiết kiệm CPU/GPU"
                     )
+                # G1 (TH4): phòng đã yên (không chạy YOLO) mà cảnh báo chuyển động đang chờ xác nhận hết giờ -> phát
+                self._flush_suspicious_pending(current_time, [], early_alerts)
                 if early_alerts:
                     annotated_frame = self._render_overlay(frame, [], early_alerts, motion_boxes=[])
                     for alert in early_alerts:
+                        snapshot = self._snapshot_for_alert(alert, annotated_frame)
                         if self.io_executor and not getattr(self.io_executor, "_shutdown", False):
-                            self.io_executor.submit(self._dispatch_alert_async, alert, annotated_frame)
+                            self.io_executor.submit(self._dispatch_alert_async, alert, snapshot)
                     return annotated_frame, [], early_alerts
                 elif need_annotated is True:
                     annotated_frame = FrameVisualizer.draw_all_rois(
@@ -1272,7 +1381,7 @@ class VideoPipeline:
         )
 
         is_suspicious_candidate = (
-            bool(getattr(settings, "SUSPICIOUS_MOTION_ENABLED", False))  # V174: admin có thể tắt
+            bool(getattr(settings, "SUSPICIOUS_MOTION_ENABLED", True))  # V174: admin có thể tắt
             and has_roi_motion
             and not person_in_roi
             and not has_nearby_human
@@ -1289,29 +1398,29 @@ class VideoPipeline:
                     self._suspicious_motion_start_time = current_time
 
             self._last_suspicious_candidate_time = current_time
+            self._track_suspicious_evidence(frame, motion_res.motion_boxes)
 
             if (current_time - self._suspicious_motion_start_time) >= self.suspicious_motion_min_duration:
-                if (current_time - self._last_suspicious_motion_time) >= self._suspicious_motion_cooldown:
-                    self._last_suspicious_motion_time = current_time
-                    cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
-                    loc_name = cam_area_name or "Khu vực giám sát"
-                    logger.warning(
-                        f"🕵️ [VideoPipeline:{self.camera_code}] [SuspiciousMotion] CẢNH BÁO: Chuyển động nghi vấn ngụy trang trong ROI (Vị trí: {loc_name})"
+                if (
+                    self._suspicious_pending_since is None
+                    and (current_time - self._last_suspicious_motion_time) >= self._suspicious_motion_cooldown
+                ):
+                    # G1 (TH4): chưa phát ngay, chờ xác nhận (YOLO có thể nhận ra người trong giây tiếp theo)
+                    self._suspicious_pending_since = current_time
+                    logger.info(
+                        f"⏳ [VideoPipeline:{self.camera_code}] [SuspiciousMotion] Chuyển động lạ đủ "
+                        f"{self.suspicious_motion_min_duration}s -> chờ xác nhận {self.suspicious_motion_confirm_seconds}s"
                     )
-
-                    anomaly_alert = SecurityAlertEvent(
-                        camera_code=self.camera_code,
-                        event_type="SUSPICIOUS_MOVING_OBJECT",
-                        details=f"[SUSPICIOUS_MOVING_OBJECT] Vị trí: {loc_name}",
-                        confidence=0.9,
-                        track_id=-1
-                    )
-                    early_alerts.append(anomaly_alert)
         else:
             if self._last_suspicious_candidate_time is not None:
                 if (current_time - self._last_suspicious_candidate_time) > self.suspicious_motion_gap_tolerance:
                     self._suspicious_motion_start_time = None
                     self._last_suspicious_candidate_time = None
+                    if self._suspicious_pending_since is None:
+                        self._clear_suspicious_evidence()
+
+        # G1 (TH4): xét huỷ / phát cảnh báo đang chờ xác nhận (người biến mất khỏi khung không làm huỷ)
+        self._flush_suspicious_pending(current_time, detected_tracks, early_alerts)
 
         # ------------------------------------------------------------------
         # 3. QUÉT KHUÔN MẶT TRÊN TỪNG NGƯỜI (SCRFD + ARCFACE)
@@ -2020,8 +2129,9 @@ class VideoPipeline:
                     f"🚨 [VideoPipeline:{self.camera_code}] [SecurityAlert] PHÁT HIỆN SỰ CỐ AN NINH: "
                     f"Loại=[{alert.event_type}], Track=#{alert.track_id}, Vị trí=[{alert.camera_code}], Chi tiết: {alert.details}"
                 )
+                alert_snapshot = self._snapshot_for_alert(alert, snapshot_frame)
                 if self.io_executor and not getattr(self.io_executor, "_shutdown", False):
-                    self.io_executor.submit(self._dispatch_alert_async, alert, snapshot_frame)
+                    self.io_executor.submit(self._dispatch_alert_async, alert, alert_snapshot)
 
         result_frame = annotated_frame if annotated_frame is not None else frame
         return result_frame, active_persons, alerts

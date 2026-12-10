@@ -43,6 +43,8 @@ class TestMotionGatedPipeline(unittest.TestCase):
             ]
         )
         self.pipeline.set_roi_config([self.roi])
+        # Các test ở đây đo riêng min_duration / gap tolerance: bỏ bước chờ xác nhận (G1 TH4, test_g1_suspicious_motion_confirm.py)
+        self.pipeline.suspicious_motion_confirm_seconds = 0.0
         self.width = 640
         self.height = 480
 
