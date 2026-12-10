@@ -282,7 +282,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150 + G4 P1 + V174: getAiRuntimeConfigMap gửi 16 khoá (9 khoá cấu hình + 7 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1 + V174 + G1: getAiRuntimeConfigMap gửi 19 khoá (9 khoá cấu hình + 10 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
@@ -290,11 +290,16 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(16, map.size());
+        assertEquals(19, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
         assertEquals(3, map.get("unknown_marker_seconds"));
+        // G1: 3 tham số thời gian gửi edge; alert_target_seconds chỉ để kiểm, không có trong payload
+        assertEquals(1.5, map.get("access_check_timeout_seconds"));
+        assertEquals(0.5, map.get("suspicious_motion_min_duration"));
+        assertEquals(1.0, map.get("suspicious_motion_confirm_seconds"));
+        assertFalse(map.containsKey("alert_target_seconds"));
         assertTrue(map.containsKey("ai_profile_version"));
         assertNull(map.get("ai_profile_version"));
         assertEquals(0.35, map.get("detection_confidence"));
@@ -308,7 +313,7 @@ class SystemConfigServiceTest {
         assertEquals(30, map.get("unknown_alert_cooldown"));
         assertEquals(30, map.get("unauthorized_alert_cooldown"));
         assertEquals(30, map.get("suspicious_motion_cooldown"));
-        assertEquals(false, map.get("suspicious_motion_enabled"));
+        assertEquals(true, map.get("suspicious_motion_enabled"));
         assertEquals(0.5, map.get("recording_retention_hours"));
         assertEquals(0.0, map.get("incident_no_detection_timeout_seconds"));
     }
@@ -484,13 +489,13 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V142: không gửi tham số kỹ thuật, để AI dùng giá trị .env (G4 P1: identity_grace / hold nay thuộc AI Profile)")
+    @DisplayName("V142: không gửi tham số kỹ thuật, để AI dùng giá trị .env (G4 P1: identity_grace / hold, G1: access_check_timeout nay thuộc AI Profile)")
     void testGetAiRuntimeConfigMap_OmitsTechnicalKeys() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
 
         var map = systemConfigService.getAiRuntimeConfigMap();
-        for (String removed : List.of("max_inactive_seconds", "access_check_timeout_seconds",
+        for (String removed : List.of("max_inactive_seconds",
                 "access_decision_cache_ttl", "access_deny_cache_ttl",
                 "camera_unknown_min_interval", "recording_segment_seconds",
                 "incident_start_delay_seconds")) {
