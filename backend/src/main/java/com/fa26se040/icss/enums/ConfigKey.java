@@ -45,8 +45,8 @@ public enum ConfigKey {
     // V125: chính sách cảnh báo của AI, trước đây chỉ nằm trong .env / code
     AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS("AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS", "30"),
     AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS("AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS", "30"),
-    // V174: công tắc bật/tắt cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT)
-    AI_SUSPICIOUS_MOTION_ENABLED("AI_SUSPICIOUS_MOTION_ENABLED", "false"),
+    // V174: công tắc bật/tắt cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT). V176: mặc định BẬT
+    AI_SUSPICIOUS_MOTION_ENABLED("AI_SUSPICIOUS_MOTION_ENABLED", "true"),
     // V115 (EV-N1, EV-N2): bỏ EVENT_MODE_MAX_HOURS, EVENT_MODE_WINDOW_DAYS, EVENT_MODE_BUDGET_HOURS,
     // EVENT_MODE_MAX_SCHEDULES_PER_AREA (không còn trần giờ / ngân sách / số lịch chờ)
     EVENT_MODE_MIN_MINUTES("EVENT_MODE_MIN_MINUTES", "15"),
@@ -99,6 +99,8 @@ public enum ConfigKey {
     ANNOTATED_STREAM_TOKEN_SECONDS("ANNOTATED_STREAM_TOKEN_SECONDS", "60"),
     // V126 (Checklist 6.1): thời hạn lưu trữ video ghi hình camera định kỳ (giờ), mặc định 0.5 giờ = 30 phút
     RECORDING_RETENTION_HOURS("RECORDING_RETENTION_HOURS", "0.5"),
+    // V177 (G1): thời hạn lưu video bằng chứng sự cố đã đóng (ngày, tính từ resolved_at); chỉ Backend đọc, không gửi AI
+    EVIDENCE_RETENTION_DAYS("EVIDENCE_RETENTION_DAYS", "30"),
     // V130: ghi thêm sau khi hết phát hiện sự cố (mặc định 0s). V142: bỏ RECORDING_SEGMENT_SECONDS và
     // INCIDENT_RECORDING_START_DELAY_SECONDS khỏi màn Cấu hình (AI đọc từ .env)
     INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS("INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS", "0.0"),

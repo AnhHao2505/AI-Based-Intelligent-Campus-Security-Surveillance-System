@@ -70,6 +70,12 @@ public class AiProfileService {
     public static final String PARAM_IDENTITY_GRACE_SECONDS = "identity_grace_seconds";
     public static final String PARAM_IDENTITY_HOLD_SECONDS = "identity_hold_seconds";
     public static final String PARAM_UNKNOWN_MARKER_SECONDS = "unknown_marker_seconds";
+    /** G1 (V175): 3 tham số thời gian gửi xuống edge. */
+    public static final String PARAM_ACCESS_CHECK_TIMEOUT_SECONDS = "access_check_timeout_seconds";
+    public static final String PARAM_SUSPICIOUS_MOTION_MIN_DURATION = "suspicious_motion_min_duration";
+    public static final String PARAM_SUSPICIOUS_MOTION_CONFIRM_SECONDS = "suspicious_motion_confirm_seconds";
+    /** G1 (V175): mục tiêu tổng thời gian ra cảnh báo, CHỈ để kiểm khi tạo version, không có trong payload gửi edge. */
+    public static final String PARAM_ALERT_TARGET_SECONDS = "alert_target_seconds";
     /** Chỉ đọc: lấy theo model (ai_models.imgsz), không lưu trong params. */
     public static final String PARAM_IMGSZ = "imgsz";
     /** Khoá version trong payload campus/edge/config/system. */
@@ -91,8 +97,18 @@ public class AiProfileService {
         m.put(PARAM_IDENTITY_GRACE_SECONDS, 1.5);
         m.put(PARAM_IDENTITY_HOLD_SECONDS, 1.0);
         m.put(PARAM_UNKNOWN_MARKER_SECONDS, 3);
+        // G1 (V175): mặc định trùng ai-service (config.py) và seed V175
+        m.put(PARAM_ACCESS_CHECK_TIMEOUT_SECONDS, 1.5);
+        m.put(PARAM_SUSPICIOUS_MOTION_MIN_DURATION, 0.5);
+        m.put(PARAM_SUSPICIOUS_MOTION_CONFIRM_SECONDS, 1.0);
         FALLBACK_PARAMS = Collections.unmodifiableMap(m);
     }
+
+    /** Ba thời gian chờ cộng lại phải &lt;= alert_target_seconds (luật tổng G1). */
+    private static final List<String> TIMING_BUDGET_KEYS = List.of(
+            PARAM_IDENTITY_GRACE_SECONDS, PARAM_IDENTITY_HOLD_SECONDS, PARAM_ACCESS_CHECK_TIMEOUT_SECONDS);
+    /** Giá trị dùng khi version đang chạy thiếu khoá (version cũ trước V175): chỉ để kiểm luật tổng; trùng seed V175. */
+    private static final BigDecimal DEFAULT_ALERT_TARGET_SECONDS = new BigDecimal("4.0");
 
     private final AiProfileVersionRepository versionRepository;
     private final AiProfileParamSpecRepository specRepository;
@@ -212,6 +228,7 @@ public class AiProfileService {
 
         Map<String, Object> newParams = new LinkedHashMap<>(active.getParams() != null ? active.getParams() : Map.of());
         newParams.putAll(validateParams(request.params(), specs));
+        validateTimingBudget(request.params().keySet(), newParams);
 
         return activate(active, active.getModel(), newParams, copyPolicies(active.getClassPolicies()),
                 request.reason().trim(), null, actor, AuditAction.ACTIVATE, specs);
@@ -390,6 +407,54 @@ public class AiProfileService {
                     "Tham số AI Profile không hợp lệ", errors);
         }
         return normalized;
+    }
+
+    /**
+     * G1: identity_grace_seconds + identity_hold_seconds + access_check_timeout_seconds &lt;= alert_target_seconds, tính trên
+     * tham số SAU KHI gộp (khoá không gửi lấy theo version ACTIVE, thiếu thì lấy mặc định). Chỉ kiểm khi yêu cầu có đổi ít
+     * nhất một trong bốn khoá này: sửa ngưỡng khớp mặt không bị chặn vì tổng thời gian của version đang chạy. Rollback không
+     * kiểm (chép lại tham số của version đã từng chạy). Vượt -> 400 VALIDATION_ERROR, data gắn vào ba khoá cộng dồn (và
+     * alert_target_seconds nếu yêu cầu có đổi khoá này).
+     */
+    void validateTimingBudget(Set<String> requestedKeys, Map<String, Object> mergedParams) {
+        boolean touched = requestedKeys.contains(PARAM_ALERT_TARGET_SECONDS)
+                || TIMING_BUDGET_KEYS.stream().anyMatch(requestedKeys::contains);
+        if (!touched) {
+            return;
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        List<String> parts = new ArrayList<>();
+        for (String key : TIMING_BUDGET_KEYS) {
+            BigDecimal v = effectiveDecimal(mergedParams, key);
+            sum = sum.add(v);
+            parts.add(key + " " + plain(v));
+        }
+        BigDecimal target = mergedParams.get(PARAM_ALERT_TARGET_SECONDS) != null
+                ? effectiveDecimal(mergedParams, PARAM_ALERT_TARGET_SECONDS) : DEFAULT_ALERT_TARGET_SECONDS;
+        if (sum.compareTo(target) <= 0) {
+            return;
+        }
+        String message = "Tổng thời gian chờ hiện tại là " + plain(sum) + " s (" + String.join(" + ", parts)
+                + ") vượt giới hạn " + PARAM_ALERT_TARGET_SECONDS + " = " + plain(target)
+                + " s. Giảm các thời gian chờ hoặc tăng " + PARAM_ALERT_TARGET_SECONDS + ".";
+        Map<String, String> errors = new LinkedHashMap<>();
+        for (String key : TIMING_BUDGET_KEYS) {
+            errors.put(key, message);
+        }
+        if (requestedKeys.contains(PARAM_ALERT_TARGET_SECONDS)) {
+            errors.put(PARAM_ALERT_TARGET_SECONDS, message);
+        }
+        throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.VALIDATION_ERROR, message, errors);
+    }
+
+    /** Giá trị số của khoá trong params; thiếu / sai kiểu -> mặc định (FALLBACK_PARAMS). */
+    private static BigDecimal effectiveDecimal(Map<String, Object> params, String key) {
+        BigDecimal value = toDecimal(params.get(key));
+        if (value != null) {
+            return value;
+        }
+        BigDecimal fallback = toDecimal(FALLBACK_PARAMS.get(key));
+        return fallback != null ? fallback : BigDecimal.ZERO;
     }
 
     // ------------------------------------------------------------------ mapping / tiện ích

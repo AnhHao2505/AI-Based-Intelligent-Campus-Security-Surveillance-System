@@ -54,6 +54,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -254,7 +255,12 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(((Number) now.getParams().get("identity_grace_seconds")).doubleValue(), sent.get("identity_grace_seconds"));
         assertEquals(((Number) now.getParams().get("identity_hold_seconds")).doubleValue(), sent.get("identity_hold_seconds"));
         assertEquals(((Number) now.getParams().get("face_match_threshold")).doubleValue(), sent.get("face_match_threshold"));
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 4, sent.size(), sent.toString());
+        // G1: 3 tham số thời gian gửi edge; alert_target_seconds chỉ để kiểm, không gửi
+        assertEquals(((Number) now.getParams().get("access_check_timeout_seconds")).doubleValue(), sent.get("access_check_timeout_seconds"));
+        assertEquals(((Number) now.getParams().get("suspicious_motion_min_duration")).doubleValue(), sent.get("suspicious_motion_min_duration"));
+        assertEquals(((Number) now.getParams().get("suspicious_motion_confirm_seconds")).doubleValue(), sent.get("suspicious_motion_confirm_seconds"));
+        assertFalse(sent.containsKey("alert_target_seconds"), sent.toString());
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7, sent.size(), sent.toString());
 
         // GET /active (FM) kèm spec min / max; imgsz chỉ đọc lấy theo model
         JsonNode activeJson = json(call(get(BASE + "/active"), fm, null)).path("data");
@@ -292,6 +298,80 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertTrue(v1.get("cp").toString().contains("EVALUATE_ACCESS"));
         assertEquals("30", jdbc.queryForObject("SELECT config_value FROM system_configurations WHERE config_key = 'AI_PROFILE_APPLY_TIMEOUT_SECONDS'",
                 String.class));
+    }
+
+    @Test
+    @DisplayName("V175-V177 (G1): 4 spec thời gian mới, version 'G1: add timing parameters' có đủ 4 giá trị, EVIDENCE_RETENTION_DAYS, display_order V174 = 17")
+    void migration_g1() {
+        Map<String, Object> spec = jdbc.queryForMap("SELECT min_value, max_value, group_code, editable FROM ai_profile_param_specs WHERE param_key = 'alert_target_seconds'");
+        assertEquals(0, new BigDecimal("1.0").compareTo((BigDecimal) spec.get("min_value")));
+        assertEquals(0, new BigDecimal("10.0").compareTo((BigDecimal) spec.get("max_value")));
+        assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM ai_profile_param_specs WHERE param_key IN "
+                + "('access_check_timeout_seconds', 'alert_target_seconds', 'suspicious_motion_min_duration', 'suspicious_motion_confirm_seconds') "
+                + "AND tooltip_vi LIKE '%Khuyến nghị%'", Integer.class));
+        Map<String, Object> g1 = jdbc.queryForMap("SELECT version_no, based_on_version_no, status, params::text AS p FROM ai_profile_versions "
+                + "WHERE change_reason = 'G1: add timing parameters' ORDER BY version_no LIMIT 1");
+        for (String key : List.of("access_check_timeout_seconds", "alert_target_seconds",
+                "suspicious_motion_min_duration", "suspicious_motion_confirm_seconds")) {
+            assertTrue(g1.get("p").toString().contains(key), key + " thiếu trong " + g1.get("p"));
+        }
+        int g1No = ((Number) g1.get("version_no")).intValue();
+        // Lucas chốt 11/12: alert_target_seconds = 4.0 = tổng mặc định grace 1.5 + hold 1.0 + timeout 1.5 (trường hợp xấu nhất)
+        assertEquals(0, new BigDecimal("4.0").compareTo(jdbc.queryForObject(
+                "SELECT (params ->> 'alert_target_seconds')::numeric FROM ai_profile_versions WHERE version_no = ?",
+                BigDecimal.class, g1No)));
+        assertEquals(g1No - 1, ((Number) g1.get("based_on_version_no")).intValue());
+        assertEquals("SUPERSEDED", jdbc.queryForObject("SELECT status FROM ai_profile_versions WHERE version_no = ?", String.class, g1No - 1));
+
+        assertEquals(17, jdbc.queryForObject("SELECT display_order FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED'", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED' "
+                + "AND updated_by IS NULL AND config_value <> 'true'", Integer.class));
+        Map<String, Object> evidence = jdbc.queryForMap("SELECT data_type, min_value, max_value, config_group, display_order FROM system_configurations "
+                + "WHERE config_key = 'EVIDENCE_RETENTION_DAYS'");
+        assertEquals("INTEGER", evidence.get("data_type"));
+        assertEquals("AI_CONFIG", evidence.get("config_group"));
+        assertEquals(18, ((Number) evidence.get("display_order")).intValue());
+    }
+
+    @Test
+    @DisplayName("G1: grace + hold + timeout > alert_target -> 400 VALIDATION_ERROR gắn cả 3 khoá, nêu tổng và giới hạn, không tạo version")
+    void timingBudget_overLimit_rejected() throws Exception {
+        AiProfileVersion before = active();
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("identity_grace_seconds", 2.0);
+        params.put("identity_hold_seconds", 1.0);
+        params.put("access_check_timeout_seconds", 1.5);
+        params.put("alert_target_seconds", 3.0);
+
+        MvcResult r = call(post(BASE + "/versions"), admin,
+                createBody(before.getVersionNo(), params, PASSWORD, "Thử vượt tổng thời gian chờ cho phép"));
+
+        assertEquals(400, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode body = json(r);
+        assertEquals("VALIDATION_ERROR", body.path("errorCode").asText());
+        for (String key : List.of("identity_grace_seconds", "identity_hold_seconds", "access_check_timeout_seconds", "alert_target_seconds")) {
+            String msg = body.path("data").path(key).asText();
+            assertTrue(msg.contains("4.5") && msg.contains("alert_target_seconds = 3"), key + ": " + msg);
+        }
+        assertEquals(before.getVersionNo(), active().getVersionNo());
+    }
+
+    @Test
+    @DisplayName("G1: tổng đúng bằng alert_target -> tạo được version; sửa khoá ngoài 4 khoá thời gian không bị luật tổng chặn")
+    void timingBudget_atLimit_created_andUnrelatedEditNotBlocked() throws Exception {
+        BigDecimal currentHold = new BigDecimal(active().getParams().get("identity_hold_seconds").toString());
+        // Hai bộ có tổng đúng 3.0; chọn bộ khác version đang chạy để không bị AI_PROFILE_NO_CHANGE
+        double hold = currentHold.compareTo(new BigDecimal("0.5")) == 0 ? 1.0 : 0.5;
+        double timeout = hold == 0.5 ? 1.5 : 1.0;
+        int created = createVersion(Map.of("identity_grace_seconds", 1.0, "identity_hold_seconds", hold,
+                "access_check_timeout_seconds", timeout, "alert_target_seconds", 3.0));
+        assertEquals(created, active().getVersionNo());
+
+        // Version đang chạy có tổng = 3.0 = giới hạn; đổi khoá ngoài 4 khoá thời gian (không đụng ngưỡng khớp mặt mà test
+        // khác dựa vào) vẫn được
+        BigDecimal confirm = new BigDecimal(active().getParams().get("suspicious_motion_confirm_seconds").toString());
+        double newConfirm = confirm.compareTo(new BigDecimal("1.5")) == 0 ? 1.0 : 1.5;
+        assertEquals(created + 1, createVersion(Map.of("suspicious_motion_confirm_seconds", newConfirm)));
     }
 
     // ------------------------------------------------------------------ TC-AIP-02, 03
@@ -404,7 +484,8 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         Map<String, Object> targetParams = active().getParams();
         BigDecimal hold = new BigDecimal(active().getParams().get("identity_hold_seconds").toString());
         BigDecimal newHold = hold.compareTo(new BigDecimal("2.0")) == 0 ? new BigDecimal("2.5") : new BigDecimal("2.0");
-        int changed = createVersion(Map.of("identity_hold_seconds", newHold));
+        // G1: tổng grace + hold + timeout <= alert_target_seconds, nên nâng mục tiêu lên mức tối đa cùng lúc
+        int changed = createVersion(Map.of("identity_hold_seconds", newHold, "alert_target_seconds", 10));
         assertEquals(target + 1, changed);
 
         MvcResult r = call(post(BASE + "/versions/" + target + "/rollback"), admin,
@@ -500,11 +581,15 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void heartbeat(String edgeId, Camera camera, Map<String, Object> extra) throws Exception {
+        heartbeat(edgeId, camera, true, extra);
+    }
+
+    private void heartbeat(String edgeId, Camera camera, boolean connected, Map<String, Object> extra) throws Exception {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("edge_id", edgeId);
         payload.put("status", "ONLINE");
         payload.put("ts", OffsetDateTime.now().toString());
-        payload.put("cameras", List.of(Map.of("camera_code", camera.getCameraCode(), "fps", 10.0, "connected", true)));
+        payload.put("cameras", List.of(Map.of("camera_code", camera.getCameraCode(), "fps", 10.0, "connected", connected)));
         payload.putAll(extra);
         edgeStatusService.processHeartbeat("campus/edge/status/" + edgeId, objectMapper.writeValueAsString(payload));
     }
@@ -553,6 +638,41 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
         cameraRepository.save(camera);
         assertEquals(AiProfileApplyStatus.WAITING_CAMERA, statusOf(camera).status());
+    }
+
+    @Test
+    @DisplayName("G1: 2 edge cùng khai một camera, chỉ edge A có hình -> dòng trạng thái AI giữ dữ liệu của A; edge B (connected=false) không ghi đè; camera chỉ B báo thì không có dòng")
+    void heartbeat_twoEdges_onlyConnectedEdgeWrites() throws Exception {
+        String edgeA = "edge-aip-" + suffix + "-m1";
+        String edgeB = "edge-aip-" + suffix + "-m2";
+        edges.add(edgeA);
+        edges.add(edgeB);
+        Camera camera = newCamera(OperationalStatus.ONLINE);
+        int activeNo = active().getVersionNo();
+
+        Map<String, Object> fromA = new LinkedHashMap<>();
+        fromA.put("ai_profile_version", activeNo);
+        fromA.put("apply_error", null);
+        heartbeat(edgeA, camera, true, fromA);
+
+        Map<String, Object> fromB = new LinkedHashMap<>();
+        fromB.put("ai_profile_version", 1);
+        fromB.put("apply_error", "Edge B không mở được camera");
+        heartbeat(edgeB, camera, false, fromB);
+        heartbeat(edgeA, camera, true, fromA);
+        heartbeat(edgeB, camera, false, fromB);
+
+        CameraAiRuntimeStatus row = runtimeStatusRepository.findById(camera.getId()).orElseThrow();
+        assertEquals(edgeA, row.getEdgeId());
+        assertEquals(activeNo, row.getRunningProfileVersion());
+        assertNull(row.getApplyError());
+        assertEquals(AiProfileApplyStatus.APPLIED, statusOf(camera).status());
+        assertEquals(0, runtimeService.checkApplyFailures(OffsetDateTime.now()));
+
+        // Camera mà mọi edge đều báo connected=false -> không tạo dòng
+        Camera noVideo = newCamera(OperationalStatus.ONLINE);
+        heartbeat(edgeB, noVideo, false, fromB);
+        assertTrue(runtimeStatusRepository.findById(noVideo.getId()).isEmpty());
     }
 
     @Test

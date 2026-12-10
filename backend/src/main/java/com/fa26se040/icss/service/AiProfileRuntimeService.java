@@ -76,7 +76,8 @@ public class AiProfileRuntimeService {
     // ------------------------------------------------------------------ heartbeat
 
     /**
-     * Ghi trạng thái AI cho các camera edge báo trong {@code cameras[].camera_code}. Transaction riêng: lỗi ở đây không làm
+     * Ghi trạng thái AI cho các camera edge báo trong {@code cameras[].camera_code} với {@code connected=true} (camera
+     * không có hình trên edge này thì không ghi, giữ dòng của edge đang có hình). Transaction riêng: lỗi ở đây không làm
      * hỏng việc lưu trạng thái edge của EdgeStatusService.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -88,10 +89,13 @@ public class AiProfileRuntimeService {
         if (cameras == null || !cameras.isArray() || cameras.isEmpty()) {
             return;
         }
+        // G1: chỉ camera edge báo connected=true (đang có hình). Nhiều edge cùng khai một camera: edge không có hình
+        // (connected=false hoặc thiếu khoá, cùng cách EdgeStatusService.getOnlineEdgeCameraStatuses đọc) không được ghi đè
+        // edgeId / version / lỗi / model mà edge đang có hình đã báo, nếu không dòng trạng thái nhảy qua lại giữa hai edge.
         Set<String> codes = new LinkedHashSet<>();
         for (JsonNode item : cameras) {
             JsonNode code = item != null ? item.get("camera_code") : null;
-            if (code != null && code.isTextual() && !code.asText().isBlank()) {
+            if (code != null && code.isTextual() && !code.asText().isBlank() && isConnected(item)) {
                 codes.add(code.asText().trim().toUpperCase(Locale.ROOT));
             }
         }
@@ -142,6 +146,11 @@ public class AiProfileRuntimeService {
         if (modelSha != null && modelName != null) {
             fillModelSha256(modelName, modelSha);
         }
+    }
+
+    private static boolean isConnected(JsonNode cameraItem) {
+        JsonNode connected = cameraItem.get("connected");
+        return connected != null && connected.isBoolean() && connected.asBoolean();
     }
 
     /** Model của version ACTIVE chưa có sha256 (model dựng sẵn) mà heartbeat báo cùng tên -> điền sha256 lần đầu. */
