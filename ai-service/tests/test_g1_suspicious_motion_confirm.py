@@ -110,3 +110,36 @@ def test_disabled_gives_no_alert(monkeypatch):
     timeline = [(dt / 10.0, [SMALL], [], 10) for dt in range(0, 30, 3)]
     _, alerts, _ = _run(pipe, timeline)
     assert alerts == []
+
+
+def _run_captured(pipe, steps):
+    """steps: [(dt, boxes)]; mỗi frame truyền frame_captured_at = current_time - 0.05 (giả lập độ trễ đọc frame)."""
+    t0 = _ts(14)
+    alerts = []
+    for dt, boxes in steps:
+        pipe.motion_detector.detect = MagicMock(return_value=_motion(boxes))
+        pipe.human_detector.detect_and_track = MagicMock(return_value=[])
+        frame = np.full((480, 640, 3), 10, dtype=np.uint8)
+        _, _, out = pipe.process_frame(frame, current_time=t0 + dt, frame_captured_at=t0 + dt - 0.05)
+        alerts += [a for a in out if a.event_type == "SUSPICIOUS_MOVING_OBJECT"]
+    return t0, alerts
+
+
+def test_detected_at_is_motion_start_and_frame_captured_at_is_emit_frame():
+    pipe = _pipeline()
+    steps = [(0.0, [SMALL]), (0.3, [SMALL]), (0.6, [SMALL]), (0.9, [SMALL]), (1.2, [SMALL]), (1.5, [SMALL]),
+             (1.7, [SMALL])]   # đủ 0.5s ở 0.6 -> PENDING, hết chờ 1s ở 1.7
+    t0, alerts = _run_captured(pipe, steps)
+    assert len(alerts) == 1
+    assert alerts[0].detected_at == format_utc_iso_ms(to_synced_epoch(t0))
+    assert alerts[0].frame_captured_at == format_utc_iso_ms(to_synced_epoch(t0 + 1.7 - 0.05))
+
+
+def test_confirm_zero_alerts_immediately_with_start_time():
+    pipe = _pipeline()
+    pipe.suspicious_motion_confirm_seconds = 0.0
+    t0, alerts = _run_captured(pipe, [(0.0, [SMALL]), (0.3, [SMALL])])
+    assert alerts == []
+    t0, alerts = _run_captured(pipe, [(0.6, [SMALL])])
+    assert len(alerts) == 1
+    assert alerts[0].detected_at == format_utc_iso_ms(to_synced_epoch(t0))
