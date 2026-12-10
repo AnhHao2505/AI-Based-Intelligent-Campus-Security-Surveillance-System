@@ -101,6 +101,14 @@ def _parse_night_allowed_sources(raw: Any) -> Tuple[Optional[List[str]], Optiona
     return ordered, None
 
 
+# Khoá số nhận 0 (không âm) thay vì bắt buộc dương. suspicious_motion_confirm_seconds có nhánh riêng [0, 3].
+_ZERO_ALLOWED_KEYS = frozenset({
+    "incident_start_delay_seconds",
+    "incident_no_detection_timeout_seconds",
+    "identity_hold_seconds",
+})
+
+
 def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
     """Kiểm các khoá runtime. Trả (giá trị dùng được, [(khoá, thông điệp lỗi)])."""
     values: Dict[str, Any] = {}
@@ -117,8 +125,9 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
         except (TypeError, ValueError):
             errors.append((key, f"{key} không hợp lệ: {raw}"))
             continue
-        # Cho phép các tham số độ trễ sự cố bằng 0 (ghi hình ngay lập tức hoặc ngắt ngay khi hết sự cố)
-        if key in ("incident_start_delay_seconds", "incident_no_detection_timeout_seconds"):
+        # Khoá được phép bằng 0: độ trễ sự cố (ghi hình ngay / ngắt ngay) và khoá AI Profile mà Backend cho min = 0
+        # (ai_profile_param_specs V170 / V175): identity_hold_seconds 0 = chốt ngay.
+        if key in _ZERO_ALLOWED_KEYS:
             if not math.isfinite(val) or val < 0:
                 errors.append((key, f"{key}={raw} phải là số không âm (>= 0)"))
                 continue
