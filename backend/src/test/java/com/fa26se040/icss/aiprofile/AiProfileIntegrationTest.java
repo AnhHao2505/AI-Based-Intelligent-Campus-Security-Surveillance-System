@@ -577,11 +577,15 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void heartbeat(String edgeId, Camera camera, Map<String, Object> extra) throws Exception {
+        heartbeat(edgeId, camera, true, extra);
+    }
+
+    private void heartbeat(String edgeId, Camera camera, boolean connected, Map<String, Object> extra) throws Exception {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("edge_id", edgeId);
         payload.put("status", "ONLINE");
         payload.put("ts", OffsetDateTime.now().toString());
-        payload.put("cameras", List.of(Map.of("camera_code", camera.getCameraCode(), "fps", 10.0, "connected", true)));
+        payload.put("cameras", List.of(Map.of("camera_code", camera.getCameraCode(), "fps", 10.0, "connected", connected)));
         payload.putAll(extra);
         edgeStatusService.processHeartbeat("campus/edge/status/" + edgeId, objectMapper.writeValueAsString(payload));
     }
@@ -630,6 +634,41 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         camera.setOperationalStatus(OperationalStatus.OFFLINE);
         cameraRepository.save(camera);
         assertEquals(AiProfileApplyStatus.WAITING_CAMERA, statusOf(camera).status());
+    }
+
+    @Test
+    @DisplayName("G1: 2 edge cùng khai một camera, chỉ edge A có hình -> dòng trạng thái AI giữ dữ liệu của A; edge B (connected=false) không ghi đè; camera chỉ B báo thì không có dòng")
+    void heartbeat_twoEdges_onlyConnectedEdgeWrites() throws Exception {
+        String edgeA = "edge-aip-" + suffix + "-m1";
+        String edgeB = "edge-aip-" + suffix + "-m2";
+        edges.add(edgeA);
+        edges.add(edgeB);
+        Camera camera = newCamera(OperationalStatus.ONLINE);
+        int activeNo = active().getVersionNo();
+
+        Map<String, Object> fromA = new LinkedHashMap<>();
+        fromA.put("ai_profile_version", activeNo);
+        fromA.put("apply_error", null);
+        heartbeat(edgeA, camera, true, fromA);
+
+        Map<String, Object> fromB = new LinkedHashMap<>();
+        fromB.put("ai_profile_version", 1);
+        fromB.put("apply_error", "Edge B không mở được camera");
+        heartbeat(edgeB, camera, false, fromB);
+        heartbeat(edgeA, camera, true, fromA);
+        heartbeat(edgeB, camera, false, fromB);
+
+        CameraAiRuntimeStatus row = runtimeStatusRepository.findById(camera.getId()).orElseThrow();
+        assertEquals(edgeA, row.getEdgeId());
+        assertEquals(activeNo, row.getRunningProfileVersion());
+        assertNull(row.getApplyError());
+        assertEquals(AiProfileApplyStatus.APPLIED, statusOf(camera).status());
+        assertEquals(0, runtimeService.checkApplyFailures(OffsetDateTime.now()));
+
+        // Camera mà mọi edge đều báo connected=false -> không tạo dòng
+        Camera noVideo = newCamera(OperationalStatus.ONLINE);
+        heartbeat(edgeB, noVideo, false, fromB);
+        assertTrue(runtimeStatusRepository.findById(noVideo.getId()).isEmpty());
     }
 
     @Test
