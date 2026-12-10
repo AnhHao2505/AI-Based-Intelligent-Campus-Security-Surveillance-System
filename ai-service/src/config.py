@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     MINIO_BUCKET_EVIDENCE: str = "security-evidence"
     MINIO_BUCKET_RECORDINGS: str = "camera-recordings"
     MINIO_BUCKET_SNAPSHOTS: str = "camera-snapshots"
+    # G4 P2: bucket chứa file model (.pt người dùng tải lên, .onnx sau khi chuyển)
+    MINIO_BUCKET_AI_MODELS: str = Field(default="ai-models", validation_alias="MINIO_BUCKET_AI_MODELS")
     MINIO_SECURE: bool = Field(default=False, validation_alias="MINIO_SECURE")
     MINIO_ENABLED: bool = Field(default=True, validation_alias="MINIO_ENABLED")
     
@@ -66,6 +68,15 @@ class Settings(BaseSettings):
         default=os.path.join(AI_SERVICE_DIR, "models", "yolo26n.pt") if os.path.exists(os.path.join(AI_SERVICE_DIR, "models", "yolo26n.pt")) else "yolo26n.pt",
         validation_alias="MODEL_YOLO_PATH"
     )
+    # G4 P2/P3: model tải lên. Tham số vận hành của edge (không phải nghiệp vụ), override bằng env.
+    # Cache model ONNX đã kiểm sha256: <MODEL_CACHE_DIR>/<sha256>.onnx
+    MODEL_CACHE_DIR: str = Field(default="~/.icss/models", validation_alias="MODEL_CACHE_DIR")
+    # Image Docker sandbox chuyển .pt -> .onnx (build bằng ai-service/sandbox/build.sh)
+    MODEL_CONVERT_IMAGE: str = Field(default="icss-model-convert:latest", validation_alias="MODEL_CONVERT_IMAGE")
+    MODEL_CONVERT_TIMEOUT_SECONDS: float = Field(default=600.0, validation_alias="MODEL_CONVERT_TIMEOUT_SECONDS")
+    MODEL_VALIDATE_TIMEOUT_SECONDS: float = Field(default=120.0, validation_alias="MODEL_VALIDATE_TIMEOUT_SECONDS")
+    # Chặn file tải về quá lớn (MB) để không làm đầy đĩa edge
+    MODEL_MAX_DOWNLOAD_MB: int = Field(default=500, validation_alias="MODEL_MAX_DOWNLOAD_MB")
     MODEL_SCRFD_PATH: str = Field(
         default=os.path.join(AI_SERVICE_DIR, "models", "scrfd_2.5g_bnkps.onnx"),
         validation_alias="MODEL_SCRFD_PATH"
