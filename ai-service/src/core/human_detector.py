@@ -5,6 +5,7 @@ from typing import List, Tuple, Optional, Union
 import numpy as np
 from ultralytics import YOLO
 from .entity import BoundingBox
+from . import ai_profile
 
 import tempfile
 import yaml
@@ -144,6 +145,20 @@ class HumanDetector:
                 self.model = YOLO(model_path)
         else:
             self.model = YOLO(model_path)
+        self._register_model_info()
+
+    def _register_model_info(self):
+        """G4: ghi tên / sha256 / định dạng file model vừa nạp (băm một lần, heartbeat chỉ đọc lại)."""
+        path = self.model_path
+        if not os.path.exists(path):
+            # Tên tương đối (vd "yolo26n.pt") do ultralytics tự tìm/tải: lấy đường dẫn thật nó đã nạp
+            ckpt = getattr(self.model, "ckpt_path", None) or getattr(self.model, "pt_path", None)
+            if ckpt and os.path.exists(str(ckpt)):
+                path = str(ckpt)
+        try:
+            ai_profile.register_model(path)
+        except Exception as err:
+            logger.warning(f"⚠️ [HumanDetector] Không ghi nhận được thông tin model '{path}': {err}")
 
     @staticmethod
     def _build_precision_kwargs(half: bool) -> dict:

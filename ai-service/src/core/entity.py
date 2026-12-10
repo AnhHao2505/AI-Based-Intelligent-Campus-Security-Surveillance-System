@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import time
 import uuid
 from ..utils.clock_sync import synced_time
+from .ai_profile import get_running_profile_version
 
 
 def format_utc_iso_ms(ts: Optional[float] = None) -> str:
@@ -207,6 +208,8 @@ class SecurityAlertEvent:
     mqtt_published_at: Optional[str] = None
     # Phân biệt sự cố phát sinh do check-entry timeout/backend không phản hồi ('UNVERIFIED_TIMEOUT')
     verification_status: Optional[str] = None
+    # G4: phiên bản AI profile đang chạy tại thời điểm tạo cảnh báo (None nếu backend chưa gửi ai_profile_version)
+    ai_profile_version: Optional[int] = field(default_factory=get_running_profile_version)
 
     def to_dict(self) -> Dict[str, Any]:
         data = {
@@ -219,7 +222,8 @@ class SecurityAlertEvent:
             "image_url": self.image_url,
             "detected_at": self.detected_at,
             "details": self.details,
-            "location": self.location or {}
+            "location": self.location or {},
+            "ai_profile_version": self.ai_profile_version,
         }
         for key in (
             "roi_session_id",

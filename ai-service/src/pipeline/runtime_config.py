@@ -12,9 +12,11 @@ cùng mọi worker đang chạy, không cần khởi động lại.
 """
 import logging
 import math
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from datetime import datetime
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from ..config import settings
+from ..core import ai_profile
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,8 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "incident_no_detection_timeout_seconds": ("INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS", ("pipeline", "incident_no_detection_timeout_seconds")),
     # V131: thời lượng mỗi phân đoạn video ghi hình camera định kỳ (giây)
     "recording_segment_seconds": ("RECORDING_SEGMENT_SECONDS", None),
+    # G4: chỉ lưu vào settings, chưa có nơi dùng (G1-a dùng sau)
+    "unknown_marker_seconds": ("UNKNOWN_MARKER_SECONDS", None),
 }
 
 
@@ -81,46 +85,52 @@ def _parse_night_allowed_sources(raw: Any) -> Tuple[Optional[List[str]], Optiona
     return ordered, None
 
 
-def parse_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
-    """Lọc các khoá runtime có trong payload. Trả (giá trị dùng được, danh sách lỗi)."""
+def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
+    """Kiểm các khoá runtime. Trả (giá trị dùng được, [(khoá, thông điệp lỗi)])."""
     values: Dict[str, Any] = {}
-    errors: List[str] = []
+    errors: List[Tuple[str, str]] = []
     for key in RUNTIME_FIELDS:
         raw = data.get(key)
         if raw is None:
             continue
         if isinstance(raw, bool):
-            errors.append(f"{key} không hợp lệ: {raw}")
+            errors.append((key, f"{key} không hợp lệ: {raw}"))
             continue
         try:
             val = float(raw)
         except (TypeError, ValueError):
-            errors.append(f"{key} không hợp lệ: {raw}")
+            errors.append((key, f"{key} không hợp lệ: {raw}"))
             continue
         # Cho phép các tham số độ trễ sự cố bằng 0 (ghi hình ngay lập tức hoặc ngắt ngay khi hết sự cố)
         if key in ("incident_start_delay_seconds", "incident_no_detection_timeout_seconds"):
             if not math.isfinite(val) or val < 0:
-                errors.append(f"{key}={raw} phải là số không âm (>= 0)")
+                errors.append((key, f"{key}={raw} phải là số không âm (>= 0)"))
                 continue
         elif not math.isfinite(val) or val <= 0:
-            errors.append(f"{key}={raw} phải là số dương")
+            errors.append((key, f"{key}={raw} phải là số dương"))
             continue
         if key == "face_match_threshold" and (val < 0.50 or val > 0.65):
-            errors.append(f"{key}={raw} phải trong [0.50, 0.65]")
+            errors.append((key, f"{key}={raw} phải trong [0.50, 0.65]"))
             continue
         if key in ("detection_confidence", "face_confidence") and (val < 0.30 or val > 0.65):
-            errors.append(f"{key}={raw} phải trong [0.30, 0.65]")
+            errors.append((key, f"{key}={raw} phải trong [0.30, 0.65]"))
             continue
         values[key] = val
 
     if "night_allowed_access_sources" in data and data.get("night_allowed_access_sources") is not None:
         parsed_sources, src_err = _parse_night_allowed_sources(data.get("night_allowed_access_sources"))
         if src_err:
-            errors.append(src_err)
+            errors.append(("night_allowed_access_sources", src_err))
         elif parsed_sources:
             values["night_allowed_access_sources"] = parsed_sources
 
     return values, errors
+
+
+def parse_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
+    """Lọc các khoá runtime có trong payload. Trả (giá trị dùng được, danh sách lỗi)."""
+    values, errors = _validate_runtime_config(data)
+    return values, [msg for _, msg in errors]
 
 
 def _apply_to_pipeline(pipeline: Any, values: Dict[str, Any]) -> None:
@@ -180,6 +190,101 @@ def apply_runtime_config(
 
     logger.info(f"✅ [RuntimeConfig] Đã áp cấu hình runtime AI: {values}")
     return values, errors
+
+
+# ----------------------------------------------------------------------
+# G4: áp cấu hình NGUYÊN KHỐI cho đường MQTT (campus/edge/config/system) kèm ai_profile_version
+# ----------------------------------------------------------------------
+_TIME_FORMATS = ("%H:%M", "%H:%M:%S")
+
+
+def _is_valid_clock_time(raw: Any) -> bool:
+    if not isinstance(raw, str):
+        return False
+    text = raw.strip()
+    for fmt in _TIME_FORMATS:
+        try:
+            datetime.strptime(text, fmt)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _validate_after_hours(data: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """after_hour_start / after_hour_end: đúng giờ HH:MM(:SS) và không trùng nhau (trùng = tắt bảo vệ ngoài giờ)."""
+    errors: List[Tuple[str, str]] = []
+    for key in ("after_hour_start", "after_hour_end"):
+        raw = data.get(key)
+        if raw is None or raw == "":
+            continue
+        if not _is_valid_clock_time(raw):
+            errors.append((key, f"{key} không hợp lệ (cần HH:MM hoặc HH:MM:SS): {raw!r}"))
+    if not errors:
+        start, end = data.get("after_hour_start"), data.get("after_hour_end")
+        if start and end and str(start).strip() == str(end).strip():
+            errors.append(("after_hour_end", f"after_hour_end trùng after_hour_start ({start}), sẽ tắt bảo vệ ngoài giờ"))
+    return errors
+
+
+def parse_profile_version(data: Dict[str, Any]) -> Tuple[Optional[int], Optional[Tuple[str, str]]]:
+    """ai_profile_version: số nguyên không âm. Không có khoá -> (None, None). Sai -> (None, (khoá, lỗi))."""
+    raw = data.get("ai_profile_version")
+    if raw is None:
+        return None, None
+    bad = ("ai_profile_version", f"ai_profile_version không hợp lệ (cần số nguyên không âm): {raw!r}")
+    if isinstance(raw, bool):
+        return None, bad
+    if isinstance(raw, int):
+        val = raw
+    elif isinstance(raw, float) and math.isfinite(raw) and raw.is_integer():
+        val = int(raw)
+    else:
+        return None, bad
+    if val < 0:
+        return None, bad
+    return val, None
+
+
+class SystemConfigCheck(NamedTuple):
+    values: Dict[str, Any]                 # khoá runtime đã kiểm (cùng dạng parse_runtime_config)
+    version: Optional[int]                 # ai_profile_version trong payload, None nếu backend cũ không gửi
+    errors: List[Tuple[str, str]]          # [(khoá, thông điệp)], rỗng = hợp lệ
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def validate_system_config(data: Dict[str, Any]) -> SystemConfigCheck:
+    """Kiểm MỌI khoá của payload cấu hình hệ thống (kiểu, khoảng cơ bản, giờ ngoài giờ, phiên bản) mà chưa áp gì."""
+    values, errors = _validate_runtime_config(data)
+    errors.extend(_validate_after_hours(data))
+    version, version_err = parse_profile_version(data)
+    if version_err:
+        errors.append(version_err)
+    return SystemConfigCheck(values, version, errors)
+
+
+def format_apply_error(key: str, message: str) -> str:
+    """'<khoá>: <lý do>' từ thông điệp lỗi (bỏ tiền tố khoá lặp lại ở đầu thông điệp)."""
+    reason = message[len(key):].lstrip(" =:") if message.startswith(key) else message
+    return f"{key}: {reason}"
+
+
+def reject_system_config(check: SystemConfigCheck) -> str:
+    """Payload sai: giữ nguyên cấu hình + running_profile_version, chỉ ghi apply_error (khoá lỗi đầu tiên). Trả apply_error."""
+    key, message = check.errors[0]
+    error = format_apply_error(key, message)
+    ai_profile.set_apply_error(error)
+    for err_key, err_msg in check.errors:
+        logger.warning(f"⚠️ [RuntimeConfig] Từ chối cả bộ cấu hình, không áp khoá nào: {err_msg}")
+    return error
+
+
+def commit_system_config(check: SystemConfigCheck) -> None:
+    """Payload hợp lệ và đã áp xong: running_profile_version = ai_profile_version (None nếu backend cũ), apply_error = None."""
+    ai_profile.set_profile_state(check.version, None)
 
 
 def current_runtime_config() -> Dict[str, Any]:
