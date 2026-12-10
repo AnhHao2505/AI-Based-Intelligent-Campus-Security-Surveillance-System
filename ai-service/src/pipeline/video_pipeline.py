@@ -1015,8 +1015,11 @@ class VideoPipeline:
             self._suspicious_best_boxes = [copy.copy(b) for b in motion_boxes]
 
     def _person_overlaps_suspicious_region(self, detected_tracks: List[Tuple[int, BoundingBox]]) -> bool:
-        """Tiêu chí như khi lọc chuyển động của người: trong / gần 80px quanh người, hoặc IoU / intersection_ratio."""
-        person_boxes = [b for _, b in detected_tracks]
+        """
+        Tiêu chí như khi lọc chuyển động của người: trong / gần 80px quanh người, hoặc IoU / intersection_ratio.
+        Chỉ track người hợp lệ (track_id >= 0) mới huỷ; phát hiện chưa có track_id là bằng chứng chuyển động.
+        """
+        person_boxes = [b for tid, b in detected_tracks if tid >= 0]
         if not person_boxes:
             return False
         for mb in self._suspicious_region_boxes:
@@ -1311,6 +1314,11 @@ class VideoPipeline:
         current_frame_tids = {tid for tid, _ in detected_tracks if tid >= 0}
         detected_boxes = [bbox for _, bbox in detected_tracks]
         active_tracked_boxes: List[BoundingBox] = []
+        # G1: người YOLO thấy nhưng ByteTrack CHƯA cấp track_id (track_id < 0, thường là 1-2 frame đầu của người chạy
+        # nhanh): engine bỏ qua, nên không dùng để che chuyển động; nằm trong ROI thì là bằng chứng chuyển động cho
+        # SUSPICIOUS_MOVING_OBJECT (vẫn qua bước chờ xác nhận).
+        tracked_detections = [(tid, b) for tid, b in detected_tracks if tid >= 0]
+        untracked_in_roi = [b for tid, b in detected_tracks if tid < 0 and self.is_bbox_in_roi(b, w, h)[0]]
 
         for tid, p in list(self.analysis_engine.active_tracks.items()):
             inactive_dur = current_time - p.last_seen_time
@@ -1340,7 +1348,7 @@ class VideoPipeline:
                         p.is_currently_visible = False
                 active_tracked_boxes.append(p.bbox)
 
-        all_human_boxes = [bbox for _, bbox in detected_tracks] + active_tracked_boxes
+        all_human_boxes = [bbox for _, bbox in tracked_detections] + active_tracked_boxes
         if all_human_boxes and motion_res.motion_boxes:
             non_human_motion_boxes = [
                 mb for mb in motion_res.motion_boxes
@@ -1352,7 +1360,7 @@ class VideoPipeline:
 
         # 2b. Kiểm tra người trong ROI và cập nhật Máy trạng thái chốt giữ
         person_in_roi = False
-        for track_id, bbox in detected_tracks:
+        for track_id, bbox in tracked_detections:
             in_roi, _ = self.is_bbox_in_roi(bbox, w, h)
             if in_roi:
                 person_in_roi = True
@@ -1367,9 +1375,10 @@ class VideoPipeline:
                         person_in_roi = True
                         break
 
+        tracked_person_in_roi = person_in_roi
         self.state_machine.update(
             has_motion=motion_res.has_motion,
-            person_in_roi=person_in_roi,
+            person_in_roi=person_in_roi or bool(untracked_in_roi),
             current_time=current_time
         )
 
@@ -1379,9 +1388,12 @@ class VideoPipeline:
         # Yêu cầu chuyển động phải duy trì liên tục >= 0.5 giây (15 frames ở 30 FPS) mới kích hoạt cảnh báo!
         has_roi_attr = getattr(motion_res, "has_motion_roi", None)
         has_roi_motion = has_roi_attr if isinstance(has_roi_attr, bool) else bool(getattr(motion_res, "has_motion", False))
+        has_roi_motion = has_roi_motion or bool(untracked_in_roi)
+        # Không ghi vào motion_res (có thể là kết quả cache dùng lại ở frame sau)
+        suspicious_motion_boxes = list(motion_res.motion_boxes) + untracked_in_roi
         has_nearby_human = any(
             self.is_bbox_near_or_in_roi(bbox, w, h, margin=80.0)
-            for _, bbox in detected_tracks
+            for _, bbox in tracked_detections
         ) or any(
             self.is_bbox_near_or_in_roi(p.bbox, w, h, margin=80.0)
             for p in self.analysis_engine.active_tracks.values()
@@ -1395,11 +1407,11 @@ class VideoPipeline:
         is_suspicious_candidate = (
             bool(getattr(settings, "SUSPICIOUS_MOTION_ENABLED", True))  # V174: admin có thể tắt
             and has_roi_motion
-            and not person_in_roi
+            and not tracked_person_in_roi
             and not has_nearby_human
             and not has_recent_roi_human
             and not is_safe_authorized_state
-            and len(motion_res.motion_boxes) > 0
+            and len(suspicious_motion_boxes) > 0
         )
 
         if is_suspicious_candidate:
@@ -1410,7 +1422,7 @@ class VideoPipeline:
                     self._suspicious_motion_start_time = current_time
 
             self._last_suspicious_candidate_time = current_time
-            self._track_suspicious_evidence(frame, motion_res.motion_boxes)
+            self._track_suspicious_evidence(frame, suspicious_motion_boxes)
 
             if (current_time - self._suspicious_motion_start_time) >= self.suspicious_motion_min_duration:
                 if (

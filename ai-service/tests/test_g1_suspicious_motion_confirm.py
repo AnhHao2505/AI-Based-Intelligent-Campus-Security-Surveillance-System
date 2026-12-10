@@ -143,3 +143,33 @@ def test_confirm_zero_alerts_immediately_with_start_time():
     t0, alerts = _run_captured(pipe, [(0.6, [SMALL])])
     assert len(alerts) == 1
     assert alerts[0].detected_at == format_utc_iso_ms(to_synced_epoch(t0))
+
+
+UNTRACKED = BoundingBox(250, 150, 330, 350)   # chân (290, 350) trong ROI
+
+
+def test_untracked_person_two_frames_gives_one_motion_alert():
+    # Người chạy qua chỉ có 2 frame YOLO thấy nhưng chưa có track_id (-1); MOG2 không có box chuyển động nào khác
+    pipe = _pipeline()
+    timeline = [(0.0, [], [(-1, UNTRACKED)], 10), (0.55, [], [(-1, UNTRACKED)], 11)]
+    timeline += [(1.0, [], [], 12), (1.3, [], [], 13), (1.6, [], [], 14), (2.0, [], [], 15)]
+    _, alerts, _ = _run(pipe, timeline)
+    assert len(alerts) == 1
+    assert pipe.analysis_engine.active_tracks == {}
+
+
+def test_untracked_evidence_cancelled_by_valid_track_in_region():
+    pipe = _pipeline()
+    timeline = [(0.0, [], [(-1, UNTRACKED)], 10), (0.55, [], [(-1, UNTRACKED)], 11)]
+    timeline += [(0.9, [], [(4, UNTRACKED)], 12)]          # ByteTrack cấp track_id cho đúng người đó -> huỷ
+    timeline += [(1.6, [], [], 13), (2.0, [], [], 14)]
+    _, alerts, _ = _run(pipe, timeline)
+    assert alerts == []
+
+
+def test_untracked_detection_alone_does_not_cancel_pending():
+    pipe = _pipeline()
+    timeline = [(0.0, [SMALL], [], 10), (0.3, [SMALL], [], 10), (0.6, [SMALL], [], 10)]
+    timeline += [(0.9, [], [(-1, BoundingBox(90, 90, 200, 330))], 10), (1.7, [], [], 10)]
+    _, alerts, _ = _run(pipe, timeline)
+    assert len(alerts) == 1
