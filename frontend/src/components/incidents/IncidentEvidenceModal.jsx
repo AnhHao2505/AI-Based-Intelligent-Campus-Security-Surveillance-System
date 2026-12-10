@@ -32,6 +32,7 @@ import {
 	placeholderUserCodeLabel,
 } from "../../utils/accessHistoryHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
+import { aiProfileVersionPath, describeIncidentAiProfile } from "../../utils/aiProfileHelpers";
 import "./IncidentEvidenceModal.css";
 
 const STATUS_BADGE_META = {
@@ -49,6 +50,7 @@ export default function IncidentEvidenceModal({
 	incident,
 	initialTab = "image",
 	canViewVideo = true,
+	canOpenAiProfile = false,
 	onClose,
 }) {
 	const navigate = useNavigate();
@@ -240,6 +242,7 @@ export default function IncidentEvidenceModal({
 				? `${incident.subjectUserCode} — ${incident.subjectFullName}`
 				: incident.subjectUserCode;
 
+	const aiProfile = describeIncidentAiProfile(incident.aiProfileVersion);
 	const parsedNotes = parseIncidentNotes(incident.resolutionNotes);
 	const handlerName = incident.resolvedByName || incident.claimedByName;
 	const handlerCode = incident.resolvedByName ? incident.resolvedByCode : incident.claimedByCode;
@@ -511,6 +514,23 @@ export default function IncidentEvidenceModal({
 							<div className="inc-evidence-meta-row">
 								<span className="inc-evidence-meta-label">Đối tượng:</span>
 								<span className="inc-evidence-meta-val">{subjectDisplay}</span>
+							</div>
+							<div className="inc-evidence-meta-row">
+								<span className="inc-evidence-meta-label">AI profile:</span>
+								<span className="inc-evidence-meta-val">
+									{canOpenAiProfile && aiProfile.versionNo !== null ? (
+										<button
+											type="button"
+											className="inc-evidence-meta-link"
+											title="Xem lịch sử version AI Profile này"
+											onClick={() => navigate(aiProfileVersionPath(aiProfile.versionNo))}
+										>
+											{aiProfile.text}
+										</button>
+									) : (
+										aiProfile.text
+									)}
+								</span>
 							</div>
 							{(parsedNotes.reason ||
 								parsedNotes.extraLines.length > 0 ||
