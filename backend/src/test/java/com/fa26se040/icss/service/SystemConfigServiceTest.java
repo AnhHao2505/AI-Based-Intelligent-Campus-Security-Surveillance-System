@@ -523,7 +523,10 @@ class SystemConfigServiceTest {
                     || key.equals(ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS.getKey());
             boolean isAfterHour = key.equals("AI_AFTER_HOUR_START") || key.equals("AI_AFTER_HOUR_END");
             // G4 P1: thời gian chờ áp dụng AI Profile chỉ dùng ở backend, không gửi xuống AI
-            boolean backendOnly = key.equals(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS.getKey());
+            // G4 P2+P3 (V178): giới hạn tải model / thời gian chờ edge chuyển đổi, kiểm tra model chỉ dùng ở backend
+            boolean backendOnly = key.equals(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS.getKey())
+                    || key.equals(ConfigKey.AI_MODEL_MAX_UPLOAD_MB.getKey())
+                    || key.equals(ConfigKey.AI_MODEL_CONVERT_TIMEOUT_SECONDS.getKey());
             assertEquals(isAiRuntime && !isAfterHour && !backendOnly, SystemConfigService.AI_RUNTIME_KEYS.contains(key), key);
         }
     }
