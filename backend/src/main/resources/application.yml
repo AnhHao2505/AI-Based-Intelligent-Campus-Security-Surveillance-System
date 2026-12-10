@@ -162,6 +162,8 @@ icss:
     access-log-retention-cron: ${ACCESS_LOG_RETENTION_CRON:0 30 2 * * *}
     # V156: dọn ảnh sự cố (INCIDENT_IMAGE_RETENTION_DAYS) và ảnh mặt tài khoản đã xóa (DELETED_USER_FACE_RETENTION_DAYS)
     media-retention-cron: ${MEDIA_RETENTION_CRON:0 45 2 * * *}
+    # G1: dọn video ghi hình / bằng chứng quá hạn + file mồ côi trên MinIO (RECORDING_RETENTION_HOURS, EVIDENCE_RETENTION_DAYS)
+    recording-retention-cron: ${RECORDING_RETENTION_CRON:0 */10 * * * *}
     # Đợt điều động đội bảo vệ đã qua ngày kết thúc -> COMPLETED (GuardTeamDispatchService), mặc định 00:00 mỗi ngày
     guard-dispatch-expire-cron: ${GUARD_DISPATCH_EXPIRE_CRON:0 0 0 * * *}
     # Job leo thang sự cố: chu kỳ đọc từ INCIDENT_ESCALATION_CHECK_SECONDS (system_configurations), cờ này chỉ bật/tắt job
