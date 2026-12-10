@@ -76,6 +76,7 @@ const CONFIG_SUBGROUPS = {
 			title: "Ghi hình & Luồng xem",
 			prefixes: [
 				"RECORDING_RETENTION_",
+				"EVIDENCE_RETENTION_",
 				"INCIDENT_RECORDING_",
 				"RECORDING_STREAM_",
 				"ANNOTATED_STREAM_",
