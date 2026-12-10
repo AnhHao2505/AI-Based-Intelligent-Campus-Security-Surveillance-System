@@ -1,0 +1,212 @@
+/* ==============================================================================
+   AI Profile có version (G4 P1) — tab "AI & Camera" của System Configuration
+   Prefix: aip-. Chỉ dùng token trong theme.css (không mã hex), dùng được cả light / dark.
+   ============================================================================== */
+
+.aip-section {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.aip-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aip-block__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.aip-block__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}
+
+.aip-active-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--theme-info-border);
+  border-radius: 4px;
+  background: var(--theme-info-bg);
+  color: var(--theme-info-text);
+  font-size: 0.875rem;
+}
+
+.aip-active-card__version {
+  font-weight: 700;
+}
+
+.aip-active-card__sep {
+  opacity: 0.6;
+}
+
+.aip-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.aip-form__note {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--theme-text-secondary);
+}
+
+.aip-form__group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aip-form__group-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+}
+
+.aip-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.aip-error-text {
+  color: var(--theme-danger-text);
+  font-size: 0.8125rem;
+}
+
+.aip-muted {
+  color: var(--theme-text-muted);
+  font-size: 0.875rem;
+}
+
+.aip-badges,
+.aip-row-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Dialog xác nhận */
+.aip-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.aip-dialog__intro {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--theme-text-secondary);
+}
+
+.aip-change-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.aip-change-table th,
+.aip-change-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--theme-border);
+}
+
+.aip-change-table th {
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+  background: var(--theme-bg-subtle);
+}
+
+.aip-change-table__new {
+  font-weight: 600;
+  color: var(--theme-success-text);
+}
+
+.aip-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aip-field__label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--theme-text-primary);
+}
+
+.aip-field__required {
+  color: var(--theme-danger-text);
+}
+
+.aip-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--theme-input-border);
+  border-radius: 4px;
+  background: var(--theme-bg-input);
+  color: var(--theme-text-primary);
+  font-family: inherit;
+  font-size: 0.875rem;
+  resize: vertical;
+}
+
+.aip-textarea:focus {
+  outline: none;
+  border-color: var(--theme-border-focus);
+}
+
+.aip-field--error .aip-textarea {
+  border-color: var(--theme-danger);
+}
+
+.aip-field__error {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--theme-danger-text);
+}
+
+/* Chi tiết version */
+.aip-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aip-detail__meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.aip-detail__meta dt {
+  color: var(--theme-text-secondary);
+}
+
+.aip-detail__meta dd {
+  margin: 0;
+  color: var(--theme-text-primary);
+}
+
+.aip-detail__subtitle {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}

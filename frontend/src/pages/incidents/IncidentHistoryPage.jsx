@@ -53,6 +53,8 @@ export default function IncidentHistoryPage({
 }) {
 	const { user } = useAuth();
 	const canViewVideo = user?.role === ROLES.ADMIN || user?.role === ROLES.GUARD;
+	// Màn Cấu hình hệ thống (lịch sử AI Profile) chỉ ADMIN vào được
+	const canOpenAiProfile = user?.role === ROLES.ADMIN;
 
 	const [localAreaOptions, setLocalAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
 	const [localAreaId, setLocalAreaId] = useState("");
@@ -379,6 +381,7 @@ export default function IncidentHistoryPage({
 					incident={evidenceModal.incident}
 					initialTab={evidenceModal.tab}
 					canViewVideo={canViewVideo}
+					canOpenAiProfile={canOpenAiProfile}
 					onClose={() => setEvidenceModal(null)}
 				/>
 			)}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
 	Save,
 	RotateCcw,
@@ -37,6 +37,8 @@ import { formatDateTime } from "../../utils/formatDateTime";
 import { maskEmail } from "../../utils/auditLabels";
 import "../../styles/SystemConfigPage.css";
 import { useReasonLimits } from "../../hooks/useReasonLimits";
+import { useAuth } from "../../context/AuthContext";
+import AiProfileSection from "../../components/aiProfile/AiProfileSection";
 
 /** Thứ tự ưu tiên các tab cấu hình (V165). */
 const CONFIG_GROUP_ORDER = [
@@ -55,9 +57,6 @@ const CONFIG_SUBGROUPS = {
 		{
 			title: "Nhận diện & Ngoài giờ",
 			keys: [
-				"AI_FACE_MATCH_THRESHOLD",
-				"AI_DETECTION_CONFIDENCE",
-				"AI_FACE_CONFIDENCE",
 				"AI_AFTER_HOUR_START",
 				"AI_AFTER_HOUR_END",
 				"AI_NIGHT_ALLOWED_ACCESS_SOURCES",
@@ -224,6 +223,10 @@ function matchesConfigSearch(cfg, normalizedQuery) {
 
 export default function SystemConfigPage() {
 	const navigate = useNavigate();
+	const { user } = useAuth();
+	const [searchParams] = useSearchParams();
+	// ?aiProfileVersion=N (liên kết từ chi tiết sự cố): mở sẵn chi tiết version AI Profile đó
+	const initialAiProfileVersion = Number.parseInt(searchParams.get("aiProfileVersion") ?? "", 10);
 	const reasonLimits = useReasonLimits();
 	const [configs, setConfigs] = useState([]);
 	const [editedValues, setEditedValues] = useState({});
@@ -764,6 +767,17 @@ export default function SystemConfigPage() {
 												.
 											</span>
 										</div>
+									)}
+									{/* G4 P1: AI Profile có version (tham số nhận diện, trạng thái áp dụng, lịch sử) nằm trước các khoá vận hành */}
+									{groupKey === "AI_CONFIG" && !normalizedSearch && (
+										<AiProfileSection
+											role={user?.role}
+											initialVersionNo={
+												Number.isNaN(initialAiProfileVersion)
+													? null
+													: initialAiProfileVersion
+											}
+										/>
 									)}
 									{splitIntoSubgroups(groupKey, groupItems).map((sub) => (
 										<div

@@ -24,7 +24,8 @@ import {
   CalendarOff,
   CheckCheck,
   ShieldCheck,
-  ShieldAlert
+  ShieldAlert,
+  Cpu
 } from 'lucide-react';
 import { notificationService } from '../../services/notificationService';
 import { useAuth } from '../../context/AuthContext';
@@ -299,6 +300,20 @@ export default function NotificationsPage() {
         return (
           <div className="notif-icon-box notif-icon-box--denied" title="Camera mất kết nối đột ngột">
             <VideoOff size={16} />
+          </div>
+        );
+      // V172 (G4 P1): FM nhận khi ADMIN kích hoạt / rollback AI Profile
+      case 'AI_PROFILE_ACTIVATED':
+        return (
+          <div className="notif-icon-box notif-icon-box--schedule" title="AI Profile có version mới">
+            <Cpu size={16} />
+          </div>
+        );
+      // V172 (G4 P1): ADMIN nhận khi camera áp dụng AI Profile thất bại
+      case 'AI_PROFILE_APPLY_FAILED':
+        return (
+          <div className="notif-icon-box notif-icon-box--denied" title="Camera áp dụng AI Profile thất bại">
+            <Cpu size={16} />
           </div>
         );
       default:
