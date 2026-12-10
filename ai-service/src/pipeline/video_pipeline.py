@@ -13,6 +13,13 @@ from ..core.zone_state_machine import ZoneStateMachine, ZoneState
 from ..core.human_detector import HumanDetector
 from ..core.face_detector import FaceDetector
 from ..core.face_matcher import FaceMatcher
+from ..core.face_liveness import (
+    LIVENESS_MODE_ENFORCE,
+    LIVENESS_MODE_OFF,
+    REASON_FACE_TOO_SMALL,
+    create_face_liveness_checker,
+    normalize_liveness_mode,
+)
 from ..core.access_reasons import is_identity_gone_reason
 from ..core.frame_analysis_engine import FrameAnalysisEngine
 from ..integration.mqtt_client import get_security_mqtt_client
@@ -100,6 +107,10 @@ class VideoPipeline:
             if not onnx_device_id
             else FaceMatcher(device_id=onnx_device_id)
         )
+        # Chống giả mạo bằng ảnh in (chỉ chạy sau khi ArcFace khớp); mode off -> None
+        self.face_liveness_mode = normalize_liveness_mode(getattr(settings, "FACE_LIVENESS_MODE", LIVENESS_MODE_OFF))
+        self.face_liveness = create_face_liveness_checker(device_id=onnx_device_id)
+        self._track_liveness = {}
         self.analysis_engine = FrameAnalysisEngine(after_hour_start=ah_start, after_hour_end=ah_end)
 
         # Khởi tạo module Motion Detector & State Machine
@@ -580,6 +591,8 @@ class VideoPipeline:
                             # Điểm mốc là toạ độ tuyệt đối trên frame -> căn mặt trên frame gốc (trước đây truyền f_crop
                             # kèm toạ độ tuyệt đối nên phép căn lệch hẳn)
                             m = self.face_matcher.match_face(frame if lm else f_crop, landmarks=lm)
+                            if m and self._single_frame_is_spoof(frame, face_res, m[0]):
+                                m = None
                             if m:
                                 code, name, score, is_active, role = m
                                 face_res.matched_code = code
@@ -707,7 +720,16 @@ class VideoPipeline:
             return False
 
         old_code = existing.face_info.matched_code
-        existing.face_info = face_result  # kết quả không khớp -> không còn danh tính
+        logger.warning(
+            f"🕵️ [VideoPipeline:{self.camera_code}] Track #{existing.track_id}: danh tính kế thừa [{old_code}] "
+            f"2 lần ra điểm rõ là người khác (< {revoke_max:.2f}) -> gỡ danh tính, xử lý như người lạ"
+        )
+        self._clear_track_identity(existing, face_result, f"Danh tính kế thừa {old_code} không khớp khuôn mặt")
+        return True
+
+    def _clear_track_identity(self, existing, face_result, display_reason: str) -> None:
+        """Gỡ danh tính của track (face_result không mang mã người) -> engine xử lý như người lạ từ frame sau."""
+        existing.face_info = face_result
         existing.face_detected = True
         existing.is_inherited_identity = False
         existing.inherited_mismatch_count = 0
@@ -719,14 +741,140 @@ class VideoPipeline:
         existing.identity_update_sent = False
         existing.entry_logged_as_unknown = False
         existing.roi_entry_logged = False
-        logger.warning(
-            f"🕵️ [VideoPipeline:{self.camera_code}] Track #{existing.track_id}: danh tính kế thừa [{old_code}] "
-            f"2 lần ra điểm rõ là người khác (< {revoke_max:.2f}) -> gỡ danh tính, xử lý như người lạ"
+        self.analysis_engine._set_security_display_state(existing, "UNKNOWN", self.camera_code, display_reason)
+
+    def _single_frame_is_spoof(self, frame: np.ndarray, face_res, matched_code: str) -> bool:
+        """Ảnh tĩnh đơn lẻ (analyze-frame): enforce -> bỏ kết quả khớp nếu ảnh bị kết luận là ảnh in."""
+        checker = getattr(self, "face_liveness", None)
+        mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
+        if checker is None or mode == LIVENESS_MODE_OFF:
+            return False
+        try:
+            res = checker.check(frame, face_res.bbox.to_xyxy(), face_res.landmarks)
+        except Exception as e:
+            logger.debug(f"[VideoPipeline:{self.camera_code}] [Liveness] Lỗi kiểm tra ảnh tĩnh: {e}")
+            return False
+        if res.is_spoof:
+            logger.warning(
+                f"🖨️ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Ảnh tĩnh khớp {matched_code} nhưng nghi ẢNH IN ({res.short()})"
+            )
+        return mode == LIVENESS_MODE_ENFORCE and res.is_spoof
+
+    def _liveness_spoof_blocks_match(self, track_id: int, frame: np.ndarray, face_result, matched_code: str,
+                                     existing, current_time: float, perf: Optional[dict] = None) -> bool:
+        """
+        Chống giả mạo bằng ảnh in cho khuôn mặt VỪA KHỚP danh tính (src/core/face_liveness.py).
+        - shadow: chỉ đo và ghi log, luôn trả False.
+        - enforce: trả True (bỏ kết quả khớp của frame này) khi frame bị kết luận ảnh in, hoặc track đã bị khoá vì
+          có >= FACE_LIVENESS_SPOOF_FRAMES frame ảnh in. Lúc bị khoá, danh tính đang có của chính track này bị gỡ.
+        - enforce + mặt quá nhỏ (FACE_TOO_SMALL) khi track chưa có danh tính và chưa từng qua LIVE: trả True và đánh
+          dấu CHỜ XÁC MINH (state["pending_*"]); engine giữ ĐANG KIỂM TRA tối đa FACE_LIVENESS_PENDING_MAX_SECONDS.
+        Các kết luận UNKNOWN khác (thiếu model...) không chặn. state["last_block"] = "SPOOF" / "PENDING" / None.
+        """
+        checker = getattr(self, "face_liveness", None)
+        mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
+        if checker is None or mode == LIVENESS_MODE_OFF:
+            return False
+        states = getattr(self, "_track_liveness", None)
+        if states is None:
+            states = self._track_liveness = {}
+        state = states.setdefault(track_id, {"spoof": 0, "live": 0, "flagged": False, "last_log": 0.0})
+        state["last_block"] = None
+        enforce = mode == LIVENESS_MODE_ENFORCE
+        if enforce and state["flagged"]:
+            state["last_block"] = "SPOOF"
+            return True
+
+        try:
+            res = checker.check(frame, face_result.bbox.to_xyxy(), face_result.landmarks)
+        except Exception as e:
+            logger.debug(f"[VideoPipeline:{self.camera_code}] [Liveness] Lỗi kiểm tra track #{track_id}: {e}")
+            return False
+        if perf is not None:
+            perf["lv"] = res
+        # Đếm frame ảnh in LIÊN TIẾP (frame LIVE reset): điểm của mặt thật dao động theo góc mặt / ánh sáng,
+        # cộng dồn thì người thật đứng lâu sẽ dần bị khoá. Frame UNKNOWN (mặt nhỏ, thiếu dữ kiện) không đổi bộ đếm.
+        if res.is_spoof:
+            state["spoof"] += 1
+        elif res.verdict == "LIVE":
+            state["live"] += 1
+            state["spoof"] = 0
+            state.pop("pending_since", None)
+            state.pop("pending_code", None)
+
+        newly_flagged = False
+        spoof_frames = max(1, int(getattr(settings, "FACE_LIVENESS_SPOOF_FRAMES", 2)))
+        if res.is_spoof and not state["flagged"] and state["spoof"] >= spoof_frames:
+            state["flagged"] = True
+            newly_flagged = True
+        if res.verdict in ("LIVE", "SPOOF"):
+            state["verdict"] = res.verdict
+            state["live_score"] = res.model_live_score
+        if res.is_spoof:
+            state["spoof_code"] = matched_code
+
+        if res.is_spoof and (newly_flagged or (current_time - state["last_log"]) >= 2.0):
+            state["last_log"] = current_time
+            action = "khoá danh tính" if (enforce and state["flagged"]) else ("bỏ kết quả khớp frame này" if enforce else "chỉ ghi nhận")
+            logger.warning(
+                f"🖨️ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} khớp {matched_code} nhưng nghi "
+                f"ẢNH IN ({res.short()}, frame ảnh in liên tiếp={state['spoof']}, frame thật={state['live']}) -> {action}"
+            )
+        else:
+            logger.debug(
+                f"[VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} ({matched_code}): {res.short()}"
+            )
+
+        if not enforce:
+            return False
+        if newly_flagged and existing is not None and getattr(existing, "track_id", None) == track_id \
+                and existing.face_info is not None and existing.face_info.matched_code:
+            old_code = existing.face_info.matched_code
+            self._clear_track_identity(existing, face_result, f"Nghi giả mạo khuôn mặt {old_code} bằng ảnh in")
+        if res.is_spoof or state["flagged"]:
+            state["last_block"] = "SPOOF"
+            return True
+
+        # Chờ xác minh: mặt quá nhỏ để biết là người thật hay ảnh in. Track đã qua LIVE, hoặc đang giữ danh tính
+        # (quét lại định kỳ / kế thừa) thì không chặn: mặt nhỏ ở lần quét lại không làm mất danh tính.
+        has_identity = bool(
+            existing is not None and getattr(existing, "face_info", None) is not None
+            and getattr(existing.face_info, "matched_code", None)
         )
-        self.analysis_engine._set_security_display_state(
-            existing, "UNKNOWN", self.camera_code, f"Danh tính kế thừa {old_code} không khớp khuôn mặt"
-        )
-        return True
+        pending_max = float(getattr(settings, "FACE_LIVENESS_PENDING_MAX_SECONDS", 0.0) or 0.0)
+        if (pending_max > 0 and res.reason == REASON_FACE_TOO_SMALL and state["live"] == 0 and not has_identity):
+            if state.get("pending_since") is None:
+                state["pending_since"] = current_time
+                logger.info(
+                    f"⏳ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} khớp {matched_code} nhưng mặt "
+                    f"quá nhỏ để kiểm tra người thật -> CHỜ XÁC MINH (tối đa {pending_max:.0f}s sau thời gian đệm)"
+                )
+            state["pending_code"] = matched_code
+            state["last_block"] = "PENDING"
+            return True
+        return False
+
+    def _sync_liveness_to_tracks(self) -> None:
+        """
+        Chép kết luận liveness của từng track lên TrackedPerson để FrameVisualizer vẽ nhãn (luồng live-annotated,
+        ảnh/video sự cố). Gọi sau engine.process_frame: ở frame đầu, track chưa có trong engine lúc liveness chạy.
+        """
+        states = getattr(self, "_track_liveness", None)
+        engine = getattr(self, "analysis_engine", None)
+        if not states or engine is None:
+            return
+        for tid, state in states.items():
+            person = engine.active_tracks.get(tid)
+            if person is None:
+                continue
+            if state.get("verdict"):
+                person.liveness_verdict = state["verdict"]
+                person.liveness_live_score = state.get("live_score")
+            if state.get("spoof_code"):
+                person.liveness_spoof_code = state["spoof_code"]
+            person.liveness_flagged = bool(state.get("flagged"))
+            person.liveness_pending_since = state.get("pending_since")
+            person.liveness_pending_code = state.get("pending_code")
 
     def _is_face_blurry(self, face_crop: np.ndarray) -> bool:
         """
@@ -1124,7 +1272,8 @@ class VideoPipeline:
         )
 
         is_suspicious_candidate = (
-            has_roi_motion
+            bool(getattr(settings, "SUSPICIOUS_MOTION_ENABLED", False))  # V174: admin có thể tắt
+            and has_roi_motion
             and not person_in_roi
             and not has_nearby_human
             and not has_recent_roi_human
@@ -1340,6 +1489,7 @@ class VideoPipeline:
                         # Tầng 2: ArcFace Throttling (0.2s/lần trong ROI để chống bão CPU)
                         match = None
                         can_run_arcface = True
+                        spoof_blocked = False
                         if in_roi and not is_reverifying:
                             if track_id in self._track_arcface_times:
                                 last_arcface_t = self._track_arcface_times[track_id]
@@ -1353,12 +1503,25 @@ class VideoPipeline:
                                 threshold=settings.FACE_MATCH_THRESHOLD,
                                 landmarks=align_landmarks
                             )
+                            if match and self._liveness_spoof_blocks_match(
+                                track_id, frame, face_result, match[0], existing, current_time,
+                                perf=perf_by_tid.get(track_id),
+                            ):
+                                spoof_blocked = True
+                                lv_state = self._track_liveness.get(track_id, {})
+                                block_kind = lv_state.get("last_block") or "SPOOF"
+                                stat_key = "drop_liveness_pending" if block_kind == "PENDING" else "drop_spoof"
+                                track_stats[stat_key] = track_stats.get(stat_key, 0) + 1
+                                if track_id in perf_by_tid:
+                                    perf_by_tid[track_id]["m_res"] = f"{block_kind} ({match[0]})"
+                                match = None
                             if track_id in perf_by_tid:
                                 ps = perf_by_tid[track_id]
                                 ps["m_ran"] = True
                                 ps["m_ms"] = float(getattr(self.face_matcher, "last_match_ms", 0.0) or 0.0)
                                 ps["m_score"] = float(getattr(self.face_matcher, "last_best_score", 0.0) or 0.0)
-                                ps["m_res"] = f"{match[0]} ({match[1]})" if match else "NO_MATCH"
+                                if not spoof_blocked:
+                                    ps["m_res"] = f"{match[0]} ({match[1]})" if match else "NO_MATCH"
                         if match:
                             if len(match) >= 5:
                                 code, name, score, is_active, role = match
@@ -1516,7 +1679,7 @@ class VideoPipeline:
                                                 should_submit = True
                                         if should_submit and self.access_executor and not getattr(self.access_executor, "_shutdown", False):
                                             self.access_executor.submit(self._async_resolve_camera_access, track_id, code, roi_label or "Vùng giám sát")
-                        elif can_run_arcface:
+                        elif can_run_arcface and not spoof_blocked:
                             # Chỉ đếm khi ArcFace thực sự chạy (frame bị throttle không phải "dưới ngưỡng")
                             track_stats["drop_low_score"] += 1
                             raw_sc = getattr(self.face_matcher, "last_best_score", 0.0)
@@ -1566,6 +1729,7 @@ class VideoPipeline:
 
         is_public = bool(self.face_matcher and self.face_matcher.is_camera_public(self.camera_code) is True)
         cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
+        self._sync_liveness_to_tracks()
         active_persons, alerts, roi_events = self.analysis_engine.process_frame(
             detected_tracks=detected_tracks,
             roi_polygon=self.roi_polygon,
@@ -1576,6 +1740,7 @@ class VideoPipeline:
             is_public_area=is_public,
             area_name=cam_area_name
         )
+        self._sync_liveness_to_tracks()
 
         if perf_by_tid:
             if not hasattr(self, "_perf_logged_face_tids"):
@@ -1623,7 +1788,8 @@ class VideoPipeline:
                 raw_f_conf = getattr(self.face_detector, "score_threshold", settings.DEFAULT_FACE_CONFIDENCE)
                 face_conf = float(raw_f_conf) if isinstance(raw_f_conf, (int, float)) else float(settings.DEFAULT_FACE_CONFIDENCE)
                 match_th = float(settings.FACE_MATCH_THRESHOLD)
-                total_ms = human_ms + chosen_ps["f_ms"] + chosen_ps["m_ms"]
+                lv = chosen_ps.get("lv")
+                total_ms = human_ms + chosen_ps["f_ms"] + chosen_ps["m_ms"] + (lv.elapsed_ms if lv is not None else 0.0)
                 budget_flag = " ⚠️" if total_ms > 50.0 else ""
                 face_part = (
                     f"Mặt: {chosen_ps['f_score']:.2f}/{face_conf:.2f} ({chosen_ps['f_ms']:4.1f}ms)"
@@ -1635,10 +1801,11 @@ class VideoPipeline:
                     if chosen_ps["m_ran"]
                     else "Khớp: -"
                 )
+                lv_part = f" | Sống: {lv.short()} ({lv.elapsed_ms:3.1f}ms)" if lv is not None else ""
                 logger.info(
                     f"[{self.camera_code}] #{tid:<3} | "
                     f"Người: {chosen_ps['h_score']:.2f}/{human_conf:.2f} ({human_ms:4.1f}ms) | "
-                    f"{face_part} | {match_part:<34} | {st:<12} | Tổng: {total_ms:5.1f}ms{budget_flag}"
+                    f"{face_part} | {match_part:<34}{lv_part} | {st:<12} | Tổng: {total_ms:5.1f}ms{budget_flag}"
                 )
 
         # Dọn dẹp track cũ trong bộ nhớ đệm throttling (P0-02) và in tóm tắt độ trễ nhận diện (Task 1)
@@ -1649,6 +1816,11 @@ class VideoPipeline:
         for tid in list(self._track_arcface_times.keys()):
             if tid not in active_tids:
                 del self._track_arcface_times[tid]
+        track_liveness = getattr(self, "_track_liveness", None)
+        if track_liveness:
+            for tid in list(track_liveness.keys()):
+                if tid not in active_tids:
+                    del track_liveness[tid]
         for tid in list(self._track_identify_stats.keys()):
             if tid not in active_tids:
                 stats = self._track_identify_stats.pop(tid)

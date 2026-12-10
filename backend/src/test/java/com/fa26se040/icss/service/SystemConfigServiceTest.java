@@ -282,7 +282,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150 + G4 P1: getAiRuntimeConfigMap gửi 15 khoá (8 khoá cấu hình + 7 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1 + V174: getAiRuntimeConfigMap gửi 16 khoá (9 khoá cấu hình + 7 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
@@ -290,7 +290,7 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(15, map.size());
+        assertEquals(16, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
@@ -308,6 +308,7 @@ class SystemConfigServiceTest {
         assertEquals(30, map.get("unknown_alert_cooldown"));
         assertEquals(30, map.get("unauthorized_alert_cooldown"));
         assertEquals(30, map.get("suspicious_motion_cooldown"));
+        assertEquals(false, map.get("suspicious_motion_enabled"));
         assertEquals(0.5, map.get("recording_retention_hours"));
         assertEquals(0.0, map.get("incident_no_detection_timeout_seconds"));
     }

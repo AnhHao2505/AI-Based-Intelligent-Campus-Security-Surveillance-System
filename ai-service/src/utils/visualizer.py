@@ -158,7 +158,8 @@ class FrameVisualizer:
 
             # Nếu bật chế độ only_in_roi: Chỉ vẽ khung cho người đang trong ROI (hoặc đang có cảnh báo vi phạm)
             if only_in_roi and not p.is_in_roi:
-                if not (p.alert_unauthorized_sent or getattr(p, "alert_unknown_sent", False) or getattr(p, "alert_after_hours_sent", False)):
+                if not (p.alert_unauthorized_sent or getattr(p, "alert_unknown_sent", False) or getattr(p, "alert_after_hours_sent", False)
+                        or getattr(p, "liveness_flagged", False)):
                     continue
 
             x1, y1, x2, y2 = p.bbox.to_int_xyxy()
@@ -184,29 +185,41 @@ class FrameVisualizer:
                 else:
                     state = "UNKNOWN"
 
-            id_prefix = f"ID:{p.track_id}"
+            # Nhãn ngắn: màu khung đã thể hiện trạng thái, chữ chỉ gồm mã track + tên + 1 từ khoá khi cần.
+            id_prefix = f"#{p.track_id}"
+            short_name = matched_name or (p.face_info.matched_code if is_identified else None)
+            if short_name and len(short_name) > 18:
+                short_name = short_name[:17] + "."
+            who = f"{id_prefix} {short_name}" if short_name else id_prefix
             if state == "NEUTRAL":
                 box_color = (180, 180, 180)  # Xám trung tính (ngoài ROI, chưa vào)
-                label = f"{id_prefix} | {matched_name}" if matched_name else id_prefix
+                label = who
             elif state == "VERIFYING":
-                box_color = (0, 165, 255)  # Vàng cam (vừa chạm ROI, đang quét mặt đệm 1.5s)
-                if is_identified:
-                    target = matched_name or (p.face_info.matched_code if p.face_info else None)
-                    label = f"{id_prefix} | {target} - Đang kiểm tra quyền"
-                else:
-                    label = f"{id_prefix} | DANG XAC THUC..."
+                box_color = (0, 165, 255)  # Vàng cam (vừa chạm ROI, đang quét mặt / chờ backend xét quyền)
+                label = f"{who} ..." if is_identified else f"{id_prefix} XAC THUC..."
             elif state == "AUTHORIZED":
                 box_color = (0, 255, 0)  # Xanh lá: Hợp lệ
-                label = f"{id_prefix} | {matched_name}" if matched_name else f"{id_prefix} | AUTHORIZED_PERSON"
+                label = who if short_name else f"{id_prefix} HOP LE"
             elif state == "UNAUTHORIZED":
                 box_color = (0, 0, 255)  # Đỏ: Vi phạm không có quyền
-                label = f"{id_prefix} | {matched_name} | UNAUTHORIZED_PERSON" if matched_name else f"{id_prefix} | UNAUTHORIZED_PERSON"
+                label = f"{who} KHONG QUYEN"
             elif state == "INTRUSION":
                 box_color = (0, 0, 255)  # Đỏ: Đột nhập ngoài giờ
-                label = f"{id_prefix} | {matched_name} | PERSON_INTRUSION" if matched_name else f"{id_prefix} | PERSON_INTRUSION"
+                label = f"{who} DOT NHAP"
             else:  # UNKNOWN
                 box_color = (0, 0, 255)  # Đỏ: Người lạ trong ROI
-                label = f"{id_prefix} | UNKNOWN_PERSON"
+                label = f"{id_prefix} NGUOI LA"
+
+            # Lớp chống giả mạo (liveness)
+            lv_flagged = bool(getattr(p, "liveness_flagged", False))
+            lv_verdict = getattr(p, "liveness_verdict", None)
+            if lv_flagged and not is_identified:
+                box_color = (0, 0, 255)
+                label = f"{id_prefix} SPOOF"
+            elif lv_flagged or lv_verdict == "SPOOF":
+                label = f"{label} SPOOF?"
+            elif getattr(p, "liveness_pending_since", None) is not None and not is_identified and state == "VERIFYING":
+                label = f"{id_prefix} LAI GAN"
 
             label = remove_vietnamese_accents(label)
 
@@ -258,7 +271,7 @@ class FrameVisualizer:
         motion_boxes: List[Any],
         color=(0, 140, 255),
         thickness=2,
-        label="SUSPICIOUS_MOVING_OBJECT"
+        label="CHUYEN DONG LA"
     ) -> np.ndarray:
         if not motion_boxes:
             return frame
