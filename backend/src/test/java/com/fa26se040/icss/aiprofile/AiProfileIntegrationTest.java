@@ -264,7 +264,14 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         List<String> tailgatingKeys = sent.keySet().stream()
                 .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
         assertEquals(8, tailgatingKeys.size(), sent.toString());
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7 + tailgatingKeys.size(), sent.size(), sent.toString());
+        // G4 P2+P3: thêm khối model (id, sha256, format, imgsz, class_policies) của version ACTIVE
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7 + tailgatingKeys.size() + 1, sent.size(), sent.toString());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sentModel = (Map<String, Object>) sent.get("model");
+        assertNotNull(sentModel, sent.toString());
+        assertEquals(now.getModel().getId().toString(), sentModel.get("id"));
+        assertEquals(now.getClassPolicies(), sentModel.get("class_policies"));
+        assertFalse(sent.containsKey("suspicious_motion_enabled"), sent.toString());
 
         // GET /active (FM) kèm spec min / max; imgsz chỉ đọc lấy theo model
         JsonNode activeJson = json(call(get(BASE + "/active"), fm, null)).path("data");

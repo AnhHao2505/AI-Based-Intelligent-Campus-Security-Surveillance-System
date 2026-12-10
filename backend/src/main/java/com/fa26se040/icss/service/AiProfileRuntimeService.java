@@ -225,11 +225,12 @@ public class AiProfileRuntimeService {
             edges.put(edge.getEdgeId(), edge);
         }
         OffsetDateTime since = applyWindowStart(active);
+        String expectedSha = active.getModel() != null ? active.getModel().getSha256() : null;
         List<Evaluation> result = new ArrayList<>();
         for (Camera camera : cameras) {
             CameraAiRuntimeStatus runtime = runtimes.get(camera.getId());
             EdgeDeviceStatus edge = runtime != null && runtime.getEdgeId() != null ? edges.get(runtime.getEdgeId()) : null;
-            result.add(evaluate(camera, runtime, edge, active.getVersionNo(), since, now, timeoutSeconds));
+            result.add(evaluate(camera, runtime, edge, active.getVersionNo(), expectedSha, since, now, timeoutSeconds));
         }
         return result;
     }
@@ -251,6 +252,16 @@ public class AiProfileRuntimeService {
      */
     static Evaluation evaluate(Camera camera, CameraAiRuntimeStatus runtime, EdgeDeviceStatus edge, int activeVersion,
                                OffsetDateTime since, OffsetDateTime now, int timeoutSeconds) {
+        return evaluate(camera, runtime, edge, activeVersion, null, since, now, timeoutSeconds);
+    }
+
+    /**
+     * G4 P2+P3: APPLIED khi edge báo đúng version VÀ sha256 model khớp model của version ACTIVE. Không so được (model dựng
+     * sẵn chưa có sha256, hoặc edge chưa báo sha256 model) thì chỉ xét version như G4 P1. Đúng version mà khác sha256 ->
+     * PENDING trong thời gian chờ, quá thời gian -> FAILED (nêu sha256 edge đang chạy).
+     */
+    static Evaluation evaluate(Camera camera, CameraAiRuntimeStatus runtime, EdgeDeviceStatus edge, int activeVersion,
+                               String expectedModelSha256, OffsetDateTime since, OffsetDateTime now, int timeoutSeconds) {
         if (runtime == null) {
             return new Evaluation(camera, null, AiProfileApplyStatus.WAITING_CAMERA, "Chưa có heartbeat từ edge cho camera này");
         }
@@ -269,11 +280,19 @@ public class AiProfileRuntimeService {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.UNKNOWN_VERSION,
                     "Edge chưa báo version AI Profile đang chạy (bản edge chưa hỗ trợ)");
         }
-        if (runtime.getRunningProfileVersion() == activeVersion) {
+        boolean versionMatches = runtime.getRunningProfileVersion() == activeVersion;
+        String runningSha = runtime.getRunningModelSha256();
+        boolean modelMismatch = expectedModelSha256 != null && runningSha != null
+                && !expectedModelSha256.equalsIgnoreCase(runningSha);
+        if (versionMatches && !modelMismatch) {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.APPLIED, null);
         }
         if (since == null || !now.isAfter(since.plusSeconds(timeoutSeconds))) {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.PENDING, null);
+        }
+        if (versionMatches) {
+            return new Evaluation(camera, runtime, AiProfileApplyStatus.FAILED,
+                    "Edge chạy đúng version nhưng model khác (sha256 đang chạy " + runningSha + ") sau " + timeoutSeconds + " s");
         }
         return new Evaluation(camera, runtime, AiProfileApplyStatus.FAILED,
                 "Edge không xác nhận sau " + timeoutSeconds + " s");

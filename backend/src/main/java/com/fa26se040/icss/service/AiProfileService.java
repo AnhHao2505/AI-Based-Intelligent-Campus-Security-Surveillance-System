@@ -15,6 +15,7 @@ import com.fa26se040.icss.entity.AiModel;
 import com.fa26se040.icss.entity.AiProfileParamSpec;
 import com.fa26se040.icss.entity.AiProfileVersion;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.AiModelStatus;
 import com.fa26se040.icss.enums.AiProfileVersionStatus;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
@@ -23,11 +24,13 @@ import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.AiProfileException;
 import com.fa26se040.icss.exception.ResourceNotFoundException;
 import com.fa26se040.icss.exception.UnauthorizedException;
+import com.fa26se040.icss.repository.AiModelRepository;
 import com.fa26se040.icss.repository.AiProfileParamSpecRepository;
 import com.fa26se040.icss.repository.AiProfileVersionRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -40,13 +43,17 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 
 /**
  * G4 P1: AI Profile có version. Tham số AI (3 ngưỡng cũ của System Configuration + thời gian chốt danh tính) nằm trong
@@ -58,6 +65,10 @@ import java.util.TreeSet;
  * <p>
  * Sau commit: gửi lại cấu hình retained {@code campus/edge/config/system} (qua SystemConfigService, một chỗ dựng payload)
  * và thông báo in-app cho Quản lý CSVC. Thông báo gửi sau commit để không có thông báo cho version bị rollback.
+ * <p>
+ * G4 P2+P3: version có thể đổi model (modelId, phải VALIDATED / BUILT_IN) và class_policies (person = EVALUATE_ACCESS, lớp
+ * khác IGNORE / LOG_ONLY / ALERT, chỉ lớp có trong model). Payload có khối {@code model} (id, sha256, format, imgsz,
+ * class_policies). Đổi model mà imgsz khác -> params ghi imgsz theo model mới.
  */
 @Service
 @RequiredArgsConstructor
@@ -80,6 +91,14 @@ public class AiProfileService {
     public static final String PARAM_IMGSZ = "imgsz";
     /** Khoá version trong payload campus/edge/config/system. */
     public static final String PAYLOAD_PROFILE_VERSION = "ai_profile_version";
+    /** G4 P2+P3: khối model trong payload campus/edge/config/system. */
+    public static final String PAYLOAD_MODEL = "model";
+
+    /** G4 P2+P3: class_policies. person bắt buộc EVALUATE_ACCESS; lớp khác chỉ được các hành động trong OTHER_CLASS_ACTIONS. */
+    public static final String POLICY_CLASS_NAME = "class_name";
+    public static final String POLICY_ACTION = "action";
+    public static final String ACTION_EVALUATE_ACCESS = "EVALUATE_ACCESS";
+    public static final Set<String> OTHER_CLASS_ACTIONS = Set.of("IGNORE", "LOG_ONLY", "ALERT");
 
     public static final String REF_TYPE_AI_PROFILE = "AI_PROFILE";
 
@@ -117,6 +136,10 @@ public class AiProfileService {
     private final AuditService auditService;
     private final InAppNotificationService inAppNotificationService;
     private final SystemConfigService systemConfigService;
+
+    /** G4 P2+P3: tra model khi version đổi model. Field (không qua constructor) để test dựng tay giữ chữ ký cũ. */
+    @Autowired(required = false)
+    private AiModelRepository aiModelRepository;
 
     /** Lần gửi lại cấu hình gần nhất (POST /republish): mốc tính thời gian chờ áp dụng nếu muộn hơn activated_at. */
     private volatile OffsetDateTime lastRepublishedAt;
@@ -182,7 +205,36 @@ public class AiProfileService {
             }
         }
         out.put(PAYLOAD_PROFILE_VERSION, version != null ? version.getVersionNo() : null);
+        if (version != null && version.getModel() != null) {
+            out.put(PAYLOAD_MODEL, modelPayloadOf(version));
+        }
         return out;
+    }
+
+    /**
+     * G4 P2+P3: {@code model} trong payload: id, name, sha256, format (BUILT_IN gửi pt + sha256 đang có, có thể null), built_in,
+     * imgsz (theo version), class_policies. Edge so sha256 để biết cần tải model mới (GET /api/internal/ai-models/{id}/download-url).
+     */
+    static Map<String, Object> modelPayloadOf(AiProfileVersion version) {
+        AiModel m = version.getModel();
+        Map<String, Object> model = new LinkedHashMap<>();
+        model.put("id", m.getId() != null ? m.getId().toString() : null);
+        model.put("name", m.getName());
+        model.put("sha256", m.getSha256());
+        model.put("format", m.getFormat());
+        model.put("built_in", AiModelStatus.BUILT_IN.is(m.getStatus()));
+        model.put("imgsz", effectiveImgsz(version));
+        model.put("class_policies", copyPolicies(version.getClassPolicies()));
+        return model;
+    }
+
+    /** imgsz của version: params.imgsz (ghi khi đổi model) nếu có, không thì theo model. */
+    static Integer effectiveImgsz(AiProfileVersion version) {
+        BigDecimal stored = version.getParams() != null ? toDecimal(version.getParams().get(PARAM_IMGSZ)) : null;
+        if (stored != null) {
+            return stored.intValue();
+        }
+        return version.getModel() != null ? version.getModel().getImgsz() : null;
     }
 
     public static Map<String, Object> fallbackRuntimePart() {
@@ -219,19 +271,119 @@ public class AiProfileService {
 
     // ------------------------------------------------------------------ ghi
 
-    /** ADMIN tạo version mới từ version ACTIVE + các tham số muốn đổi. */
+    /** ADMIN tạo version mới từ version ACTIVE + các tham số muốn đổi (G4 P2+P3: + model, class_policies). */
     @Transactional
     public AiProfileVersionResponse createVersion(AiProfileCreateVersionRequest request, String actorEmail) {
+        Map<String, Object> requested = request.params() != null ? request.params() : Map.of();
+        boolean modelRequested = request.modelId() != null;
+        boolean policiesRequested = request.classPolicies() != null;
+        if (requested.isEmpty() && !modelRequested && !policiesRequested) {
+            throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.VALIDATION_ERROR,
+                    "Chưa có tham số nào", Map.of("params", "Chưa có tham số nào"));
+        }
         User actor = verifyPassword(actorEmail, request.password());
         AiProfileVersion active = requireActiveMatches(request.baseVersionNo());
         Map<String, AiProfileParamSpec> specs = specsByKey();
 
         Map<String, Object> newParams = new LinkedHashMap<>(active.getParams() != null ? active.getParams() : Map.of());
-        newParams.putAll(validateParams(request.params(), specs));
-        validateTimingBudget(request.params().keySet(), newParams);
+        newParams.putAll(validateParams(requested, specs));
+        validateTimingBudget(requested.keySet(), newParams);
 
-        return activate(active, active.getModel(), newParams, copyPolicies(active.getClassPolicies()),
+        AiModel model = modelRequested ? resolveVersionModel(request.modelId()) : active.getModel();
+        boolean modelChanged = !Objects.equals(model.getId(), active.getModel().getId());
+        List<Map<String, Object>> policies = policiesRequested
+                ? request.classPolicies() : copyPolicies(active.getClassPolicies());
+        if (modelChanged || policiesRequested) {
+            policies = validateClassPolicies(policies, model);
+        }
+        if (modelChanged && model.getImgsz() != null) {
+            Integer previous = effectiveImgsz(active);
+            if (!model.getImgsz().equals(previous) || newParams.containsKey(PARAM_IMGSZ)) {
+                newParams.put(PARAM_IMGSZ, model.getImgsz());
+            }
+        }
+
+        return activate(active, model, newParams, policies,
                 request.reason().trim(), null, actor, AuditAction.ACTIVATE, specs);
+    }
+
+    /** Model chọn cho version: phải VALIDATED hoặc BUILT_IN và đạt BR-AIM-07 (detect, có person). Sai -> 400. */
+    private AiModel resolveVersionModel(UUID modelId) {
+        AiModel model = aiModelRepository != null ? aiModelRepository.findById(modelId).orElse(null) : null;
+        if (model == null) {
+            throw modelNotUsable("Không tìm thấy model " + modelId);
+        }
+        if (!AiModelStatus.VALIDATED.is(model.getStatus()) && !AiModelStatus.BUILT_IN.is(model.getStatus())) {
+            throw modelNotUsable("Model " + model.getName() + " đang ở trạng thái " + model.getStatus()
+                    + "; chỉ chọn được model đã kiểm tra đạt (VALIDATED) hoặc model dựng sẵn");
+        }
+        List<String> violations = AiModelService.ruleViolations(model.getTask(), model.getClassNames());
+        if (!violations.isEmpty()) {
+            throw modelNotUsable("Model " + model.getName() + " không đạt yêu cầu: " + String.join("; ", violations));
+        }
+        return model;
+    }
+
+    private static AiProfileException modelNotUsable(String message) {
+        return new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.MODEL_NOT_USABLE, message,
+                Map.of("modelId", message));
+    }
+
+    /**
+     * class_policies theo model: mỗi phần tử {class_name (hoặc className), action}; lớp phải có trong class_names của model,
+     * không trùng; person bắt buộc có với EVALUATE_ACCESS; lớp khác IGNORE / LOG_ONLY / ALERT. Sai -> 400 VALIDATION_ERROR,
+     * data { "classPolicies.&lt;lớp&gt;" | "classPolicies[i]": câu lỗi }. Trả bản chuẩn hoá [{class_name, action}].
+     */
+    static List<Map<String, Object>> validateClassPolicies(List<Map<String, Object>> input, AiModel model) {
+        List<String> modelClasses = model.getClassNames() != null ? model.getClassNames() : List.of();
+        Map<String, String> errors = new LinkedHashMap<>();
+        List<Map<String, Object>> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        boolean personOk = false;
+        for (int i = 0; i < input.size(); i++) {
+            Map<String, Object> p = input.get(i);
+            Object rawName = p == null ? null : p.containsKey(POLICY_CLASS_NAME) ? p.get(POLICY_CLASS_NAME) : p.get("className");
+            String name = rawName != null ? rawName.toString().trim() : "";
+            Object rawAction = p != null ? p.get(POLICY_ACTION) : null;
+            String action = rawAction != null ? rawAction.toString().trim().toUpperCase(Locale.ROOT) : "";
+            if (name.isEmpty()) {
+                errors.put("classPolicies[" + i + "]", "Thiếu tên lớp (class_name)");
+                continue;
+            }
+            String key = "classPolicies." + name;
+            if (!seen.add(name)) {
+                errors.put(key, "Lớp \"" + name + "\" bị khai báo trùng");
+                continue;
+            }
+            if (!modelClasses.contains(name)) {
+                errors.put(key, "Model " + model.getName() + " không có lớp \"" + name + "\"");
+                continue;
+            }
+            if (AiModelService.REQUIRED_CLASS.equals(name)) {
+                if (!ACTION_EVALUATE_ACCESS.equals(action)) {
+                    errors.put(key, "Lớp \"" + name + "\" phải có hành động " + ACTION_EVALUATE_ACCESS);
+                    continue;
+                }
+                personOk = true;
+            } else if (!OTHER_CLASS_ACTIONS.contains(action)) {
+                errors.put(key, "Hành động của lớp \"" + name + "\" phải là IGNORE, LOG_ONLY hoặc ALERT");
+                continue;
+            }
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            normalized.put(POLICY_CLASS_NAME, name);
+            normalized.put(POLICY_ACTION, action);
+            out.add(normalized);
+        }
+        String personKey = "classPolicies." + AiModelService.REQUIRED_CLASS;
+        if (!personOk && !errors.containsKey(personKey)) {
+            errors.put(personKey, "Phải có chính sách cho lớp \"" + AiModelService.REQUIRED_CLASS + "\" với hành động "
+                    + ACTION_EVALUATE_ACCESS);
+        }
+        if (!errors.isEmpty()) {
+            throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.VALIDATION_ERROR,
+                    "Chính sách theo lớp (class policies) không hợp lệ: " + String.join("; ", errors.values()), errors);
+        }
+        return out;
     }
 
     /** ADMIN khôi phục tham số của một version cũ: tạo version mới chép params / class_policies của version đó. */
@@ -264,7 +416,8 @@ public class AiProfileService {
                                               Map<String, AiProfileParamSpec> specs) {
         List<AiProfileParamChange> diff = diff(active.getParams(), newParams, specs);
         boolean modelChanged = !active.getModel().getId().equals(model.getId());
-        if (diff.isEmpty() && !modelChanged) {
+        boolean policiesChanged = !Objects.equals(copyPolicies(active.getClassPolicies()), classPolicies);
+        if (diff.isEmpty() && !modelChanged && !policiesChanged) {
             throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.NO_CHANGE,
                     "Không có thay đổi so với version " + active.getVersionNo() + " đang hoạt động");
         }
@@ -546,7 +699,7 @@ public class AiProfileService {
         List<AiProfileParamResponse> paramResponses = new ArrayList<>();
         Set<String> listed = new LinkedHashSet<>();
         for (AiProfileParamSpec spec : specs.values()) {
-            Object value = PARAM_IMGSZ.equals(spec.getParamKey()) && model != null ? model.getImgsz() : params.get(spec.getParamKey());
+            Object value = PARAM_IMGSZ.equals(spec.getParamKey()) && model != null ? effectiveImgsz(v) : params.get(spec.getParamKey());
             paramResponses.add(new AiProfileParamResponse(spec.getParamKey(), value, spec.getDataType(), spec.getMinValue(),
                     spec.getMaxValue(), spec.getUnit(), spec.getGroupCode(), spec.getDisplayOrder(), spec.getLabelVi(),
                     spec.getTooltipVi(), Boolean.TRUE.equals(spec.getEditable())));
