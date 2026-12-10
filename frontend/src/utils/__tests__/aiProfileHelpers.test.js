@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+	AI_PROFILE_ERROR,
+	NO_CHANGE_MESSAGE,
+	VERSION_CONFLICT_MESSAGE,
+	aiProfileVersionPath,
+	buildChangeRows,
+	buildCreatePayload,
+	canManageAiProfile,
+	canRollback,
+	describeActiveProfile,
+	describeIncidentAiProfile,
+	diffRowsView,
+	groupParams,
+	initialEditValues,
+	isParamModified,
+	mapAiProfileError,
+	runtimeBanner,
+	runtimeStatusView,
+	shortSha,
+	validateParamInputs,
+	versionBadges,
+} from "../aiProfileHelpers.js";
+
+// Param specs như GET /api/ai-profile/active (AiProfileParamResponse): min / max / unit lấy từ API
+const PARAMS = [
+	{ key: "face_match_threshold", value: 0.55, dataType: "DECIMAL", minValue: 0.5, maxValue: 0.65, unit: null, groupCode: "A", displayOrder: 1, label: "Ngưỡng trùng khớp danh tính", tooltip: "t1", editable: true },
+	{ key: "identity_grace_seconds", value: 1.5, dataType: "DECIMAL", minValue: 0.5, maxValue: 3, unit: "giây", groupCode: "A", displayOrder: 3, label: "Thời gian chờ xác định danh tính", tooltip: "t2", editable: true },
+	{ key: "unknown_marker_seconds", value: 3, dataType: "INTEGER", minValue: 1, maxValue: 10, unit: "giây", groupCode: "A", displayOrder: 5, label: "Thời gian hiển thị nhãn người lạ", tooltip: null, editable: true },
+	{ key: "detection_confidence", value: 0.4, dataType: "DECIMAL", minValue: 0.3, maxValue: 0.65, unit: null, groupCode: "B", displayOrder: 1, label: "Ngưỡng phát hiện người", tooltip: null, editable: true },
+	{ key: "imgsz", value: 640, dataType: "INTEGER", minValue: null, maxValue: null, unit: "px", groupCode: "B", displayOrder: 2, label: "Kích thước ảnh đầu vào model", tooltip: null, editable: false },
+];
+
+describe("AI Profile: form theo param specs", () => {
+	it("gom theo nhóm A/B và sắp theo displayOrder", () => {
+		const groups = groupParams(PARAMS);
+		assert.deepEqual(groups.map((g) => g.code), ["A", "B"]);
+		assert.deepEqual(groups[0].items.map((p) => p.key), ["face_match_threshold", "identity_grace_seconds", "unknown_marker_seconds"]);
+		assert.deepEqual(groups[1].items.map((p) => p.key), ["detection_confidence", "imgsz"]);
+	});
+
+	it("giá trị ban đầu của form là chuỗi theo version ACTIVE", () => {
+		assert.deepEqual(initialEditValues(PARAMS).face_match_threshold, "0.55");
+		assert.equal(initialEditValues(PARAMS).imgsz, "640");
+	});
+
+	it("imgsz (editable=false) không bao giờ tính là đã sửa, kể cả khi giá trị lệch", () => {
+		assert.equal(isParamModified(PARAMS[4], "320"), false);
+		const rows = buildChangeRows(PARAMS, { ...initialEditValues(PARAMS), imgsz: "320" });
+		assert.deepEqual(rows, []);
+	});
+
+	it("kiểm nhanh theo min / max của API, không có khoảng viết cứng ở client", () => {
+		const edited = { ...initialEditValues(PARAMS), face_match_threshold: "0.9", unknown_marker_seconds: "2.5", identity_grace_seconds: "abc" };
+		const errors = validateParamInputs(PARAMS, edited);
+		assert.equal(errors.face_match_threshold, "Giá trị phải từ 0.5 đến 0.65");
+		assert.equal(errors.unknown_marker_seconds, "Giá trị phải là số nguyên");
+		assert.equal(errors.identity_grace_seconds, "Vui lòng nhập số hợp lệ");
+		assert.equal(errors.detection_confidence, undefined);
+		// Khoảng đổi theo API thì kết quả đổi theo
+		const widened = PARAMS.map((p) => (p.key === "face_match_threshold" ? { ...p, maxValue: 0.95 } : p));
+		assert.equal(validateParamInputs(widened, edited).face_match_threshold, undefined);
+	});
+
+	it("bảng xác nhận chỉ có tham số đổi: Tham số | Hiện tại | Mới (kèm đơn vị)", () => {
+		const edited = { ...initialEditValues(PARAMS), face_match_threshold: "0.6", identity_grace_seconds: "2" };
+		assert.deepEqual(buildChangeRows(PARAMS, edited), [
+			{ key: "face_match_threshold", label: "Ngưỡng trùng khớp danh tính", unit: null, current: "0.55", next: "0.6" },
+			{ key: "identity_grace_seconds", label: "Thời gian chờ xác định danh tính", unit: "giây", current: "1.5 giây", next: "2 giây" },
+		]);
+	});
+
+	it("body POST /versions: chỉ tham số đổi, số (không phải chuỗi), kèm baseVersionNo", () => {
+		const edited = { ...initialEditValues(PARAMS), face_match_threshold: "0,6", unknown_marker_seconds: "4" };
+		assert.deepEqual(
+			buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited, reason: "Giảm báo nhầm", password: "pw" }),
+			{ baseVersionNo: 7, params: { face_match_threshold: 0.6, unknown_marker_seconds: 4 }, password: "pw", reason: "Giảm báo nhầm" },
+		);
+	});
+});
+
+describe("AI Profile: thẻ version đang chạy", () => {
+	it("sha256 rút gọn 8 ký tự đầu", () => {
+		assert.equal(shortSha("9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"), "9b09cc8b");
+		assert.equal(shortSha(null), "—");
+	});
+
+	it("model, người kích hoạt, thời điểm", () => {
+		const info = describeActiveProfile({
+			versionNo: 7,
+			model: { name: "yolo26n", format: "pt", sha256: "9b09cc8bf347f0fc" },
+			createdByName: "Quản trị viên",
+			createdByCode: "AD-001",
+			activatedAt: "2026-12-10T01:00:00Z",
+		});
+		assert.equal(info.versionNo, 7);
+		assert.equal(info.modelText, "yolo26n (pt, 9b09cc8b)");
+		assert.equal(info.byText, "Quản trị viên (AD-001)");
+		assert.equal(describeActiveProfile({ versionNo: 1, model: null }).modelText, "chưa rõ");
+	});
+});
+
+describe("AI Profile: map mã lỗi backend ra thông điệp", () => {
+	const keys = PARAMS.map((p) => p.key);
+	const apiError = (status, code, message, data) => Object.assign(new Error(message), { status, code, data: { code, message, data } });
+
+	it("409 AI_PROFILE_VERSION_CONFLICT → câu tải lại", () => {
+		const m = mapAiProfileError(apiError(409, AI_PROFILE_ERROR.VERSION_CONFLICT, "AI Profile đã được đổi sang version 8 ..."), keys);
+		assert.equal(m.kind, "conflict");
+		assert.equal(m.message, VERSION_CONFLICT_MESSAGE);
+		assert.equal(m.message, "Có người vừa lưu version mới. Tải lại để xem");
+	});
+
+	it("VALIDATION_ERROR → đỏ dưới từng ô theo param_key, reason / password về đúng ô", () => {
+		const m = mapAiProfileError(
+			apiError(400, "VALIDATION_ERROR", "Tham số AI Profile không hợp lệ", {
+				face_match_threshold: "Giá trị phải từ 0.5 đến 0.65",
+				reason: "Lý do thay đổi phải từ 10 đến 500 ký tự",
+				password: "Vui lòng nhập mật khẩu để xác nhận",
+			}),
+			keys,
+		);
+		assert.equal(m.kind, "validation");
+		assert.deepEqual(m.paramErrors, { face_match_threshold: "Giá trị phải từ 0.5 đến 0.65" });
+		assert.equal(m.reasonError, "Lý do thay đổi phải từ 10 đến 500 ký tự");
+		assert.equal(m.passwordError, "Vui lòng nhập mật khẩu để xác nhận");
+		assert.equal(m.message, "");
+	});
+
+	it("VALIDATION_ERROR với khoá lạ (vd 'params') → thông điệp chung, không mất lỗi", () => {
+		const m = mapAiProfileError(apiError(400, "VALIDATION_ERROR", "x", { params: "Chưa có tham số nào" }), keys);
+		assert.equal(m.message, "Chưa có tham số nào");
+		assert.deepEqual(m.paramErrors, {});
+	});
+
+	it("AI_PROFILE_PASSWORD_INVALID → báo ở ô mật khẩu (400, không 401/403)", () => {
+		const m = mapAiProfileError(apiError(400, AI_PROFILE_ERROR.PASSWORD_INVALID, "Mật khẩu xác nhận không đúng"), keys);
+		assert.equal(m.kind, "password");
+		assert.equal(m.passwordError, "Mật khẩu xác nhận không đúng");
+	});
+
+	it("AI_PROFILE_NO_CHANGE → 'Không có thay đổi'", () => {
+		const m = mapAiProfileError(apiError(400, AI_PROFILE_ERROR.NO_CHANGE, "Tham số mới trùng version đang chạy"), keys);
+		assert.equal(m.kind, "noChange");
+		assert.equal(m.message, NO_CHANGE_MESSAGE);
+		assert.equal(NO_CHANGE_MESSAGE, "Không có thay đổi");
+	});
+
+	it("mã khác (vd khoá do sai mật khẩu nhiều lần, backend thêm sau) → hiện nguyên thông điệp backend", () => {
+		const m = mapAiProfileError(apiError(429, "AI_PROFILE_LOCKED", "Bạn đã nhập sai quá nhiều lần, thử lại sau 15 phút"), keys);
+		assert.equal(m.kind, "generic");
+		assert.equal(m.message, "Bạn đã nhập sai quá nhiều lần, thử lại sau 15 phút");
+		assert.equal(mapAiProfileError(new Error("Không thể kết nối đến máy chủ."), keys).message, "Không thể kết nối đến máy chủ.");
+	});
+});
+
+describe("AI Profile: trạng thái áp dụng trên camera", () => {
+	const activatedAt = "2026-12-10T01:00:00.000Z";
+	const ctx = { activeVersionNo: 7, activatedAt, now: new Date("2026-12-10T01:00:12.400Z").getTime() };
+
+	it("đủ 5 trạng thái: nhãn và tông màu", () => {
+		assert.deepEqual(runtimeStatusView({ status: "APPLIED", runningProfileVersion: 7 }, ctx), { tone: "success", label: "v7", detail: null });
+		assert.deepEqual(runtimeStatusView({ status: "PENDING" }, ctx), { tone: "warning", label: "Đang chờ v7 (12 s)", detail: null });
+		assert.deepEqual(runtimeStatusView({ status: "WAITING_CAMERA" }, ctx), { tone: "neutral", label: "Chờ camera trực tuyến", detail: null });
+		assert.deepEqual(runtimeStatusView({ status: "UNKNOWN_VERSION" }, ctx), { tone: "neutral", label: "Edge chưa báo version", detail: null });
+		assert.deepEqual(runtimeStatusView({ status: "FAILED", reason: "model không nạp được" }, ctx), { tone: "danger", label: "Lỗi áp dụng", detail: "model không nạp được" });
+	});
+
+	it("banner chỉ hiện khi có FAILED: 'x/y camera chưa áp dụng v{N}'", () => {
+		const runtime = {
+			activeVersionNo: 7,
+			cameras: [{ status: "APPLIED" }, { status: "FAILED" }, { status: "PENDING" }, { status: "FAILED" }, { status: "WAITING_CAMERA" }],
+		};
+		assert.equal(runtimeBanner(runtime).text, "2/5 camera chưa áp dụng v7");
+		assert.equal(runtimeBanner({ activeVersionNo: 7, cameras: [{ status: "APPLIED" }, { status: "PENDING" }] }), null);
+		assert.equal(runtimeBanner(null), null);
+	});
+});
+
+describe("AI Profile: lịch sử, quyền, chi tiết sự cố", () => {
+	it("badge ACTIVE và 'Rollback từ vX'", () => {
+		assert.deepEqual(versionBadges({ status: "ACTIVE", rollbackOfVersionNo: null }), [{ variant: "success", text: "ACTIVE" }]);
+		assert.deepEqual(versionBadges({ status: "SUPERSEDED", rollbackOfVersionNo: 3 }), [{ variant: "warning", text: "Rollback từ v3" }]);
+		assert.deepEqual(versionBadges({ status: "SUPERSEDED", rollbackOfVersionNo: null }), []);
+	});
+
+	it("chỉ ADMIN thấy rollback, không hiện ở version ACTIVE; FM không thao tác được", () => {
+		assert.equal(canRollback({ status: "SUPERSEDED" }, "ADMIN"), true);
+		assert.equal(canRollback({ status: "ACTIVE" }, "ADMIN"), false);
+		assert.equal(canRollback({ status: "SUPERSEDED" }, "FACILITY_MANAGER"), false);
+		assert.equal(canManageAiProfile("ADMIN"), true);
+		assert.equal(canManageAiProfile("FACILITY_MANAGER"), false);
+		assert.equal(canManageAiProfile(undefined), false);
+	});
+
+	it("diff với version trước: giá trị null hiện '—'", () => {
+		assert.deepEqual(diffRowsView([{ key: "k", label: "Nhãn", oldValue: null, newValue: 3 }]), [{ key: "k", label: "Nhãn", oldText: "—", newText: "3" }]);
+	});
+
+	it("chi tiết sự cố: null → 'Không rõ'; có version → 'v{N}' và đường dẫn mở lịch sử", () => {
+		assert.deepEqual(describeIncidentAiProfile(null), { text: "Không rõ", versionNo: null });
+		assert.deepEqual(describeIncidentAiProfile(undefined), { text: "Không rõ", versionNo: null });
+		assert.deepEqual(describeIncidentAiProfile(7), { text: "v7", versionNo: 7 });
+		assert.equal(aiProfileVersionPath(7), "/admin/system-configurations?aiProfileVersion=7");
+	});
+});
