@@ -18,6 +18,13 @@ from src.core.entity import Point, RoiPolygonConfig
 from src.core.zone_state_machine import ZoneState
 from src.pipeline.video_pipeline import VideoPipeline
 
+
+@pytest.fixture(autouse=True)
+def _enable_suspicious_motion(monkeypatch):
+    """V174: cảnh báo chuyển động lạ mặc định TẮT; test của tính năng này bật công tắc."""
+    from src.config import settings
+    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", True)
+
 @pytest.mark.requires_model
 class TestMotionGatedPipeline(unittest.TestCase):
     def setUp(self):

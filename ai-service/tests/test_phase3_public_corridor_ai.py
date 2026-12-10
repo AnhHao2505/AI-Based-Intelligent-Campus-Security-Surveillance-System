@@ -18,7 +18,15 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.core.entity import BoundingBox, FaceDetectionResult, Point, MotionResult
 from src.core.shared_face_cache import SharedFaceCache, reset_shared_face_cache
+import pytest
 from src.pipeline.video_pipeline import VideoPipeline
+
+
+@pytest.fixture(autouse=True)
+def _enable_suspicious_motion(monkeypatch):
+    """V174: cảnh báo chuyển động lạ mặc định TẮT; test của tính năng này bật công tắc."""
+    from src.config import settings
+    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", True)
 
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -203,3 +211,23 @@ def test_camera_switches_between_restricted_and_corridor_during_daytime():
     pipeline.process_frame(frame, current_time=day_ts + 2.0)
     assert pipeline._is_daytime_sleeping is False
     assert pipeline.motion_detector.detect.call_count == 2
+
+
+def _suspicious_alerts_on_restricted_camera(enabled: bool):
+    from src.config import settings
+    pipeline = _make_mocked_pipeline("CAM-MOTION-TOGGLE-TEST", is_public=False)
+    pipeline.roi_polygon = [Point(50, 50), Point(600, 50), Point(600, 450), Point(50, 450)]
+    pipeline.io_executor = MagicMock()  # không gửi cảnh báo / lưu ảnh thật
+    frame = np.full((480, 640, 3), 120, dtype=np.uint8)
+    t0 = _ts(14)
+    with patch.object(settings, "SUSPICIOUS_MOTION_ENABLED", enabled), \
+            patch("src.pipeline.video_pipeline.incident_recording_manager"):
+        pipeline.process_frame(frame, current_time=t0)
+        _, _, alerts = pipeline.process_frame(frame, current_time=t0 + 0.6)
+    return [a for a in alerts if a.event_type == "SUSPICIOUS_MOVING_OBJECT"]
+
+
+def test_suspicious_motion_toggle_off_suppresses_alert():
+    """V174: admin tắt AI_SUSPICIOUS_MOTION_ENABLED -> không phát SUSPICIOUS_MOVING_OBJECT; bật -> phát như cũ."""
+    assert _suspicious_alerts_on_restricted_camera(enabled=True)
+    assert _suspicious_alerts_on_restricted_camera(enabled=False) == []

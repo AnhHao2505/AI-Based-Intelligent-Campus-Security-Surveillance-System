@@ -177,7 +177,7 @@ class IncidentRecorder:
         cv2.rectangle(vis_frame, (8, h - banner_h - 6), (w - 8, h - 6), (0, 0, 220), 1)
         cv2.putText(
             vis_frame,
-            f"SU CO AN NINH [{self.event_type}] - Camera: {self.camera_code}",
+            f"SU CO: {self.event_type}",
             (16, h - 16),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.48,

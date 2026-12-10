@@ -545,6 +545,8 @@ class AIRuntimeConfigRequest(BaseModel):
     unauthorized_alert_cooldown: Optional[float] = None
     suspicious_motion_cooldown: Optional[float] = None
     suspicious_motion_min_duration: Optional[float] = None
+    # V174: bật/tắt cảnh báo chuyển động lạ
+    suspicious_motion_enabled: Optional[bool] = None
     # V126: thời hạn lưu trữ video ghi hình (giờ)
     recording_retention_hours: Optional[float] = None
     # V127 (origin/main): thời gian giữ thêm trước khi chốt cảnh báo người lạ (giây)

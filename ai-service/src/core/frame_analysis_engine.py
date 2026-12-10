@@ -1263,6 +1263,17 @@ class FrameAnalysisEngine:
                                 self._set_security_display_state(person, "VERIFYING", camera_code, "Đang chờ khớp khuôn mặt")
                                 continue
 
+                            # Chờ xác minh người thật (liveness): mặt khớp danh tính nhưng quá nhỏ để biết là người thật
+                            # hay ảnh in -> giữ ĐANG KIỂM TRA để người đó tiến lại gần; hết giờ -> chốt UNKNOWN như dưới.
+                            pending_max = float(getattr(settings, "FACE_LIVENESS_PENDING_MAX_SECONDS", 0.0) or 0.0)
+                            if (
+                                not is_identity_resolved
+                                and getattr(person, "liveness_pending_since", None) is not None
+                                and elapsed_in_roi < self.access_grace_period + pending_max
+                            ):
+                                self._set_security_display_state(person, "VERIFYING", camera_code, "Chờ xác minh người thật (mặt quá nhỏ)")
+                                continue
+
                             zone_key_label = person.entered_roi_label or matched_label or "Vùng giám sát"
                             if self._apply_zone_unknown_cooldown_if_matched(person, camera_code, zone_key_label, after_hours, current_time):
                                 continue

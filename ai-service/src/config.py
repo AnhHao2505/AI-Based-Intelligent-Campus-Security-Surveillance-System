@@ -78,6 +78,15 @@ class Settings(BaseSettings):
         default=os.path.join(AI_SERVICE_DIR, "models", "w600k_r50.onnx"),
         validation_alias="MODEL_ARCFACE_PATH"
     )
+    # MiniFASNet (chống giả mạo bằng ảnh in), tạo bằng tools/export_minifasnet_onnx.py. Thiếu file -> chỉ chạy lớp kiểm tra màu
+    MODEL_LIVENESS_V2_PATH: str = Field(
+        default=os.path.join(AI_SERVICE_DIR, "models", "minifasnet_v2_2.7_80x80.onnx"),
+        validation_alias="MODEL_LIVENESS_V2_PATH"
+    )
+    MODEL_LIVENESS_V1SE_PATH: str = Field(
+        default=os.path.join(AI_SERVICE_DIR, "models", "minifasnet_v1se_4.0_80x80.onnx"),
+        validation_alias="MODEL_LIVENESS_V1SE_PATH"
+    )
     AI_DEVICE: str = Field(default="auto", validation_alias="AI_DEVICE")
     AI_PREFER_GPU: bool = Field(default=True, validation_alias="AI_PREFER_GPU")
     DEFAULT_CAMERA_CODE: Optional[str] = Field(default=None, validation_alias="DEFAULT_CAMERA_CODE")
@@ -109,6 +118,25 @@ class Settings(BaseSettings):
     # để đếm mặt phụ nhỏ (bị mất khi thu nhỏ). Không ảnh hưởng camera trực tiếp. 0 hoặc <= FACE_REGISTRATION_MAX_DIM = tắt
     FACE_REGISTRATION_COUNT_MAX_DIM: int = Field(default=1280, validation_alias="FACE_REGISTRATION_COUNT_MAX_DIM")
     FACE_MIN_LAPLACIAN_VARIANCE: float = Field(default=15.0, validation_alias="FACE_MIN_LAPLACIAN_VARIANCE")
+    # Chống giả mạo bằng ảnh in (src/core/face_liveness.py), chỉ chạy khi ArcFace đã khớp ra danh tính.
+    #   off: tắt. shadow: chỉ đo và ghi log, không đổi kết quả nhận diện. enforce: khung hình bị kết luận ảnh in thì
+    #   bỏ kết quả khớp của khung đó; track có >= FACE_LIVENESS_SPOOF_FRAMES khung ảnh in LIÊN TIẾP thì bị khoá danh tính
+    #   (xử lý như người lạ) tới khi mất dấu.
+    FACE_LIVENESS_MODE: str = Field(default="shadow", validation_alias="FACE_LIVENESS_MODE")
+    FACE_LIVENESS_SPOOF_FRAMES: int = Field(default=2, validation_alias="FACE_LIVENESS_SPOOF_FRAMES")
+    # enforce: mặt khớp danh tính nhưng quá nhỏ để kiểm tra người thật (FACE_TOO_SMALL), track chưa từng qua LIVE
+    #   -> CHỜ XÁC MINH: chưa nhận danh tính, giữ trạng thái ĐANG KIỂM TRA thêm tối đa chừng này giây (tính sau
+    #   thời gian đệm ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS) để người đó tiến lại gần. Có LIVE -> nhận danh tính;
+    #   hết giờ -> xử lý như người lạ (UNKNOWN_PERSON -> sự cố). 0 = tắt (mặt nhỏ vẫn cho khớp như trước).
+    FACE_LIVENESS_PENDING_MAX_SECONDS: float = Field(default=6.0, validation_alias="FACE_LIVENESS_PENDING_MAX_SECONDS")
+    # Lớp A (màu): mặt nhỏ hơn cạnh này thì không đo. Cảnh có độ màu trung bình < SCENE_MIN_CHROMA coi là khung hình
+    # xám (hồng ngoại) -> bỏ qua. Vùng da có độ màu < GRAY_FACE_MAX_CHROMA (Lab 8-bit) trong cảnh có màu -> ảnh in đen trắng.
+    FACE_LIVENESS_COLOR_MIN_FACE_PX: int = Field(default=32, validation_alias="FACE_LIVENESS_COLOR_MIN_FACE_PX")
+    FACE_LIVENESS_SCENE_MIN_CHROMA: float = Field(default=4.0, validation_alias="FACE_LIVENESS_SCENE_MIN_CHROMA")
+    FACE_LIVENESS_GRAY_FACE_MAX_CHROMA: float = Field(default=6.0, validation_alias="FACE_LIVENESS_GRAY_FACE_MAX_CHROMA")
+    # Lớp B (MiniFASNet): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in
+    FACE_LIVENESS_MODEL_MIN_FACE_PX: int = Field(default=64, validation_alias="FACE_LIVENESS_MODEL_MIN_FACE_PX")
+    FACE_LIVENESS_MODEL_THRESHOLD: float = Field(default=0.5, validation_alias="FACE_LIVENESS_MODEL_THRESHOLD")
     ANALYSIS_MAX_FPS: float = Field(default=30.0, validation_alias="ANALYSIS_MAX_FPS")
     AI_PERF_LOG_INTERVAL_SECONDS: float = Field(default=1.0, validation_alias="AI_PERF_LOG_INTERVAL_SECONDS")
     UPPER_BODY_CROP_RATIO: float = 0.60
@@ -143,6 +171,8 @@ class Settings(BaseSettings):
     INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS")
     INCIDENT_RECORDING_MAX_DURATION_SECONDS: float = Field(default=300.0, validation_alias="INCIDENT_RECORDING_MAX_DURATION_SECONDS")
     # V125 / V151: khoảng cách tối thiểu giữa 2 cảnh báo vật chuyển động lạ trên cùng camera (mặc định 30s, sửa được trên màn Cấu hình)
+    # V174: công tắc cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT), mặc định tắt; Backend đồng bộ qua "suspicious_motion_enabled"
+    SUSPICIOUS_MOTION_ENABLED: bool = Field(default=False, validation_alias="SUSPICIOUS_MOTION_ENABLED")
     SUSPICIOUS_MOTION_COOLDOWN_SECONDS: float = Field(default=30.0, validation_alias="SUSPICIOUS_MOTION_COOLDOWN_SECONDS")
     SUSPICIOUS_MOTION_MIN_DURATION: float = Field(default=0.5, validation_alias="SUSPICIOUS_MOTION_MIN_DURATION")
     SUSPICIOUS_MOTION_GAP_TOLERANCE: float = Field(default=0.6, validation_alias="SUSPICIOUS_MOTION_GAP_TOLERANCE")

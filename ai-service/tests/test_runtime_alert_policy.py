@@ -152,3 +152,37 @@ class TestRuntimeConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSuspiciousMotionToggle(unittest.TestCase):
+    """V174: công tắc AI_SUSPICIOUS_MOTION_ENABLED (Backend gửi khoá suspicious_motion_enabled)."""
+
+    def setUp(self):
+        self._saved = settings.SUSPICIOUS_MOTION_ENABLED
+
+    def tearDown(self):
+        settings.SUSPICIOUS_MOTION_ENABLED = self._saved
+
+    def test_parse_accepts_bool_and_bool_strings_only(self):
+        self.assertEqual(parse_runtime_config({"suspicious_motion_enabled": False}), ({"suspicious_motion_enabled": False}, []))
+        self.assertEqual(parse_runtime_config({"suspicious_motion_enabled": "true"}), ({"suspicious_motion_enabled": True}, []))
+        values, errors = parse_runtime_config({"suspicious_motion_enabled": "maybe"})
+        self.assertEqual(values, {})
+        self.assertEqual(len(errors), 1)
+
+    def test_apply_sets_setting_and_reports_current_value(self):
+        default_pipe = _fake_pipeline()
+        values, errors = apply_runtime_config({"suspicious_motion_enabled": False}, default_pipe, [])
+        self.assertEqual(errors, [])
+        self.assertIs(settings.SUSPICIOUS_MOTION_ENABLED, False)
+        self.assertIs(current_runtime_config()["suspicious_motion_enabled"], False)
+        apply_runtime_config({"suspicious_motion_enabled": True}, default_pipe, [])
+        self.assertIs(settings.SUSPICIOUS_MOTION_ENABLED, True)
+
+    def test_system_config_with_bad_toggle_is_rejected_as_a_whole(self):
+        # G4: đường MQTT kiểm cả bộ trước khi áp; công tắc sai kiểu -> từ chối cả bộ, báo đúng khoá
+        from src.pipeline.runtime_config import validate_system_config
+        check = validate_system_config({"suspicious_motion_enabled": "maybe", "unknown_alert_cooldown": 20})
+        self.assertFalse(check.ok)
+        self.assertEqual(check.errors[0][0], "suspicious_motion_enabled")
+        self.assertTrue(validate_system_config({"suspicious_motion_enabled": False}).ok)

@@ -161,6 +161,16 @@ class TrackedPerson:
     roi_first_entered_time: Optional[float] = None
     security_display_state: str = "NEUTRAL"  # NEUTRAL, VERIFYING, AUTHORIZED, UNAUTHORIZED, UNKNOWN, INTRUSION
 
+    # Chống giả mạo khuôn mặt (liveness) - chỉ để vẽ OSD. Kết luận rõ ràng gần nhất: None (chưa đo), "LIVE", "SPOOF"
+    # (kết luận UNKNOWN như mặt quá nhỏ không ghi đè). liveness_flagged: đã có đủ frame ảnh in liên tiếp.
+    liveness_verdict: Optional[str] = None
+    liveness_live_score: Optional[float] = None
+    liveness_flagged: bool = False
+    liveness_spoof_code: Optional[str] = None  # Mã người mà ảnh in khớp vào
+    # Chờ xác minh người thật: mặt khớp danh tính nhưng quá nhỏ để kiểm tra liveness (engine giữ VERIFYING)
+    liveness_pending_since: Optional[float] = None
+    liveness_pending_code: Optional[str] = None
+
     # Bộ đếm hiệu năng và độ trễ nhận diện (Task 1)
     first_matched_time: Optional[float] = None
     access_checked_time: Optional[float] = None

@@ -9,6 +9,9 @@ import tempfile
 _OUTBOX_DIR = tempfile.mkdtemp(prefix="icss-test-outbox-")
 os.environ["MQTT_OUTBOX_PATH"] = os.path.join(_OUTBOX_DIR, "mqtt_outbox.sqlite3")
 os.environ["MQTT_ENABLED"] = "false"
+# Liveness tắt khi chạy test (kể cả khi .env bật enforce): khung hình giả lập trong test không phải mặt thật,
+# model MiniFASNet thật sẽ chặn kết quả khớp. Test liveness tự gắn checker / mode riêng.
+os.environ["FACE_LIVENESS_MODE"] = "off"
 os.environ.setdefault("POSTGRES_PASSWORD", "testpass")
 os.environ.setdefault("MINIO_ROOT_USER", "minioadmin")
 os.environ.setdefault("MINIO_ROOT_PASSWORD", "minioadmin")

@@ -31,6 +31,20 @@ VALID_NIGHT_ALLOWED_SOURCES: Tuple[str, ...] = (
 )
 _VALID_NIGHT_ALLOWED_SOURCES_SET = frozenset(VALID_NIGHT_ALLOWED_SOURCES)
 
+# Khoá bật/tắt (bool) trong payload -> thuộc tính settings. Code đọc thẳng settings ở mỗi frame nên áp ngay.
+BOOL_FIELDS: Dict[str, str] = {
+    # V174: cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT)
+    "suspicious_motion_enabled": "SUSPICIOUS_MOTION_ENABLED",
+}
+
+
+def _parse_bool(raw: Any) -> Optional[bool]:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str) and raw.strip().lower() in ("true", "false"):
+        return raw.strip().lower() == "true"
+    return None
+
 # Khoá trong payload -> (thuộc tính settings, đích áp lên pipeline đang chạy).
 # Đích: ("engine", tên thuộc tính của FrameAnalysisEngine) | ("pipeline", tên thuộc tính của VideoPipeline)
 #     | ("human_detector", tên thuộc tính của HumanDetector) | ("face_detector", tên thuộc tính của FaceDetector) | None
@@ -124,6 +138,16 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
         elif parsed_sources:
             values["night_allowed_access_sources"] = parsed_sources
 
+    for key in BOOL_FIELDS:
+        raw = data.get(key)
+        if raw is None:
+            continue
+        parsed = _parse_bool(raw)
+        if parsed is None:
+            errors.append((key, f"{key} không hợp lệ (cần true/false): {raw!r}"))
+        else:
+            values[key] = parsed
+
     return values, errors
 
 
@@ -171,6 +195,8 @@ def apply_runtime_config(
     for key, val in values.items():
         if key == "night_allowed_access_sources":
             setattr(settings, "NIGHT_ALLOWED_ACCESS_SOURCES", list(val))
+        elif key in BOOL_FIELDS:
+            setattr(settings, BOOL_FIELDS[key], val)
         else:
             setattr(settings, RUNTIME_FIELDS[key][0], val)
     if default_pipeline is not None:
@@ -291,4 +317,6 @@ def current_runtime_config() -> Dict[str, Any]:
     """Giá trị AI đang dùng cho mọi khoá runtime (đọc từ settings)."""
     result: Dict[str, Any] = {key: getattr(settings, attr) for key, (attr, _) in RUNTIME_FIELDS.items()}
     result["night_allowed_access_sources"] = list(getattr(settings, "NIGHT_ALLOWED_ACCESS_SOURCES", []))
+    for key, attr in BOOL_FIELDS.items():
+        result[key] = bool(getattr(settings, attr, False))
     return result
