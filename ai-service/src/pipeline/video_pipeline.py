@@ -1074,6 +1074,13 @@ class VideoPipeline:
         alerts_out.append(anomaly_alert)
         self._clear_suspicious_evidence()
 
+    def _draw_fast_pass_markers(self, vis_frame: np.ndarray, current_time: Optional[float]) -> np.ndarray:
+        """G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" (engine giữ trong UNKNOWN_MARKER_SECONDS)."""
+        markers_fn = getattr(self.analysis_engine, "active_fast_pass_markers", None)
+        if not callable(markers_fn):
+            return vis_frame
+        return FrameVisualizer.draw_fast_pass_markers(vis_frame, markers_fn(current_time))
+
     def _snapshot_for_alert(self, alert: SecurityAlertEvent, default_frame: np.ndarray) -> np.ndarray:
         override = self._alert_snapshot_overrides.pop(alert.event_id, None)
         return override if override is not None else default_frame
@@ -1084,7 +1091,8 @@ class VideoPipeline:
         active_persons: List[TrackedPerson],
         alerts: List[SecurityAlertEvent],
         motion_boxes: Optional[List[BoundingBox]] = None,
-        only_in_roi: Optional[bool] = None
+        only_in_roi: Optional[bool] = None,
+        current_time: Optional[float] = None
     ) -> np.ndarray:
         """Render các lớp đồ họa lên khung hình (P1-05 Lazy Overlay)."""
         vis_frame = base_frame.copy()
@@ -1092,6 +1100,7 @@ class VideoPipeline:
             vis_frame,
             polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None)
         )
+        vis_frame = self._draw_fast_pass_markers(vis_frame, current_time)
         has_suspicious_motion_alert = any(a.event_type in ("SUSPICIOUS_MOVING_OBJECT", "SUSPICIOUS_MOTION") for a in alerts)
         if has_suspicious_motion_alert and motion_boxes:
             vis_frame = FrameVisualizer.draw_motion_boxes(vis_frame, motion_boxes)
@@ -1119,6 +1128,8 @@ class VideoPipeline:
         self._track_arcface_times.clear()
         self._track_identify_stats.clear()
         self._reset_suspicious_episode()
+        if hasattr(self.analysis_engine, "fast_pass_markers"):
+            self.analysis_engine.fast_pass_markers.clear()
         self._cached_motion_res = None
         if hasattr(self, "state_machine") and self.state_machine is not None:
             self.state_machine.reset()
@@ -1249,7 +1260,7 @@ class VideoPipeline:
                 # G1 (TH4): phòng đã yên (không chạy YOLO) mà cảnh báo chuyển động đang chờ xác nhận hết giờ -> phát
                 self._flush_suspicious_pending(current_time, [], early_alerts)
                 if early_alerts:
-                    annotated_frame = self._render_overlay(frame, [], early_alerts, motion_boxes=[])
+                    annotated_frame = self._render_overlay(frame, [], early_alerts, motion_boxes=[], current_time=current_time)
                     for alert in early_alerts:
                         snapshot = self._snapshot_for_alert(alert, annotated_frame)
                         if self.io_executor and not getattr(self.io_executor, "_shutdown", False):
@@ -1260,6 +1271,7 @@ class VideoPipeline:
                         frame.copy(),
                         polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None)
                     )
+                    annotated_frame = self._draw_fast_pass_markers(annotated_frame, current_time)
                     return annotated_frame, [], []
                 else:
                     return frame, [], []
@@ -1999,7 +2011,8 @@ class VideoPipeline:
                 frame,
                 active_persons,
                 alerts,
-                motion_boxes=motion_res.motion_boxes if motion_res else []
+                motion_boxes=motion_res.motion_boxes if motion_res else [],
+                current_time=current_time
             )
 
         # ------------------------------------------------------------------

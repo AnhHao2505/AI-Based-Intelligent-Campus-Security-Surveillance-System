@@ -108,6 +108,9 @@ class FrameAnalysisEngine:
         self._prev_frame_track_ids: Set[int] = set()
         # G1 (TH9): track_id -> các track_id từng hiển thị CÙNG LÚC với nó (hai người khác nhau, không được ghép anchor)
         self._co_visible: Dict[int, Set[int]] = {}
+        # G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View: roi_session_id -> {bbox, time, track_id}.
+        # Giữ UNKNOWN_MARKER_SECONDS (đọc settings mỗi lần); IDENTITY_UPDATE AUTHORIZED của phiên đó -> xoá sớm.
+        self.fast_pass_markers: Dict[str, Dict[str, Any]] = {}
 
     @staticmethod
     def _bbox_with_bottom_center_at(bbox: BoundingBox, point: Point) -> BoundingBox:
@@ -627,6 +630,13 @@ class FrameAnalysisEngine:
             det_msg += f"\nCùng lúc có {people_in_zone} người trong vùng"
 
         session_id = self._start_unknown_verdict(person, current_time)
+        if reason == FAST_PASS_REASON:
+            marker_bbox = getattr(person, "last_roi_bbox", None) or person.bbox
+            self.fast_pass_markers[session_id] = {
+                "bbox": copy.copy(marker_bbox),
+                "time": current_time,
+                "track_id": person.track_id,
+            }
         generated_alerts.append(SecurityAlertEvent(
             camera_code=camera_code,
             event_type=evt_type,
@@ -644,6 +654,16 @@ class FrameAnalysisEngine:
         self.last_unknown_alert_time[camera_code] = current_time
         self.track_last_unknown_alert_time[person.track_id] = current_time
         self._record_zone_unknown_anchor(camera_code, roi_label, person.bbox, current_time, person.track_id, session_id)
+
+    def active_fast_pass_markers(self, current_time: Optional[float] = None) -> List[Dict[str, Any]]:
+        """G1-a: dấu "đi qua nhanh" còn hiệu lực (chưa quá UNKNOWN_MARKER_SECONDS); dấu hết hạn bị xoá."""
+        if not self.fast_pass_markers:
+            return []
+        now = time.time() if current_time is None else current_time
+        ttl = float(getattr(settings, "UNKNOWN_MARKER_SECONDS", 3.0) or 0.0)
+        for sid in [sid for sid, m in self.fast_pass_markers.items() if (now - m["time"]) >= ttl]:
+            del self.fast_pass_markers[sid]
+        return list(self.fast_pass_markers.values())
 
     def _count_people_in_roi_with(self, person: TrackedPerson, current_time: float) -> int:
         """Số người trong vùng cùng lúc với `person` (tính cả person): người đang hiển thị trong ROI hoặc vừa ra ở frame này."""
@@ -707,6 +727,9 @@ class FrameAnalysisEngine:
             user_name=user_name,
         ))
         person.identity_update_sent = True
+        if outcome == "AUTHORIZED":
+            # G1-a: người có quyền -> bỏ dấu đỏ "đi qua nhanh" của phiên này ngay
+            self.fast_pass_markers.pop(session_id, None)
         logger.info(
             f"🪪 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id}: nhận ra {user_name} ({user_code}) sau cảnh báo "
             f"người lạ -> gửi IDENTITY_UPDATE [{outcome}] cho phiên {session_id}"
