@@ -122,6 +122,11 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
             if not math.isfinite(val) or val < 0:
                 errors.append((key, f"{key}={raw} phải là số không âm (>= 0)"))
                 continue
+        elif key == "suspicious_motion_confirm_seconds":
+            # G1 (TH4): 0 = phát ngay không chờ xác nhận; khoảng khớp min/max bên Backend
+            if not math.isfinite(val) or val < 0 or val > 3:
+                errors.append((key, f"{key}={raw} phải trong [0, 3]"))
+                continue
         elif not math.isfinite(val) or val <= 0:
             errors.append((key, f"{key}={raw} phải là số dương"))
             continue

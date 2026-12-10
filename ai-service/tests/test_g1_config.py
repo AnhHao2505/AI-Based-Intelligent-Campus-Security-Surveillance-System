@@ -83,5 +83,37 @@ class TestUnknownKeysIgnored(unittest.TestCase):
         self.assertFalse(any("chưa hỗ trợ" in r.getMessage() for r in cm.records))
 
 
+class TestConfirmSecondsRange(unittest.TestCase):
+    def setUp(self):
+        self._saved = settings.SUSPICIOUS_MOTION_CONFIRM_SECONDS
+
+    def tearDown(self):
+        settings.SUSPICIOUS_MOTION_CONFIRM_SECONDS = self._saved
+
+    def test_zero_is_applied(self):
+        pipe = SimpleNamespace(analysis_engine=None, human_detector=None, face_detector=None,
+                               suspicious_motion_confirm_seconds=1.0)
+        values, errors = apply_runtime_config({"suspicious_motion_confirm_seconds": 0}, pipe, [])
+        self.assertEqual(errors, [])
+        self.assertEqual(settings.SUSPICIOUS_MOTION_CONFIRM_SECONDS, 0.0)
+        self.assertEqual(pipe.suspicious_motion_confirm_seconds, 0.0)
+        self.assertTrue(validate_system_config({"suspicious_motion_confirm_seconds": 0}).ok)
+        self.assertTrue(validate_system_config({"suspicious_motion_confirm_seconds": 3}).ok)
+
+    def test_negative_and_above_three_rejected(self):
+        for bad in (-0.5, 3.5):
+            check = validate_system_config({"suspicious_motion_confirm_seconds": bad, "unknown_alert_cooldown": 20})
+            self.assertFalse(check.ok, bad)
+            self.assertEqual(check.errors[0][0], "suspicious_motion_confirm_seconds")
+        pipe = SimpleNamespace(analysis_engine=None, human_detector=None, face_detector=None,
+                               suspicious_motion_confirm_seconds=1.0)
+        settings.SUSPICIOUS_MOTION_CONFIRM_SECONDS = 1.0
+        values, errors = apply_runtime_config({"suspicious_motion_confirm_seconds": -1}, pipe, [])
+        self.assertEqual(values, {})
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(settings.SUSPICIOUS_MOTION_CONFIRM_SECONDS, 1.0)
+        self.assertEqual(pipe.suspicious_motion_confirm_seconds, 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
