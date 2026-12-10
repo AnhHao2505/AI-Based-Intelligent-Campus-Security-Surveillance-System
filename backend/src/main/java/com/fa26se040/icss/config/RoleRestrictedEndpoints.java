@@ -87,7 +87,11 @@ public final class RoleRestrictedEndpoints {
             rule(HttpMethod.POST, "/api/guard-chat/messages/image", GUARD, FM),
             // IncidentDeadLetterController (V157): tham số lọc / id sai của vai trò bị cấm vẫn ra 403, không 400
             rule(HttpMethod.GET, "/api/incident-dead-letters", ADMIN),
-            rule(HttpMethod.PATCH, "/api/incident-dead-letters/{id}/review", ADMIN)
+            rule(HttpMethod.PATCH, "/api/incident-dead-letters/{id}/review", ADMIN),
+            // AiProfileController (G4 P1): FM gửi body sai vẫn ra 403, không lộ câu validate / mật khẩu
+            rule(HttpMethod.POST, "/api/ai-profile/versions", ADMIN),
+            rule(HttpMethod.POST, "/api/ai-profile/versions/{versionNo}/rollback", ADMIN),
+            rule(HttpMethod.POST, "/api/ai-profile/republish", ADMIN)
     );
 
     private static Rule rule(HttpMethod method, String pattern, String... roles) {
