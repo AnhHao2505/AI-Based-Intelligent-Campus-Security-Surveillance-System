@@ -168,6 +168,34 @@ class SecurityIncidentServiceTest {
         verify(incidentRepository, never()).save(any());
     }
 
+    @Test
+    @DisplayName("TC-AIP-05 (G4 P1): payload cảnh báo có ai_profile_version -> lưu vào sự cố, DTO chi tiết trả lại; thiếu khoá -> null")
+    void ingest_storesAiProfileVersion() throws Exception {
+        IncidentEventDto withVersion = new com.fasterxml.jackson.databind.ObjectMapper().readValue(
+                "{\"event_id\":\"EVT-AIP-05\",\"camera_code\":\"CAM-001\",\"event_type\":\"UNAUTHORIZED_ENTRY\","
+                        + "\"ai_profile_version\":7}", IncidentEventDto.class);
+        assertEquals(7, withVersion.getAiProfileVersion());
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-001"))
+                .thenReturn(Optional.of(Camera.builder().cameraCode("CAM-001").area(area).build()));
+        when(incidentRepository.save(any())).thenAnswer(inv -> {
+            SecurityIncident i = inv.getArgument(0);
+            i.setId(UUID.randomUUID());
+            return i;
+        });
+
+        IncidentDetailResponse result = incidentService.ingestIncident(withVersion);
+
+        ArgumentCaptor<SecurityIncident> saved = ArgumentCaptor.forClass(SecurityIncident.class);
+        verify(incidentRepository).save(saved.capture());
+        assertEquals(7, saved.getValue().getAiProfileVersion());
+        assertEquals(7, result.getAiProfileVersion());
+
+        IncidentEventDto legacy = IncidentEventDto.builder()
+                .eventId("EVT-AIP-05-OLD").cameraCode("CAM-001").eventType("UNAUTHORIZED_ENTRY").build();
+        IncidentDetailResponse legacyResult = incidentService.ingestIncident(legacy);
+        assertNull(legacyResult.getAiProfileVersion());
+    }
+
     // ===== BR-IE-01 / BR-IE-02 / BR-IE-03: gửi bảo vệ đang trực + tạo bản ghi leo thang =====
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");

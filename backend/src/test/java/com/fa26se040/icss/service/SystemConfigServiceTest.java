@@ -282,15 +282,21 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150: getAiRuntimeConfigMap gửi 11 khoá admin chỉnh, gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1: getAiRuntimeConfigMap gửi 15 khoá (8 khoá cấu hình + 7 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
 
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
-        assertEquals(11, map.size());
+        // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
+        assertEquals(15, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
+        assertEquals(1.5, map.get("identity_grace_seconds"));
+        assertEquals(1.0, map.get("identity_hold_seconds"));
+        assertEquals(3, map.get("unknown_marker_seconds"));
+        assertTrue(map.containsKey("ai_profile_version"));
+        assertNull(map.get("ai_profile_version"));
         assertEquals(0.35, map.get("detection_confidence"));
         assertEquals(0.45, map.get("face_confidence"));
         assertEquals("22:00", map.get("after_hour_start"));
@@ -477,15 +483,15 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V142: không gửi tham số kỹ thuật, để AI dùng giá trị .env")
+    @DisplayName("V142: không gửi tham số kỹ thuật, để AI dùng giá trị .env (G4 P1: identity_grace / hold nay thuộc AI Profile)")
     void testGetAiRuntimeConfigMap_OmitsTechnicalKeys() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
 
         var map = systemConfigService.getAiRuntimeConfigMap();
         for (String removed : List.of("max_inactive_seconds", "access_check_timeout_seconds",
-                "access_decision_cache_ttl", "access_deny_cache_ttl", "identity_grace_seconds",
-                "identity_hold_seconds", "camera_unknown_min_interval", "recording_segment_seconds",
+                "access_decision_cache_ttl", "access_deny_cache_ttl",
+                "camera_unknown_min_interval", "recording_segment_seconds",
                 "incident_start_delay_seconds")) {
             assertFalse(map.containsKey(removed), removed);
         }
@@ -500,7 +506,9 @@ class SystemConfigServiceTest {
                     || key.equals(ConfigKey.RECORDING_RETENTION_HOURS.getKey())
                     || key.equals(ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS.getKey());
             boolean isAfterHour = key.equals("AI_AFTER_HOUR_START") || key.equals("AI_AFTER_HOUR_END");
-            assertEquals(isAiRuntime && !isAfterHour, SystemConfigService.AI_RUNTIME_KEYS.contains(key), key);
+            // G4 P1: thời gian chờ áp dụng AI Profile chỉ dùng ở backend, không gửi xuống AI
+            boolean backendOnly = key.equals(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS.getKey());
+            assertEquals(isAiRuntime && !isAfterHour && !backendOnly, SystemConfigService.AI_RUNTIME_KEYS.contains(key), key);
         }
     }
 }
