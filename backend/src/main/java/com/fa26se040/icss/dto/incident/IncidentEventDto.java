@@ -75,4 +75,8 @@ public class IncidentEventDto {
     /** NFR-01 trace: thời điểm backend MQTT consumer nhận message (ISO-8601 UTC ms). */
     @JsonProperty("mqtt_received_at")
     private String mqttReceivedAt;
+
+    /** G4 P1: version AI Profile đang chạy trên edge lúc phát hiện; edge cũ không gửi -> null. */
+    @JsonProperty("ai_profile_version")
+    private Integer aiProfileVersion;
 }

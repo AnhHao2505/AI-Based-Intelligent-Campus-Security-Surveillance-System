@@ -168,6 +168,8 @@ icss:
     incident-escalation-enabled: ${INCIDENT_ESCALATION_ENABLED:true}
     # Job hết hạn lời mời phân phối sự cố (V93): chu kỳ đọc từ DISPATCH_CHECK_SECONDS, cờ này chỉ bật/tắt job
     incident-dispatch-enabled: ${INCIDENT_DISPATCH_ENABLED:true}
+    # G4 P1: kiểm camera áp dụng AI Profile thất bại (thời gian chờ: AI_PROFILE_APPLY_TIMEOUT_SECONDS), báo ADMIN một lần
+    ai-profile-apply-check-cron: ${AI_PROFILE_APPLY_CHECK_CRON:*/15 * * * * *}
   internal:
     # Khoá dùng chung AI service ↔ backend (header X-Service-Key) cho check-entry và /api/internal/**.
     # Bắt buộc, tối thiểu 32 ký tự: thiếu thì backend không khởi động. Giá trị chỉ đặt trong .env, không commit.
