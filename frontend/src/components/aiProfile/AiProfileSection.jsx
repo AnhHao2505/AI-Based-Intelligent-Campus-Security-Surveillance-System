@@ -39,7 +39,7 @@ const EMPTY_DIALOG = { reason: "", password: "", errors: {}, submitting: false }
  * @param {string} role vai trò người xem; chỉ ADMIN lưu / rollback / gửi lại, FACILITY_MANAGER chỉ xem.
  * @param {number|null} initialVersionNo mở sẵn chi tiết version này (từ liên kết ở chi tiết sự cố)
  */
-export default function AiProfileSection({ role, initialVersionNo = null }) {
+export default function AiProfileSection({ role, initialVersionNo = null, parts = null }) {
 	const canManage = canManageAiProfile(role);
 
 	const [active, setActive] = useState(null);
@@ -279,10 +279,18 @@ export default function AiProfileSection({ role, initialVersionNo = null }) {
 	if (loadError) return <ErrorState message={loadError} onRetry={() => window.location.reload()} />;
 	if (!active) return null;
 
+	// parts: phần được hiện theo bộ lọc mục con ("params:A", "params:B", "runtime", "history"); null = tất cả
+	const showPart = (part) => !parts || parts.includes(part);
+	const paramGroupCodes = parts
+		? parts.filter((p) => p.startsWith("params:")).map((p) => p.slice("params:".length))
+		: null;
+	const showParams = !paramGroupCodes || paramGroupCodes.length > 0;
+
 	return (
 		<div className="aip-section" data-testid="aip-section">
 			<AiProfileRuntimeBanner runtime={runtime} onJump={jumpToRuntimeTable} />
 
+			{showParams && (
 			<div className="aip-block">
 				<div className="aip-block__header">
 					<h3 className="aip-block__title">Tham số nhận diện (có version)</h3>
@@ -299,9 +307,12 @@ export default function AiProfileSection({ role, initialVersionNo = null }) {
 					onReset={handleReset}
 					onSave={handleSaveClick}
 					onReload={reloadAll}
+					groupCodes={paramGroupCodes}
 				/>
 			</div>
+			)}
 
+			{showPart("runtime") && (
 			<AiProfileRuntimePanel
 				runtime={runtime}
 				canManage={canManage}
@@ -309,7 +320,9 @@ export default function AiProfileSection({ role, initialVersionNo = null }) {
 				now={now}
 				onRepublish={handleRepublish}
 			/>
+			)}
 
+			{showPart("history") && (
 			<AiProfileHistoryPanel
 				page={history}
 				role={role}
@@ -321,6 +334,7 @@ export default function AiProfileSection({ role, initialVersionNo = null }) {
 					setRollbackTarget(row);
 				}}
 			/>
+			)}
 
 			<AiProfileConfirmDialog
 				isOpen={Boolean(saveDialog)}

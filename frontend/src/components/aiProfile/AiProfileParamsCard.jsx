@@ -40,8 +40,10 @@ export function AiProfileParamsForm({
 	onReset,
 	onSave,
 	onReload,
+	groupCodes = null,
 }) {
-	const groups = groupParams(active?.params);
+	// groupCodes: chỉ hiện các nhóm này (bộ lọc mục con của trang Cấu hình); null = tất cả. Lưu vẫn gửi đủ tham số.
+	const groups = groupParams(active?.params).filter((g) => !groupCodes || groupCodes.includes(g.code));
 	return (
 		<div className="aip-form" data-testid="aip-params-form">
 			<p className="aip-form__note">

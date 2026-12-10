@@ -16,6 +16,14 @@ os.environ.setdefault("POSTGRES_PASSWORD", "testpass")
 os.environ.setdefault("MINIO_ROOT_USER", "minioadmin")
 os.environ.setdefault("MINIO_ROOT_PASSWORD", "minioadmin")
 os.environ.setdefault("INTERNAL_SERVICE_KEY", "0123456789abcdef0123456789abcdef")
+# Video / ảnh bằng chứng do test sinh ra ghi vào thư mục tạm: thư mục thật (evidence/, recording/) được AI-service đang
+# chạy quét và đồng bộ lên Cloud -> test từng đẩy hàng chục video sự cố của camera giả (CAM-TEST...) lên production.
+os.environ["EVIDENCE_BASE_DIR"] = os.path.join(_OUTBOX_DIR, "evidence")
+os.environ["RECORDING_BASE_DIR"] = os.path.join(_OUTBOX_DIR, "recording")
+# Không để .env của máy dev (trỏ Backend / MinIO production) lọt vào test: dùng giá trị mặc định cục bộ như trên CI.
+os.environ["BACKEND_API_URL"] = "http://localhost:8080"
+os.environ["MINIO_ENDPOINT"] = "localhost:9000"
+os.environ["MINIO_SECURE"] = "false"
 atexit.register(shutil.rmtree, _OUTBOX_DIR, ignore_errors=True)
 
 import pytest
