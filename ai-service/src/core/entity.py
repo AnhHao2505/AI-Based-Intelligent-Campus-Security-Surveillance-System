@@ -124,6 +124,15 @@ class TrackedPerson:
     roi_enter_time: Optional[float] = None
     entered_roi_label: Optional[str] = None
     roi_entry_logged: bool = False
+    # G1 (TH8): cạnh ROI lúc bước vào (chỉ số polygon, chỉ số cạnh); None = không xác định (track sinh ra trong ROI,
+    # hoặc frame trước không có track này). Ra ở cạnh khác -> đi xuyên qua, không áp ROI_MIN_DWELL_SECONDS.
+    roi_entry_edge: Optional[Tuple[int, int]] = None
+    # Thời điểm vừa bước ra khỏi ROI (đếm số người cùng lúc trong vùng khi cảnh báo "đi qua nhanh")
+    roi_exit_time: Optional[float] = None
+    # G1-a: bbox cuối cùng của track khi còn trong ROI (vị trí dấu đỏ "Đi qua nhanh" trên AI View)
+    last_roi_bbox: Optional[BoundingBox] = None
+    # G1: người ĐÃ nhận ra mặt cắt ngang ROI giữa 2 frame -> đã gửi check-entry lúc này, đang chờ kết quả
+    crossing_check_since: Optional[float] = None
     
     # Thông tin khuôn mặt
     face_detected: bool = False

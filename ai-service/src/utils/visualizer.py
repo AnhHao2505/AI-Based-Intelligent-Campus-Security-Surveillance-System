@@ -266,6 +266,49 @@ class FrameVisualizer:
         return frame
 
     @staticmethod
+    def draw_fast_pass_markers(
+        frame: np.ndarray,
+        markers: List[Any],
+        color=(0, 0, 255),
+        label="Đi qua nhanh, chưa kịp xác thực"
+    ) -> np.ndarray:
+        """G1-a: khung đỏ tại vị trí cuối trong ROI của người đi qua nhanh chưa kịp xác thực (marker["bbox"])."""
+        if not markers:
+            return frame
+        h, w = frame.shape[:2]
+        font_scale = max(0.55, min(w / 1500.0, 1.2))
+        font_thickness = max(2, int(round(font_scale * 1.8)))
+        box_thickness = max(2, int(round(w / 500.0)))
+        text = remove_vietnamese_accents(label)
+        for marker in markers:
+            box = marker.get("bbox") if isinstance(marker, dict) else None
+            if box is None:
+                continue
+            x1, y1, x2, y2 = box.to_int_xyxy()
+            x1, x2 = max(0, min(w - 1, x1)), max(0, min(w - 1, x2))
+            y1, y2 = max(0, min(h - 1, y1)), max(0, min(h - 1, y2))
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, box_thickness)
+
+            (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, font_thickness)
+            badge_h = th + baseline + 10
+            badge_y1 = y1 - badge_h if (y1 - badge_h >= 0) else min(h - badge_h, y2)
+            badge_y1 = max(0, badge_y1)
+            badge_x2 = min(w, x1 + tw + 14)
+            cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y1 + badge_h), color, -1)
+            cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y1 + badge_h), (255, 255, 255), 1)
+            cv2.putText(
+                frame,
+                text,
+                (x1 + 7, badge_y1 + th + 4),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                font_scale,
+                (255, 255, 255),
+                font_thickness,
+                cv2.LINE_AA
+            )
+        return frame
+
+    @staticmethod
     def draw_motion_boxes(
         frame: np.ndarray,
         motion_boxes: List[Any],

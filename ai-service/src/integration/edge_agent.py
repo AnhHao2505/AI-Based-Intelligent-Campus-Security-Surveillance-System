@@ -418,20 +418,16 @@ class EdgeMqttAgent:
         with self._system_config_lock:
             from ..pipeline import runtime_config as rc
             # Áp NGUYÊN KHỐI: kiểm hết mọi khoá trước, một khoá sai -> không áp khoá nào, giữ cấu hình + version cũ
-            check = rc.validate_system_config(data)
-            if not check.ok:
-                error = rc.reject_system_config(check)
-                logger.warning(f"⚠️ [EdgeAgent] Cấu hình hệ thống AI qua MQTT bị từ chối ({error}); giữ nguyên cấu hình cũ.")
-                self._publish_status_after_apply()
-                return
+            # Cùng hàm với đường HTTP (main.update_ai_runtime_config)
             try:
-                self._apply_system_config(data)
-            except Exception as e:
-                ai_profile.set_apply_error(f"apply: {e}")
+                check = rc.apply_system_config_atomic(data, lambda: self._apply_system_config(data))
+            finally:
                 self._publish_status_after_apply()
-                raise
-            rc.commit_system_config(check)
-            self._publish_status_after_apply()
+            if not check.ok:
+                logger.warning(
+                    f"⚠️ [EdgeAgent] Cấu hình hệ thống AI qua MQTT bị từ chối ({ai_profile.get_apply_error()}); "
+                    "giữ nguyên cấu hình cũ."
+                )
 
     def _apply_system_config(self, data: Dict[str, Any]):
         ah_start = data.get("after_hour_start")

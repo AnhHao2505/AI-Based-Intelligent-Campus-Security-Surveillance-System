@@ -12,8 +12,9 @@ cùng mọi worker đang chạy, không cần khởi động lại.
 """
 import logging
 import math
+import threading
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from ..config import settings
 from ..core import ai_profile
@@ -63,6 +64,8 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "unauthorized_alert_cooldown": ("DEFAULT_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS", ("engine", "unauthorized_alert_cooldown")),
     "suspicious_motion_cooldown": ("SUSPICIOUS_MOTION_COOLDOWN_SECONDS", ("pipeline", "_suspicious_motion_cooldown")),
     "suspicious_motion_min_duration": ("SUSPICIOUS_MOTION_MIN_DURATION", ("pipeline", "suspicious_motion_min_duration")),
+    # G1 (TH4): thời gian chờ xác nhận cảnh báo chuyển động lạ (YOLO thấy người trùng vùng chuyển động -> huỷ)
+    "suspicious_motion_confirm_seconds": ("SUSPICIOUS_MOTION_CONFIRM_SECONDS", ("pipeline", "suspicious_motion_confirm_seconds")),
     # V126: thời hạn lưu trữ video ghi hình (giờ)
     "recording_retention_hours": ("RECORDING_RETENTION_HOURS", None),
     # V127 (origin/main): thời gian giữ thêm (hold) khi đang thấy mặt nhưng chưa khớp, trước khi chốt cảnh báo người lạ
@@ -74,7 +77,7 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "incident_no_detection_timeout_seconds": ("INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS", ("pipeline", "incident_no_detection_timeout_seconds")),
     # V131: thời lượng mỗi phân đoạn video ghi hình camera định kỳ (giây)
     "recording_segment_seconds": ("RECORDING_SEGMENT_SECONDS", None),
-    # G4: chỉ lưu vào settings, chưa có nơi dùng (G1-a dùng sau)
+    # G4 / G1-a: thời gian giữ dấu đỏ "Đi qua nhanh" trên AI View; visualizer đọc thẳng settings mỗi frame
     "unknown_marker_seconds": ("UNKNOWN_MARKER_SECONDS", None),
 }
 
@@ -99,6 +102,14 @@ def _parse_night_allowed_sources(raw: Any) -> Tuple[Optional[List[str]], Optiona
     return ordered, None
 
 
+# Khoá số nhận 0 (không âm) thay vì bắt buộc dương. suspicious_motion_confirm_seconds có nhánh riêng [0, 3].
+_ZERO_ALLOWED_KEYS = frozenset({
+    "incident_start_delay_seconds",
+    "incident_no_detection_timeout_seconds",
+    "identity_hold_seconds",
+})
+
+
 def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
     """Kiểm các khoá runtime. Trả (giá trị dùng được, [(khoá, thông điệp lỗi)])."""
     values: Dict[str, Any] = {}
@@ -115,10 +126,16 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
         except (TypeError, ValueError):
             errors.append((key, f"{key} không hợp lệ: {raw}"))
             continue
-        # Cho phép các tham số độ trễ sự cố bằng 0 (ghi hình ngay lập tức hoặc ngắt ngay khi hết sự cố)
-        if key in ("incident_start_delay_seconds", "incident_no_detection_timeout_seconds"):
+        # Khoá được phép bằng 0: độ trễ sự cố (ghi hình ngay / ngắt ngay) và khoá AI Profile mà Backend cho min = 0
+        # (ai_profile_param_specs V170 / V175): identity_hold_seconds 0 = chốt ngay.
+        if key in _ZERO_ALLOWED_KEYS:
             if not math.isfinite(val) or val < 0:
                 errors.append((key, f"{key}={raw} phải là số không âm (>= 0)"))
+                continue
+        elif key == "suspicious_motion_confirm_seconds":
+            # G1 (TH4): 0 = phát ngay không chờ xác nhận; khoảng khớp min/max bên Backend
+            if not math.isfinite(val) or val < 0 or val > 3:
+                errors.append((key, f"{key}={raw} phải trong [0, 3]"))
                 continue
         elif not math.isfinite(val) or val <= 0:
             errors.append((key, f"{key}={raw} phải là số dương"))
@@ -282,8 +299,30 @@ class SystemConfigCheck(NamedTuple):
         return not self.errors
 
 
+# Khoá payload AI hiểu ngoài RUNTIME_FIELDS / BOOL_FIELDS. Khoá khác (backend mới hơn AI) bị bỏ qua, không làm hỏng cả bộ.
+_OTHER_KNOWN_SYSTEM_KEYS = frozenset({
+    "night_allowed_access_sources",
+    "after_hour_start",
+    "after_hour_end",
+    "ai_profile_version",
+})
+
+
+def _log_unknown_keys(data: Dict[str, Any]) -> None:
+    unknown = sorted(
+        str(k) for k in data
+        if k not in RUNTIME_FIELDS and k not in BOOL_FIELDS and k not in _OTHER_KNOWN_SYSTEM_KEYS
+    )
+    if unknown:
+        logger.debug(f"[RuntimeConfig] Bỏ qua khoá cấu hình AI chưa hỗ trợ: {unknown}")
+
+
 def validate_system_config(data: Dict[str, Any]) -> SystemConfigCheck:
-    """Kiểm MỌI khoá của payload cấu hình hệ thống (kiểu, khoảng cơ bản, giờ ngoài giờ, phiên bản) mà chưa áp gì."""
+    """
+    Kiểm MỌI khoá của payload cấu hình hệ thống (kiểu, khoảng cơ bản, giờ ngoài giờ, phiên bản) mà chưa áp gì.
+    Khoá lạ (không có trong RUNTIME_FIELDS / BOOL_FIELDS / khoá đã biết) bị bỏ qua + log debug, không làm cả bộ bị từ chối.
+    """
+    _log_unknown_keys(data)
     values, errors = _validate_runtime_config(data)
     errors.extend(_validate_after_hours(data))
     version, version_err = parse_profile_version(data)
@@ -311,6 +350,31 @@ def reject_system_config(check: SystemConfigCheck) -> str:
 def commit_system_config(check: SystemConfigCheck) -> None:
     """Payload hợp lệ và đã áp xong: running_profile_version = ai_profile_version (None nếu backend cũ), apply_error = None."""
     ai_profile.set_profile_state(check.version, None)
+
+
+# MQTT và HTTP có thể áp cùng lúc: một lần áp (kiểm -> áp -> ghi version) không được xen với lần khác
+_SYSTEM_CONFIG_APPLY_LOCK = threading.Lock()
+
+
+def apply_system_config_atomic(data: Dict[str, Any], apply_fn: Callable[[], None]) -> SystemConfigCheck:
+    """
+    Đường áp cấu hình dùng chung cho MQTT (EdgeMqttAgent) và HTTP (/api/v1/system-config/ai-runtime):
+    kiểm NGUYÊN KHỐI -> sai: không áp khoá nào, giữ version cũ, ghi apply_error; đúng: gọi apply_fn,
+    lỗi khi áp -> apply_error "apply: ..." rồi ném lại; xong -> running_profile_version = ai_profile_version, apply_error = None.
+    Trả SystemConfigCheck để caller biết kết quả (check.ok).
+    """
+    with _SYSTEM_CONFIG_APPLY_LOCK:
+        check = validate_system_config(data)
+        if not check.ok:
+            reject_system_config(check)
+            return check
+        try:
+            apply_fn()
+        except Exception as e:
+            ai_profile.set_apply_error(f"apply: {e}")
+            raise
+        commit_system_config(check)
+        return check
 
 
 def current_runtime_config() -> Dict[str, Any]:

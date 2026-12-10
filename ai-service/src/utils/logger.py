@@ -4,6 +4,9 @@ import time
 import logging
 from typing import Optional
 
+# G1: logger riêng cho log DEBUG theo track (bật bằng AI_TRACK_DEBUG_LOG=true, không cần hạ AI_LOG_LEVEL xuống DEBUG)
+TRACK_DEBUG_LOGGER_NAME = "ai_service.track_debug"
+
 # Bật ANSI escape sequence trên Windows Terminal / CMD
 if sys.platform == "win32":
     try:
@@ -120,6 +123,14 @@ def setup_ai_logging(
     handler.setLevel(log_level)
     handler.setFormatter(AITerminalFormatter(use_colors=use_colors))
     root_logger.addHandler(handler)
+
+    # G1: AI_TRACK_DEBUG_LOG=true -> chỉ logger track_debug được ghi DEBUG (các logger khác vẫn theo AI_LOG_LEVEL)
+    track_logger = logging.getLogger(TRACK_DEBUG_LOGGER_NAME)
+    if os.environ.get("AI_TRACK_DEBUG_LOG", "false").strip().lower() in ("1", "true", "yes", "on"):
+        track_logger.setLevel(logging.DEBUG)
+        handler.setLevel(min(log_level, logging.DEBUG))
+    else:
+        track_logger.setLevel(logging.NOTSET)
 
     # Đặt mức log nhẹ cho các thư viện thứ ba tránh làm rác màn hình terminal
     logging.getLogger("urllib3").setLevel(logging.WARNING)

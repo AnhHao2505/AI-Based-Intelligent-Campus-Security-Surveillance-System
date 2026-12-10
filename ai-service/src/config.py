@@ -164,18 +164,20 @@ class Settings(BaseSettings):
     ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS: float = Field(default=1.5, validation_alias="ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS")
     ACCESS_RESOLUTION_HOLD_SECONDS: float = Field(default=1.0, validation_alias="ACCESS_RESOLUTION_HOLD_SECONDS")
     CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS: float = Field(default=3.0, validation_alias="CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS")
-    # G4: thời gian chờ trước khi đánh dấu "người lạ" (backend gửi qua unknown_marker_seconds). Hiện chỉ lưu, G1-a dùng sau.
+    # G4 / G1-a: thời gian giữ dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View (backend gửi qua unknown_marker_seconds)
     UNKNOWN_MARKER_SECONDS: float = Field(default=3.0, validation_alias="UNKNOWN_MARKER_SECONDS")
     # Cấu hình ghi hình sự cố an ninh (Incident Recording)
     INCIDENT_RECORDING_START_DELAY_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_START_DELAY_SECONDS")
     INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS")
     INCIDENT_RECORDING_MAX_DURATION_SECONDS: float = Field(default=300.0, validation_alias="INCIDENT_RECORDING_MAX_DURATION_SECONDS")
     # V125 / V151: khoảng cách tối thiểu giữa 2 cảnh báo vật chuyển động lạ trên cùng camera (mặc định 30s, sửa được trên màn Cấu hình)
-    # V174: công tắc cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT), mặc định tắt; Backend đồng bộ qua "suspicious_motion_enabled"
-    SUSPICIOUS_MOTION_ENABLED: bool = Field(default=False, validation_alias="SUSPICIOUS_MOTION_ENABLED")
+    # V174: công tắc cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT), mặc định BẬT (admin tự tắt); Backend đồng bộ qua "suspicious_motion_enabled"
+    SUSPICIOUS_MOTION_ENABLED: bool = Field(default=True, validation_alias="SUSPICIOUS_MOTION_ENABLED")
     SUSPICIOUS_MOTION_COOLDOWN_SECONDS: float = Field(default=30.0, validation_alias="SUSPICIOUS_MOTION_COOLDOWN_SECONDS")
     SUSPICIOUS_MOTION_MIN_DURATION: float = Field(default=0.5, validation_alias="SUSPICIOUS_MOTION_MIN_DURATION")
     SUSPICIOUS_MOTION_GAP_TOLERANCE: float = Field(default=0.6, validation_alias="SUSPICIOUS_MOTION_GAP_TOLERANCE")
+    # G1 (TH4): chuyển động đủ SUSPICIOUS_MOTION_MIN_DURATION thì chờ thêm chừng này giây; YOLO thấy người trùng vùng chuyển động -> huỷ
+    SUSPICIOUS_MOTION_CONFIRM_SECONDS: float = Field(default=1.0, validation_alias="SUSPICIOUS_MOTION_CONFIRM_SECONDS")
     MAX_MOTION_TRACK_HOLD_SECONDS: float = Field(default=1.0, validation_alias="MAX_MOTION_TRACK_HOLD_SECONDS")
     MOTION_GATING_HEARTBEAT_SECONDS: float = Field(default=4.0, validation_alias="MOTION_GATING_HEARTBEAT_SECONDS")
     MIN_MOTION_AREA: int = Field(default=3000, validation_alias="MIN_MOTION_AREA")
@@ -183,6 +185,9 @@ class Settings(BaseSettings):
     AI_LOG_LEVEL: str = Field(default="INFO", validation_alias="AI_LOG_LEVEL")
     AI_LOG_TERMINAL_COLORS: bool = Field(default=True, validation_alias="AI_LOG_TERMINAL_COLORS")
     AI_LOG_VERBOSE_FRAMES: bool = Field(default=False, validation_alias="AI_LOG_VERBOSE_FRAMES")
+    # G1: log DEBUG theo từng track (số frame detect, frame đầu có track_id, lúc vào / ra ROI, bước chân lớn nhất)
+    # để đo tốc độ chạy tối đa hệ thống còn bắt được. Tắt mặc định; bật: AI_TRACK_DEBUG_LOG=true
+    AI_TRACK_DEBUG_LOG: bool = Field(default=False, validation_alias="AI_TRACK_DEBUG_LOG")
 
     # RTSP / FFmpeg Low-Latency Configuration (P1-06)
     RTSP_TRANSPORT: str = Field(default="tcp", validation_alias="RTSP_TRANSPORT")
