@@ -59,12 +59,23 @@ class AiProfileRuntimeEvaluateTest {
     }
 
     @Test
-    @DisplayName("PENDING: chạy version cũ (hoặc chưa báo), chưa quá thời gian chờ kể từ lúc kích hoạt")
+    @DisplayName("PENDING: chạy version cũ, chưa quá thời gian chờ kể từ lúc kích hoạt")
     void pending() {
         assertEquals(AiProfileApplyStatus.PENDING,
                 eval(camera(OperationalStatus.ONLINE), runtime(ACTIVE - 1, null), edge("ONLINE", 5), now.minusSeconds(10)));
         assertEquals(AiProfileApplyStatus.PENDING,
-                eval(camera(OperationalStatus.ONLINE), runtime(null, null), edge("ONLINE", 5), now.minusSeconds(TIMEOUT)));
+                eval(camera(OperationalStatus.ONLINE), runtime(ACTIVE - 1, null), edge("ONLINE", 5), now.minusSeconds(TIMEOUT)));
+    }
+
+    @Test
+    @DisplayName("UNKNOWN_VERSION: edge chưa báo ai_profile_version, kể cả quá thời gian chờ -> không FAILED")
+    void unknownVersion() {
+        assertEquals(AiProfileApplyStatus.UNKNOWN_VERSION,
+                eval(camera(OperationalStatus.ONLINE), runtime(null, null), edge("ONLINE", 5), now.minusSeconds(10)));
+        assertEquals(AiProfileApplyStatus.UNKNOWN_VERSION,
+                eval(camera(OperationalStatus.ONLINE), runtime(null, null), edge("ONLINE", 5), now.minusHours(1)));
+        assertEquals(AiProfileApplyStatus.WAITING_CAMERA,
+                eval(camera(OperationalStatus.OFFLINE), runtime(null, null), edge("ONLINE", 5), now.minusHours(1)));
     }
 
     @Test

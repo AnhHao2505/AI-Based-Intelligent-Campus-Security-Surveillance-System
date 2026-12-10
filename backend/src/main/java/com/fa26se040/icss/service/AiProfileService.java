@@ -31,7 +31,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -98,7 +97,7 @@ public class AiProfileService {
     private final AiProfileVersionRepository versionRepository;
     private final AiProfileParamSpecRepository specRepository;
     private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final AuthService authService;
     private final AuditService auditService;
     private final InAppNotificationService inAppNotificationService;
     private final SystemConfigService systemConfigService;
@@ -319,7 +318,7 @@ public class AiProfileService {
             throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.PASSWORD_INVALID,
                     "Tài khoản chưa có mật khẩu đăng nhập nên không xác nhận được thao tác này");
         }
-        if (rawPassword == null || !passwordEncoder.matches(rawPassword, hash.trim())) {
+        if (!authService.confirmPassword(actor, rawPassword)) {
             log.warn("AI Profile: xác nhận mật khẩu sai, userId={}", actor.getId());
             throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.PASSWORD_INVALID,
                     "Mật khẩu xác nhận không đúng");

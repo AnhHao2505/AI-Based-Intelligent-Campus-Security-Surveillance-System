@@ -10,6 +10,7 @@ import com.fa26se040.icss.entity.CameraAiRuntimeStatus;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AiProfileApplyStatus;
 import com.fa26se040.icss.enums.CameraStatus;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.NotificationType;
 import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.enums.Role;
@@ -44,6 +45,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -120,7 +122,8 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
 
     @AfterAll
     void deactivateUsers() {
-        ReflectionTestUtils.setField(AopTestUtils.getUltimateTargetObject(systemConfigService), "aiServiceUrl", originalAiServiceUrl);
+        Object target = AopTestUtils.getUltimateTargetObject(systemConfigService);
+        ReflectionTestUtils.setField(target, "aiServiceUrl", originalAiServiceUrl);
         for (User u : List.of(admin, fm, student)) {
             userRepository.findById(u.getId()).ifPresent(x -> {
                 x.setIsActive(false);
@@ -139,7 +142,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     void cleanUpCameras() {
         cameras.forEach(cameraRepository::deleteById);
         cameras.clear();
-        edges.forEach(e -> jdbc.update("DELETE FROM edge_device_status WHERE edge_id = ?", e));
+        edges.forEach(e -> jdbc.update("DELETE FROM edge_device_statuses WHERE edge_id = ?", e));
         edges.clear();
     }
 
@@ -171,7 +174,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     private JsonNode json(MvcResult r) throws Exception {
-        return objectMapper.readTree(r.getResponse().getContentAsString());
+        return objectMapper.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }
 
     private AiProfileVersion active() {
@@ -198,7 +201,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     private int createVersion(Map<String, Object> params) throws Exception {
         MvcResult r = call(post(BASE + "/versions"), admin,
                 createBody(active().getVersionNo(), params, PASSWORD, "Kiểm thử AI Profile tạo version mới"));
-        assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString());
+        assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         return json(r).path("data").path("versionNo").asInt();
     }
 
@@ -223,7 +226,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         MvcResult r = call(post(BASE + "/versions"), admin, createBody(before.getVersionNo(),
                 Map.of("unknown_marker_seconds", marker), PASSWORD, "Tăng thời gian giữ nhãn người lạ để kiểm thử"));
 
-        assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString());
+        assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         JsonNode data = json(r).path("data");
         int created = data.path("versionNo").asInt();
         assertEquals(before.getVersionNo() + 1, created);
@@ -319,6 +322,51 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("TC-AIP-02b: sai mật khẩu đủ LOGIN_MAX_FAILED_ATTEMPTS lần -> khoá chung với đăng nhập, lần sau (kể cả đúng) 429")
+    void wrongPasswordLocksAccount() throws Exception {
+        User locker = user("lk", Role.ADMIN);
+        try {
+            AiProfileVersion before = active();
+            Map<String, Object> params = Map.of("unknown_marker_seconds", otherMarker(activeMarker()));
+            int maxAttempts = systemConfigService.getInt(ConfigKey.LOGIN_MAX_FAILED_ATTEMPTS);
+            for (int i = 0; i < maxAttempts; i++) {
+                MvcResult wrong = call(post(BASE + "/versions"), locker,
+                        createBody(before.getVersionNo(), params, "sai-mat-khau", "Lý do hợp lệ đủ mười ký tự"));
+                assertEquals(400, wrong.getResponse().getStatus());
+                assertEquals("AI_PROFILE_PASSWORD_INVALID", json(wrong).path("errorCode").asText());
+            }
+            assertNotNull(jdbc.queryForObject("SELECT login_locked_until FROM users WHERE id = ?", OffsetDateTime.class,
+                    locker.getId()));
+
+            MvcResult locked = call(post(BASE + "/versions"), locker,
+                    createBody(before.getVersionNo(), params, PASSWORD, "Lý do hợp lệ đủ mười ký tự"));
+            assertEquals(429, locked.getResponse().getStatus());
+            assertEquals(before.getVersionNo(), active().getVersionNo());
+            verify(edgeMqttControlService, never()).publishSystemConfig(anyMap());
+        } finally {
+            userRepository.findById(locker.getId()).ifPresent(x -> {
+                x.setIsActive(false);
+                userRepository.save(x);
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("TC-AIP-02c: câu lỗi độ dài lý do lấy REASON_MIN_LENGTH / REASON_MAX_LENGTH đang cấu hình")
+    void reasonLengthFollowsConfig() throws Exception {
+        AiProfileVersion before = active();
+        int min = systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH);
+        int max = systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH);
+        MvcResult tooLong = call(post(BASE + "/versions/" + before.getVersionNo() + "/rollback"), admin,
+                Map.of("baseVersionNo", before.getVersionNo(), "password", PASSWORD, "reason", "x".repeat(max + 1)));
+        assertEquals(400, tooLong.getResponse().getStatus());
+        assertEquals("VALIDATION_ERROR", json(tooLong).path("errorCode").asText());
+        assertEquals("Lý do khôi phục phải có từ " + min + " đến " + max + " ký tự",
+                json(tooLong).path("data").path("reason").asText());
+        assertEquals(before.getVersionNo(), active().getVersionNo());
+    }
+
+    @Test
     @DisplayName("TC-AIP-03: tham số ngoài khoảng / khoá lạ / khoá chỉ đọc -> 400 liệt kê theo khoá; không đổi gì -> 400 AI_PROFILE_NO_CHANGE")
     void invalidParams_rejected() throws Exception {
         AiProfileVersion before = active();
@@ -361,7 +409,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         MvcResult r = call(post(BASE + "/versions/" + target + "/rollback"), admin,
                 Map.of("baseVersionNo", changed, "password", PASSWORD, "reason", "Khôi phục tham số trước khi thử nghiệm"));
 
-        assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString());
+        assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         JsonNode data = json(r).path("data");
         int rolled = data.path("versionNo").asInt();
         assertEquals(changed + 1, rolled);
@@ -466,7 +514,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Heartbeat: edge cũ (thiếu khoá) -> không lỗi, không rõ version; báo đúng version -> APPLIED, điền sha256 model dựng sẵn")
+    @DisplayName("Heartbeat: edge cũ (thiếu khoá) -> UNKNOWN_VERSION, job không báo; báo đúng version -> APPLIED, điền sha256 model dựng sẵn")
     void heartbeat_appliedAndLegacy() throws Exception {
         String edgeId = "edge-aip-" + suffix + "-a";
         edges.add(edgeId);
@@ -476,6 +524,9 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         CameraAiRuntimeStatus legacy = runtimeStatusRepository.findById(camera.getId()).orElseThrow();
         assertEquals(edgeId, legacy.getEdgeId());
         assertNull(legacy.getRunningProfileVersion());
+        assertEquals(AiProfileApplyStatus.UNKNOWN_VERSION, statusOf(camera).status());
+        runtimeService.checkApplyFailures(OffsetDateTime.now().plusHours(1));
+        assertNull(runtimeStatusRepository.findById(camera.getId()).orElseThrow().getFailureNotifiedForVersion());
 
         int activeNo = active().getVersionNo();
         String sha = "ab".repeat(32);

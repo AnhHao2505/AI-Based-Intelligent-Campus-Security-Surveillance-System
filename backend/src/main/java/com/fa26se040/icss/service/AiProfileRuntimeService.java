@@ -51,7 +51,7 @@ import java.util.stream.Collectors;
  *   <li>Heartbeat campus/edge/status/{edge_id} (EdgeStatusService gọi {@link #recordHeartbeat}) có thêm
  *   {@code ai_profile_version}, {@code apply_error}, {@code model{name, sha256, format, ultralytics_version}}. Edge cũ không
  *   gửi: khoá vắng mặt = "không rõ", giữ giá trị đang lưu, không lỗi.</li>
- *   <li>Trạng thái APPLIED / PENDING / WAITING_CAMERA / FAILED tính lúc đọc ({@link #getRuntimeStatus}).</li>
+ *   <li>Trạng thái APPLIED / PENDING / WAITING_CAMERA / FAILED / UNKNOWN_VERSION tính lúc đọc ({@link #getRuntimeStatus}).</li>
  *   <li>Job {@link #checkApplyFailures} báo ADMIN một lần cho mỗi (camera, version) FAILED.</li>
  * </ul>
  */
@@ -237,6 +237,7 @@ public class AiProfileRuntimeService {
 
     /**
      * Thứ tự: chưa có heartbeat / edge hoặc camera ngoại tuyến -> WAITING_CAMERA; edge báo lỗi -> FAILED (nguyên văn);
+     * edge chưa từng báo ai_profile_version (bản cũ) -> UNKNOWN_VERSION (không phải lỗi, job không báo);
      * chạy đúng version -> APPLIED; còn trong thời gian chờ -> PENDING; quá thời gian -> FAILED.
      */
     static Evaluation evaluate(Camera camera, CameraAiRuntimeStatus runtime, EdgeDeviceStatus edge, int activeVersion,
@@ -255,7 +256,11 @@ public class AiProfileRuntimeService {
         if (runtime.getApplyError() != null && !runtime.getApplyError().isBlank()) {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.FAILED, runtime.getApplyError());
         }
-        if (runtime.getRunningProfileVersion() != null && runtime.getRunningProfileVersion() == activeVersion) {
+        if (runtime.getRunningProfileVersion() == null) {
+            return new Evaluation(camera, runtime, AiProfileApplyStatus.UNKNOWN_VERSION,
+                    "Edge chưa báo version AI Profile đang chạy (bản edge chưa hỗ trợ)");
+        }
+        if (runtime.getRunningProfileVersion() == activeVersion) {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.APPLIED, null);
         }
         if (since == null || !now.isAfter(since.plusSeconds(timeoutSeconds))) {

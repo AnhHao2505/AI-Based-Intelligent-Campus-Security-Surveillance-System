@@ -115,6 +115,18 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "PATCH /api/incident-dead-letters/{id}/review"
     );
 
+    /**
+     * G4 P1: ghi AI Profile chỉ ADMIN; chặn ở filter để FM gửi body sai vẫn nhận 403. /republish không có body -> vai trò
+     * hợp lệ nhận 200.
+     */
+    private static final Set<String> AI_PROFILE_ENDPOINTS = Set.of(
+            "POST /api/ai-profile/versions",
+            "POST /api/ai-profile/versions/{versionNo}/rollback",
+            "POST /api/ai-profile/republish"
+    );
+
+    private static final Set<String> NO_BODY_ENDPOINTS = Set.of("POST /api/ai-profile/republish");
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -181,7 +193,7 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
                 .map(RoleRestrictedEndpointsAuthorizationTest::key)
                 .collect(Collectors.toSet());
         Set<String> expected = Stream.of(BE01_ENDPOINTS, BE02_MULTIPART_ENDPOINTS, BE03_ENDPOINTS, CAMERA_MUTATION_ENDPOINTS,
-                        INCIDENT_DEAD_LETTER_ENDPOINTS)
+                        INCIDENT_DEAD_LETTER_ENDPOINTS, AI_PROFILE_ENDPOINTS)
                 .flatMap(Set::stream).collect(Collectors.toSet());
         assertEquals(21, BE01_ENDPOINTS.size());
         assertEquals(expected, actual);
@@ -208,7 +220,8 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             mockMvc.perform(jsonEmptyBody(rule).header("Authorization", bearer(role)))
                     .andExpect(status().isUnsupportedMediaType())
                     .andExpect(jsonPath("$.httpCode").value(415));
-        } else if (CAMERA_FLEXIBLE_BODY_ENDPOINTS.contains(endpoint) || INCIDENT_DEAD_LETTER_ENDPOINTS.contains(endpoint)) {
+        } else if (CAMERA_FLEXIBLE_BODY_ENDPOINTS.contains(endpoint) || INCIDENT_DEAD_LETTER_ENDPOINTS.contains(endpoint)
+                || NO_BODY_ENDPOINTS.contains(endpoint)) {
             int status = mockMvc.perform(jsonEmptyBody(rule).header("Authorization", bearer(role)))
                     .andReturn().getResponse().getStatus();
             org.junit.jupiter.api.Assertions.assertTrue(

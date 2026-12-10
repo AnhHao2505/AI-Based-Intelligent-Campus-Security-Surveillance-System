@@ -1,9 +1,9 @@
 package com.fa26se040.icss.dto.aiprofile;
 
+import com.fa26se040.icss.validation.ReasonLength;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 
 import java.util.Map;
 
@@ -22,6 +22,6 @@ public record AiProfileCreateVersionRequest(
         String password,
 
         @NotBlank(message = "Vui lòng nhập lý do thay đổi")
-        @Size(min = 10, max = 500, message = "Lý do thay đổi phải từ 10 đến 500 ký tự")
+        @ReasonLength(subject = "Lý do thay đổi")
         String reason
 ) {}

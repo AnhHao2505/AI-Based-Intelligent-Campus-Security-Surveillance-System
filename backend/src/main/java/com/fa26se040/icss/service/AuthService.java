@@ -298,6 +298,40 @@ public class AuthService {
     }
 
     /**
+     * G4 P1: nhập lại mật khẩu để xác nhận thao tác nhạy cảm (AI Profile). Dùng CHUNG bộ đếm với đăng nhập / đổi mật khẩu
+     * (LoginAttemptLimiter, V114): đang khoá / hết lượt -> 429; sai -> đếm, đủ LOGIN_MAX_FAILED_ATTEMPTS thì khoá
+     * LOGIN_LOCK_MINUTES phút, ghi ACCOUNT_LOCKED và báo chủ tài khoản + ADMIN như đăng nhập sai; đúng -> xoá bộ đếm.
+     * Chạy trong transaction riêng để bộ đếm được lưu kể cả khi thao tác của người gọi rollback. Người gọi tự kiểm tài
+     * khoản có mật khẩu cục bộ trước khi gọi.
+     *
+     * @return true nếu mật khẩu đúng
+     */
+    @org.springframework.transaction.annotation.Transactional(
+            propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW,
+            noRollbackFor = com.fa26se040.icss.exception.RateLimitExceededException.class)
+    public boolean confirmPassword(User user, String rawPassword) {
+        boolean matches = rawPassword != null && passwordEncoder.matches(rawPassword, user.getPassword().trim());
+        java.util.OptionalInt attempt = loginAttemptLimiter.reserveAccountAttempt(user);
+        if (attempt.isEmpty()) {
+            log.warn("Password confirmation rejected: account temporarily locked for userId={}", user.getId());
+            throw new com.fa26se040.icss.exception.RateLimitExceededException(CHANGE_PASSWORD_LOCKED_MESSAGE);
+        }
+        if (!matches) {
+            if (loginAttemptLimiter.lockAccountIfThresholdReached(user, attempt.getAsInt())) {
+                auditAccountLocked(LoginAttemptLimiter.normalize(user.getEmail()), user);
+                notifyAccountLockedAfterCommit(user);
+            }
+            log.warn("Password confirmation rejected: wrong password for userId={}", user.getId());
+            return false;
+        }
+        if (!loginAttemptLimiter.resetAccountIfNotLocked(user)) {
+            log.warn("Password confirmation rejected: account locked concurrently for userId={}", user.getId());
+            throw new com.fa26se040.icss.exception.RateLimitExceededException(CHANGE_PASSWORD_LOCKED_MESSAGE);
+        }
+        return true;
+    }
+
+    /**
      * V160: tăng users.token_version bằng một câu UPDATE nguyên tử (trong transaction của người gọi) và ghi giá trị mới vào
      * entity để token phát ngay sau đó mang đúng phiên bản. Cột không ghi qua save() (updatable = false) nên không bị ghi đè.
      * Không còn dòng -> IllegalStateException, rollback cả việc đổi mật khẩu.
