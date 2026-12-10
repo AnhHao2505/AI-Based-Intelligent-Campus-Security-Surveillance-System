@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from ..config import settings
+from ..core import ai_profile
 from ..pipeline.incident_recorder import incident_recording_manager
 from ..pipeline.worker_registry import get_or_start_worker
 from ..security import INTERNAL_RTSP_USER, build_internal_rtsp_url, decrypt_mqtt_secret, make_internal_api_secret
@@ -97,6 +98,8 @@ class EdgeMqttAgent:
         self._latest_roi: Dict[str, List[Any]] = {}
         self._latest_roi_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="edge-mqtt-rpc")
+        # G4: executor có 4 luồng, hai bản cấu hình hệ thống tới sát nhau không được áp xen kẽ
+        self._system_config_lock = threading.Lock()
         # M4: Luồng heartbeat định kỳ
         self._heartbeat_stop = threading.Event()
         self._heartbeat_thread: Optional[threading.Thread] = None
@@ -159,7 +162,11 @@ class EdgeMqttAgent:
             "ts": format_utc_iso_ms(),
             "cameras": cameras,
             "gpu": gpu,
-            "version": "1.0.0"
+            # "version" = phiên bản ứng dụng edge (giữ để tương thích); "ai_profile_version" = cấu hình AI đang chạy
+            "version": "1.0.0",
+            "ai_profile_version": ai_profile.get_running_profile_version(),
+            "apply_error": ai_profile.get_apply_error(),
+            "model": ai_profile.get_model_info(),
         }
 
     def publish_status(self, status: str = "ONLINE"):
@@ -400,7 +407,33 @@ class EdgeMqttAgent:
             worker.update_roi(polygons=polygons, after_hour_start=ah_start, after_hour_end=ah_end)
             logger.info(f"✅ [EdgeAgent] Đã cập nhật {len(polygons)} ROI polygon(s) cho worker [{camera_code}] qua MQTT.")
 
+    def _publish_status_after_apply(self):
+        """Heartbeat ngay sau mỗi lần áp cấu hình (thành công hoặc lỗi), không đợi EDGE_HEARTBEAT_SECONDS."""
+        try:
+            self.publish_status("ONLINE")
+        except Exception as e:
+            logger.warning(f"⚠️ [EdgeAgent] Không gửi được heartbeat sau khi áp cấu hình: {e}")
+
     def _handle_system_config(self, data: Dict[str, Any]):
+        with self._system_config_lock:
+            from ..pipeline import runtime_config as rc
+            # Áp NGUYÊN KHỐI: kiểm hết mọi khoá trước, một khoá sai -> không áp khoá nào, giữ cấu hình + version cũ
+            check = rc.validate_system_config(data)
+            if not check.ok:
+                error = rc.reject_system_config(check)
+                logger.warning(f"⚠️ [EdgeAgent] Cấu hình hệ thống AI qua MQTT bị từ chối ({error}); giữ nguyên cấu hình cũ.")
+                self._publish_status_after_apply()
+                return
+            try:
+                self._apply_system_config(data)
+            except Exception as e:
+                ai_profile.set_apply_error(f"apply: {e}")
+                self._publish_status_after_apply()
+                raise
+            rc.commit_system_config(check)
+            self._publish_status_after_apply()
+
+    def _apply_system_config(self, data: Dict[str, Any]):
         ah_start = data.get("after_hour_start")
         ah_end = data.get("after_hour_end")
         if ah_start and ah_end and str(ah_start).strip() == str(ah_end).strip():
@@ -426,7 +459,7 @@ class EdgeMqttAgent:
                     worker.pipeline.analysis_engine.after_hour_end = settings.DEFAULT_AFTER_HOUR_END
 
         # Ngưỡng khớp mặt, giữ track, khoảng cách cảnh báo, timeout / TTL check-entry, chính sách cảnh báo (V125):
-        # dùng chung với endpoint REST. Khoảng min/max do Backend kiểm khi admin lưu.
+        # dùng chung với endpoint REST. Payload đã được kiểm nguyên khối ở _handle_system_config.
         from ..pipeline.runtime_config import apply_runtime_config
         values, _ = apply_runtime_config(data, default_pipe, self.active_workers.values())
         if "face_confidence" in values and self.face_detector is not None:
