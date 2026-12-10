@@ -26,6 +26,9 @@ ROI_MIN_DWELL_SECONDS = 0.2
 TRACK_COASTING_SECONDS = 1.5
 ACCESS_DECISION_EXTRA_WAIT_SECONDS = 0.2
 
+# G1 (TH2): lý do cảnh báo người chưa nhận ra mặt đã rời ROI (Early Exit) / biến mất trong ROI trước khi xác thực xong
+FAST_PASS_REASON = "Đi qua nhanh, chưa kịp xác thực"
+
 def parse_time_str(time_str: Optional[str]) -> Optional[Any]:
     if not time_str or not isinstance(time_str, str):
         return None
@@ -549,8 +552,13 @@ class FrameAnalysisEngine:
         current_time: float,
         generated_alerts: List[SecurityAlertEvent],
         state_reason: str,
+        reason: Optional[str] = None,
     ) -> None:
-        """Chốt cảnh báo KHÔNG danh tính cho người chưa xác thực: UNKNOWN_PERSON (trong giờ) / PERSON_INTRUSION (ngoài giờ)."""
+        """
+        Chốt cảnh báo KHÔNG danh tính cho người chưa xác thực: UNKNOWN_PERSON (trong giờ) / PERSON_INTRUSION (ngoài giờ).
+        reason (nếu có) ghi vào details dạng "Lý do: ..." trước "Vị trí: ..." (Backend lấy phần sau "Lý do:" làm lý do
+        nhật ký ra vào camera, FE parseIncidentNotes tách nhãn "Lý do").
+        """
         last_track_ts = self.track_last_unknown_alert_time.get(person.track_id)
         if last_track_ts is not None and (current_time - last_track_ts) < self.unknown_alert_cooldown:
             return
@@ -566,14 +574,14 @@ class FrameAnalysisEngine:
             raw_loc = "Khu vực giám sát"
         location_display = re.sub(r"\s*\([^)]*(?:vùng|roi)[^)]*\)", "", raw_loc, flags=re.IGNORECASE).strip() or raw_loc
 
+        reason_part = f"Lý do: {reason}\n" if reason else ""
         if after_hours:
             self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
             evt_type = "PERSON_INTRUSION"
-            det_msg = f"[PERSON_INTRUSION] Vị trí: {location_display}"
         else:
             self._set_security_display_state(person, "UNKNOWN", camera_code, state_reason)
             evt_type = "UNKNOWN_PERSON"
-            det_msg = f"[UNKNOWN_PERSON] Vị trí: {location_display}"
+        det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
 
         session_id = self._start_unknown_verdict(person, current_time)
         generated_alerts.append(SecurityAlertEvent(
@@ -1069,7 +1077,7 @@ class FrameAnalysisEngine:
                     if should_alert:
                         self._emit_identityless_alert(
                             person, camera_code, area_name, exit_label, after_hours, current_time,
-                            generated_alerts, "Người lạ trong khu vực"
+                            generated_alerts, FAST_PASS_REASON, reason=FAST_PASS_REASON
                         )
 
                 person.roi_enter_time = None
@@ -1427,7 +1435,7 @@ class FrameAnalysisEngine:
                         )
                         self._emit_identityless_alert(
                             p, camera_code, area_name, p.entered_roi_label or "Vùng giám sát", after_hours, current_time,
-                            generated_alerts, "Người lạ biến mất trong khu vực"
+                            generated_alerts, FAST_PASS_REASON, reason=FAST_PASS_REASON
                         )
                 if inactive_sec > self.max_inactive_seconds:
                     inactive_ids.append(tid)
