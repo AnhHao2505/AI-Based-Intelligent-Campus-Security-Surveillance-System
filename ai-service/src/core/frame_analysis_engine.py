@@ -106,6 +106,8 @@ class FrameAnalysisEngine:
         self._missing_source_warn_times: Dict[str, float] = {}
         # G1 (TH8): track_id có mặt ở frame trước (vị trí chân frame trước chỉ dùng khi cùng track_id ở 2 frame liên tiếp)
         self._prev_frame_track_ids: Set[int] = set()
+        # G1 (TH9): track_id -> các track_id từng hiển thị CÙNG LÚC với nó (hai người khác nhau, không được ghép anchor)
+        self._co_visible: Dict[int, Set[int]] = {}
 
     @staticmethod
     def _bbox_with_bottom_center_at(bbox: BoundingBox, point: Point) -> BoundingBox:
@@ -490,10 +492,12 @@ class FrameAnalysisEngine:
         zone_label: Optional[str],
         bbox: BoundingBox,
         current_time: float,
+        track_id: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Tìm anchor cảnh báo người lạ/ngoài giờ gần đây tại cùng (camera, zone, vị trí vật lý)
         khi track cũ đã bị xoá hoặc khuất, giúp giữ nguyên cooldown cho cùng một người đứng tại chỗ.
+        G1 (TH9): track từng hiển thị CÙNG LÚC với track của anchor là người khác -> không ghép vào anchor đó.
         """
         key = (camera_code or "", zone_label or "DEFAULT")
         anchors = self._zone_unknown_alert_anchors.get(key)
@@ -512,6 +516,8 @@ class FrameAnalysisEngine:
         bh = max(1.0, bbox.height)
         for anchor in reversed(fresh):
             old_tid = anchor["track_id"]
+            if track_id is not None and track_id in anchor.get("co_visible", ()):
+                continue
             old_p = self.active_tracks.get(old_tid)
             if old_p is not None and getattr(old_p, "is_currently_visible", True):
                 continue
@@ -547,6 +553,8 @@ class FrameAnalysisEngine:
             "alert_time": current_time,
             "track_id": track_id,
             "session_id": session_id,
+            # Cập nhật tiếp ở cuối mỗi frame khi track của anchor còn hiển thị (_update_co_visibility)
+            "co_visible": set(self._co_visible.get(track_id, ())),
         })
         self._zone_unknown_alert_anchors[key] = anchors[-16:]
 
@@ -558,7 +566,9 @@ class FrameAnalysisEngine:
         after_hours: bool,
         current_time: float,
     ) -> bool:
-        anchor = self._find_active_zone_unknown_anchor(camera_code, zone_label, person.bbox, current_time)
+        anchor = self._find_active_zone_unknown_anchor(
+            camera_code, zone_label, person.bbox, current_time, track_id=person.track_id
+        )
         if anchor is None:
             return False
         alert_t = anchor["alert_time"]
@@ -595,9 +605,8 @@ class FrameAnalysisEngine:
             return
         if self._apply_zone_unknown_cooldown_if_matched(person, camera_code, roi_label, after_hours, current_time):
             return
-        last_camera_ts = self.last_unknown_alert_time.get(camera_code)
-        if last_camera_ts is not None and (current_time - last_camera_ts) < self.camera_unknown_min_interval:
-            return
+        # G1 (TH9): KHÔNG áp camera_unknown_min_interval cho cảnh báo "đi qua nhanh" (Early Exit / biến mất / cắt ngang):
+        # người thứ hai chạy qua trong vài giây sau người thứ nhất vẫn phải có cảnh báo riêng. Chỉ giữ cooldown theo track.
 
         target_area_name = getattr(person.face_info, "area_name", None) if person.face_info else None
         raw_loc = target_area_name or area_name or (f"Khu vực camera {camera_code}" if camera_code else "Khu vực giám sát")
@@ -613,6 +622,9 @@ class FrameAnalysisEngine:
             self._set_security_display_state(person, "UNKNOWN", camera_code, state_reason)
             evt_type = "UNKNOWN_PERSON"
         det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
+        people_in_zone = self._count_people_in_roi_with(person, current_time)
+        if people_in_zone >= 2:
+            det_msg += f"\nCùng lúc có {people_in_zone} người trong vùng"
 
         session_id = self._start_unknown_verdict(person, current_time)
         generated_alerts.append(SecurityAlertEvent(
@@ -632,6 +644,26 @@ class FrameAnalysisEngine:
         self.last_unknown_alert_time[camera_code] = current_time
         self.track_last_unknown_alert_time[person.track_id] = current_time
         self._record_zone_unknown_anchor(camera_code, roi_label, person.bbox, current_time, person.track_id, session_id)
+
+    def _count_people_in_roi_with(self, person: TrackedPerson, current_time: float) -> int:
+        """Số người trong vùng cùng lúc với `person` (tính cả person): người đang hiển thị trong ROI hoặc vừa ra ở frame này."""
+        count = 1
+        for tid, other in self.active_tracks.items():
+            if tid == person.track_id or not getattr(other, "is_currently_visible", True):
+                continue
+            if other.is_in_roi or getattr(other, "roi_exit_time", None) == current_time:
+                count += 1
+        return count
+
+    def _update_co_visibility(self, visible_tids: Set[int]) -> None:
+        """G1 (TH9): ghi nhận các track hiển thị cùng frame (cho track và cho anchor của track đó)."""
+        if len(visible_tids) >= 2:
+            for tid in visible_tids:
+                self._co_visible.setdefault(tid, set()).update(visible_tids - {tid})
+        for anchors in self._zone_unknown_alert_anchors.values():
+            for anchor in anchors:
+                if anchor["track_id"] in visible_tids:
+                    anchor.setdefault("co_visible", set()).update(visible_tids - {anchor["track_id"]})
 
     @staticmethod
     def _start_unknown_verdict(person: TrackedPerson, current_time: float) -> str:
@@ -1524,12 +1556,18 @@ class FrameAnalysisEngine:
                     inactive_ids.append(tid)
                     logger.debug(f"👋 [FrameAnalysisEngine:{camera_code}] Track #{tid} rời khỏi tầm nhìn camera")
 
+        self._update_co_visibility(current_frame_track_ids)
         for tid in inactive_ids:
             del self.active_tracks[tid]
+            self._co_visible.pop(tid, None)
             if tid in self.pending_faces:
                 del self.pending_faces[tid]
             self.track_last_unknown_alert_time.pop(tid, None)
             self.track_last_unauthorized_alert_time.pop(tid, None)
+        if inactive_ids:
+            gone = set(inactive_ids)
+            for seen_with in self._co_visible.values():
+                seen_with.difference_update(gone)
 
         # Khử trùng lặp giữa các Track đang hoạt động (Active Track-Level Deduplication / NMS)
         visible_tids = [tid for tid, p in self.active_tracks.items() if getattr(p, "is_currently_visible", True)]

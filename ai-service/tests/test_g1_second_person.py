@@ -1,0 +1,93 @@
+"""
+G1 (TH9): không mất cảnh báo người thứ hai.
+- Cảnh báo "đi qua nhanh" (Early Exit / biến mất / cắt ngang) không áp camera_unknown_min_interval, chỉ cooldown theo track.
+- Anchor cảnh báo người lạ theo vị trí: track từng hiển thị CÙNG LÚC với track của anchor là người khác -> không ghép.
+  Một người khuất rồi người khác xuất hiện đúng chỗ đó (không cùng lúc) -> vẫn ghép như cũ.
+- details thêm "Cùng lúc có N người trong vùng" khi N >= 2.
+"""
+from src.core.entity import BoundingBox, Point
+from src.core.frame_analysis_engine import FAST_PASS_REASON, FrameAnalysisEngine
+
+CAM = "CAM-G1-2P"
+ROI = [Point(200, 50), Point(400, 50), Point(400, 300), Point(200, 300)]
+# Người A: dải dưới (chân y = 250); người B: dải trên (chân y = 160)
+A_LEFT, A_IN, A_RIGHT = BoundingBox(50, 150, 100, 250), BoundingBox(270, 150, 330, 250), BoundingBox(450, 150, 500, 250)
+B_LEFT, B_IN, B_RIGHT = BoundingBox(50, 60, 100, 160), BoundingBox(270, 60, 330, 160), BoundingBox(450, 60, 500, 160)
+
+
+def _engine():
+    return FrameAnalysisEngine(
+        max_inactive_seconds=4.0, access_grace_period=1.5, unknown_alert_cooldown=30.0,
+        unauthorized_alert_cooldown=30.0, camera_unknown_min_interval=3.0,
+    )
+
+
+def _step(engine, t, tracks):
+    _, alerts, _ = engine.process_frame(detected_tracks=tracks, roi_polygon=ROI, camera_code=CAM,
+                                        current_time=t, area_name="Phòng Server")
+    return [a for a in alerts if a.event_type in ("UNKNOWN_PERSON", "PERSON_INTRUSION")]
+
+
+def test_two_people_less_than_3s_apart_get_two_alerts():
+    engine = _engine()
+    alerts = []
+    alerts += _step(engine, 0.0, [(1, A_LEFT)])
+    alerts += _step(engine, 0.1, [(1, A_IN)])
+    # B đi đúng đường của A (cùng chỗ ra) -> nếu không có tập "cùng lúc" thì B bị ghép nhầm vào anchor của A
+    alerts += _step(engine, 0.4, [(1, A_RIGHT), (2, A_LEFT)])    # A ra (cảnh báo), B xuất hiện cùng lúc
+    alerts += _step(engine, 0.5, [(1, A_RIGHT), (2, A_LEFT)])
+    for t in (1.0, 1.5, 2.0):                                    # A khuất hẳn khỏi khung
+        alerts += _step(engine, t, [(2, A_LEFT)])
+    alerts += _step(engine, 2.1, [(2, A_IN)])
+    alerts += _step(engine, 2.4, [(2, A_RIGHT)])                 # B ra cách A 2.0s (< camera_unknown_min_interval 3s)
+    assert [(a.event_type, a.track_id) for a in alerts] == [("UNKNOWN_PERSON", 1), ("UNKNOWN_PERSON", 2)]
+    assert alerts[0].roi_session_id != alerts[1].roi_session_id
+    assert all(f"Lý do: {FAST_PASS_REASON}" in a.details for a in alerts)
+
+
+def test_two_people_side_by_side_exit_together_both_alerted_with_count():
+    engine = _engine()
+    _step(engine, 0.0, [(1, A_LEFT), (2, B_LEFT)])
+    _step(engine, 0.1, [(1, A_IN), (2, B_IN)])
+    alerts = _step(engine, 0.4, [(1, A_RIGHT), (2, B_IN)])       # A ra trước, B còn trong ROI
+    assert [a.track_id for a in alerts] == [1]
+    assert alerts[0].details.endswith("\nCùng lúc có 2 người trong vùng")
+    alerts = _step(engine, 0.6, [(1, A_RIGHT), (2, B_RIGHT)])    # B ra sau 0.2s
+    assert [a.track_id for a in alerts] == [2]
+
+
+def test_single_person_has_no_count_line():
+    engine = _engine()
+    _step(engine, 0.0, [(1, A_LEFT)])
+    _step(engine, 0.1, [(1, A_IN)])
+    alerts = _step(engine, 0.4, [(1, A_RIGHT)])
+    assert len(alerts) == 1 and "Cùng lúc" not in alerts[0].details
+
+
+def test_not_concurrent_person_at_same_spot_still_merged_into_anchor():
+    engine = _engine()
+    _step(engine, 0.0, [(1, A_LEFT)])
+    _step(engine, 0.1, [(1, A_IN)])
+    first = _step(engine, 0.4, [(1, A_RIGHT)])
+    assert len(first) == 1
+    _step(engine, 4.6, [])                       # A bị xoá khỏi active_tracks (quá max_inactive_seconds)
+    assert 1 not in engine.active_tracks
+    alerts = []
+    alerts += _step(engine, 5.0, [(7, A_LEFT)])  # người khác, không hiển thị cùng lúc với A
+    alerts += _step(engine, 5.1, [(7, A_IN)])
+    alerts += _step(engine, 5.4, [(7, A_RIGHT)])
+    assert alerts == []
+    p = engine.active_tracks[7]
+    assert p.alert_unknown_sent and p.unknown_verdict_session_id == first[0].roi_session_id
+
+
+def test_anchor_skips_track_seen_together_with_anchor_track():
+    engine = _engine()
+    _step(engine, 0.0, [(1, A_LEFT), (2, B_LEFT)])
+    _step(engine, 0.1, [(1, A_IN), (2, B_LEFT)])
+    _step(engine, 0.4, [(1, A_RIGHT), (2, B_LEFT)])
+    anchors = engine._zone_unknown_alert_anchors[(CAM, "Vùng ROI")]
+    assert 2 in anchors[-1]["co_visible"]
+    engine.active_tracks[1].is_currently_visible = False
+    assert engine._find_active_zone_unknown_anchor(CAM, "Vùng ROI", A_RIGHT, 1.0, track_id=2) is None
+    assert engine._find_active_zone_unknown_anchor(CAM, "Vùng ROI", A_RIGHT, 1.0, track_id=99) is not None
