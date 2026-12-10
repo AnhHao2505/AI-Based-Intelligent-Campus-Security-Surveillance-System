@@ -30,12 +30,10 @@ public enum ConfigKey {
     // V83 (BR-AL-24): FM và ADMIN tạo mới mặc định cấp 3; tài khoản đang có không đổi
     ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER("ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER", "3"),
     ACCESS_LEVEL_DEFAULT_ADMIN("ACCESS_LEVEL_DEFAULT_ADMIN", "3"),
-    // V125: mặc định 0.50 theo đánh giá trên camera thật (0.75 khiến người đã đăng ký gần như không bao giờ được nhận ra)
-    AI_FACE_MATCH_THRESHOLD("AI_FACE_MATCH_THRESHOLD", "0.50"),
-    // V145: ngưỡng độ tin cậy phát hiện người YOLO (trước đây cố định 0.35 trong ai-service)
-    AI_DETECTION_CONFIDENCE("AI_DETECTION_CONFIDENCE", "0.35"),
-    // V146: ngưỡng độ tin cậy phát hiện khuôn mặt SCRFD (trước đây cố định 0.45 trong ai-service)
-    AI_FACE_CONFIDENCE("AI_FACE_CONFIDENCE", "0.45"),
+    // V171 (G4 P1): AI_FACE_MATCH_THRESHOLD, AI_DETECTION_CONFIDENCE, AI_FACE_CONFIDENCE chuyển sang AI Profile có version
+    // (ai_profile_versions.params), đọc qua AiProfileService. Khoá đã xoá khỏi system_configurations.
+    // V173 (G4 P1): thời gian chờ camera xác nhận đã áp dụng AI Profile mới
+    AI_PROFILE_APPLY_TIMEOUT_SECONDS("AI_PROFILE_APPLY_TIMEOUT_SECONDS", "30"),
     AI_AFTER_HOUR_START("AI_AFTER_HOUR_START", "22:00"),
     AI_AFTER_HOUR_END("AI_AFTER_HOUR_END", "06:00"),
     // V150: nguồn cấp quyền được miễn cảnh báo ngoài giờ khi Backend đã cho phép (GUARD luôn miễn)

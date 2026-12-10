@@ -54,6 +54,8 @@ public class IncidentDetailResponse {
     private IncidentDispatchStage dispatchStage;
     private Integer repeatCount;
     private String verificationStatus;
+    // V172 (G4 P1): version AI Profile lúc phát hiện (null: sự cố cũ / edge chưa gửi)
+    private Integer aiProfileVersion;
     private String subjectUserCode;
     private String subjectFullName;
     private OffsetDateTime frameCapturedAt;

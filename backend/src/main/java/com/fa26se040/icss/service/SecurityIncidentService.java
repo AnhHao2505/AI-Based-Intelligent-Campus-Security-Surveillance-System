@@ -337,6 +337,7 @@ public class SecurityIncidentService {
                 .broadcastAt(detectedAt)
                 .aiSessionId(truncate(eventDto.getRoiSessionId(), 64))
                 .verificationStatus(truncate(eventDto.getVerificationStatus(), 32))
+                .aiProfileVersion(eventDto.getAiProfileVersion())
                 .build();
         incident.setSeverity(resolveSeverity(normalizedEventType, effectiveAreaLevel, locationName, detectedAt));
         // V93 (BR-DSP-02) + V156: luôn lưu mã và họ tên người bị nhận diện để phục vụ điều phối, gộp sự cố và tìm kiếm.
@@ -1508,6 +1509,7 @@ public class SecurityIncidentService {
                 .dispatchStage(i.getDispatchStage())
                 .repeatCount(i.getRepeatCount() != null ? i.getRepeatCount() : 1)
                 .verificationStatus(i.getVerificationStatus())
+                .aiProfileVersion(i.getAiProfileVersion())
                 .subjectUserCode(displaySubjectCode(i.getSubjectUserCode()))
                 .subjectFullName(i.getSubjectFullName())
                 .build();

@@ -31,6 +31,8 @@ icss:
     rate-limiter-cleanup-cron: "-"
     # Job lượt khách (GuestVisitJobService)
     guest-visit-tick-cron: "-"
+    # Job kiểm AI Profile áp dụng thất bại (AiProfileRuntimeService): test gọi thẳng checkApplyFailures(now)
+    ai-profile-apply-check-cron: "-"
     # Job dọn nhật ký ra vào (AccessLogRetentionService)
     access-log-retention-cron: "-"
     # Job hết hạn đợt điều động đội bảo vệ (GuardTeamDispatchService, O1): cron đưa ra cấu hình nên tắt được như job khác

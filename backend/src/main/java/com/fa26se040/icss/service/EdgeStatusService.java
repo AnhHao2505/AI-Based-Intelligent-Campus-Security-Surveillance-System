@@ -23,8 +23,15 @@ import java.util.List;
 @RequiredArgsConstructor
 public class EdgeStatusService {
 
+    /** Edge quá 3 chu kỳ heartbeat (90 giây) không gửi tin bị coi là OFFLINE (cùng mốc checkOfflineEdges). */
+    public static final int EDGE_OFFLINE_AFTER_SECONDS = 90;
+
     private final EdgeDeviceStatusRepository edgeDeviceStatusRepository;
     private final ObjectMapper objectMapper;
+
+    /** G4 P1: ghi AI Profile / model edge báo đang chạy cho từng camera. Lấy lười, null trong test dựng tay. */
+    @Autowired(required = false)
+    private ObjectProvider<AiProfileRuntimeService> aiProfileRuntimeServiceProvider;
 
     /**
      * Lấy lười để tránh vòng phụ thuộc bean (CameraService / CameraStreamLifecycleService đều phụ thuộc EdgeStatusService).
@@ -108,6 +115,9 @@ public class EdgeStatusService {
             deviceStatus.setUpdatedAt(OffsetDateTime.now());
 
             edgeDeviceStatusRepository.save(deviceStatus);
+            if ("ONLINE".equals(status)) {
+                recordAiRuntime(edgeId, payload);
+            }
             log.debug("💓 [EdgeStatusService] Đã cập nhật trạng thái edge [{}] -> {} (last seen: {})",
                     edgeId, status, eventTime);
 
@@ -118,6 +128,24 @@ public class EdgeStatusService {
             }
         } catch (Exception e) {
             log.error("❌ [EdgeStatusService] Lỗi khi xử lý heartbeat edge từ topic [{}]: {}", topic, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * G4 P1: heartbeat ONLINE có ai_profile_version / apply_error / model -> camera_ai_runtime_status (transaction riêng).
+     * Lỗi chỉ log, không làm hỏng việc lưu trạng thái edge. Tin OFFLINE (LWT) mang dữ liệu cũ nên bỏ qua.
+     */
+    private void recordAiRuntime(String edgeId, String payload) {
+        if (aiProfileRuntimeServiceProvider == null) {
+            return;
+        }
+        try {
+            AiProfileRuntimeService runtimeService = aiProfileRuntimeServiceProvider.getIfAvailable();
+            if (runtimeService != null) {
+                runtimeService.recordHeartbeat(edgeId, objectMapper.readTree(payload));
+            }
+        } catch (Exception e) {
+            log.warn("⚠️ [EdgeStatusService] Không ghi được trạng thái AI Profile của edge [{}]: {}", edgeId, e.getMessage());
         }
     }
 
