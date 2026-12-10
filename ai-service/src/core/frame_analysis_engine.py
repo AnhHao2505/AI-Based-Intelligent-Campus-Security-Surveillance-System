@@ -18,6 +18,8 @@ from ..utils.geometry import (
 from .access_reasons import is_identity_gone_reason
 
 logger = logging.getLogger(__name__)
+# G1: log DEBUG theo track, bật bằng AI_TRACK_DEBUG_LOG=true (xem utils/logger.py)
+track_debug_logger = logging.getLogger("ai_service.track_debug")
 
 # Hằng số KỸ THUẬT (chống rung / bù độ trễ xử lý), không phải tham số nghiệp vụ nên không đưa lên màn Cấu hình:
 # - ROI_MIN_DWELL_SECONDS: phải ở trong ROI tối thiểu chừng này mới tính là đã vào (chống rung 1 frame ở mép ROI).
@@ -108,6 +110,8 @@ class FrameAnalysisEngine:
         self._prev_frame_track_ids: Set[int] = set()
         # G1 (TH9): track_id -> các track_id từng hiển thị CÙNG LÚC với nó (hai người khác nhau, không được ghép anchor)
         self._co_visible: Dict[int, Set[int]] = {}
+        # G1: thống kê theo track cho log DEBUG đo tốc độ (chỉ khi settings.AI_TRACK_DEBUG_LOG)
+        self._track_debug_stats: Dict[int, Dict[str, Any]] = {}
         # G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View: roi_session_id -> {bbox, time, track_id}.
         # Giữ UNKNOWN_MARKER_SECONDS (đọc settings mỗi lần); IDENTITY_UPDATE AUTHORIZED của phiên đó -> xoá sớm.
         self.fast_pass_markers: Dict[str, Dict[str, Any]] = {}
@@ -736,6 +740,59 @@ class FrameAnalysisEngine:
         face.access_reason = "Không thể xác thực quyền (Backend không phản hồi / quá thời gian)"
         person.crossing_check_since = None
 
+    @staticmethod
+    def _track_debug_enabled() -> bool:
+        return bool(getattr(settings, "AI_TRACK_DEBUG_LOG", False))
+
+    def _track_debug_frame(
+        self, camera_code: str, person: TrackedPerson, bc: Point, prev_bc: Optional[Point], current_time: float
+    ) -> None:
+        """Đếm frame được detect và bước chân lớn nhất (px giữa 2 frame liên tiếp, px/s) của track."""
+        stats = self._track_debug_stats.get(person.track_id)
+        if stats is None:
+            stats = {
+                "first_t": current_time, "first_pos": (bc.x, bc.y), "frames": 0, "last_t": current_time,
+                "max_step_px": 0.0, "max_speed_px_s": 0.0, "roi_enter_t": None, "roi_exit_t": None,
+            }
+            self._track_debug_stats[person.track_id] = stats
+            track_debug_logger.debug(
+                f"[TrackDebug:{camera_code}] #{person.track_id} frame đầu có track_id t={current_time:.3f} "
+                f"chân=({bc.x:.0f},{bc.y:.0f})"
+            )
+        if prev_bc is not None:
+            step = ((bc.x - prev_bc.x) ** 2 + (bc.y - prev_bc.y) ** 2) ** 0.5
+            dt = current_time - stats["last_t"]
+            stats["max_step_px"] = max(stats["max_step_px"], step)
+            if dt > 0:
+                stats["max_speed_px_s"] = max(stats["max_speed_px_s"], step / dt)
+        stats["frames"] += 1
+        stats["last_t"] = current_time
+
+    def _track_debug_event(self, camera_code: str, person: TrackedPerson, event: str, current_time: float, bc: Point) -> None:
+        stats = self._track_debug_stats.get(person.track_id, {})
+        if event == "VÀO ROI":
+            stats["roi_enter_t"] = current_time
+        elif event in ("RA ROI", "CẮT NGANG ROI"):
+            stats["roi_exit_t"] = current_time
+        in_roi_s = ""
+        if event == "RA ROI" and person.roi_enter_time is not None:
+            in_roi_s = f", trong ROI {current_time - person.roi_enter_time:.3f}s"
+        track_debug_logger.debug(
+            f"[TrackDebug:{camera_code}] #{person.track_id} {event} t={current_time:.3f} frame thứ "
+            f"{stats.get('frames', 0)} chân=({bc.x:.0f},{bc.y:.0f}){in_roi_s}"
+        )
+
+    def _track_debug_summary(self, camera_code: str, tid: int) -> None:
+        stats = self._track_debug_stats.pop(tid, None)
+        if stats is None or not self._track_debug_enabled():
+            return
+        track_debug_logger.debug(
+            f"[TrackDebug:{camera_code}] #{tid} kết thúc: {stats['frames']} frame detect, có track_id từ "
+            f"t={stats['first_t']:.3f} tới t={stats['last_t']:.3f}, vào ROI t={stats['roi_enter_t']}, "
+            f"ra ROI t={stats['roi_exit_t']}, bước lớn nhất {stats['max_step_px']:.0f}px, "
+            f"tốc độ lớn nhất {stats['max_speed_px_s']:.0f}px/s"
+        )
+
     def _count_people_in_roi_with(self, person: TrackedPerson, current_time: float) -> int:
         """Số người trong vùng cùng lúc với `person` (tính cả person): người đang hiển thị trong ROI hoặc vừa ra ở frame này."""
         count = 1
@@ -1214,6 +1271,9 @@ class FrameAnalysisEngine:
                 in_roi = True
 
             active_roi_label = "Vùng giám sát" if active_pixel_polys else "Toàn khung hình"
+            track_debug_on = self._track_debug_enabled()
+            if track_debug_on:
+                self._track_debug_frame(camera_code, person, bc, prev_bc, current_time)
 
             # Theo dõi chuyển trạng thái ra vào vùng ROI
             if in_roi:
@@ -1238,12 +1298,16 @@ class FrameAnalysisEngine:
                 logger.debug(
                     f"📍 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id} BƯỚC VÀO VÙNG ROI: '{person.entered_roi_label}'"
                 )
+                if track_debug_on:
+                    self._track_debug_event(camera_code, person, "VÀO ROI", current_time, bc)
             elif not in_roi and person.was_in_roi:
                 roi_enter_t = person.roi_enter_time if person.roi_enter_time is not None else current_time
                 duration = max(0.0, current_time - roi_enter_t)
                 exit_label = person.entered_roi_label or active_roi_label
                 exit_code = person.face_info.matched_code if (person.face_detected and person.face_info and person.face_info.matched_code) else "UNKNOWN"
                 person.roi_exit_time = current_time
+                if track_debug_on:
+                    self._track_debug_event(camera_code, person, "RA ROI", current_time, bc)
                 # G1 (TH8): vào ở một cạnh, ra ở cạnh khác (cùng track ở 2 frame liên tiếp lúc vào và lúc ra) -> đi xuyên qua
                 exit_edge = self._exit_edge(prev_bc, bc, active_pixel_polys) if (prev_bc is not None and active_pixel_polys) else None
                 entry_edge = getattr(person, "roi_entry_edge", None)
@@ -1277,6 +1341,8 @@ class FrameAnalysisEngine:
                 crossed = self._find_crossed_polygon(prev_bc, bc, active_pixel_polys)
                 if crossed is not None:
                     crossed_label, crossed_point = crossed
+                    if track_debug_on:
+                        self._track_debug_event(camera_code, person, "CẮT NGANG ROI", current_time, bc)
                     person.has_entered_roi = True
                     if person.roi_first_entered_time is None:
                         person.roi_first_entered_time = current_time
@@ -1662,6 +1728,7 @@ class FrameAnalysisEngine:
         for tid in inactive_ids:
             del self.active_tracks[tid]
             self._co_visible.pop(tid, None)
+            self._track_debug_summary(camera_code, tid)
             if tid in self.pending_faces:
                 del self.pending_faces[tid]
             self.track_last_unknown_alert_time.pop(tid, None)

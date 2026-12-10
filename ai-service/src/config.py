@@ -185,6 +185,9 @@ class Settings(BaseSettings):
     AI_LOG_LEVEL: str = Field(default="INFO", validation_alias="AI_LOG_LEVEL")
     AI_LOG_TERMINAL_COLORS: bool = Field(default=True, validation_alias="AI_LOG_TERMINAL_COLORS")
     AI_LOG_VERBOSE_FRAMES: bool = Field(default=False, validation_alias="AI_LOG_VERBOSE_FRAMES")
+    # G1: log DEBUG theo từng track (số frame detect, frame đầu có track_id, lúc vào / ra ROI, bước chân lớn nhất)
+    # để đo tốc độ chạy tối đa hệ thống còn bắt được. Tắt mặc định; bật: AI_TRACK_DEBUG_LOG=true
+    AI_TRACK_DEBUG_LOG: bool = Field(default=False, validation_alias="AI_TRACK_DEBUG_LOG")
 
     # RTSP / FFmpeg Low-Latency Configuration (P1-06)
     RTSP_TRANSPORT: str = Field(default="tcp", validation_alias="RTSP_TRANSPORT")

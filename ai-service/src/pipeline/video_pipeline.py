@@ -1319,6 +1319,13 @@ class VideoPipeline:
         # SUSPICIOUS_MOVING_OBJECT (vẫn qua bước chờ xác nhận).
         tracked_detections = [(tid, b) for tid, b in detected_tracks if tid >= 0]
         untracked_in_roi = [b for tid, b in detected_tracks if tid < 0 and self.is_bbox_in_roi(b, w, h)[0]]
+        if getattr(settings, "AI_TRACK_DEBUG_LOG", False):
+            untracked_count = sum(1 for tid, _ in detected_tracks if tid < 0)
+            if untracked_count:
+                logging.getLogger("ai_service.track_debug").debug(
+                    f"[TrackDebug:{self.camera_code}] t={current_time:.3f} YOLO thấy {untracked_count} người chưa có "
+                    f"track_id ({len(untracked_in_roi)} trong ROI)"
+                )
 
         for tid, p in list(self.analysis_engine.active_tracks.items()):
             inactive_dur = current_time - p.last_seen_time
