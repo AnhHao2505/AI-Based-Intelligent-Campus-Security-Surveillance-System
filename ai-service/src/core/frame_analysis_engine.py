@@ -12,7 +12,8 @@ from .entity import (
     FaceDetectionResult, RoiPolygonConfig, format_utc_iso_ms
 )
 from ..utils.geometry import (
-    is_point_in_polygon, scale_polygon_to_frame
+    is_point_in_polygon, scale_polygon_to_frame,
+    segment_passes_through_polygon, interior_point_of_crossing, boundary_edge_between
 )
 from .access_reasons import is_identity_gone_reason
 
@@ -103,6 +104,36 @@ class FrameAnalysisEngine:
         self._zone_unknown_alert_anchors: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}  # (camera_code, zone_label) -> anchors
         self._last_parse_warning_time: Dict[str, float] = {}  # error_key -> timestamp
         self._missing_source_warn_times: Dict[str, float] = {}
+        # G1 (TH8): track_id có mặt ở frame trước (vị trí chân frame trước chỉ dùng khi cùng track_id ở 2 frame liên tiếp)
+        self._prev_frame_track_ids: Set[int] = set()
+
+    @staticmethod
+    def _bbox_with_bottom_center_at(bbox: BoundingBox, point: Point) -> BoundingBox:
+        """Dời bbox (giữ kích thước) để điểm chân trùng `point`."""
+        bc = bbox.bottom_center
+        dx, dy = point.x - bc.x, point.y - bc.y
+        return BoundingBox(bbox.x1 + dx, bbox.y1 + dy, bbox.x2 + dx, bbox.y2 + dy, bbox.confidence)
+
+    @staticmethod
+    def _find_crossed_polygon(
+        prev_bc: Point, bc: Point, polys: List[Tuple[List[Point], str]]
+    ) -> Optional[Tuple[str, Point]]:
+        """Bước prev_bc -> bc (cả hai ngoài ROI) đi xuyên qua polygon nào: trả (nhãn, điểm giữa phần nằm trong ROI)."""
+        for poly_pts, lbl in polys:
+            if segment_passes_through_polygon(prev_bc, bc, poly_pts):
+                mid = interior_point_of_crossing(prev_bc, bc, poly_pts)
+                if mid is not None:
+                    return lbl, mid
+        return None
+
+    @staticmethod
+    def _exit_edge(prev_bc: Point, bc: Point, polys: List[Tuple[List[Point], str]]) -> Optional[Tuple[int, int]]:
+        """Cạnh ROI mà bước prev_bc (trong ROI) -> bc (ngoài ROI) đi ra: (chỉ số polygon, chỉ số cạnh)."""
+        for idx, (poly_pts, _lbl) in enumerate(polys):
+            if is_point_in_polygon(prev_bc, poly_pts):
+                edge = boundary_edge_between(prev_bc, bc, poly_pts)
+                return (idx, edge) if edge is not None else None
+        return None
 
     def find_matching_parent_track(
         self,
@@ -928,6 +959,8 @@ class FrameAnalysisEngine:
                 continue
 
             current_frame_track_ids.add(track_id)
+            # G1 (TH8): vị trí chân ở frame trước, chỉ khi CÙNG track_id có mặt ở frame liền trước
+            prev_bc: Optional[Point] = None
 
             if track_id not in self.active_tracks:
                 person = TrackedPerson(
@@ -980,6 +1013,8 @@ class FrameAnalysisEngine:
                             person.roi_enter_time = old_p.roi_enter_time
                             person.entered_roi_label = old_p.entered_roi_label
                             person.roi_entry_logged = old_p.roi_entry_logged
+                            person.roi_entry_edge = getattr(old_p, "roi_entry_edge", None)
+                            person.last_roi_bbox = getattr(old_p, "last_roi_bbox", None)
                             person.alert_unauthorized_sent = old_p.alert_unauthorized_sent
                             person.alert_unknown_sent = old_p.alert_unknown_sent
                             person.alert_after_hours_sent = old_p.alert_after_hours_sent
@@ -1021,6 +1056,8 @@ class FrameAnalysisEngine:
                 self.active_tracks[track_id] = person
             else:
                 person = self.active_tracks[track_id]
+                if track_id in self._prev_frame_track_ids:
+                    prev_bc = person.bbox.bottom_center
                 person.update_position(bbox, current_time)
                 person.is_currently_visible = True
                 if track_id in self.pending_faces:
@@ -1034,12 +1071,15 @@ class FrameAnalysisEngine:
             # Kiểm tra nằm trong Surveillance Polygons
             in_roi = False
             matched_label = ""
+            in_poly_idx: Optional[int] = None
+            bc = person.bbox.bottom_center
 
             if active_pixel_polys:
-                bc = person.bbox.bottom_center
-                for poly_pts, lbl in active_pixel_polys:
+                for poly_idx, (poly_pts, lbl) in enumerate(active_pixel_polys):
                     if is_point_in_polygon(bc, poly_pts):
                         in_roi = True
+                        if in_poly_idx is None:
+                            in_poly_idx = poly_idx
                         if not matched_label:
                             matched_label = lbl
             else:
@@ -1057,6 +1097,12 @@ class FrameAnalysisEngine:
                 person.roi_enter_time = current_time
                 person.entered_roi_label = matched_label or active_roi_label
                 person.roi_entry_logged = False
+                # G1 (TH8): ghi cạnh lúc vào (chỉ khi biết vị trí frame liền trước của cùng track)
+                person.roi_entry_edge = None
+                if prev_bc is not None and in_poly_idx is not None:
+                    entry_edge = boundary_edge_between(bc, prev_bc, active_pixel_polys[in_poly_idx][0])
+                    if entry_edge is not None:
+                        person.roi_entry_edge = (in_poly_idx, entry_edge)
                 # Nếu đã hết cooldown thì cho phép cảnh báo lại khi tái xâm nhập
                 last_unauth_t = self.track_last_unauthorized_alert_time.get(person.track_id, 0.0)
                 if (current_time - last_unauth_t) >= self.unauthorized_alert_cooldown:
@@ -1069,10 +1115,18 @@ class FrameAnalysisEngine:
                 duration = max(0.0, current_time - roi_enter_t)
                 exit_label = person.entered_roi_label or active_roi_label
                 exit_code = person.face_info.matched_code if (person.face_detected and person.face_info and person.face_info.matched_code) else "UNKNOWN"
+                person.roi_exit_time = current_time
+                # G1 (TH8): vào ở một cạnh, ra ở cạnh khác (cùng track ở 2 frame liên tiếp lúc vào và lúc ra) -> đi xuyên qua
+                exit_edge = self._exit_edge(prev_bc, bc, active_pixel_polys) if (prev_bc is not None and active_pixel_polys) else None
+                entry_edge = getattr(person, "roi_entry_edge", None)
+                passed_through = entry_edge is not None and exit_edge is not None and entry_edge != exit_edge
                 # Không ghi log và không tạo sự kiện ra vào khi rời khỏi ROI
                 # Early Exit Fail-Secure: Kẻ gian chạy vội qua ROI vào phòng khi chưa kịp xác thực danh tính
-                # Chống flapping mép ROI: Phải ở trong ROI tối thiểu 0.2s để tránh rung giật 1 frame khi vừa chạm chân
-                if getattr(person, "security_display_state", "NEUTRAL") == "VERIFYING" and exit_code == "UNKNOWN" and duration >= ROI_MIN_DWELL_SECONDS:
+                # Chống flapping mép ROI: chạm mép rồi quay ra cùng phía (hoặc không rõ cạnh vào / ra) phải ở trong ROI tối
+                # thiểu ROI_MIN_DWELL_SECONDS; đi xuyên qua (vào một phía, ra phía khác) thì không cần.
+                if getattr(person, "security_display_state", "NEUTRAL") == "VERIFYING" and exit_code == "UNKNOWN" and (
+                    duration >= ROI_MIN_DWELL_SECONDS or passed_through
+                ):
                     should_alert = (not is_public_area) or after_hours
                     if should_alert:
                         self._emit_identityless_alert(
@@ -1082,15 +1136,44 @@ class FrameAnalysisEngine:
 
                 person.roi_enter_time = None
                 person.entered_roi_label = None
+                person.roi_entry_edge = None
                 person.roi_entry_logged = False
                 person.entry_logged_as_unknown = False
                 # Chống flapping mép ROI: Không reset cờ alert_unauthorized_sent ngay khi vừa rời ROI
                 # Cờ này được duy trì và chỉ reset khi hết cooldown thời gian hoặc track bị hủy.
                 if getattr(person, "security_display_state", "NEUTRAL") not in ("UNKNOWN", "INTRUSION", "UNAUTHORIZED"):
                     person.alert_unknown_sent = False
+            elif not in_roi and prev_bc is not None and active_pixel_polys:
+                # G1 (TH8): frame trước và frame này chân đều NGOÀI ROI nhưng bước đi cắt ngang polygon -> người đã VÀO và
+                # RỜI ROI giữa hai frame (chạy xuyên qua). Không áp ROI_MIN_DWELL_SECONDS; chưa nhận ra mặt -> "đi qua nhanh".
+                crossed = self._find_crossed_polygon(prev_bc, bc, active_pixel_polys)
+                if crossed is not None:
+                    crossed_label, crossed_point = crossed
+                    person.has_entered_roi = True
+                    if person.roi_first_entered_time is None:
+                        person.roi_first_entered_time = current_time
+                    person.roi_exit_time = current_time
+                    person.last_roi_bbox = self._bbox_with_bottom_center_at(person.bbox, crossed_point)
+                    is_identified = bool(person.face_detected and person.face_info and person.face_info.matched_code)
+                    logger.debug(
+                        f"🏃 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id} cắt ngang ROI "
+                        f"'{crossed_label or active_roi_label}' giữa 2 frame (đã nhận ra mặt: {is_identified})"
+                    )
+                    if (
+                        not is_identified
+                        and getattr(person, "security_display_state", "NEUTRAL") in ("NEUTRAL", "VERIFYING")
+                        and not person.alert_unknown_sent
+                        and ((not is_public_area) or after_hours)
+                    ):
+                        self._emit_identityless_alert(
+                            person, camera_code, area_name, crossed_label or active_roi_label, after_hours, current_time,
+                            generated_alerts, FAST_PASS_REASON, reason=FAST_PASS_REASON
+                        )
 
             person.is_in_roi = in_roi
             person.was_in_roi = in_roi
+            if in_roi:
+                person.last_roi_bbox = copy.copy(person.bbox)
 
             if person.is_in_roi:
                 if not person.roi_entry_logged:
@@ -1540,6 +1623,7 @@ class FrameAnalysisEngine:
                         pb.is_currently_visible = False
                         suppressed_tids.add(tid_b)
 
+        self._prev_frame_track_ids = set(current_frame_track_ids)
         return list(self.active_tracks.values()), generated_alerts, roi_access_events
 
     def associate_face(self, track_id: int, face_result: FaceDetectionResult):
