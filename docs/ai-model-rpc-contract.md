@@ -127,7 +127,7 @@ Edge nên tự bỏ việc khi quá `timeout_s`.
 2. Export sang ONNX.
 3. `POST /api/internal/ai-models/{model_id}/converted-upload-url?correlation_id={correlationId}` → `PUT` nguyên bytes file
    `.onnx` lên `url` (link hết hạn sau `timeout_s`). `object_key` trả về trùng `output_object_key`.
-4. Trả lời (MQTT). Nếu không gửi được qua MQTT thì dùng API `POST /api/internal/ai-models/{model_id}/converted` (§6.3).
+4. Trả lời qua MQTT (edge hiện chỉ trả lời qua MQTT; API dự phòng §6.3 chưa hiện thực ở edge).
 
 ### 4.3. Reply thành công — `data`
 
@@ -299,6 +299,8 @@ Link ký tạm PUT cho bản `.onnx`, hạn `AI_MODEL_CONVERT_TIMEOUT_SECONDS`. 
 
 ### 6.3. `POST /api/internal/ai-models/{id}/converted`
 
+**[CHƯA HIỆN THỰC ở edge]: edge chỉ trả lời qua MQTT.** Endpoint backend giữ nguyên (đã có code và test).
+
 Đường dự phòng thay cho reply MQTT của `CONVERT_MODEL`. Body (snake_case; camelCase cũng nhận):
 
 ```json
@@ -327,7 +329,11 @@ Ngoại lệ duy nhất: `ERR_RPC_UNKNOWN_ACTION` không kèm `data.edge_id` b�
 | `ERR_MODEL_CONVERT` | Export ONNX lỗi |
 | `ERR_MODEL_UPLOAD` | Không lấy được link PUT / PUT lỗi |
 | `ERR_MODEL_TIMEOUT` | Edge tự dừng vì quá `timeout_s` |
+| `ERR_MODEL_BAD_REQUEST` | Payload lệnh thiếu / sai trường (vd. thiếu `model_id`, `sha256` không phải 64 hex, `object_key` rỗng) |
 | `ERR_RPC_UNKNOWN_ACTION` | Edge không hỗ trợ lệnh (bản cũ) |
+
+Mã ngoài bảng này (mã lạ) backend xử lý y như mã trong bảng: model `REJECTED` (hoặc chỉ `lastCheckStatus = FAILED` với
+model version ACTIVE đang dùng), lưu `errorMessage (errorCode)` vào lý do, không lỗi.
 
 ## 8. Khối `model` trong `campus/edge/config/system`
 
@@ -390,13 +396,32 @@ Model dựng sẵn:
 
 Edge làm khi nhận:
 1. `built_in = false` và `sha256` khác model đang chạy: gọi download-url với `model.id`, tải, kiểm sha256, nạp model
-   mới. Lỗi thì giữ model cũ và báo `apply_error`.
-2. Áp `imgsz` và `class_policies`.
+   mới (chưa dùng). Lỗi thì giữ model cũ và báo `apply_error`.
+2. Thay model theo §8.1, rồi áp `imgsz` và `class_policies` cùng lúc với model mới.
 3. Heartbeat `campus/edge/status/{edge_id}` báo `ai_profile_version` và
    `model { name, sha256, format, ultralytics_version }` đang chạy.
 
 Camera chỉ `APPLIED` khi đúng version **và** sha256 model khớp model của version ACTIVE. Nếu một bên chưa có sha256 thì
-chỉ so version. Đúng version mà sha256 khác thì quá `AI_PROFILE_APPLY_TIMEOUT_SECONDS` → `FAILED`.
+chỉ so version. Quá thời hạn PENDING mà chưa APPLIED → `FAILED`. Thời hạn PENDING:
+- version ACTIVE có model (sha256) khác version trước nó (`based_on_version_no`, gồm cả rollback):
+  `AI_PROFILE_APPLY_TIMEOUT_SECONDS` + `AI_MODEL_SWAP_MAX_WAIT_SECONDS`;
+- version chỉ đổi tham số: `AI_PROFILE_APPLY_TIMEOUT_SECONDS`.
+
+### 8.1. Thời điểm thay model trên edge
+
+Payload `campus/edge/config/system` có khoá cấp ngoài `model_swap_max_wait_seconds` (integer, 0–1800, mặc định 120; từ
+`AI_MODEL_SWAP_MAX_WAIT_SECONDS`). Đổi model giữa chừng có thể làm mất track đang theo dõi, nên edge chỉ thay model khi
+an toàn:
+
+| Tình huống của camera | Edge làm |
+|---|---|
+| Khung hiện tại không còn phát hiện nào có hành động khác `IGNORE` (theo `class_policies` của version đang chạy) | Thay model ngay ở khung đó |
+| Camera đang ngủ (không xử lý khung) | Thay ngay |
+| Chờ quá `model_swap_max_wait_seconds` mà vẫn chưa có khung như trên | Ép thay ngay |
+| `model_swap_max_wait_seconds = 0` | Thay ngay, không chờ |
+
+Model đã nạp xong ở bước 1 thì giữ sẵn, chỉ đổi con trỏ model lúc thay. Heartbeat chỉ báo `model.sha256` mới sau khi đã
+thay thật.
 
 ## 9. Mã lỗi API cho FE (`/api/ai-profile/models`, `/api/ai-profile/versions`)
 
