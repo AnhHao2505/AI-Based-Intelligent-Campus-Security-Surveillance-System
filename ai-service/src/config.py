@@ -193,6 +193,10 @@ class Settings(BaseSettings):
     # G1: log DEBUG theo từng track (số frame detect, frame đầu có track_id, lúc vào / ra ROI, bước chân lớn nhất)
     # để đo tốc độ chạy tối đa hệ thống còn bắt được. Tắt mặc định; bật: AI_TRACK_DEBUG_LOG=true
     AI_TRACK_DEBUG_LOG: bool = Field(default=False, validation_alias="AI_TRACK_DEBUG_LOG")
+    # Khử trùng lặp track: hai khung chồng nhau chỉ được coi là CÙNG một người khi đáy khung (chân) lệch không quá
+    # giá trị này x chiều cao khung thấp hơn VÀ chiều cao hai khung lệch không quá mức đó; ngược lại là hai người
+    # đứng trước sau. Tham số kỹ thuật, đo lại khi có video thật.
+    AI_TRACK_DEDUP_FOOT_TOLERANCE: float = Field(default=0.15, validation_alias="AI_TRACK_DEDUP_FOOT_TOLERANCE")
 
     # RTSP / FFmpeg Low-Latency Configuration (P1-06)
     RTSP_TRANSPORT: str = Field(default="tcp", validation_alias="RTSP_TRANSPORT")

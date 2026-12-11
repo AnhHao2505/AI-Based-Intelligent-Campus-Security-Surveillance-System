@@ -3,6 +3,7 @@ from typing import List, Tuple, Optional, Dict, Any
 from datetime import datetime, timezone
 import time
 import uuid
+from ..config import settings
 from ..utils.clock_sync import synced_time
 from .ai_profile import get_running_profile_version
 
@@ -80,8 +81,22 @@ class BoundingBox:
         min_a = min(self.area, other.area)
         return (inter / min_a) if min_a > 0.0 else 0.0
 
+    def is_front_back_pair(self, other: "BoundingBox", tolerance: float) -> bool:
+        """
+        Hai khung chồng nhau là HAI người đứng trước sau (True) hay một người bị detector vẽ 2 khung (False),
+        dựa trên vị trí chân. Cùng một người: đáy hai khung lệch <= tolerance x chiều cao khung thấp hơn VÀ
+        chiều cao hai khung lệch không quá mức đó. Người phía sau có chân cao hơn rõ rệt hoặc khung thấp hơn hẳn.
+        """
+        min_h = min(self.height, other.height)
+        if min_h <= 0:
+            return False
+        limit = tolerance * min_h
+        return abs(self.y2 - other.y2) > limit or abs(self.height - other.height) > limit
+
     def is_double_box_glitch(self, other: "BoundingBox") -> bool:
         """Hai khung gần như trùng khít nhau là box kép detector sinh cho CÙNG một người, không phải hai người."""
+        if self.is_front_back_pair(other, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE):
+            return False
         iou = self.iou(other)
         if iou >= 0.85:
             return True

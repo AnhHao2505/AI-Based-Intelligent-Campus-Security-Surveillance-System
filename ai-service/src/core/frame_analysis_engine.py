@@ -173,6 +173,7 @@ class FrameAnalysisEngine:
         2. Khớp theo độ trùng lấn không gian (IoU > 0.30 hoặc IoM > 0.50).
         3. Khớp ngữ cảnh phòng kín (Single Person Scene Continuity): Nếu chỉ có duy nhất 1 người
            vừa xuất hiện gần đây trong vòng max_inactive_seconds và không có ai khác trong frame hiện tại.
+        Bước 2 và 3 bỏ qua track chồng lấn với bbox nhưng lệch vị trí chân: đó là người đứng trước / sau.
         """
         exclude = exclude_tids or set()
         best_tid = None
@@ -189,8 +190,14 @@ class FrameAnalysisEngine:
                 if p.face_detected and p.face_info and getattr(p.face_info, "matched_code", None) == user_code:
                     return tid, p
 
+        # Khớp theo không gian không được nhận người đứng trước / sau làm track cha
+        spatial_candidates = [
+            (tid, p) for tid, p in active_recent
+            if not self._is_overlapping_other_person(bbox, p.bbox)
+        ]
+
         # Ưu tiên 2: Không gian (IoU / IoM)
-        for tid, p in active_recent:
+        for tid, p in spatial_candidates:
             iou_val = bbox.iou(p.bbox)
             iom_val = bbox.intersection_ratio(p.bbox)
             score = max(iou_val, iom_val)
@@ -202,11 +209,11 @@ class FrameAnalysisEngine:
             return best_tid, self.active_tracks[best_tid]
 
         # Ưu tiên 3: Single Person Scene Continuity / Fast Movement Continuity
-        if active_recent:
+        if spatial_candidates:
             c1_x, c1_y = (bbox.x1 + bbox.x2) / 2.0, (bbox.y1 + bbox.y2) / 2.0
             best_candidate = None
             min_dist = float('inf')
-            for tid, p in active_recent:
+            for tid, p in spatial_candidates:
                 c2_x, c2_y = (p.bbox.x1 + p.bbox.x2) / 2.0, (p.bbox.y1 + p.bbox.y2) / 2.0
                 dist = ((c1_x - c2_x)**2 + (c1_y - c2_y)**2)**0.5
                 if dist < min_dist:
@@ -235,6 +242,13 @@ class FrameAnalysisEngine:
                     return tid, p
 
         return None
+
+    @staticmethod
+    def _is_overlapping_other_person(bbox: BoundingBox, other: BoundingBox) -> bool:
+        """Chồng lấn đủ để bị khớp theo không gian (IoU > 0.30 hoặc IoM > 0.50) nhưng là người đứng trước / sau."""
+        if not (bbox.iou(other) > 0.30 or bbox.intersection_ratio(other) > 0.50):
+            return False
+        return bbox.is_front_back_pair(other, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE)
 
     @staticmethod
     def parent_identity_is_safe(
@@ -1788,6 +1802,17 @@ class FrameAnalysisEngine:
                     b_in_curr = tid_b in current_frame_track_ids
                     a_has_face = pa.face_detected and pa.face_info and pa.face_info.matched_code
                     b_has_face = pb.face_detected and pb.face_info and pb.face_info.matched_code
+
+                    # Chỉ xét khi sắp ẩn / gộp (cả hai trong frame với IoU >= 0.85, hoặc một track đang coasting):
+                    # lệch vị trí chân là hai người đứng trước sau -> không ẩn, không chuyển danh tính hay cờ cảnh báo
+                    may_merge = (a_in_curr != b_in_curr) or (a_in_curr and iou_ab >= 0.85)
+                    if may_merge and pa.bbox.is_front_back_pair(pb.bbox, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE):
+                        if self._track_debug_enabled():
+                            track_debug_logger.debug(
+                                f"[TrackDebug:{camera_code}] #{tid_a} và #{tid_b} là hai người đứng trước sau "
+                                f"(IoU={iou_ab:.2f}, chân y={pa.bbox.y2:.0f}/{pb.bbox.y2:.0f}) -> không gộp"
+                            )
+                        continue
 
                     # Nếu cả hai track đều đang xuất hiện trong frame hiện tại:
                     if a_in_curr and b_in_curr:
