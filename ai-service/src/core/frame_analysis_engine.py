@@ -4,6 +4,7 @@ import time
 import uuid
 import logging
 from datetime import datetime
+from itertools import combinations
 from zoneinfo import ZoneInfo
 from typing import Dict, List, Optional, Tuple, Any, Set
 from ..config import settings
@@ -25,9 +26,12 @@ track_debug_logger = logging.getLogger("ai_service.track_debug")
 # - ROI_MIN_DWELL_SECONDS: phải ở trong ROI tối thiểu chừng này mới tính là đã vào (chống rung 1 frame ở mép ROI).
 # - TRACK_COASTING_SECONDS: track không còn được detector trả về quá chừng này thì coi là đã khuất khỏi khung hình.
 # - ACCESS_DECISION_EXTRA_WAIT_SECONDS: chờ thêm sau timeout check-entry để kết quả fallback kịp về tới engine.
+# - CO_VISIBLE_MIN_FRAMES: hai track cùng xuất hiện ít nhất chừng này frame (không cần liên tiếp) mới chắc là hai người;
+#   chỉ 1 frame thường là lúc đổi ID, detector vẽ hai khung cho một người trong chốc lát.
 ROI_MIN_DWELL_SECONDS = 0.2
 TRACK_COASTING_SECONDS = 1.5
 ACCESS_DECISION_EXTRA_WAIT_SECONDS = 0.2
+CO_VISIBLE_MIN_FRAMES = 2
 
 # G1 (TH2): lý do cảnh báo người chưa nhận ra mặt đã rời ROI (Early Exit) / biến mất trong ROI trước khi xác thực xong
 FAST_PASS_REASON = "Đi qua nhanh, chưa kịp xác thực"
@@ -108,8 +112,11 @@ class FrameAnalysisEngine:
         self._missing_source_warn_times: Dict[str, float] = {}
         # G1 (TH8): track_id có mặt ở frame trước (vị trí chân frame trước chỉ dùng khi cùng track_id ở 2 frame liên tiếp)
         self._prev_frame_track_ids: Set[int] = set()
-        # G1 (TH9): track_id -> các track_id từng hiển thị CÙNG LÚC với nó (hai người khác nhau, không được ghép anchor)
+        # G1 (TH9): track_id -> các track_id từng hiển thị CÙNG LÚC với nó (hai người khác nhau, không được ghép anchor),
+        # gồm cả cặp đã được is_distinct_person_over_time kết luận là hai người
         self._co_visible: Dict[int, Set[int]] = {}
+        # {track_a, track_b} -> số frame hai track cùng xuất hiện (dùng khi quyết định có gộp hai track không)
+        self._shared_frame_counts: Dict[frozenset, int] = {}
         # G1: thống kê theo track cho log DEBUG đo tốc độ (chỉ khi settings.AI_TRACK_DEBUG_LOG)
         self._track_debug_stats: Dict[int, Dict[str, Any]] = {}
         # G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View: roi_session_id -> {bbox, time, track_id}.
@@ -173,6 +180,7 @@ class FrameAnalysisEngine:
         2. Khớp theo độ trùng lấn không gian (IoU > 0.30 hoặc IoM > 0.50).
         3. Khớp ngữ cảnh phòng kín (Single Person Scene Continuity): Nếu chỉ có duy nhất 1 người
            vừa xuất hiện gần đây trong vòng max_inactive_seconds và không có ai khác trong frame hiện tại.
+        Bước 2 và 3 bỏ qua track chồng lấn với bbox nhưng là người khác (is_distinct_person_over_time).
         """
         exclude = exclude_tids or set()
         best_tid = None
@@ -189,8 +197,14 @@ class FrameAnalysisEngine:
                 if p.face_detected and p.face_info and getattr(p.face_info, "matched_code", None) == user_code:
                     return tid, p
 
+        # Khớp theo không gian không được nhận người đứng phía trước làm track cha của người phía sau
+        spatial_candidates = [
+            (tid, p) for tid, p in active_recent
+            if not self._is_overlapping_other_person(p, bbox, current_time)
+        ]
+
         # Ưu tiên 2: Không gian (IoU / IoM)
-        for tid, p in active_recent:
+        for tid, p in spatial_candidates:
             iou_val = bbox.iou(p.bbox)
             iom_val = bbox.intersection_ratio(p.bbox)
             score = max(iou_val, iom_val)
@@ -202,11 +216,11 @@ class FrameAnalysisEngine:
             return best_tid, self.active_tracks[best_tid]
 
         # Ưu tiên 3: Single Person Scene Continuity / Fast Movement Continuity
-        if active_recent:
+        if spatial_candidates:
             c1_x, c1_y = (bbox.x1 + bbox.x2) / 2.0, (bbox.y1 + bbox.y2) / 2.0
             best_candidate = None
             min_dist = float('inf')
-            for tid, p in active_recent:
+            for tid, p in spatial_candidates:
                 c2_x, c2_y = (p.bbox.x1 + p.bbox.x2) / 2.0, (p.bbox.y1 + p.bbox.y2) / 2.0
                 dist = ((c1_x - c2_x)**2 + (c1_y - c2_y)**2)**0.5
                 if dist < min_dist:
@@ -235,6 +249,57 @@ class FrameAnalysisEngine:
                     return tid, p
 
         return None
+
+    def is_distinct_person_over_time(
+        self,
+        old_track: TrackedPerson,
+        new_bbox: BoundingBox,
+        now: float,
+        new_track_id: Optional[int] = None
+    ) -> bool:
+        """
+        So hai khung ở HAI THỜI ĐIỂM (old_track thấy lần cuối ở last_seen_time, new_bbox thấy lúc now):
+        True khi chắc là hai người khác nhau.
+        - Hai track đã cùng xuất hiện từ CO_VISIBLE_MIN_FRAMES frame: luôn là hai người.
+        - Còn lại: chỉ khi chân khung mới lùi ra phía sau (cao hơn trong ảnh) quá quãng một người đi được trong
+          thời gian mất dấu. Người đi về phía camera (chân thấp xuống) vẫn được nối lại.
+        So hai khung trong CÙNG một frame thì dùng BoundingBox.is_front_back_pair.
+        """
+        if new_track_id is not None:
+            pair = frozenset((old_track.track_id, new_track_id))
+            if self._shared_frame_counts.get(pair, 0) >= CO_VISIBLE_MIN_FRAMES:
+                return True
+        h = min(old_track.bbox.height, new_bbox.height)
+        if h <= 0:
+            return False
+        dt = max(0.0, now - old_track.last_seen_time)
+        allowed = settings.AI_TRACK_DEDUP_FOOT_TOLERANCE * h + settings.AI_TRACK_MAX_FOOT_SPEED_RATIO * h * dt
+        return (old_track.bbox.y2 - new_bbox.y2) > allowed
+
+    def _is_overlapping_other_person(self, old_track: TrackedPerson, bbox: BoundingBox, now: float) -> bool:
+        """Chồng lấn đủ để bị khớp theo không gian (IoU > 0.30 hoặc IoM > 0.50) nhưng là người khác."""
+        if not (bbox.iou(old_track.bbox) > 0.30 or bbox.intersection_ratio(old_track.bbox) > 0.50):
+            return False
+        return self.is_distinct_person_over_time(old_track, bbox, now)
+
+    def _remember_distinct_tracks(self, tid_a: int, tid_b: int) -> None:
+        """
+        Đã kết luận hai track là hai người: ghi như đã đủ số frame chung (cho cặp track và anchor của chúng).
+        Không ghi thì các frame sau thời gian mất dấu dài ra, quãng cho phép lớn dần và hai người bị gộp lại.
+        """
+        pair = frozenset((tid_a, tid_b))
+        self._shared_frame_counts[pair] = max(self._shared_frame_counts.get(pair, 0), CO_VISIBLE_MIN_FRAMES)
+        for tid, other in ((tid_a, tid_b), (tid_b, tid_a)):
+            self._co_visible.setdefault(tid, set()).add(other)
+            for anchors in self._zone_unknown_alert_anchors.values():
+                for anchor in anchors:
+                    if anchor["track_id"] == tid:
+                        anchor.setdefault("co_visible", set()).add(other)
+
+    def _forget_shared_frames(self, gone: Set[int]) -> None:
+        """Số frame chung chỉ đếm trong thời gian sống của track: xoá mọi cặp có track đã bị xoá."""
+        for pair in [pair for pair in self._shared_frame_counts if pair & gone]:
+            del self._shared_frame_counts[pair]
 
     @staticmethod
     def parent_identity_is_safe(
@@ -533,6 +598,11 @@ class FrameAnalysisEngine:
             old_p = self.active_tracks.get(old_tid)
             if old_p is not None and getattr(old_p, "is_currently_visible", True):
                 continue
+            # Người phía sau không thể là chủ anchor đi tới: tính khoảng mất dấu tới lúc track mới XUẤT HIỆN,
+            # không tới lúc chốt cảnh báo (muộn hơn nhiều giây)
+            if (old_p is not None and track_first_seen is not None
+                    and self.is_distinct_person_over_time(old_p, bbox, track_first_seen, track_id)):
+                continue
             if anchor.get("left_roi") and track_first_seen is not None:
                 lost_at = anchor.get("last_seen", anchor["alert_time"])
                 if old_p is not None:
@@ -819,6 +889,9 @@ class FrameAnalysisEngine:
 
     def _update_co_visibility(self, visible_tids: Set[int], current_time: Optional[float] = None) -> None:
         """G1 (TH9): ghi nhận các track hiển thị cùng frame (cho track và cho anchor của track đó, kèm lần cuối thấy)."""
+        for a, b in combinations(visible_tids, 2):
+            pair = frozenset((a, b))
+            self._shared_frame_counts[pair] = self._shared_frame_counts.get(pair, 0) + 1
         if len(visible_tids) >= 2:
             for tid in visible_tids:
                 self._co_visible.setdefault(tid, set()).update(visible_tids - {tid})
@@ -1177,6 +1250,9 @@ class FrameAnalysisEngine:
 
                 # Kế thừa danh tính và trạng thái cảnh báo nếu track mới đè lên vị trí track cũ (ByteTrack switch ID)
                 detected_tids = {tid for tid, _ in detected_tracks}
+                for old_tid, old_track in self.active_tracks.items():
+                    if old_tid not in detected_tids and self._is_overlapping_other_person(old_track, bbox, current_time):
+                        self._remember_distinct_tracks(old_tid, track_id)
                 parent_match = self.find_matching_parent_track(
                     bbox=bbox,
                     current_time=current_time,
@@ -1249,6 +1325,7 @@ class FrameAnalysisEngine:
                         # Ẩn và xoá track cũ bị thay thế
                         old_p.is_currently_visible = False
                         del self.active_tracks[best_match_tid]
+                        self._forget_shared_frames({best_match_tid})
 
                 self.active_tracks[track_id] = person
             else:
@@ -1766,6 +1843,7 @@ class FrameAnalysisEngine:
             gone = set(inactive_ids)
             for seen_with in self._co_visible.values():
                 seen_with.difference_update(gone)
+            self._forget_shared_frames(gone)
 
         # Khử trùng lặp giữa các Track đang hoạt động (Active Track-Level Deduplication / NMS)
         visible_tids = [tid for tid, p in self.active_tracks.items() if getattr(p, "is_currently_visible", True)]
@@ -1788,6 +1866,28 @@ class FrameAnalysisEngine:
                     b_in_curr = tid_b in current_frame_track_ids
                     a_has_face = pa.face_detected and pa.face_info and pa.face_info.matched_code
                     b_has_face = pb.face_detected and pb.face_info and pb.face_info.matched_code
+
+                    # Chỉ xét khi sắp ẩn / gộp. Hai người thì không ẩn, không chuyển danh tính hay cờ cảnh báo.
+                    two_people = False
+                    if a_in_curr and b_in_curr:
+                        # Cùng frame: so vị trí chân
+                        two_people = iou_ab >= 0.85 and pa.bbox.is_front_back_pair(
+                            pb.bbox, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE
+                        )
+                    elif a_in_curr or b_in_curr:
+                        # Một track đang coasting: hai khung ở hai thời điểm
+                        old_p, new_p = (pb, pa) if a_in_curr else (pa, pb)
+                        old_tid, new_tid = (tid_b, tid_a) if a_in_curr else (tid_a, tid_b)
+                        two_people = self.is_distinct_person_over_time(old_p, new_p.bbox, current_time, new_tid)
+                        if two_people:
+                            self._remember_distinct_tracks(old_tid, new_tid)
+                    if two_people:
+                        if self._track_debug_enabled():
+                            track_debug_logger.debug(
+                                f"[TrackDebug:{camera_code}] #{tid_a} và #{tid_b} là hai người "
+                                f"(IoU={iou_ab:.2f}, chân y={pa.bbox.y2:.0f}/{pb.bbox.y2:.0f}) -> không gộp"
+                            )
+                        continue
 
                     # Nếu cả hai track đều đang xuất hiện trong frame hiện tại:
                     if a_in_curr and b_in_curr:
