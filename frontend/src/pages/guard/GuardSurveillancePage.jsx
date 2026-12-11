@@ -39,6 +39,8 @@ import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import WebRtcPlayer from "../../components/video/WebRtcPlayer";
 import EvidenceImage from "../../components/incidents/EvidenceImage";
+import SuspicionPanel from "../../components/suspicions/SuspicionPanel";
+import usePendingSuspicions from "../../hooks/usePendingSuspicions";
 import { formatEvidenceImageUrl } from "../../utils/evidenceHelpers";
 import {
 	SOC_ACK_STORAGE_KEY,
@@ -558,6 +560,8 @@ export function SecuritySurveillancePage() {
 	const [areaFilter, setAreaFilter] = useState("ALL");
 	const [isTheaterMode, setIsTheaterMode] = useState(false); // Chế độ phóng to chỉ view màn hình
 	const [soundEnabled, setSoundEnabled] = useState(true);
+	// V180: nghi ngờ người nấp. Gọi ở trang để âm báo vẫn chạy khi cột phải bị ẩn (chế độ phóng to).
+	const suspicions = usePendingSuspicions(soundEnabled);
 	const [, setWsConnected] = useState(false);
 	const [activeAlerts, setActiveAlerts] = useState([]);
 	// Lỗi / đang tải danh sách sự cố ban đầu: không được hiện "HỆ THỐNG AN TOÀN" khi chưa tải được
@@ -2157,6 +2161,8 @@ export function SecuritySurveillancePage() {
 				{/* Cột Phải: SỰ KIỆN AN NINH & THỐNG KÊ HỆ THỐNG — Ẩn khi phóng to */}
 				{!isTheaterMode && (
 					<div className="incident-alerts-panel">
+						<SuspicionPanel {...suspicions} />
+
 						{/* ┌──────────────────────────────┐
 						    │ 🛡 SỰ KIỆN AN NINH     0     │
 						    └──────────────────────────────┘ */}
