@@ -65,5 +65,7 @@ public enum AuditAction {
     ESCALATE,
     DISMISS,
     // G2: bảo vệ xác nhận đã đến nơi xử lý sự cố (thủ công, kèm ảnh)
-    CONFIRM_ON_SITE
+    CONFIRM_ON_SITE,
+    // G2: camera nhận ra bảo vệ đang giữ sự cố đi vào khu (actor SYSTEM)
+    ON_SITE_ARRIVED_CAMERA
 }

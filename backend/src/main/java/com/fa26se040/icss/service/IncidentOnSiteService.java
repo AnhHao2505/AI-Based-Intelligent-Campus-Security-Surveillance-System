@@ -131,9 +131,16 @@ public class IncidentOnSiteService {
         OffsetDateTime arrivedAt = at != null ? at : OffsetDateTime.now();
         int recorded = 0;
         for (SecurityIncident incident : pending) {
+            IncidentOnSiteAuditSnapshot before = IncidentOnSiteAuditSnapshot.from(incident);
             if (incidentRepository.markOnSite(incident.getId(), guardId, arrivedAt, OnSiteMethod.CAMERA.name(),
                     null, null) == 1) {
                 recorded++;
+                SecurityIncident marked = incidentRepository.findById(incident.getId()).orElse(incident);
+                auditService.record(AuditTargetType.SECURITY_INCIDENT, AuditAction.ON_SITE_ARRIVED_CAMERA,
+                        incident.getId().toString(), marked.getArea(), guard, before,
+                        IncidentOnSiteAuditSnapshot.from(marked),
+                        "Camera " + cameraCode + " ghi nhận bảo vệ " + guard.getUserCode() + " đến nơi",
+                        AuditActor.system(CAMERA_ARRIVAL_SOURCE));
                 pushOnSiteUpdate(incident, guard, arrivedAt, OnSiteMethod.CAMERA, null);
                 log.info("[G2] Sự cố [{}]: camera [{}] ghi nhận bảo vệ [{}] đã đến nơi", incident.getId(), cameraCode,
                         guard.getUserCode());
@@ -306,6 +313,9 @@ public class IncidentOnSiteService {
     }
 
     // ------------------------------------------------------------------ E3: người lạ khi bảo vệ đang kiểm tra
+
+    /** actor_source của bản ghi audit ON_SITE_ARRIVED_CAMERA. */
+    static final String CAMERA_ARRIVAL_SOURCE = "G2_CAMERA_ARRIVAL";
 
     public static final String POSSIBLE_GUARD_NOTE = "Có thể là bảo vệ đang kiểm tra";
 

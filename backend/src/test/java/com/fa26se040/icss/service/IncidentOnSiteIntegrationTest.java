@@ -88,6 +88,12 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     /** Không gọi MinIO thật: ảnh xác nhận "lưu" vào bucket bằng chứng giả lập. */
     @MockBean
     private MinioStorageService minioStorageService;
+    /**
+     * Job nền CameraService.syncLiveOperationalStatuses (@Scheduled 15 s, không tắt được bằng cấu hình) lật camera test
+     * sang OFFLINE giữa chừng -> đối chiếu ra CAMERA_OFFLINE ngẫu nhiên. Spy để tắt job đó trong lớp test này.
+     */
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private CameraService cameraService;
     /** Job dọn file mồ côi xoá object qua MinioClient trực tiếp. */
     @MockBean
     private io.minio.MinioClient minioClient;
@@ -124,6 +130,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.doNothing().when(cameraService).syncLiveOperationalStatuses();
         suffix = UUID.randomUUID().toString().substring(0, 8);
         eventIdPrefix = "G2-" + suffix;
         Building building = buildingRepository.findByNameIgnoreCase("Tòa Beta")
@@ -159,7 +166,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V183 (G2) đã áp: cột requires_on_site, 2 khoá cấu hình nhóm INCIDENT (13, 14), audit CONFIRM_ON_SITE")
+    @DisplayName("V183 (G2) đã áp: cột requires_on_site, 2 khoá cấu hình nhóm INCIDENT (13, 14), audit CONFIRM_ON_SITE, ON_SITE_ARRIVED_CAMERA, bảng incident_related_events")
     void migrationV183_applied() {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '183' "
                 + "AND script = 'V183__g2_onsite_verification.sql' AND success", Integer.class)).isEqualTo(1);
@@ -167,7 +174,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 + "WHERE config_group = 'INCIDENT' AND config_key LIKE 'ONSITE_%' ORDER BY display_order", String.class))
                 .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:13", "ONSITE_CROSSCHECK_SECONDS:14");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_types WHERE target_type = 'SECURITY_INCIDENT' "
-                + "AND action = 'CONFIRM_ON_SITE'", Integer.class)).isEqualTo(1);
+                + "AND action IN ('CONFIRM_ON_SITE', 'ON_SITE_ARRIVED_CAMERA')", Integer.class)).isEqualTo(2);
     }
 
     // ------------------------------------------------------------------ TC-G2-01..03
@@ -235,7 +242,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ TC-G2-04
 
     @Test
-    @DisplayName("TC-G2-04: khu cấp 3, camera nhận ra bảo vệ đang giữ sự cố (INCIDENT_RESPONSE) -> on_site_at, CAMERA, ghi chú, realtime; bảo vệ khác không ghi; sau đó resolve được")
+    @DisplayName("TC-G2-04: khu cấp 3, camera nhận ra bảo vệ đang giữ sự cố (INCIDENT_RESPONSE) -> on_site_at, CAMERA, audit ON_SITE_ARRIVED_CAMERA (SYSTEM), realtime; bảo vệ khác không ghi; sau đó resolve được")
     void level3_cameraRecognisesGuard_thenResolve() throws Exception {
         Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
         User holder = guard("D");
@@ -271,10 +278,19 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         verify(messagingTemplate).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
                 && incident.getId().equals(m.get("incidentId")) && "CAMERA".equals(m.get("onSiteMethod"))));
 
-        // lần nhận diện sau không ghi lại
+        // audit ON_SITE_ARRIVED_CAMERA, actor SYSTEM, đúng một lần
+        verify(auditService).record(eq(AuditTargetType.SECURITY_INCIDENT), eq(AuditAction.ON_SITE_ARRIVED_CAMERA),
+                eq(incident.getId().toString()), any(), argThat((User u) -> u != null && holder.getId().equals(u.getId())),
+                any(), any(), any(),
+                argThat((AuditActor a) -> a != null && "SYSTEM".equals(a.getActorType()) && a.getUser() == null
+                        && "G2_CAMERA_ARRIVAL".equals(a.getActorSource())));
+
+        // lần nhận diện sau không ghi lại, không audit lại
         Object firstAt = row.get("on_site_at");
         accessDecisionService.checkCameraEntry(camera.getCameraCode(), holder.getUserCode(), OffsetDateTime.now());
         assertThat(onSiteAt(incident.getId())).isEqualTo(firstAt);
+        verify(auditService, org.mockito.Mockito.times(1)).record(eq(AuditTargetType.SECURITY_INCIDENT),
+                eq(AuditAction.ON_SITE_ARRIVED_CAMERA), any(), any(), any(), any(), any(), any(), nullable(AuditActor.class));
 
         MvcResult ok = resolve(incident.getId(), holder, dismiss(FalseAlarmReason.HANGING_OBJECT));
         assertThat(ok.getResponse().getStatus()).as(body(ok)).isEqualTo(200);

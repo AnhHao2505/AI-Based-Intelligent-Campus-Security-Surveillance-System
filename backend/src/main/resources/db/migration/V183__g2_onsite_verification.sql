@@ -14,7 +14,8 @@
 --   2. Hai tham số nhóm INCIDENT (chỉ Backend đọc, không gửi xuống AI):
 --      ONSITE_ARRIVAL_DEADLINE_MINUTES  thời hạn bảo vệ phải đến nơi sau khi nhận sự cố
 --      ONSITE_CROSSCHECK_SECONDS        nửa cửa sổ đối chiếu camera quanh lúc xác nhận thủ công
---   3. Cặp audit SECURITY_INCIDENT / CONFIRM_ON_SITE.
+--   3. Cặp audit SECURITY_INCIDENT / CONFIRM_ON_SITE (bảo vệ xác nhận thủ công) và ON_SITE_ARRIVED_CAMERA (camera ghi
+--      nhận bảo vệ đến nơi, actor SYSTEM).
 --   4. incident_related_events (E3): cảnh báo người lạ mới ở khu đang có sự cố vật thể CLAIMED (trong thời hạn quyền
 --      INCIDENT_RESPONSE) được gắn vào sự cố đó thay vì tạo sự cố mới. event_id UNIQUE: MQTT gửi lại cùng tin chỉ có 1 dòng.
 --      snapshot_key: object key ảnh trong bucket bằng chứng (job dọn file mồ côi coi là có tham chiếu).
@@ -53,7 +54,8 @@ INSERT INTO system_configurations (
 ON CONFLICT (config_key) DO NOTHING;
 
 INSERT INTO audit_event_types (target_type, action, module, description) VALUES
-    ('SECURITY_INCIDENT', 'CONFIRM_ON_SITE', 'INCIDENT', 'Bảo vệ xác nhận đã đến nơi xử lý sự cố')
+    ('SECURITY_INCIDENT', 'CONFIRM_ON_SITE', 'INCIDENT', 'Bảo vệ xác nhận đã đến nơi xử lý sự cố'),
+    ('SECURITY_INCIDENT', 'ON_SITE_ARRIVED_CAMERA', 'INCIDENT', 'Camera ghi nhận bảo vệ đã đến nơi xử lý sự cố')
 ON CONFLICT (target_type, action) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS incident_related_events (
