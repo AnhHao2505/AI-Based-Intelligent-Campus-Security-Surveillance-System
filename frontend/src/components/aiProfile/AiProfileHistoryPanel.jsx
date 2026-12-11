@@ -20,6 +20,7 @@ export function AiProfileHistoryPanel({ page, role, loading = false, onPageChang
 			title: "Lúc",
 			render: (_v, row) => formatDateTime(row.activatedAt || row.createdAt, true),
 		},
+		{ key: "modelName", title: "Model", render: (v) => v || "—" },
 		{ key: "changeReason", title: "Lý do", render: (v) => v || "—" },
 		{
 			key: "status",

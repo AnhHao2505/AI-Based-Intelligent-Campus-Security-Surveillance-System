@@ -868,3 +868,7 @@
   line-height: 18px;
   text-align: center;
 }
+
+.syscfg-search-bar--hidden {
+  display: none;
+}

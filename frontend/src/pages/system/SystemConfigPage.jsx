@@ -39,6 +39,7 @@ import "../../styles/SystemConfigPage.css";
 import { useReasonLimits } from "../../hooks/useReasonLimits";
 import { useAuth } from "../../context/AuthContext";
 import AiProfileSection from "../../components/aiProfile/AiProfileSection";
+import { AI_MODELS_TAB, canOpenAiModelsTab, maxUploadMbFromConfigs, modelPollLimitFromConfigs } from "../../utils/aiModelHelpers";
 
 /** Thứ tự ưu tiên các tab cấu hình (V165). */
 const CONFIG_GROUP_ORDER = [
@@ -165,13 +166,6 @@ const CONFIG_SUBGROUPS = {
 	],
 };
 
-/** Bộ lọc mục con của AI Profile trong tab AI & Camera (phần hiển thị trong AiProfileSection). */
-const AI_PROFILE_FILTERS = [
-	{ id: "AIP_A", title: "Nhận diện danh tính", parts: ["params:A"] },
-	{ id: "AIP_B", title: "Phát hiện người", parts: ["params:B"] },
-	{ id: "AIP_RUNTIME", title: "Trạng thái áp dụng", parts: ["runtime"] },
-	{ id: "AIP_HISTORY", title: "Lịch sử version", parts: ["history"] },
-];
 const SUBGROUP_ALL = "ALL";
 
 /** EV-N8: một dòng kết quả "khu · tên: giờ cũ → mới / đã huỷ / đã tắt". */
@@ -238,9 +232,33 @@ function matchesConfigSearch(cfg, normalizedQuery) {
 export default function SystemConfigPage() {
 	const navigate = useNavigate();
 	const { user } = useAuth();
-	const [searchParams] = useSearchParams();
+	const [searchParams, setSearchParams] = useSearchParams();
 	// ?aiProfileVersion=N (liên kết từ chi tiết sự cố): mở sẵn chi tiết version AI Profile đó
 	const initialAiProfileVersion = Number.parseInt(searchParams.get("aiProfileVersion") ?? "", 10);
+	const canSeeAiModelsTab = canOpenAiModelsTab(user?.role, AI_MODELS_TAB);
+	const requestedTab = searchParams.get("tab");
+	const aiModelsOpen = canOpenAiModelsTab(user?.role, requestedTab);
+	const changeAiModelsTab = (open) => {
+		const next = new URLSearchParams(searchParams);
+		if (open) next.set("tab", AI_MODELS_TAB);
+		else {
+			next.delete("tab");
+			next.delete("aiProfileVersion");
+		}
+		setSearchParams(next);
+	};
+
+	useEffect(() => {
+		// Liên kết chi tiết version được tạo trước khi có tab riêng.
+		const openLinkedVersion = canSeeAiModelsTab && !requestedTab && !Number.isNaN(initialAiProfileVersion);
+		const clearDeniedTab = requestedTab === AI_MODELS_TAB && !canSeeAiModelsTab;
+		if (!openLinkedVersion && !clearDeniedTab) return;
+
+		const next = new URLSearchParams(searchParams);
+		if (openLinkedVersion) next.set("tab", AI_MODELS_TAB);
+		else next.delete("tab");
+		setSearchParams(next, { replace: true });
+	}, [requestedTab, canSeeAiModelsTab, initialAiProfileVersion, searchParams, setSearchParams]);
 	const reasonLimits = useReasonLimits();
 	const [configs, setConfigs] = useState([]);
 	const [editedValues, setEditedValues] = useState({});
@@ -253,7 +271,7 @@ export default function SystemConfigPage() {
 
 	// Tab state: active groupKey (no 'ALL' tab)
 	const [activeTab, setActiveTab] = useState("");
-	// Bộ lọc mục con trong tab đang mở (SUBGROUP_ALL, id AI_PROFILE_FILTERS, hoặc tiêu đề nhóm con)
+	// Bộ lọc theo nhóm con của cấu hình hệ thống trong tab đang mở
 	const [activeSubgroup, setActiveSubgroup] = useState(SUBGROUP_ALL);
 	const [searchQuery, setSearchQuery] = useState("");
 
@@ -519,22 +537,13 @@ export default function SystemConfigPage() {
 		return [...buckets, others].filter((bucket) => bucket.items.length > 0);
 	};
 
-	// Bộ lọc mục con của tab đang mở: các phần AI Profile (tab AI & Camera) + các nhóm con cấu hình hệ thống
-	const subgroupFilters = [
-		...(effectiveTab === "AI_CONFIG"
-			? AI_PROFILE_FILTERS.map((f) => ({ ...f, group: "AI Profile", count: null }))
-			: []),
-		...splitIntoSubgroups(effectiveTab, groupedConfigs[effectiveTab] || [])
+	const subgroupFilters =
+		splitIntoSubgroups(effectiveTab, groupedConfigs[effectiveTab] || [])
 			.filter((sub) => sub.title)
-			.map((sub) => ({ id: sub.title, title: sub.title, count: sub.items.length })),
-	];
+			.map((sub) => ({ id: sub.title, title: sub.title, count: sub.items.length }));
 	const currentSubgroup = subgroupFilters.some((f) => f.id === activeSubgroup)
 		? activeSubgroup
 		: SUBGROUP_ALL;
-	const selectedAiProfileFilter = AI_PROFILE_FILTERS.find((f) => f.id === currentSubgroup);
-	// null = hiện đủ AI Profile; false = ẩn (đang lọc một nhóm cấu hình hệ thống); mảng = chỉ các phần đó
-	const aiProfileParts =
-		currentSubgroup === SUBGROUP_ALL ? null : selectedAiProfileFilter ? selectedAiProfileFilter.parts : false;
 
 	const getGroupTitle = (groupKey) => {
 		switch (groupKey) {
@@ -702,12 +711,12 @@ export default function SystemConfigPage() {
 					message={loadError}
 					onRetry={fetchConfigs}
 				/>
-			) : configs.length === 0 ? (
+			) : configs.length === 0 && !canSeeAiModelsTab ? (
 				<EmptyState title="Chưa có tham số cấu hình nào" />
 			) : (
 				<>
 					{/* Search Bar */}
-					<div className="syscfg-search-bar">
+					<div className={aiModelsOpen ? "syscfg-search-bar syscfg-search-bar--hidden" : "syscfg-search-bar"}>
 						<div className="syscfg-search-input-wrap">
 							<Search size={16} className="syscfg-search-icon" aria-hidden="true" />
 							<input
@@ -745,8 +754,9 @@ export default function SystemConfigPage() {
 								<button
 									key={groupKey}
 									type="button"
-									className={`syscfg-tab-btn ${effectiveTab === groupKey ? "syscfg-tab-btn--active" : ""} ${isEmptyMatch ? "syscfg-tab-btn--empty" : ""}`}
+									className={`syscfg-tab-btn ${!aiModelsOpen && effectiveTab === groupKey ? "syscfg-tab-btn--active" : ""} ${isEmptyMatch ? "syscfg-tab-btn--empty" : ""}`}
 									onClick={() => {
+										if (aiModelsOpen) changeAiModelsTab(false);
 										setActiveTab(groupKey);
 										setActiveSubgroup(SUBGROUP_ALL);
 									}}
@@ -757,10 +767,31 @@ export default function SystemConfigPage() {
 								</button>
 							);
 						})}
+						{canSeeAiModelsTab && (
+							<button
+								type="button"
+								className={`syscfg-tab-btn ${aiModelsOpen ? "syscfg-tab-btn--active" : ""}`}
+								aria-pressed={aiModelsOpen}
+								onClick={() => changeAiModelsTab(true)}
+							>
+								{getGroupIcon("AI_CONFIG")}
+								<span>AI Models &amp; Versions</span>
+							</button>
+						)}
 					</div>
 
+					{aiModelsOpen && (
+						<AiProfileSection
+							role={user?.role}
+							modelsTab
+							maxUploadMb={maxUploadMbFromConfigs(configs)}
+							modelPollLimit={modelPollLimitFromConfigs(configs)}
+							initialVersionNo={Number.isNaN(initialAiProfileVersion) ? null : initialAiProfileVersion}
+						/>
+					)}
+
 					{/* Lọc nhanh theo mục con của tab đang mở (ẩn khi đang tìm kiếm: kết quả tìm luôn hiện đủ) */}
-					{!normalizedSearch && subgroupFilters.length > 1 && (
+					{!aiModelsOpen && !normalizedSearch && subgroupFilters.length > 1 && (
 						<div
 							className="syscfg-subnav"
 							role="toolbar"
@@ -788,7 +819,7 @@ export default function SystemConfigPage() {
 						</div>
 					)}
 
-					{normalizedSearch && totalMatches === 0 ? (
+					{aiModelsOpen ? null : normalizedSearch && totalMatches === 0 ? (
 						<EmptyState
 							icon={Search}
 							title="Không tìm thấy tham số phù hợp"
@@ -832,18 +863,6 @@ export default function SystemConfigPage() {
 												.
 											</span>
 										</div>
-									)}
-									{/* G4 P1: AI Profile có version (tham số nhận diện, trạng thái áp dụng, lịch sử) nằm trước các khoá vận hành */}
-									{groupKey === "AI_CONFIG" && !normalizedSearch && aiProfileParts !== false && (
-										<AiProfileSection
-											parts={aiProfileParts}
-											role={user?.role}
-											initialVersionNo={
-												Number.isNaN(initialAiProfileVersion)
-													? null
-													: initialAiProfileVersion
-											}
-										/>
 									)}
 									{splitIntoSubgroups(groupKey, groupItems)
 										.filter((sub) => normalizedSearch || currentSubgroup === SUBGROUP_ALL || sub.title === currentSubgroup)

@@ -243,7 +243,7 @@ function handleUnauthorized(tokenUsed) {
  * Native fetch wrapper with automatic Authorization header,
  * 401 auto-logout & redirect, and error handling.
  */
-export async function apiFetch(path, options = {}) {
+export async function apiFetch(path, { transport = fetch, ...options } = {}) {
   const token = localStorage.getItem('accessToken');
   const headers = {
     ...options.headers,
@@ -274,7 +274,7 @@ export async function apiFetch(path, options = {}) {
 
   let response;
   try {
-    response = await fetch(toApiUrl(path), {
+    response = await transport(toApiUrl(path), {
       ...options,
       headers,
     });
