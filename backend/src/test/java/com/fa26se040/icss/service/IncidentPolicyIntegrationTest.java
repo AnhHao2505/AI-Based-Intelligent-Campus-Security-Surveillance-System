@@ -239,7 +239,7 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
     void severityRules_access() throws Exception {
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(admin)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(14));
+                .andExpect(jsonPath("$.data.length()").value(24));
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(fm)))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(guard)))
