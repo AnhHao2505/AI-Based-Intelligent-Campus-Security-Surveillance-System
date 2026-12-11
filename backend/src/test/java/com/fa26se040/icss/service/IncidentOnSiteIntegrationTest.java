@@ -1,6 +1,7 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse;
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.incident.IncidentEventDto;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
@@ -10,6 +11,7 @@ import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.Floor;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.AccessSource;
 import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.CameraStatus;
@@ -35,6 +37,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -44,13 +47,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
@@ -63,8 +69,11 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
 
     @SpyBean
     private AuditService auditService;
+    @SpyBean
+    private SimpMessagingTemplate messagingTemplate;
 
     @Autowired private SecurityIncidentService incidentService;
+    @Autowired private AccessDecisionService accessDecisionService;
     @Autowired private SecurityIncidentRepository incidentRepository;
     @Autowired private CameraRepository cameraRepository;
     @Autowired private AreaRepository areaRepository;
@@ -178,6 +187,50 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(dbStatus(id)).isEqualTo("CLAIMED");
     }
 
+    // ------------------------------------------------------------------ TC-G2-04
+
+    @Test
+    @DisplayName("TC-G2-04: khu cấp 3, camera nhận ra bảo vệ đang giữ sự cố (INCIDENT_RESPONSE) -> on_site_at, CAMERA, ghi chú, realtime; bảo vệ khác không ghi; sau đó resolve được")
+    void level3_cameraRecognisesGuard_thenResolve() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User holder = guard("D");
+        User other = guard("E");
+        SecurityIncident incident = claimedG2(camera, holder, true);
+        // bảo vệ khác cũng đang giữ một sự cố (người) ở khu này -> có INCIDENT_RESPONSE nhưng không phải sự cố G2 của mình
+        SecurityIncident personIncident = claimedG2(camera, other, false);
+        jdbc.update("UPDATE security_incidents SET event_type = 'UNKNOWN_PERSON' WHERE id = ?", personIncident.getId());
+
+        CheckCameraEntryResponse otherEntry = accessDecisionService.checkCameraEntry(camera.getCameraCode(),
+                other.getUserCode(), OffsetDateTime.now());
+        assertThat(otherEntry.getSource()).isEqualTo(AccessSource.INCIDENT_RESPONSE);
+        assertThat(onSiteAt(incident.getId())).isNull();
+
+        CheckCameraEntryResponse entry = accessDecisionService.checkCameraEntry(camera.getCameraCode(),
+                holder.getUserCode(), OffsetDateTime.now());
+        assertThat(entry.isAllowed()).isTrue();
+        assertThat(entry.getSource()).isEqualTo(AccessSource.INCIDENT_RESPONSE);
+
+        Map<String, Object> row = jdbc.queryForMap("SELECT on_site_at, on_site_by, on_site_method, resolution_notes, version "
+                + "FROM security_incidents WHERE id = ?", incident.getId());
+        assertThat(row.get("on_site_at")).isNotNull();
+        assertThat(row.get("on_site_by")).isEqualTo(holder.getId());
+        assertThat(row.get("on_site_method")).isEqualTo("CAMERA");
+        assertThat((String) row.get("resolution_notes")).contains("Phát hiện vật thể").contains("Đến nơi")
+                .contains(holder.getUserCode());
+        assertThat(((Number) row.get("version")).intValue()).isEqualTo(1);
+        verify(messagingTemplate).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
+                && incident.getId().equals(m.get("incidentId")) && "CAMERA".equals(m.get("onSiteMethod"))));
+
+        // lần nhận diện sau không ghi lại
+        Object firstAt = row.get("on_site_at");
+        accessDecisionService.checkCameraEntry(camera.getCameraCode(), holder.getUserCode(), OffsetDateTime.now());
+        assertThat(onSiteAt(incident.getId())).isEqualTo(firstAt);
+
+        MvcResult ok = resolve(incident.getId(), holder, dismiss(FalseAlarmReason.HANGING_OBJECT));
+        assertThat(ok.getResponse().getStatus()).as(body(ok)).isEqualTo(200);
+        assertThat(dbStatus(incident.getId())).isEqualTo("RESOLVED_DISMISSED");
+    }
+
     // ------------------------------------------------------------------ dựng dữ liệu
 
     private Camera camera(AreaLevel level) {
@@ -263,6 +316,10 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     private boolean requiresOnSite(String eventId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT requires_on_site FROM security_incidents WHERE event_id = ?", Boolean.class, eventId));
+    }
+
+    private Object onSiteAt(UUID id) {
+        return jdbc.queryForObject("SELECT on_site_at FROM security_incidents WHERE id = ?", Object.class, id);
     }
 
     private String dbStatus(UUID id) {

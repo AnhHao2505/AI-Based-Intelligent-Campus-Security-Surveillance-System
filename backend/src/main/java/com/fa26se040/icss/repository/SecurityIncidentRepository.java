@@ -8,6 +8,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -123,4 +124,35 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
         List<SecurityIncident> findIncidentsWithImagesBefore(
                         @Param("cutoff") java.time.OffsetDateTime cutoff,
                         Pageable pageable);
+
+        /** G2: sự cố loại eventType bảo vệ đang giữ (CLAIMED) ở khu, chưa ghi nhận đến nơi. */
+        @Query("SELECT i FROM SecurityIncident i WHERE i.claimedBy.id = :guardId AND i.area.id = :areaId "
+                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType = :eventType "
+                        + "AND i.onSiteAt IS NULL")
+        List<SecurityIncident> findOnSitePendingByGuardInArea(
+                        @Param("guardId") UUID guardId,
+                        @Param("areaId") UUID areaId,
+                        @Param("eventType") String eventType);
+
+        /**
+         * G2: ghi nhận đến nơi một lần duy nhất (MF3-style conditional UPDATE): chỉ khi sự cố còn CLAIMED, đúng người giữ
+         * và chưa có on_site_at. Nối ghi chú vào resolution_notes, tăng version như một lần lưu entity. Trả số dòng cập nhật.
+         */
+        @Modifying(clearAutomatically = true, flushAutomatically = true)
+        @Query(value = "UPDATE security_incidents SET on_site_at = :at, on_site_by = :guardId, on_site_method = :method, "
+                        + "on_site_manual_reason = CAST(:manualReason AS VARCHAR), "
+                        + "on_site_manual_image_key = CAST(:imageKey AS VARCHAR), "
+                        + "resolution_notes = CASE WHEN resolution_notes IS NULL OR resolution_notes = '' THEN :note "
+                        + "ELSE resolution_notes || chr(10) || :note END, "
+                        + "version = version + 1, updated_at = now() "
+                        + "WHERE id = :id AND status = 'CLAIMED' AND claimed_by = :guardId AND on_site_at IS NULL",
+                        nativeQuery = true)
+        int markOnSite(
+                        @Param("id") UUID id,
+                        @Param("guardId") UUID guardId,
+                        @Param("at") java.time.OffsetDateTime at,
+                        @Param("method") String method,
+                        @Param("manualReason") String manualReason,
+                        @Param("imageKey") String imageKey,
+                        @Param("note") String note);
 }
