@@ -356,6 +356,8 @@ public class SecurityReportService {
             case "CROWD_OVERCROWDING" -> "Tụ tập đông người";
             case "CAMERA_TAMPERING" -> "Phá hoại camera / Làm mù";
             case "SUSPICIOUS_MOVING_OBJECT", "SUSPICIOUS_MOTION" -> AccessResult.SUSPICIOUS_MOVING_OBJECT.getDescription();
+            case "ANIMAL_INTRUSION", "ANIMAL_DETECTED" -> AccessResult.ANIMAL_INTRUSION.getDescription();
+            case "DISGUISED_PERSON", "MASKED_PERSON" -> AccessResult.DISGUISED_PERSON.getDescription();
             default -> eventType;
         };
     }
