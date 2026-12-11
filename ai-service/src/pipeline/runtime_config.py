@@ -418,6 +418,10 @@ def apply_system_config_atomic(
             ai_profile.set_apply_error(f"apply: {e}")
             raise
         commit_error = commit_model() if commit_model is not None else None
+        if commit_model is None and model_prepare is not None:
+            # G4 H1': không có gì để đổi model nhưng còn camera chưa thay được model hiện hành -> giữ lỗi của nó
+            from .model_switcher import pending_load_error
+            commit_error = pending_load_error()
         commit_system_config(check)
         if commit_error:
             ai_profile.set_apply_error(format_apply_error("model", str(commit_error)))

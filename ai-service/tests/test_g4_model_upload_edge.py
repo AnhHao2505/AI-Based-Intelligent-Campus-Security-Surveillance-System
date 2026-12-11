@@ -1561,6 +1561,66 @@ def test_reapply_same_model_retries_failed_camera_and_clears_error_only_when_it_
     assert calls == [] and ai_profile.get_apply_error() is None
 
 
+def test_h1b_resending_same_config_before_retried_camera_swaps_keeps_error_and_old_sha(monkeypatch, tmp_path):
+    """Camera retry thành công nhưng chưa thay; gửi lại cùng cấu hình -> apply_error còn, heartbeat chưa báo SHA mới."""
+    onnx = tmp_path / "v6.onnx"
+    onnx.write_bytes(b"onnx-v6")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    broken = {"CAM-LATE"}
+
+    def _factory(path, pipe, policies, imgsz=None):
+        if pipe.camera_code in broken:
+            raise RuntimeError("out of memory")
+        return _FakeDetector(path, policies=policies, imgsz=imgsz)
+
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
+    cam = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    cam.camera_code = "CAM-A"
+    cam._last_yolo_track_count = 0
+    late = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    late.camera_code = "CAM-LATE"
+    agent, mqtt = _agent({"CAM-A": SimpleNamespace(pipeline=cam, is_running=True)})
+    original_prepare = agent._prepare_model_switch
+
+    def _prepare_then_camera_starts(spec):
+        commit = original_prepare(spec)
+        model_switcher.active_detector_kwargs(late)
+        return commit
+
+    old_sha = ai_profile.get_model_info()["sha256"]
+    monkeypatch.setattr(agent, "_prepare_model_switch", _prepare_then_camera_starts)
+    agent._handle_system_config({"ai_profile_version": 110, "model": _uploaded_spec(sha)})
+    monkeypatch.setattr(agent, "_prepare_model_switch", original_prepare)
+    cam._apply_pending_detector_swap()                         # CAM-A thay; CAM-LATE nạp lỗi -> vẫn SHA cũ
+    assert ai_profile.get_apply_error().startswith("model: camera CAM-LATE")
+    assert old_sha != sha and ai_profile.get_model_info()["sha256"] == old_sha
+
+    broken.clear()
+    late._last_yolo_track_count = 3                            # còn người -> chưa thay
+    agent._handle_system_config({"ai_profile_version": 111, "model": _uploaded_spec(sha)})   # retry thành công
+    assert late._pending_detector is not None
+    for version in (112, 113):                                 # gửi lại cùng cấu hình trước khi camera thay
+        agent._handle_system_config({"ai_profile_version": version, "model": _uploaded_spec(sha)})
+        status = mqtt.publish_json.call_args[0][1]
+        assert ai_profile.get_running_profile_version() == version
+        assert ai_profile.get_apply_error().startswith("model: camera CAM-LATE"), version
+        assert status["apply_error"].startswith("model: camera CAM-LATE")
+        assert status["model"]["sha256"] == old_sha
+    # Cấu hình không có khối model cũng không xoá lỗi đang treo
+    agent._handle_system_config({"ai_profile_version": 114, "face_match_threshold": settings.FACE_MATCH_THRESHOLD})
+    assert ai_profile.get_apply_error().startswith("model: camera CAM-LATE")
+    late._last_yolo_track_count = 0
+    late._apply_pending_detector_swap()                        # thay thật
+    status = mqtt.publish_json.call_args[0][1]
+    assert ai_profile.get_apply_error() is None and status["apply_error"] is None
+    assert status["model"]["sha256"] == sha
+    calls = []
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", lambda *a, **kw: calls.append(a))
+    agent._handle_system_config({"ai_profile_version": 115, "model": _uploaded_spec(sha)})
+    assert calls == [] and ai_profile.get_apply_error() is None   # mọi camera đã thay: trả về sớm
+
+
 def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
     import asyncio
     from fastapi import HTTPException

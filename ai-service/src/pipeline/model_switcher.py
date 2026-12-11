@@ -89,6 +89,11 @@ def _report_model(path: str, generation: int, sha256: Optional[str]) -> None:
 def _record_load_error(pipeline: Any, message: str) -> None:
     with _state_lock:
         _load_errors[id(pipeline)] = (weakref.ref(pipeline), message)
+        # H1': camera chưa chạy được model hiện hành giữ heartbeat ở SHA cũ (như pipeline đang chờ thay) tới khi
+        # chính nó thay thật; camera dừng / mất kết nối vẫn được bỏ khỏi tập chờ như thường
+        if _waiting["path"] is not None:
+            _waiting["remaining"].add(id(pipeline))
+            _waiting["pipelines"][id(pipeline)] = weakref.ref(pipeline)
 
 
 def _load_error_text() -> Optional[str]:
@@ -154,6 +159,24 @@ def _prune_offline() -> None:
             p._model_swap_on_next_frame = True
             logger.info(f"ℹ️ [ModelSwitcher] Camera {getattr(p, 'camera_code', '?')} mất kết nối: không chờ thay model, "
                         f"thay ở frame đầu tiên khi có frame lại")
+
+
+def _swap_pending(pipelines: Iterable[Any]) -> bool:
+    """G4 H1': còn camera lỗi nạp model, hoặc pipeline luồng (còn chạy) đã được giao detector nhưng chưa thay thật."""
+    with _state_lock:
+        if any(ref() is not None for ref, _ in _load_errors.values()):
+            return True
+    return any(
+        getattr(p, "_pending_detector", None) is not None
+        and not getattr(p, "_model_swap_immediate", False)
+        and not _pipeline_stopped(p)
+        for p in pipelines
+    )
+
+
+def pending_load_error() -> Optional[str]:
+    """G4 H1': lỗi nạp model còn treo (camera chưa thay được model hiện hành); None = không có."""
+    return _load_error_text()
 
 
 def _pipeline_stopped(pipeline: Any) -> bool:
@@ -443,7 +466,9 @@ def prepare(
         with _state_lock:
             current_generation = _generation
         stale = [p for p in targets if getattr(p, "_model_generation", current_generation) < current_generation]
-        if policies == current["class_policies"] and not stale:
+        # H1': chỉ trả về sớm khi mọi pipeline đã THAY THẬT (không còn detector đang chờ thay, không còn camera lỗi);
+        # được giao detector mà chưa thay thì commit vẫn trả lỗi đang treo để apply_error không bị xoá
+        if policies == current["class_policies"] and not stale and not _swap_pending(targets):
             return None
         retried, retry_errors = _reload_stale(stale, current, policies, detector_factory)
 
