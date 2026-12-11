@@ -9,6 +9,7 @@ import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AiModelStatus;
 import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.Role;
+import com.fa26se040.icss.exception.AiProfileException;
 import com.fa26se040.icss.repository.AiModelRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import com.fa26se040.icss.security.InternalServiceKeyFilter;
@@ -44,6 +45,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -55,11 +58,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -107,6 +117,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     @Autowired private AiModelService aiModelService;
     @Autowired private AiProfileService aiProfileService;
     @Autowired private SystemConfigService systemConfigService;
+    @Autowired private PlatformTransactionManager transactionManager;
 
     @Value("${icss.internal.service-key}")
     private String serviceKey;
@@ -348,6 +359,10 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals("8.3.40", validated.getUltralyticsVersion());
         assertEquals(EDGE_A, validated.getValidatedByEdgeId());
         assertNull(validated.getRpcCorrelationId());
+        assertEquals(AiModelService.CHECK_PASSED, validated.getLastCheckStatus());
+        assertEquals(EDGE_A, validated.getLastCheckEdgeId());
+        assertNotNull(validated.getLastCheckAt());
+        assertTrue(validated.getLastCheckMessage().contains("imgsz 640"), validated.getLastCheckMessage());
         assertEquals(1, audit("VALIDATE", id));
 
         // Reply trùng (cùng correlationId) sau khi đã ghi kết quả: bỏ qua
@@ -362,12 +377,17 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals(12.5, d.path("inferMs").asDouble());
         assertEquals("person", d.path("classNames").get(0).asText());
         assertEquals(0, d.path("versionCount").asLong());
+        assertEquals("PASSED", d.path("lastCheckStatus").asText());
+        assertEquals(EDGE_A, d.path("lastCheckEdgeId").asText());
+        assertFalse(d.path("lastCheckAt").isNull());
+        assertFalse(d.path("lastCheckMessage").asText().isBlank());
 
         MvcResult list = call(get(BASE + "/models"), admin, null);
         assertEquals(200, list.getResponse().getStatus());
         boolean listed = false;
         for (JsonNode m : json(list).path("data")) {
-            listed |= id.toString().equals(m.path("id").asText()) && "VALIDATED".equals(m.path("status").asText());
+            listed |= id.toString().equals(m.path("id").asText()) && "VALIDATED".equals(m.path("status").asText())
+                    && "PASSED".equals(m.path("lastCheckStatus").asText()) && EDGE_A.equals(m.path("lastCheckEdgeId").asText());
         }
         assertTrue(listed);
     }
@@ -375,7 +395,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ TC-AIM-02
 
     @Test
-    @DisplayName("TC-AIM-02: tải .pt -> CONVERTING + CONVERT_MODEL; edge báo đã chuyển (file .onnx có trên MinIO) -> model .onnx mới (source_model_id) VALIDATING trên cùng edge -> VALIDATED; file .pt về UPLOADED")
+    @DisplayName("TC-AIM-02: tải .pt -> CONVERTING + CONVERT_MODEL; edge báo đã chuyển (file .onnx có trên MinIO) -> .pt CONVERTED (convertedModelId), model .onnx mới (source_model_id) VALIDATING trên cùng edge -> VALIDATED")
     void uploadPt_convertedThenValidated() throws Exception {
         byte[] content = randomBytes(2048);
         MvcResult r = upload(admin, "custom.pt", content, "custom-pt-" + suffix);
@@ -411,7 +431,9 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertTrue(reply(ptId, true, converted, null, null));
 
         AiModel pt = model(ptId);
-        assertEquals("UPLOADED", pt.getStatus());
+        assertEquals("CONVERTED", pt.getStatus());
+        assertEquals(AiModelService.CHECK_PASSED, pt.getLastCheckStatus());
+        assertEquals(EDGE_A, pt.getLastCheckEdgeId());
         AiModel onnx = aiModelRepository.findFirstBySourceModelIdAndStatusNot(ptId, "RETIRED").orElseThrow();
         createdModels.add(onnx.getId());
         assertEquals("onnx", onnx.getFormat());
@@ -423,10 +445,16 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         Map<String, Object> validatePayload = captureRpc(AiModelService.ACTION_VALIDATE, ArgumentCaptor.forClass(String.class));
         assertEquals(onnx.getId().toString(), validatePayload.get("model_id"));
 
-        assertTrue(reply(onnx.getId(), true, validation(EDGE_A, "detect", List.of("person"), 640, onnxSha), null, null));
+        // Edge gửi imgsz dạng [w, h] (w = h): nhận, lưu số nguyên
+        Map<String, Object> validated = validation(EDGE_A, "detect", List.of("person"), 640, onnxSha);
+        validated.put("imgsz", List.of(640, 640));
+        assertTrue(reply(onnx.getId(), true, validated, null, null));
         assertEquals("VALIDATED", model(onnx.getId()).getStatus());
+        assertEquals(640, model(onnx.getId()).getImgsz());
+        assertEquals("CONVERTED", model(ptId).getStatus());
 
         JsonNode ptDetail = json(call(get(BASE + "/models/" + ptId), admin, null)).path("data");
+        assertEquals("CONVERTED", ptDetail.path("status").asText());
         assertEquals(onnx.getId().toString(), ptDetail.path("convertedModelId").asText());
         // .pt đã có bản .onnx: kiểm tra lại -> 409 kèm id bản .onnx
         MvcResult again = call(post(BASE + "/models/" + ptId + "/revalidate"), admin, null);
@@ -476,6 +504,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         AiModel pt = model(ptId);
         assertEquals("REJECTED", pt.getStatus());
         assertTrue(pt.getRejectReason().contains("Không thấy file .onnx"), pt.getRejectReason());
+        assertEquals(AiModelService.CHECK_FAILED, pt.getLastCheckStatus());
         assertEquals(1, audit("REJECT", ptId));
     }
 
@@ -523,7 +552,18 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         AiModel rejected = model(failed);
         assertEquals("REJECTED", rejected.getStatus());
         assertTrue(rejected.getRejectReason().contains("onnxruntime không mở được file"), rejected.getRejectReason());
+        assertEquals(AiModelService.CHECK_FAILED, rejected.getLastCheckStatus());
+        assertEquals(rejected.getRejectReason(), rejected.getLastCheckMessage());
         assertEquals(1, audit("REJECT", failed));
+
+        // imgsz [w, h] không vuông -> REJECTED nêu rõ
+        byte[] rect = randomBytes(300);
+        UUID rectId = uploadOk("rect.onnx", rect);
+        Map<String, Object> rectData = validation(EDGE_A, "detect", List.of("person"), 640, sha256(rect));
+        rectData.put("imgsz", List.of(640, 480));
+        assertTrue(reply(rectId, true, rectData, null, null));
+        assertEquals("REJECTED", model(rectId).getStatus());
+        assertTrue(model(rectId).getRejectReason().contains("không vuông"), model(rectId).getRejectReason());
 
         UUID silent = uploadOk("silent.onnx", randomBytes(300));
         String corr = model(silent).getRpcCorrelationId();
@@ -535,6 +575,8 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals("REJECTED", timedOut.getStatus());
         assertTrue(timedOut.getRejectReason().contains("không phản hồi"), timedOut.getRejectReason());
         assertNull(timedOut.getRpcCorrelationId());
+        assertEquals(AiModelService.CHECK_FAILED, timedOut.getLastCheckStatus());
+        assertEquals(EDGE_A, timedOut.getLastCheckEdgeId());
         assertEquals(1, audit("REJECT", silent));
         assertFalse(aiModelService.handleRpcReply(EdgeRpcReplyDto.builder().correlationId(corr).success(true)
                 .data(validation(EDGE_A, "detect", List.of("person"), 640, null)).build()));
@@ -727,5 +769,173 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals(EDGE_B, json(ok).path("data").path("targetEdgeId").asText());
         assertEquals("VALIDATING", model(id).getStatus());
         verify(edgeMqttControlService, times(1)).publishRpcRequest(eq(AiModelService.ACTION_VALIDATE), anyMap(), anyString());
+    }
+
+    // ------------------------------------------------------------------ kiểm lại model đang dùng
+
+    private int activateModel(UUID modelId) throws Exception {
+        int base = aiProfileService.getActive().getVersionNo();
+        MvcResult created = call(post(BASE + "/versions"), admin, versionBody(base, modelId,
+                List.of(policy("person", "EVALUATE_ACCESS"))));
+        assertEquals(201, created.getResponse().getStatus(), body(created));
+        assertEquals(modelId, aiProfileService.getActive().getModel().getId());
+        return json(created).path("data").path("versionNo").asInt();
+    }
+
+    @Test
+    @DisplayName("Kiểm lại model version ACTIVE đang dùng: vẫn gửi VALIDATE_MODEL, status giữ VALIDATED; lỗi / quá hạn -> chỉ last_check FAILED; đạt -> PASSED")
+    void revalidateActiveModel_keepsStatus() throws Exception {
+        byte[] content = randomBytes(520);
+        UUID id = uploadOk("active.onnx", content);
+        assertTrue(reply(id, true, validation(EDGE_A, "detect", List.of("person", "car"), 640, sha256(content)), null, null));
+        activateModel(id);
+
+        clearInvocations(edgeMqttControlService);
+        MvcResult re = call(post(BASE + "/models/" + id + "/revalidate"), admin, null);
+        assertEquals(200, re.getResponse().getStatus(), body(re));
+        assertEquals("VALIDATED", json(re).path("data").path("model").path("status").asText());
+        assertTrue(json(re).path("data").path("model").path("rpcPending").asBoolean());
+        verify(edgeMqttControlService, times(1)).publishRpcRequest(eq(AiModelService.ACTION_VALIDATE), anyMap(), anyString());
+        assertEquals("VALIDATED", model(id).getStatus());
+        MvcResult busy = call(post(BASE + "/models/" + id + "/revalidate"), admin, null);
+        assertEquals(409, busy.getResponse().getStatus(), body(busy));
+        assertEquals("AI_MODEL_BUSY", json(busy).path("errorCode").asText());
+
+        // Edge báo lỗi: status giữ VALIDATED, metadata giữ nguyên, last_check FAILED
+        assertTrue(reply(id, false, Map.of("edge_id", EDGE_A), "ERR_MODEL_LOAD", "onnxruntime lỗi khi kiểm lại"));
+        AiModel failed = model(id);
+        assertEquals("VALIDATED", failed.getStatus());
+        assertNull(failed.getRejectReason());
+        assertNull(failed.getRpcCorrelationId());
+        assertEquals(List.of("person", "car"), failed.getClassNames());
+        assertEquals(AiModelService.CHECK_FAILED, failed.getLastCheckStatus());
+        assertTrue(failed.getLastCheckMessage().contains("onnxruntime lỗi khi kiểm lại"), failed.getLastCheckMessage());
+        JsonNode detail = json(call(get(BASE + "/models/" + id), admin, null)).path("data");
+        assertEquals("VALIDATED", detail.path("status").asText());
+        assertEquals("FAILED", detail.path("lastCheckStatus").asText());
+        assertTrue(detail.path("usedByActiveVersion").asBoolean());
+        assertEquals(id, aiProfileService.getActive().getModel().getId());
+
+        // Kiểm lại quá hạn: vẫn giữ VALIDATED
+        assertEquals(200, call(post(BASE + "/models/" + id + "/revalidate"), admin, null).getResponse().getStatus());
+        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_CONVERT_TIMEOUT_SECONDS);
+        assertTrue(aiModelService.expireTimedOut(OffsetDateTime.now().plusSeconds(timeout + 1L)) >= 1);
+        AiModel timedOut = model(id);
+        assertEquals("VALIDATED", timedOut.getStatus());
+        assertNull(timedOut.getRpcCorrelationId());
+        assertEquals(AiModelService.CHECK_FAILED, timedOut.getLastCheckStatus());
+        assertTrue(timedOut.getLastCheckMessage().contains("không phản hồi"), timedOut.getLastCheckMessage());
+
+        // Kiểm lại đạt -> PASSED
+        assertEquals(200, call(post(BASE + "/models/" + id + "/revalidate"), admin, null).getResponse().getStatus());
+        assertTrue(reply(id, true, validation(EDGE_A, "detect", List.of("person", "car"), 640, sha256(content)), null, null));
+        AiModel passed = model(id);
+        assertEquals("VALIDATED", passed.getStatus());
+        assertEquals(AiModelService.CHECK_PASSED, passed.getLastCheckStatus());
+        assertEquals(EDGE_A, passed.getLastCheckEdgeId());
+    }
+
+    @Test
+    @DisplayName("Kiểm lại model VALIDATED không được version ACTIVE dùng: status đổi như cũ (VALIDATING -> REJECTED, last_check FAILED)")
+    void revalidateInactiveModel_changesStatus() throws Exception {
+        UUID id = uploadValidated(List.of("person"), 640);
+        assertFalse(id.equals(aiProfileService.getActive().getModel().getId()));
+        MvcResult re = call(post(BASE + "/models/" + id + "/revalidate"), admin, null);
+        assertEquals(200, re.getResponse().getStatus(), body(re));
+        assertEquals("VALIDATING", model(id).getStatus());
+        assertTrue(reply(id, false, Map.of("edge_id", EDGE_A), "ERR_MODEL_LOAD", "file hỏng"));
+        AiModel m = model(id);
+        assertEquals("REJECTED", m.getStatus());
+        assertEquals(AiModelService.CHECK_FAILED, m.getLastCheckStatus());
+        assertTrue(m.getRejectReason().contains("file hỏng"), m.getRejectReason());
+    }
+
+    // ------------------------------------------------------------------ race xoá model vs tạo version
+
+    @Test
+    @DisplayName("Race: tạo version giữ khoá dòng model -> xoá đồng thời phải chờ rồi 409 AI_MODEL_IN_USE; xoá giữ khoá trước -> tạo version chờ rồi 400 AI_MODEL_RETIRED")
+    void deleteVsCreateVersion_race() throws Exception {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // 1. Tạo version trước (chưa commit), xoá chạy sau
+            UUID used = uploadValidated(List.of("person"), 640);
+            int base = aiProfileService.getActive().getVersionNo();
+            CountDownLatch versionCreated = new CountDownLatch(1);
+            CountDownLatch commitVersion = new CountDownLatch(1);
+            Future<Integer> creator = pool.submit(() -> tx.execute(status -> {
+                int no = aiProfileService.createVersion(new AiProfileCreateVersionRequest(base, Map.of(), PASSWORD,
+                        "Kiểm thử race xoá model và tạo version", used, List.of(policy("person", "EVALUATE_ACCESS"))),
+                        admin.getEmail()).versionNo();
+                versionCreated.countDown();
+                await(commitVersion);
+                return no;
+            }));
+            assertTrue(versionCreated.await(20, TimeUnit.SECONDS));
+            Future<?> deleter = pool.submit(() -> aiModelService.delete(used, admin.getEmail()));
+            Thread.sleep(1000);
+            assertFalse(deleter.isDone(), "Xoá phải chờ khoá dòng ai_models của luồng tạo version");
+            commitVersion.countDown();
+            assertTrue(creator.get(20, TimeUnit.SECONDS) > base);
+            AiProfileException inUse = cause(deleter);
+            assertEquals(AiProfileException.MODEL_IN_USE, inUse.getErrorCode());
+            assertEquals("VALIDATED", model(used).getStatus());
+            assertEquals(used, aiProfileService.getActive().getModel().getId());
+
+            // Tuần tự: xoá model đang được version mới tham chiếu -> 409
+            MvcResult inUseHttp = call(delete(BASE + "/models/" + used), admin, null);
+            assertEquals(409, inUseHttp.getResponse().getStatus(), body(inUseHttp));
+            assertEquals("AI_MODEL_IN_USE", json(inUseHttp).path("errorCode").asText());
+
+            // 2. Xoá trước (chưa commit), tạo version chạy sau
+            UUID unused = uploadValidated(List.of("person"), 640);
+            int base2 = aiProfileService.getActive().getVersionNo();
+            CountDownLatch deleted = new CountDownLatch(1);
+            CountDownLatch commitDelete = new CountDownLatch(1);
+            Future<?> deleter2 = pool.submit(() -> tx.execute(status -> {
+                aiModelService.delete(unused, admin.getEmail());
+                deleted.countDown();
+                await(commitDelete);
+                return null;
+            }));
+            assertTrue(deleted.await(20, TimeUnit.SECONDS));
+            Future<?> creator2 = pool.submit(() -> aiProfileService.createVersion(new AiProfileCreateVersionRequest(base2,
+                    Map.of(), PASSWORD, "Kiểm thử race tạo version với model đang bị xoá", unused,
+                    List.of(policy("person", "EVALUATE_ACCESS"))), admin.getEmail()));
+            Thread.sleep(1000);
+            assertFalse(creator2.isDone(), "Tạo version phải chờ khoá dòng ai_models của luồng xoá");
+            commitDelete.countDown();
+            deleter2.get(20, TimeUnit.SECONDS);
+            AiProfileException retired = cause(creator2);
+            assertEquals(AiProfileException.MODEL_RETIRED, retired.getErrorCode());
+            assertEquals("RETIRED", model(unused).getStatus());
+            assertEquals(base2, aiProfileService.getActive().getVersionNo());
+
+            // Tuần tự: tạo version với model đã RETIRED -> 400 AI_MODEL_RETIRED, data.modelId
+            MvcResult retiredHttp = call(post(BASE + "/versions"), admin, versionBody(base2, unused,
+                    List.of(policy("person", "EVALUATE_ACCESS"))));
+            assertEquals(400, retiredHttp.getResponse().getStatus(), body(retiredHttp));
+            assertEquals("AI_MODEL_RETIRED", json(retiredHttp).path("errorCode").asText());
+            assertTrue(json(retiredHttp).path("data").path("modelId").asText().contains("đã bị xoá"), body(retiredHttp));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(20, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Hết thời gian chờ latch");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static AiProfileException cause(Future<?> future) {
+        ExecutionException e = assertThrows(ExecutionException.class, () -> future.get(20, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof AiProfileException, String.valueOf(e.getCause()));
+        return (AiProfileException) e.getCause();
     }
 }

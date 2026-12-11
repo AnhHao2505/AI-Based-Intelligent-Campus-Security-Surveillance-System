@@ -35,6 +35,8 @@ icss:
     guest-visit-tick-cron: "-"
     # Job kiểm AI Profile áp dụng thất bại (AiProfileRuntimeService): test gọi thẳng checkApplyFailures(now)
     ai-profile-apply-check-cron: "-"
+    # Job model AI chờ edge quá hạn (AiModelService): test gọi thẳng expireTimedOut(now)
+    ai-model-rpc-timeout-cron: "-"
     # Job dọn nhật ký ra vào (AccessLogRetentionService)
     access-log-retention-cron: "-"
     # Job dọn video quá hạn / file mồ côi (RecordingRetentionService): test gọi thẳng purge(now)

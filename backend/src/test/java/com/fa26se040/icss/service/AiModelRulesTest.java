@@ -56,7 +56,7 @@ class AiModelRulesTest {
     }
 
     @Test
-    @DisplayName("class_names nhận list hoặc map {chỉ số: tên} (sắp theo chỉ số); imgsz nhận số hoặc [h, w]; sai -> null")
+    @DisplayName("class_names nhận list hoặc map {chỉ số: tên} (sắp theo chỉ số); imgsz nhận số hoặc [w, h] với w = h; sai -> null")
     void parseEdgeMetadata() {
         assertEquals(List.of("person", "car"), AiModelService.classNamesOf(List.of("person", "car")));
         assertEquals(List.of("person", "bicycle", "car"),
@@ -64,10 +64,30 @@ class AiModelRulesTest {
         assertNull(AiModelService.classNamesOf("person"));
         assertEquals(640, AiModelService.imgszOf(640));
         assertEquals(640, AiModelService.imgszOf("640"));
-        assertEquals(640, AiModelService.imgszOf(List.of(480, 640)));
+        assertEquals(640, AiModelService.imgszOf(List.of(640, 640)));
+        assertEquals(320, AiModelService.imgszOf(List.of("320", 320.0)));
+        assertNull(AiModelService.imgszOf(List.of(480, 640)));
+        assertNull(AiModelService.imgszOf(List.of(640)));
+        assertNull(AiModelService.imgszOf(List.of(640, 640, 3)));
         assertNull(AiModelService.imgszOf(0));
         assertNull(AiModelService.imgszOf(320.5));
         assertNull(AiModelService.imgszOf(List.of(640, "x")));
+        assertTrue(AiModelService.imgszProblem(List.of(480, 640)).contains("không vuông"));
+        assertTrue(AiModelService.imgszProblem(null).contains("không báo"));
+        assertTrue(AiModelService.imgszProblem(List.of(640, "x")).contains("không hợp lệ"));
+
+        // Reply VALIDATE_MODEL: imgsz [w, h] vuông -> đạt, lưu số nguyên; không vuông -> lỗi nêu rõ
+        Map<String, Object> square = new LinkedHashMap<>();
+        square.put("task", "detect");
+        square.put("class_names", List.of("person"));
+        square.put("imgsz", List.of(320, 320));
+        AiModelService.ValidationResult ok = AiModelService.evaluateValidation("edge-1", true, null, null, square, null);
+        assertTrue(ok.problems().isEmpty(), ok.problems().toString());
+        assertEquals(320, ok.imgsz());
+        square.put("imgsz", List.of(640, 480));
+        AiModelService.ValidationResult bad = AiModelService.evaluateValidation("edge-1", true, null, null, square, null);
+        assertNull(bad.imgsz());
+        assertTrue(bad.problems().stream().anyMatch(x -> x.contains("không vuông")), bad.problems().toString());
         assertEquals("onnx", AiModelService.extensionOf("dir/My.Model.ONNX"));
         assertEquals("", AiModelService.extensionOf("model"));
     }

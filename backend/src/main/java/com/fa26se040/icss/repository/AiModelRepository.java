@@ -8,7 +8,6 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,9 +25,8 @@ public interface AiModelRepository extends JpaRepository<AiModel, UUID> {
     /** Bản .onnx còn dùng chuyển từ model .pt này. */
     Optional<AiModel> findFirstBySourceModelIdAndStatusNot(UUID sourceModelId, String status);
 
-    /** Lệnh RPC quá hạn: đang CONVERTING / VALIDATING, gửi trước mốc cutoff. */
-    List<AiModel> findByStatusInAndRpcCorrelationIdIsNotNullAndRpcSentAtBefore(Collection<String> statuses,
-                                                                               OffsetDateTime cutoff);
+    /** Lệnh RPC quá hạn (CONVERTING / VALIDATING, hoặc kiểm lại model version ACTIVE đang dùng), gửi trước mốc cutoff. */
+    List<AiModel> findByRpcCorrelationIdIsNotNullAndRpcSentAtBefore(OffsetDateTime cutoff);
 
     /**
      * Giành quyền xử lý kết quả của một lệnh RPC (reply MQTT, API nội bộ, job quá hạn, xoá): xoá rpc_correlation_id có
@@ -39,4 +37,25 @@ public interface AiModelRepository extends JpaRepository<AiModel, UUID> {
     @Query(value = "UPDATE ai_models SET rpc_correlation_id = NULL, updated_at = now() "
             + "WHERE id = :id AND rpc_correlation_id = :correlationId AND status = :status", nativeQuery = true)
     int claimRpcResult(@Param("id") UUID id, @Param("correlationId") String correlationId, @Param("status") String status);
+
+    /**
+     * Xoá model (BR-AIM-06), bước 1: chuyển RETIRED có điều kiện (không BUILT_IN, chưa RETIRED) và giữ khoá dòng tới hết
+     * transaction. Bước 2 (service) đếm version trỏ tới model bằng câu lệnh mới, thấy cả version vừa commit; còn version thì
+     * ném 409 để rollback. Cặp với {@link #lockUsableForVersion}: hai luồng cùng UPDATE dòng ai_models nên chạy tuần tự.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE ai_models SET status = 'RETIRED', rpc_correlation_id = NULL, rpc_edge_id = NULL, "
+            + "rpc_sent_at = NULL, updated_at = now() "
+            + "WHERE id = :id AND status NOT IN ('BUILT_IN', 'RETIRED')", nativeQuery = true)
+    int retireIfDeletable(@Param("id") UUID id);
+
+    /**
+     * Tạo version trỏ tới model: khoá dòng model bằng UPDATE có điều kiện (còn VALIDATED / BUILT_IN) tới hết transaction.
+     * 0 dòng = model đã bị xoá / đổi trạng thái (kể cả khi luồng xoá vừa commit trước) -> không tạo version.
+     * Không clear persistence context: createVersion còn giữ version ACTIVE đã nạp.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(value = "UPDATE ai_models SET updated_at = now() "
+            + "WHERE id = :id AND status IN ('VALIDATED', 'BUILT_IN')", nativeQuery = true)
+    int lockUsableForVersion(@Param("id") UUID id);
 }

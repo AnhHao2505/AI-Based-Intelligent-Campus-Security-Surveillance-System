@@ -23,7 +23,8 @@ import java.util.UUID;
 /**
  * V169 (G4 P1): model AI (file pt / onnx) dùng trong AI Profile. P1 chỉ có model dựng sẵn yolo26n.
  * V178 (G4 P2+P3): ADMIN tải .onnx / .pt lên; trạng thái theo {@link com.fa26se040.icss.enums.AiModelStatus}. imgsz / task
- * NULL cho tới khi edge kiểm tra xong. rpc_*: lệnh RPC đang chờ edge trả lời (NULL = không chờ).
+ * NULL cho tới khi edge kiểm tra xong. rpc_*: lệnh RPC đang chờ edge trả lời (NULL = không chờ). last_check_*: kết quả lần
+ * chuyển đổi / kiểm tra gần nhất (kiểm lại model version ACTIVE đang dùng chỉ ghi các cột này, không đổi status).
  */
 @Entity
 @Table(name = "ai_models")
@@ -68,7 +69,7 @@ public class AiModel {
     @Column(name = "ultralytics_version", length = 30)
     private String ultralyticsVersion;
 
-    /** BUILT_IN | UPLOADED | CONVERTING | VALIDATING | VALIDATED | REJECTED | RETIRED (AiModelStatus) */
+    /** BUILT_IN | UPLOADED | CONVERTING | CONVERTED | VALIDATING | VALIDATED | REJECTED | RETIRED (AiModelStatus) */
     @Column(name = "status", length = 20, nullable = false)
     private String status;
 
@@ -109,6 +110,19 @@ public class AiModel {
 
     @Column(name = "rpc_sent_at")
     private OffsetDateTime rpcSentAt;
+
+    /** V178: PASSED | FAILED - kết quả lần chuyển đổi / kiểm tra gần nhất (NULL = chưa kiểm lần nào). */
+    @Column(name = "last_check_status", length = 20)
+    private String lastCheckStatus;
+
+    @Column(name = "last_check_message", columnDefinition = "TEXT")
+    private String lastCheckMessage;
+
+    @Column(name = "last_check_edge_id", length = 100)
+    private String lastCheckEdgeId;
+
+    @Column(name = "last_check_at")
+    private OffsetDateTime lastCheckAt;
 
     @PrePersist
     void onCreate() {

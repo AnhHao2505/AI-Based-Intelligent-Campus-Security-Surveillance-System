@@ -1,13 +1,15 @@
 -- ============================================================================
 -- V178 (G4 P2+P3): ADMIN tải model YOLO (.onnx / .pt) lên và đổi model qua AI Profile version
 --   1. Hai tham số mới (nhóm AI_CONFIG, chỉ Backend đọc mỗi request / mỗi lượt job, không gửi xuống AI):
---      AI_MODEL_MAX_UPLOAD_MB            dung lượng tối đa một file model (giới hạn cứng multipart là 1000MB)
+--      AI_MODEL_MAX_UPLOAD_MB            dung lượng tối đa một file model (10-500 MB; giới hạn cứng multipart 500MB)
 --      AI_MODEL_CONVERT_TIMEOUT_SECONDS  thời gian chờ edge chuyển .pt -> .onnx / kiểm tra model, quá thì REJECTED
 --   2. ai_models thêm cột:
 --      note, validated_by_edge_id, infer_ms (ms chạy 1 khung lúc kiểm tra), source_model_id (bản .onnx chuyển từ .pt nào),
 --      updated_at; rpc_correlation_id / rpc_edge_id / rpc_sent_at: lệnh RPC đang chờ edge trả lời (NULL = không chờ).
 --      imgsz / task bỏ NOT NULL: model vừa tải lên chưa biết, edge báo lại khi kiểm tra (CHECK imgsz > 0 vẫn giữ).
---      Trạng thái thêm VALIDATING.
+--      last_check_status / message / edge_id / at: kết quả lần kiểm (chuyển đổi / kiểm tra) gần nhất, ghi mọi lần kể cả
+--      lần đầu. Kiểm lại model version ACTIVE đang dùng chỉ ghi các cột này, không đổi status.
+--      Trạng thái thêm VALIDATING và CONVERTED (file .pt đã chuyển xong, bản chạy được là dòng .onnx có source_model_id).
 --   3. Không cho hai model còn dùng (khác RETIRED) cùng sha256 (BR-AIM-02).
 --   4. Cặp audit AI_MODEL (module SYSTEM_CONFIG, chỉ ADMIN đọc - V112).
 -- Bucket MinIO riêng tư "ai-models" do Backend tạo lúc khởi động (AiModelStorageService), không có trong migration.
@@ -29,7 +31,7 @@ INSERT INTO system_configurations (
     '200',
     'INTEGER',
     10,
-    1000,
+    500,
     'MB',
     'AI_CONFIG',
     19,
@@ -59,7 +61,11 @@ ALTER TABLE ai_models
     ADD COLUMN IF NOT EXISTS updated_at           TIMESTAMPTZ      NULL,
     ADD COLUMN IF NOT EXISTS rpc_correlation_id   VARCHAR(64)      NULL,
     ADD COLUMN IF NOT EXISTS rpc_edge_id          VARCHAR(100)     NULL,
-    ADD COLUMN IF NOT EXISTS rpc_sent_at          TIMESTAMPTZ      NULL;
+    ADD COLUMN IF NOT EXISTS rpc_sent_at          TIMESTAMPTZ      NULL,
+    ADD COLUMN IF NOT EXISTS last_check_status    VARCHAR(20)      NULL,
+    ADD COLUMN IF NOT EXISTS last_check_message   TEXT             NULL,
+    ADD COLUMN IF NOT EXISTS last_check_edge_id   VARCHAR(100)     NULL,
+    ADD COLUMN IF NOT EXISTS last_check_at        TIMESTAMPTZ      NULL;
 
 ALTER TABLE ai_models
     ALTER COLUMN imgsz DROP NOT NULL,
@@ -68,10 +74,11 @@ ALTER TABLE ai_models
 ALTER TABLE ai_models
     DROP CONSTRAINT IF EXISTS chk_ai_models_status,
     ADD CONSTRAINT chk_ai_models_status CHECK (status IN (
-        'BUILT_IN', 'UPLOADED', 'CONVERTING', 'VALIDATING', 'VALIDATED', 'REJECTED', 'RETIRED'));
+        'BUILT_IN', 'UPLOADED', 'CONVERTING', 'CONVERTED', 'VALIDATING', 'VALIDATED', 'REJECTED', 'RETIRED'));
 
 ALTER TABLE ai_models
-    ADD CONSTRAINT chk_ai_models_infer_ms CHECK (infer_ms IS NULL OR infer_ms >= 0);
+    ADD CONSTRAINT chk_ai_models_infer_ms CHECK (infer_ms IS NULL OR infer_ms >= 0),
+    ADD CONSTRAINT chk_ai_models_last_check_status CHECK (last_check_status IS NULL OR last_check_status IN ('PASSED', 'FAILED'));
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_models_sha256_live
     ON ai_models (sha256) WHERE sha256 IS NOT NULL AND status <> 'RETIRED';

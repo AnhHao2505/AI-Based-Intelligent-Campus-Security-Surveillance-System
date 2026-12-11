@@ -65,8 +65,13 @@ import java.util.regex.Pattern;
  *   reply sau khi job quá hạn đã xử lý bị bỏ qua.</li>
  *   <li>BR-AIM-07: task khác detect hoặc class_names không có person -> REJECTED.</li>
  *   <li>Quá AI_MODEL_CONVERT_TIMEOUT_SECONDS không có kết quả -> REJECTED "Edge không phản hồi".</li>
- *   <li>.pt chuyển xong: tạo model .onnx mới (source_model_id = file .pt), gửi VALIDATE_MODEL cho bản .onnx; file .pt về
- *   UPLOADED (file gốc, không chạy trực tiếp).</li>
+ *   <li>.pt chuyển xong: tạo model .onnx mới (source_model_id = file .pt), gửi VALIDATE_MODEL cho bản .onnx; file .pt sang
+ *   CONVERTED (file gốc, không chạy trực tiếp; convertedModelId trỏ tới bản .onnx).</li>
+ *   <li>Mọi lần chuyển đổi / kiểm tra ghi last_check_* (PASSED / FAILED, câu kết quả, edge, lúc nào). Kiểm lại model mà
+ *   version ACTIVE đang dùng: gửi VALIDATE_MODEL nhưng KHÔNG đổi status (chỉ ghi last_check_*), để version đang chạy không
+ *   trỏ tới model REJECTED.</li>
+ *   <li>Xoá vs tạo version: cả hai UPDATE có điều kiện dòng ai_models ({@code retireIfDeletable} / {@code lockUsableForVersion})
+ *   nên chạy tuần tự; xoá đếm version sau khi giữ khoá dòng.</li>
  * </ul>
  */
 @Slf4j
@@ -92,7 +97,10 @@ public class AiModelService {
     private static final int NOTE_MAX = 500;
     private static final int REASON_MAX = 2000;
     private static final Pattern SHA256_HEX = Pattern.compile("^[0-9a-f]{64}$");
+    /** Trạng thái chờ edge khi lệnh đổi status; lệnh kiểm lại model version ACTIVE đang dùng giữ nguyên status. */
     private static final List<String> PENDING_STATUSES = List.of(AiModelStatus.CONVERTING.name(), AiModelStatus.VALIDATING.name());
+    public static final String CHECK_PASSED = "PASSED";
+    public static final String CHECK_FAILED = "FAILED";
 
     private final AiModelRepository modelRepository;
     private final AiProfileVersionRepository versionRepository;
@@ -153,7 +161,7 @@ public class AiModelService {
     // ------------------------------------------------------------------ tải lên
 
     /**
-     * Kiểm file, tính sha256, lưu MinIO (ngoài transaction: file tới 1000MB không giữ kết nối DB), rồi ghi DB + audit +
+     * Kiểm file, tính sha256, lưu MinIO (ngoài transaction: file tới 500MB không giữ kết nối DB), rồi ghi DB + audit +
      * gửi lệnh cho edge trong một transaction.
      */
     public AiModelActionResponse upload(MultipartFile file, String name, String note, String actorEmail) {
@@ -206,7 +214,7 @@ public class AiModelService {
                         .note(modelNote)
                         .uploadedBy(actor.getId())
                         .build());
-                Dispatch dispatch = prepareDispatch(model, null);
+                Dispatch dispatch = prepareDispatch(model, null, false);
                 auditService.record(AuditTargetType.AI_MODEL, AuditAction.UPLOAD, model.getId().toString(), null, null,
                         null, snapshot(model, dispatch.edgeId()), modelNote, AuditActor.user(actor));
                 log.info("[AI MODEL] {} tải lên model [{}] ({}, {} byte, sha256 {}), lệnh edge: {}", actor.getUserCode(),
@@ -226,31 +234,36 @@ public class AiModelService {
 
     // ------------------------------------------------------------------ xoá / kiểm tra lại
 
-    /** BUILT_IN không xoá; còn version trỏ tới -> 409 (BR-AIM-06); còn lại: RETIRED, audit, xoá file MinIO sau commit. */
+    /**
+     * BUILT_IN không xoá; còn version trỏ tới -> 409 (BR-AIM-06); còn lại: RETIRED, audit, xoá file MinIO sau commit.
+     * Chống race với tạo version (cùng kiểu MF3): UPDATE có điều kiện sang RETIRED trước (giữ khoá dòng ai_models), rồi mới
+     * đếm version bằng câu lệnh mới. Version tạo đồng thời đã khoá dòng trước thì UPDATE này chờ nó commit và lần đếm thấy
+     * version đó -> 409, rollback; xoá khoá trước thì luồng tạo version thấy RETIRED và từ chối.
+     */
     @Transactional
     public AiModelDetailResponse delete(UUID id, String actorEmail) {
         User actor = userRepository.findByEmail(actorEmail)
                 .orElseThrow(() -> new UnauthorizedException("Không tìm thấy thông tin người dùng: " + actorEmail));
         AiModel model = find(id);
-        if (AiModelStatus.BUILT_IN.is(model.getStatus())) {
-            throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.MODEL_BUILT_IN,
-                    "Không xoá được model dựng sẵn " + model.getName());
-        }
-        if (AiModelStatus.RETIRED.is(model.getStatus())) {
+        AiModelAuditSnapshot before = snapshot(model, model.getRpcEdgeId());
+        String objectKey = model.getFileObjectKey();
+        if (modelRepository.retireIfDeletable(id) != 1) {
+            AiModel current = find(id);
+            if (AiModelStatus.BUILT_IN.is(current.getStatus())) {
+                throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.MODEL_BUILT_IN,
+                        "Không xoá được model dựng sẵn " + current.getName());
+            }
             throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.MODEL_RETIRED,
-                    "Model " + model.getName() + " đã bị xoá trước đó");
+                    "Model " + current.getName() + " đã bị xoá trước đó");
         }
         long versions = versionRepository.countByModel_Id(id);
         if (versions > 0) {
+            // Ném lỗi -> rollback UPDATE RETIRED ở trên.
             throw new AiProfileException(HttpStatus.CONFLICT, AiProfileException.MODEL_IN_USE,
                     "Model " + model.getName() + " đang được " + versions + " version AI Profile sử dụng nên không xoá được"
                             + " (lịch sử version phải khôi phục được về model này)");
         }
-        AiModelAuditSnapshot before = snapshot(model, model.getRpcEdgeId());
-        String objectKey = model.getFileObjectKey();
-        model.setStatus(AiModelStatus.RETIRED.name());
-        clearRpc(model);
-        modelRepository.save(model);
+        model = find(id);
         auditService.record(AuditTargetType.AI_MODEL, AuditAction.DELETE, id.toString(), null, null,
                 before, snapshot(model, null), null, AuditActor.user(actor));
         log.info("[AI MODEL] {} xoá model [{}] ({})", actor.getUserCode(), model.getName(), id);
@@ -258,7 +271,10 @@ public class AiModelService {
         return detailOf(model);
     }
 
-    /** Gửi lại lệnh chuyển đổi (.pt) / kiểm tra (.onnx). Không có edge trực tuyến -> 503, trạng thái giữ nguyên. */
+    /**
+     * Gửi lại lệnh chuyển đổi (.pt) / kiểm tra (.onnx). Không có edge trực tuyến -> 503, trạng thái giữ nguyên.
+     * Model version ACTIVE đang dùng: vẫn gửi VALIDATE_MODEL nhưng không đổi status, kết quả chỉ ghi last_check_*.
+     */
     @Transactional
     public AiModelActionResponse revalidate(UUID id) {
         AiModel model = find(id);
@@ -270,7 +286,7 @@ public class AiModelService {
             throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.MODEL_RETIRED,
                     "Model " + model.getName() + " đã bị xoá");
         }
-        if (model.getRpcCorrelationId() != null && PENDING_STATUSES.contains(model.getStatus())) {
+        if (model.getRpcCorrelationId() != null) {
             throw new AiProfileException(HttpStatus.CONFLICT, AiProfileException.MODEL_BUSY,
                     "Model " + model.getName() + " đang chờ edge " + model.getRpcEdgeId() + " xử lý (gửi lúc "
                             + model.getRpcSentAt() + "), vui lòng chờ kết quả");
@@ -283,7 +299,8 @@ public class AiModelService {
                         Map.of("convertedModelId", child.get().getId().toString()));
             }
         }
-        Dispatch dispatch = prepareDispatch(model, null);
+        boolean keepStatus = model.getId().equals(activeModelId());
+        Dispatch dispatch = prepareDispatch(model, null, keepStatus);
         if (!dispatch.sent()) {
             throw noEdgeOnline();
         }
@@ -294,9 +311,10 @@ public class AiModelService {
 
     /**
      * Chọn edge (ưu tiên preferredEdgeId nếu còn trực tuyến), ghi trạng thái chờ + rpc_* và đăng ký publish sau commit.
+     * keepStatus (kiểm lại model version ACTIVE đang dùng): chỉ ghi rpc_*, status / reject_reason giữ nguyên.
      * Chưa kết nối MQTT / không có edge ONLINE -> không đổi gì, trả Dispatch.none().
      */
-    Dispatch prepareDispatch(AiModel model, String preferredEdgeId) {
+    Dispatch prepareDispatch(AiModel model, String preferredEdgeId, boolean keepStatus) {
         if (!edgeMqttControlService.isConnected()) {
             log.warn("[AI MODEL] Chưa kết nối MQTT, chưa gửi lệnh cho model {}", model.getId());
             return Dispatch.none();
@@ -312,11 +330,13 @@ public class AiModelService {
         String correlationId = UUID.randomUUID().toString();
         int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_CONVERT_TIMEOUT_SECONDS);
 
-        model.setStatus(convert ? AiModelStatus.CONVERTING.name() : AiModelStatus.VALIDATING.name());
+        if (!keepStatus) {
+            model.setStatus(convert ? AiModelStatus.CONVERTING.name() : AiModelStatus.VALIDATING.name());
+            model.setRejectReason(null);
+        }
         model.setRpcCorrelationId(correlationId);
         model.setRpcEdgeId(edgeId);
         model.setRpcSentAt(OffsetDateTime.now());
-        model.setRejectReason(null);
         modelRepository.saveAndFlush(model);
 
         Map<String, Object> payload = buildRpcPayload(model, action, edgeId, correlationId, timeout);
@@ -403,9 +423,8 @@ public class AiModelService {
     private boolean applyResult(AiModel model, String correlationId, boolean success, String errorCode, String errorMessage,
                                 Map<String, Object> data, String edgeId) {
         String status = model.getStatus();
-        if (!PENDING_STATUSES.contains(status)) {
-            return false;
-        }
+        // Lệnh còn chờ mà status không phải CONVERTING / VALIDATING = kiểm lại model version ACTIVE đang dùng (giữ status).
+        boolean keepStatus = !PENDING_STATUSES.contains(status);
         if (modelRepository.claimRpcResult(model.getId(), correlationId, status) != 1) {
             log.info("[AI MODEL] Kết quả {} của model {} đã được xử lý trước, bỏ qua", correlationId, model.getId());
             return false;
@@ -417,63 +436,100 @@ public class AiModelService {
         if (AiModelStatus.CONVERTING.is(status)) {
             onConverted(fresh, success, errorCode, errorMessage, data, edgeId, before);
         } else {
-            onValidated(fresh, success, errorCode, errorMessage, data, edgeId, before);
+            onValidated(fresh, success, errorCode, errorMessage, data, edgeId, before, keepStatus);
         }
         return true;
     }
 
-    private void onValidated(AiModel model, boolean success, String errorCode, String errorMessage, Map<String, Object> data,
-                             String edgeId, AiModelAuditSnapshot before) {
-        model.setValidatedByEdgeId(edgeId);
+    /** Metadata edge báo khi kiểm tra + các lỗi (rỗng = đạt). */
+    record ValidationResult(String task, List<String> classNames, Integer imgsz, Double inferMs, String ultralyticsVersion,
+                            List<String> problems) {}
+
+    /** Đọc reply VALIDATE_MODEL: BR-AIM-07, sha256 phải khớp file đã lưu, imgsz bắt buộc (số hoặc [w, h] với w = h). */
+    static ValidationResult evaluateValidation(String edgeId, boolean success, String errorCode, String errorMessage,
+                                               Map<String, Object> data, String expectedSha256) {
         List<String> problems = new ArrayList<>();
         if (!success) {
             problems.add("Edge " + edgeId + " báo lỗi khi kiểm tra model: " + errorText(errorCode, errorMessage));
-        } else {
-            String task = text(data.get("task"));
-            List<String> classNames = classNamesOf(data.get("class_names"));
-            Integer imgsz = imgszOf(data.get("imgsz"));
-            Double inferMs = nonNegativeDouble(data.get("infer_ms"));
-            String ultralytics = text(data.get("ultralytics_version"));
-            String sha = text(data.get("sha256"));
-            if (task != null) {
-                model.setTask(truncate(task, 30));
-            }
-            if (classNames != null) {
-                model.setClassNames(classNames);
-            }
-            if (imgsz != null) {
-                model.setImgsz(imgsz);
-            }
-            if (inferMs != null) {
-                model.setInferMs(inferMs);
-            }
-            if (ultralytics != null) {
-                model.setUltralyticsVersion(truncate(ultralytics, 30));
-            }
-            if (sha != null && !sha.equalsIgnoreCase(model.getSha256())) {
-                problems.add("sha256 của file edge đã kiểm tra khác file đã lưu");
-            }
-            problems.addAll(ruleViolations(task, classNames));
-            if (imgsz == null) {
-                problems.add("Edge không báo kích thước ảnh đầu vào (imgsz)");
-            }
+            return new ValidationResult(null, null, null, null, null, problems);
         }
-        String action;
-        if (problems.isEmpty()) {
+        String task = text(data.get("task"));
+        List<String> classNames = classNamesOf(data.get("class_names"));
+        Object rawImgsz = data.get("imgsz");
+        Integer imgsz = imgszOf(rawImgsz);
+        String sha = text(data.get("sha256"));
+        if (sha != null && !sha.equalsIgnoreCase(expectedSha256)) {
+            problems.add("sha256 của file edge đã kiểm tra khác file đã lưu");
+        }
+        problems.addAll(ruleViolations(task, classNames));
+        if (imgsz == null) {
+            problems.add(imgszProblem(rawImgsz));
+        }
+        return new ValidationResult(task, classNames, imgsz, nonNegativeDouble(data.get("infer_ms")),
+                text(data.get("ultralytics_version")), problems);
+    }
+
+    private void onValidated(AiModel model, boolean success, String errorCode, String errorMessage, Map<String, Object> data,
+                             String edgeId, AiModelAuditSnapshot before, boolean keepStatus) {
+        ValidationResult result = evaluateValidation(edgeId, success, errorCode, errorMessage, data, model.getSha256());
+        boolean passed = result.problems().isEmpty();
+        String problemText = passed ? null : truncate(String.join("; ", result.problems()), REASON_MAX);
+        recordCheck(model, passed, passed ? passedSummary(result) : problemText, edgeId);
+
+        if (keepStatus) {
+            // Kiểm lại model version ACTIVE đang dùng: status, metadata, reject_reason giữ nguyên; chỉ last_check_*.
+            modelRepository.save(model);
+            auditService.record(AuditTargetType.AI_MODEL, passed ? AuditAction.VALIDATE : AuditAction.REJECT,
+                    model.getId().toString(), null, null, before, snapshot(model, edgeId),
+                    "Kiểm lại model version ACTIVE đang dùng (giữ trạng thái " + model.getStatus() + "): "
+                            + model.getLastCheckMessage(), AuditActor.system(AUDIT_SOURCE_EDGE));
+            log.info("[AI MODEL] Kiểm lại model đang dùng [{}] ({}) bởi edge {}: {} - {}", model.getName(), model.getId(),
+                    edgeId, model.getLastCheckStatus(), model.getLastCheckMessage());
+            return;
+        }
+
+        model.setValidatedByEdgeId(edgeId);
+        if (result.task() != null) {
+            model.setTask(truncate(result.task(), 30));
+        }
+        if (result.classNames() != null) {
+            model.setClassNames(result.classNames());
+        }
+        if (result.imgsz() != null) {
+            model.setImgsz(result.imgsz());
+        }
+        if (result.inferMs() != null) {
+            model.setInferMs(result.inferMs());
+        }
+        if (result.ultralyticsVersion() != null) {
+            model.setUltralyticsVersion(truncate(result.ultralyticsVersion(), 30));
+        }
+        if (passed) {
             model.setStatus(AiModelStatus.VALIDATED.name());
             model.setRejectReason(null);
-            action = "VALIDATED";
         } else {
             model.setStatus(AiModelStatus.REJECTED.name());
-            model.setRejectReason(truncate(String.join("; ", problems), REASON_MAX));
-            action = "REJECTED";
+            model.setRejectReason(problemText);
         }
         modelRepository.save(model);
-        auditService.record(AuditTargetType.AI_MODEL, problems.isEmpty() ? AuditAction.VALIDATE : AuditAction.REJECT,
+        auditService.record(AuditTargetType.AI_MODEL, passed ? AuditAction.VALIDATE : AuditAction.REJECT,
                 model.getId().toString(), null, null, before, snapshot(model, edgeId), model.getRejectReason(),
                 AuditActor.system(AUDIT_SOURCE_EDGE));
-        log.info("[AI MODEL] Model [{}] ({}) {} bởi edge {}{}", model.getName(), model.getId(), action, edgeId,
+        log.info("[AI MODEL] Model [{}] ({}) {} bởi edge {}{}", model.getName(), model.getId(), model.getStatus(), edgeId,
                 model.getRejectReason() != null ? ": " + model.getRejectReason() : "");
+    }
+
+    private static String passedSummary(ValidationResult r) {
+        return "Đạt: task " + r.task() + ", " + r.classNames().size() + " lớp, imgsz " + r.imgsz()
+                + (r.inferMs() != null ? ", " + r.inferMs() + " ms/khung" : "");
+    }
+
+    /** Ghi kết quả lần kiểm gần nhất (mọi lần chuyển đổi / kiểm tra, kể cả lần đầu và quá hạn). */
+    private static void recordCheck(AiModel model, boolean passed, String message, String edgeId) {
+        model.setLastCheckStatus(passed ? CHECK_PASSED : CHECK_FAILED);
+        model.setLastCheckMessage(truncate(message, REASON_MAX));
+        model.setLastCheckEdgeId(edgeId);
+        model.setLastCheckAt(OffsetDateTime.now());
     }
 
     /** BR-AIM-07: task phải là detect, class_names phải có person. Trả danh sách câu lỗi (rỗng = đạt). */
@@ -549,10 +605,11 @@ public class AiModelService {
                 .uploadedBy(source.getUploadedBy())
                 .sourceModelId(source.getId())
                 .build());
-        source.setStatus(AiModelStatus.UPLOADED.name());
+        source.setStatus(AiModelStatus.CONVERTED.name());
         source.setRejectReason(null);
+        recordCheck(source, true, "Đã chuyển sang .onnx (sha256 " + sha + ", model " + converted.getId() + ")", edgeId);
         modelRepository.save(source);
-        Dispatch dispatch = prepareDispatch(converted, edgeId);
+        Dispatch dispatch = prepareDispatch(converted, edgeId, false);
         auditService.record(AuditTargetType.AI_MODEL, AuditAction.UPLOAD, converted.getId().toString(), null, null,
                 null, snapshot(converted, dispatch.edgeId()), "Chuyển từ model .pt " + source.getId() + " bởi edge " + edgeId,
                 AuditActor.system(AUDIT_SOURCE_EDGE));
@@ -563,6 +620,7 @@ public class AiModelService {
     private void rejectSource(AiModel source, String reason, String edgeId, AiModelAuditSnapshot before) {
         source.setStatus(AiModelStatus.REJECTED.name());
         source.setRejectReason(truncate(reason, REASON_MAX));
+        recordCheck(source, false, reason, edgeId);
         modelRepository.save(source);
         auditService.record(AuditTargetType.AI_MODEL, AuditAction.REJECT, source.getId().toString(), null, null,
                 before, snapshot(source, edgeId), source.getRejectReason(), AuditActor.system(AUDIT_SOURCE_EDGE));
@@ -582,12 +640,12 @@ public class AiModelService {
 
     /**
      * Lệnh CONVERT / VALIDATE gửi quá AI_MODEL_CONVERT_TIMEOUT_SECONDS (đọc mỗi lượt) chưa có kết quả -> REJECTED
-     * "Edge không phản hồi". Mỗi model một transaction; reply tới cùng lúc thì bên giành được claimRpcResult ghi kết quả.
+     * "Edge không phản hồi" (kiểm lại model version ACTIVE đang dùng: giữ status, chỉ last_check FAILED). Mỗi model một
+     * transaction; reply tới cùng lúc thì bên giành được claimRpcResult ghi kết quả.
      */
     public int expireTimedOut(OffsetDateTime now) {
         int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_CONVERT_TIMEOUT_SECONDS);
-        List<AiModel> overdue = modelRepository.findByStatusInAndRpcCorrelationIdIsNotNullAndRpcSentAtBefore(
-                PENDING_STATUSES, now.minusSeconds(timeout));
+        List<AiModel> overdue = modelRepository.findByRpcCorrelationIdIsNotNullAndRpcSentAtBefore(now.minusSeconds(timeout));
         int rejected = 0;
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         for (AiModel stale : overdue) {
@@ -597,16 +655,24 @@ public class AiModelService {
                 }
                 AiModel model = modelRepository.findById(stale.getId()).orElseThrow();
                 AiModelAuditSnapshot before = snapshot(model, stale.getRpcEdgeId());
-                model.setStatus(AiModelStatus.REJECTED.name());
-                model.setRejectReason("Edge " + stale.getRpcEdgeId() + " không phản hồi sau " + timeout + " s ("
+                boolean keepStatus = !PENDING_STATUSES.contains(stale.getStatus());
+                String reason = "Edge " + stale.getRpcEdgeId() + " không phản hồi sau " + timeout + " s ("
                         + (AiModelStatus.CONVERTING.is(stale.getStatus()) ? "chuyển .pt sang .onnx" : "kiểm tra model")
-                        + "); bấm kiểm tra lại khi thiết bị biên trực tuyến");
+                        + "); bấm kiểm tra lại khi thiết bị biên trực tuyến";
+                recordCheck(model, false, reason, stale.getRpcEdgeId());
+                if (!keepStatus) {
+                    model.setStatus(AiModelStatus.REJECTED.name());
+                    model.setRejectReason(reason);
+                }
                 clearRpc(model);
                 modelRepository.save(model);
                 auditService.record(AuditTargetType.AI_MODEL, AuditAction.REJECT, model.getId().toString(), null, null,
-                        before, snapshot(model, stale.getRpcEdgeId()), model.getRejectReason(),
+                        before, snapshot(model, stale.getRpcEdgeId()),
+                        keepStatus ? "Kiểm lại model version ACTIVE đang dùng (giữ trạng thái " + model.getStatus() + "): "
+                                + reason : reason,
                         AuditActor.system(AUDIT_SOURCE_TIMEOUT));
-                log.warn("[AI MODEL] Model [{}] ({}) REJECTED: {}", model.getName(), model.getId(), model.getRejectReason());
+                log.warn("[AI MODEL] Model [{}] ({}) {}: {}", model.getName(), model.getId(),
+                        keepStatus ? "kiểm lại FAILED, giữ " + model.getStatus() : "REJECTED", reason);
                 return true;
             });
             if (Boolean.TRUE.equals(done)) {
@@ -681,7 +747,8 @@ public class AiModelService {
         return new AiModelDetailResponse(m.getId(), m.getName(), m.getFormat(), m.getSha256(), m.getSizeBytes(), m.getStatus(),
                 m.getTask(), m.getClassNames(), m.getImgsz(), m.getInferMs(), m.getUltralyticsVersion(), m.getRejectReason(),
                 m.getNote(), m.getSourceModelId(), convertedModelId, m.getValidatedByEdgeId(),
-                m.getRpcCorrelationId() != null, m.getRpcEdgeId(), m.getRpcSentAt(), versionCount, active,
+                m.getRpcCorrelationId() != null, m.getRpcEdgeId(), m.getRpcSentAt(), m.getLastCheckStatus(),
+                m.getLastCheckMessage(), m.getLastCheckEdgeId(), m.getLastCheckAt(), versionCount, active,
                 uploader != null ? uploader.getUserCode() : null, uploader != null ? uploader.getFullName() : null,
                 m.getCreatedAt(), m.getUpdatedAt());
     }
@@ -689,7 +756,8 @@ public class AiModelService {
     private static AiModelAuditSnapshot snapshot(AiModel m, String edgeId) {
         return new AiModelAuditSnapshot(m.getId(), m.getName(), m.getFormat(), m.getSha256(), m.getSizeBytes(), m.getStatus(),
                 m.getTask(), m.getClassNames() != null ? List.copyOf(m.getClassNames()) : null, m.getImgsz(), m.getInferMs(),
-                m.getUltralyticsVersion(), m.getRejectReason(), m.getSourceModelId(), edgeId);
+                m.getUltralyticsVersion(), m.getRejectReason(), m.getSourceModelId(), edgeId, m.getLastCheckStatus(),
+                m.getLastCheckMessage());
     }
 
     private static void clearRpc(AiModel m) {
@@ -794,20 +862,38 @@ public class AiModelService {
         return null;
     }
 
-    /** imgsz: số nguyên dương, hoặc [h, w] (lấy cạnh lớn nhất). */
+    /** imgsz: số nguyên dương, hoặc mảng [w, h] hai số nguyên dương bằng nhau (ảnh vuông). Khác -> null. */
     static Integer imgszOf(Object raw) {
         if (raw instanceof Collection<?> c) {
-            Integer max = null;
-            for (Object o : c) {
-                Integer v = positiveInt(o);
-                if (v == null) {
-                    return null;
-                }
-                max = max == null ? v : Math.max(max, v);
+            if (c.size() != 2) {
+                return null;
             }
-            return max;
+            List<Integer> sides = new ArrayList<>();
+            for (Object o : c) {
+                sides.add(positiveInt(o));
+            }
+            Integer w = sides.get(0);
+            Integer h = sides.get(1);
+            return w != null && w.equals(h) ? w : null;
         }
         return positiveInt(raw);
+    }
+
+    /** Câu lỗi khi imgszOf trả null. */
+    static String imgszProblem(Object raw) {
+        if (raw == null) {
+            return "Edge không báo kích thước ảnh đầu vào (imgsz)";
+        }
+        if (raw instanceof Collection<?> c && c.size() == 2) {
+            List<Integer> sides = new ArrayList<>();
+            for (Object o : c) {
+                sides.add(positiveInt(o));
+            }
+            if (sides.get(0) != null && sides.get(1) != null) {
+                return "imgsz " + sides + " không vuông; chỉ nhận ảnh đầu vào vuông (w = h)";
+            }
+        }
+        return "imgsz edge báo không hợp lệ: " + raw + " (cần số nguyên dương hoặc [w, h] với w = h)";
     }
 
     private static Integer positiveInt(Object raw) {

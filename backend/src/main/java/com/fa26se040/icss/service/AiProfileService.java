@@ -307,13 +307,23 @@ public class AiProfileService {
                 request.reason().trim(), null, actor, AuditAction.ACTIVATE, specs);
     }
 
-    /** Model chọn cho version: phải VALIDATED hoặc BUILT_IN và đạt BR-AIM-07 (detect, có person). Sai -> 400. */
+    /**
+     * Model chọn cho version: phải VALIDATED hoặc BUILT_IN và đạt BR-AIM-07 (detect, có person). Sai -> 400.
+     * Chống race với xoá model (cùng kiểu MF3): UPDATE có điều kiện khoá dòng ai_models tới hết transaction; kết quả UPDATE
+     * là nguồn chân lý. Model đã bị xoá (kể cả vừa xoá đồng thời) -> 400 AI_MODEL_RETIRED, data {modelId}.
+     */
     private AiModel resolveVersionModel(UUID modelId) {
+        int locked = aiModelRepository != null ? aiModelRepository.lockUsableForVersion(modelId) : 0;
         AiModel model = aiModelRepository != null ? aiModelRepository.findById(modelId).orElse(null) : null;
         if (model == null) {
             throw modelNotUsable("Không tìm thấy model " + modelId);
         }
-        if (!AiModelStatus.VALIDATED.is(model.getStatus()) && !AiModelStatus.BUILT_IN.is(model.getStatus())) {
+        if (locked != 1 && AiModelStatus.RETIRED.is(model.getStatus())) {
+            String message = "Model " + model.getName() + " đã bị xoá, vui lòng chọn model khác";
+            throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.MODEL_RETIRED, message,
+                    Map.of("modelId", message));
+        }
+        if (locked != 1) {
             throw modelNotUsable("Model " + model.getName() + " đang ở trạng thái " + model.getStatus()
                     + "; chỉ chọn được model đã kiểm tra đạt (VALIDATED) hoặc model dựng sẵn");
         }
