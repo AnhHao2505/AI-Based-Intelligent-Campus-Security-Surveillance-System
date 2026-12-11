@@ -187,7 +187,7 @@ class FrameVisualizer:
         if getattr(p, "liveness_flagged", False):
             return 3
         state = FrameVisualizer._effective_display_state(p)
-        if state in ("UNAUTHORIZED", "INTRUSION", "UNKNOWN"):
+        if state in ("UNAUTHORIZED", "INTRUSION", "UNKNOWN", "SPOOF"):
             return 3
         if state == "VERIFYING":
             return 2
@@ -309,6 +309,9 @@ class FrameVisualizer:
             elif state == "INTRUSION":
                 box_color = (0, 0, 255)  # Đỏ: Đột nhập ngoài giờ
                 label = f"{who} DOT NHAP"
+            elif state == "SPOOF":
+                box_color = (0, 0, 255)  # Đỏ: Giả mạo khuôn mặt (ảnh in)
+                label = f"{id_prefix} SPOOF"
             else:  # UNKNOWN
                 box_color = (0, 0, 255)  # Đỏ: Người lạ trong ROI
                 label = f"{id_prefix} NGUOI LA"

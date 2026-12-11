@@ -467,3 +467,29 @@ def test_overlay_label_for_pending_verification():
     assert _drawn_label(p) == "#7 LAI GAN"
     p = _person("UNKNOWN", pending_since=1.0, pending_code="USER_GA")
     assert _drawn_label(p) == "#7 NGUOI LA"
+
+
+@_with_patches
+def test_enforce_spoof_emits_face_spoof_event_even_in_public_area(*_mocks):
+    from src.pipeline.detection_settings import DetectionSettings
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF, VERDICT_SPOOF, VERDICT_SPOOF])
+    pipeline.face_matcher.is_camera_public.return_value = True
+    pipeline.apply_detection_settings(
+        DetectionSettings(
+            day_enabled=True,
+            night_enabled=True,
+            unknown_alert_enabled=False,
+            liveness_mode="enforce",
+            area_public=True,
+            from_backend=True,
+        )
+    )
+    all_alerts = []
+    for t in (0.0, 0.4, 0.8):
+        _, _, alerts = pipeline.process_frame(FRAME, current_time=t)
+        all_alerts.extend(alerts)
+    spoof_alerts = [a for a in all_alerts if a.event_type == "FACE_SPOOF"]
+    assert len(spoof_alerts) >= 1
+    assert "USER_GA" in spoof_alerts[0].details
+    assert pipeline.analysis_engine.active_tracks[1].security_display_state == "SPOOF"
+    assert all(a.event_type != "UNKNOWN_PERSON" for a in all_alerts)

@@ -5,6 +5,7 @@ export const INCIDENT_EVENT_LABELS = {
 	UNAUTHORIZED_PERSON: "Người không có quyền",
 	PERSON_INTRUSION: "Xâm nhập ngoài giờ",
 	SUSPICIOUS_MOVING_OBJECT: "Vật thể chuyển động bất thường",
+	FACE_SPOOF: "Giả mạo khuôn mặt",
 	UNKNOWN_PERSON: "Người lạ mặt",
 	UNAUTHORIZED_ACCESS: "Truy cập trái phép",
 };

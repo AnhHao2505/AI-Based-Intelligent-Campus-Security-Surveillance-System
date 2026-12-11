@@ -330,6 +330,7 @@ public class IncidentEscalationJob implements SchedulingConfigurer {
                     case "UNKNOWN_PERSON", "UNKNOWN" -> AccessResult.UNKNOWN_PERSON;
                     case "PERSON_INTRUSION", "INTRUSION" -> AccessResult.PERSON_INTRUSION;
                     case "SUSPICIOUS_MOVING_OBJECT" -> AccessResult.SUSPICIOUS_MOVING_OBJECT;
+                    case "FACE_SPOOF" -> AccessResult.FACE_SPOOF;
                     default -> null;
                 };
         return label != null ? label.getDescription() : eventType;

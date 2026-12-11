@@ -249,7 +249,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 				</div>
 				<p className="cdt-hint">
 					Khi bật Chặn, trường hợp dùng ảnh in hoặc màn hình giả mạo khuôn mặt sẽ không
-					được nhận danh tính và bị cảnh báo như người lạ.
+					được nhận danh tính và được ghi nhận thành sự cố riêng (Giả mạo khuôn mặt).
 				</p>
 			</section>
 

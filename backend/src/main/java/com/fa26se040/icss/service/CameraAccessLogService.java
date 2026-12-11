@@ -175,7 +175,11 @@ public class CameraAccessLogService {
         // 3b. Chuẩn hóa danh tính khi là Người lạ (UNKNOWN_PERSON) hoặc Đột nhập ngoài giờ của người lạ
         // Giữ nguyên mã AI quét được (userCode) để phục vụ truy vết điều tra; chỉ ẩn thông tin user entity và đặt tên chuẩn hoá
         boolean isGuest = userCode.startsWith("GUEST-");
-        if (result == AccessResult.UNKNOWN_PERSON || ((result == AccessResult.PERSON_INTRUSION || result == AccessResult.INTRUSION) && !userExists && !isGuest)) {
+        if (result == AccessResult.FACE_SPOOF) {
+            user = null;
+            fullName = "Giả mạo khuôn mặt";
+            userAccessLevel = null;
+        } else if (result == AccessResult.UNKNOWN_PERSON || ((result == AccessResult.PERSON_INTRUSION || result == AccessResult.INTRUSION) && !userExists && !isGuest)) {
             user = null;
             fullName = "Người lạ / Chưa rõ mặt";
             userAccessLevel = null;
@@ -240,6 +244,11 @@ public class CameraAccessLogService {
     public AccessResult classifyResult(CheckCameraEntryResponse entryResponse, OffsetDateTime at, boolean userExists, boolean isGuard) {
         String reason = entryResponse.getReason() != null ? entryResponse.getReason().toLowerCase() : "";
         String userCode = entryResponse.getUserCode() != null ? entryResponse.getUserCode() : "";
+
+        // 0. Kiểm tra Giả mạo khuôn mặt (FACE_SPOOF) trước UNKNOWN_PERSON
+        if (reason.contains("giả mạo") || reason.contains("face_spoof") || reason.contains("ảnh in")) {
+            return AccessResult.FACE_SPOOF;
+        }
 
         // 1. Kiểm tra Người lạ (UNKNOWN_PERSON) TRƯỚC TIÊN:
         // Chưa rõ mặt, không có tài khoản, đã bị xoá, người lạ rời đi, hoặc gắn cờ UNKNOWN

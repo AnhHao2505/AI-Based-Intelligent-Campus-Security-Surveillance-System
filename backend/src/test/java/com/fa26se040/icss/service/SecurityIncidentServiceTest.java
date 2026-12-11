@@ -797,7 +797,40 @@ class SecurityIncidentServiceTest {
             assertEquals("SUSPICIOUS_MOVING_OBJECT", SecurityIncidentService.normalizeEventType(t), t);
         }
         assertEquals("AUTHORIZED_PERSON", SecurityIncidentService.normalizeEventType("AUTHORIZED_ACCESS"));
+        assertEquals("FACE_SPOOF", SecurityIncidentService.normalizeEventType("FACE_SPOOF"));
+        assertEquals("FACE_SPOOF", SecurityIncidentService.normalizeEventType("FACE_SPOOFING"));
         assertEquals("CAMERA_TAMPERING", SecurityIncidentService.normalizeEventType("CAMERA_TAMPERING"));
+    }
+
+    @Test
+    @DisplayName("FACE_SPOOF: tạo sự cố riêng ngay cả ở khu vực PUBLIC và không quy trách nhiệm cho mã người bị giả mạo")
+    void ingestIncident_faceSpoof_publicArea_createsDedicatedIncident() {
+        Area publicArea = Area.builder()
+                .id(UUID.randomUUID())
+                .name("Sảnh chính")
+                .building("Tòa Epsilon")
+                .areaLevel(com.fa26se040.icss.enums.AreaLevel.PUBLIC)
+                .areaAccessLevel(1)
+                .build();
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-PUB"))
+                .thenReturn(Optional.of(Camera.builder().cameraCode("CAM-PUB").area(publicArea).build()));
+        when(incidentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        IncidentEventDto eventDto = IncidentEventDto.builder()
+                .eventId("EVT-SPOOF-1")
+                .cameraCode("CAM-PUB")
+                .eventType("FACE_SPOOF")
+                .details("[FACE_SPOOF] Lý do: Giả mạo khuôn mặt (SE123456) bằng ảnh in\nVị trí: Sảnh chính")
+                .build();
+
+        incidentService.ingestIncident(eventDto);
+
+        ArgumentCaptor<SecurityIncident> saved = ArgumentCaptor.forClass(SecurityIncident.class);
+        verify(incidentRepository, atLeastOnce()).save(saved.capture());
+        SecurityIncident inc = saved.getAllValues().get(0);
+        assertEquals("FACE_SPOOF", inc.getEventType());
+        assertNull(inc.getSubjectUserCode());
+        assertEquals("Giả mạo ảnh in", inc.getSubjectFullName());
     }
 
     // ===== M5: Parse detected_at chính xác đến mili giây =====

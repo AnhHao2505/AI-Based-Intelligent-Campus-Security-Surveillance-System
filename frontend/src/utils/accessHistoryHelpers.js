@@ -11,6 +11,7 @@ export const ACCESS_RESULT_META = {
 	UNKNOWN_PERSON: { label: "Người lạ", icon: UserX, badge: "neutral" },
 	PERSON_INTRUSION: { label: "Đột nhập ngoài giờ", icon: AlertTriangle, badge: "danger" },
 	SUSPICIOUS_MOVING_OBJECT: { label: "Vật thể bất thường", icon: AlertTriangle, badge: "warning" },
+	FACE_SPOOF: { label: "Giả mạo khuôn mặt", icon: ShieldAlert, badge: "danger" },
 
 	// Legacy mappings for backwards compatibility: nhãn của mã mới tương ứng
 	AUTHORIZED_ACCESS: { label: "Hợp lệ", icon: ShieldCheck, badge: "success" },
@@ -124,6 +125,7 @@ export const CANONICAL_ACCESS_RESULTS = [
 	"UNKNOWN_PERSON",
 	"PERSON_INTRUSION",
 	"SUSPICIOUS_MOVING_OBJECT",
+	"FACE_SPOOF",
 ];
 
 /** Lựa chọn cho ô lọc kết quả ("" = tất cả). */
