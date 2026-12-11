@@ -1,5 +1,5 @@
 -- ============================================================================
--- V178 (G4 P2+P3): ADMIN tải model YOLO (.onnx / .pt) lên và đổi model qua AI Profile version
+-- V182 (G4 P2+P3): ADMIN tải model YOLO (.onnx / .pt) lên và đổi model qua AI Profile version
 --   1. Hai tham số mới (nhóm AI_CONFIG, chỉ Backend đọc mỗi request / mỗi lượt job, không gửi xuống AI):
 --      AI_MODEL_MAX_UPLOAD_MB            dung lượng tối đa một file model (10-500 MB; giới hạn cứng multipart 500MB)
 --      AI_MODEL_CONVERT_TIMEOUT_SECONDS  thời gian chờ edge chuyển .pt -> .onnx / kiểm tra model, quá thì REJECTED
@@ -34,7 +34,7 @@ INSERT INTO system_configurations (
     500,
     'MB',
     'AI_CONFIG',
-    19,
+    29,
     'Dung lượng tối đa của file model AI tải lên',
     true,
     'File model YOLO (.onnx hoặc .pt) ADMIN tải lên không được lớn hơn số MB này. Áp dụng ngay cho lần tải lên kế tiếp. Tăng: tải được model lớn hơn, nhưng tốn dung lượng lưu trữ và thiết bị biên tải về lâu hơn. Giảm: chặn sớm file quá lớn. Khuyến nghị 200 MB.'
@@ -46,7 +46,7 @@ INSERT INTO system_configurations (
     1800,
     'giây',
     'AI_CONFIG',
-    20,
+    30,
     'Thời gian chờ thiết bị biên chuyển đổi và kiểm tra model AI',
     true,
     'Sau khi tải model lên, thiết bị biên phải chuyển .pt sang .onnx hoặc kiểm tra model trong số giây này. Quá thời gian mà chưa có kết quả thì model bị từ chối với lý do "Edge không phản hồi"; ADMIN có thể bấm kiểm tra lại. Tăng: đủ thời gian cho model lớn hoặc thiết bị biên chậm. Giảm: biết sớm khi thiết bị biên bị treo. Khuyến nghị 300 giây.'
