@@ -344,8 +344,8 @@ không có khoá `model`: edge giữ model đang chạy.
 | `LOG_ONLY` | lớp khác | Chỉ ghi nhận, không cảnh báo |
 | `ALERT` | lớp khác | Phát cảnh báo |
 
-Backend chỉ nhận lớp có trong `class_names` của model, không trùng lớp. Lớp của model không có trong `class_policies`:
-backend không quy định (đề xuất edge coi như `IGNORE`).
+Backend chỉ nhận lớp có trong `class_names` của model, không trùng lớp. **Lớp của model không có trong
+`class_policies` thì edge xử lý như `IGNORE`** (bỏ qua phát hiện của lớp đó).
 
 Model tải lên:
 
@@ -403,5 +403,5 @@ chỉ so version. Đúng version mà sha256 khác thì quá `AI_PROFILE_APPLY_TI
 | 409 | `AI_MODEL_ALREADY_CONVERTED` | `{ convertedModelId }` | Kiểm lại file `.pt` đã có bản `.onnx` |
 | 503 | `AI_MODEL_NO_EDGE_ONLINE` | — | Kiểm lại khi không có edge ONLINE |
 | 503 | `AI_MODEL_STORAGE_ERROR` | — | MinIO lỗi |
-| 400 | `AI_MODEL_NOT_USABLE` | `{ modelId }` | Tạo version với model chưa VALIDATED / không đạt BR-AIM-07 |
+| 400 | `AI_MODEL_NOT_USABLE` | `{ modelId }` | Tạo version với model chưa VALIDATED / không đạt BR-AIM-07; rollback về version có model REJECTED / RETIRED |
 | 413 | `PAYLOAD_TOO_LARGE` | — | Vượt giới hạn multipart (500MB) |
