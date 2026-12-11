@@ -11,19 +11,19 @@ def get_ffmpeg_capture_options(timeout_us: Optional[int] = None) -> str:
     options = []
 
     # 1. Transport protocol (mặc định tcp tránh mất gói UDP)
-    transport = getattr(settings, "RTSP_TRANSPORT", "tcp") or "tcp"
+    transport = settings.RTSP_TRANSPORT or "tcp"
     options.append(f"rtsp_transport;{transport}")
 
     # 2. Cờ nobuffer để triệt tiêu độ trễ đệm hàng đợi frame
-    if getattr(settings, "FFMPEG_NOBUFFER", True):
+    if settings.FFMPEG_NOBUFFER:
         options.append("fflags;nobuffer")
 
     # 3. Cờ low_delay báo cho FFmpeg giảm tối đa latency giải mã
-    if getattr(settings, "FFMPEG_LOW_DELAY", True):
+    if settings.FFMPEG_LOW_DELAY:
         options.append("flags;low_delay")
 
     # 4. Timeout đọc socket
-    actual_timeout = timeout_us if timeout_us is not None else getattr(settings, "FFMPEG_STIMEOUT_US", 5000000)
+    actual_timeout = timeout_us if timeout_us is not None else settings.FFMPEG_STIMEOUT_US
     options.append(f"stimeout;{actual_timeout}")
 
     return "|".join(options)

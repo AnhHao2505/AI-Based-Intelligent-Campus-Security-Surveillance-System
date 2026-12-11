@@ -45,8 +45,8 @@ class StorageService:
         self.is_connected = False
         self.bucket_faces = settings.MINIO_BUCKET_FACES
         self.bucket_evidence = settings.MINIO_BUCKET_EVIDENCE
-        self.bucket_recordings = getattr(settings, "MINIO_BUCKET_RECORDINGS", "camera-recordings")
-        self.bucket_snapshots = getattr(settings, "MINIO_BUCKET_SNAPSHOTS", "camera-snapshots")
+        self.bucket_recordings = settings.MINIO_BUCKET_RECORDINGS
+        self.bucket_snapshots = settings.MINIO_BUCKET_SNAPSHOTS
         self._verified_buckets = set()
         self._init_minio()
 
@@ -359,7 +359,7 @@ class StorageService:
             return deleted_keys
         try:
             if retention_hours is None:
-                retention_hours = float(getattr(settings, "RECORDING_RETENTION_HOURS", 0.5))
+                retention_hours = float(settings.RECORDING_RETENTION_HOURS)
             if retention_hours <= 0:
                 retention_hours = 0.5
 

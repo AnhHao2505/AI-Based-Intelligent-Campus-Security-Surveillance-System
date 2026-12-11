@@ -19,7 +19,8 @@ def test_minio_bucket_exists_caching_eliminates_redundant_checks():
     - Khi khởi tạo MinIO, các bucket được kiểm tra và ghi nhận vào cache (_verified_buckets).
     - Các lần upload_bytes hoặc upload_video_file tiếp theo KHÔNG gọi lại bucket_exists qua mạng.
     """
-    with patch("minio.Minio") as mock_minio_cls:
+    from src.config import settings
+    with patch("minio.Minio") as mock_minio_cls, patch.object(settings, "MINIO_ENABLED", True):
         mock_client = MagicMock()
         mock_client.bucket_exists.return_value = True
         mock_minio_cls.return_value = mock_client

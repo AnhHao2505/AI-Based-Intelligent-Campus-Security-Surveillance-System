@@ -4,6 +4,7 @@ import com.fa26se040.icss.config.SecurityConfig;
 import com.fa26se040.icss.controller.CameraController;
 import com.fa26se040.icss.service.AnnotatedStreamTokenService;
 import com.fa26se040.icss.service.CameraConnectionService;
+import com.fa26se040.icss.service.CameraDetectionSettingsService;
 import com.fa26se040.icss.service.CameraRecordingService;
 import com.fa26se040.icss.service.CameraService;
 import com.fa26se040.icss.service.CameraStreamLifecycleService;
@@ -79,6 +80,8 @@ class RecordingStreamSecurityTest {
     private CameraConnectionService cameraConnectionService;
     @MockBean
     private CameraStreamLifecycleService cameraStreamLifecycleService;
+    @MockBean
+    private CameraDetectionSettingsService cameraDetectionSettingsService;
     @MockBean
     private CameraRecordingService cameraRecordingService;
     @MockBean

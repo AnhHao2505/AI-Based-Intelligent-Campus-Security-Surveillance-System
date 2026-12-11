@@ -45,8 +45,7 @@ public enum ConfigKey {
     // V125: chính sách cảnh báo của AI, trước đây chỉ nằm trong .env / code
     AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS("AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS", "30"),
     AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS("AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS", "30"),
-    // V174: công tắc bật/tắt cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT). V176: mặc định BẬT
-    AI_SUSPICIOUS_MOTION_ENABLED("AI_SUSPICIOUS_MOTION_ENABLED", "true"),
+    // V178: AI_SUSPICIOUS_MOTION_ENABLED đã xoá, thay bằng camera_detection_settings.suspicious_motion_enabled
     // V115 (EV-N1, EV-N2): bỏ EVENT_MODE_MAX_HOURS, EVENT_MODE_WINDOW_DAYS, EVENT_MODE_BUDGET_HOURS,
     // EVENT_MODE_MAX_SCHEDULES_PER_AREA (không còn trần giờ / ngân sách / số lịch chờ)
     EVENT_MODE_MIN_MINUTES("EVENT_MODE_MIN_MINUTES", "15"),

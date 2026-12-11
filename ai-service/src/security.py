@@ -59,7 +59,7 @@ def _normalize_rtsp_camera_code(camera_code: str) -> str:
 
 
 def make_internal_rtsp_secret(camera_code: str) -> str:
-    key = getattr(settings, "INTERNAL_SERVICE_KEY", "") or ""
+    key = settings.INTERNAL_SERVICE_KEY or ""
     if not camera_code or not key:
         return ""
     msg = f"rtsp-internal|{_normalize_rtsp_camera_code(camera_code)}".encode("utf-8")
@@ -77,7 +77,7 @@ def build_internal_rtsp_url(rtsp_base: str, path_name: str) -> str:
 
 def make_internal_api_secret() -> str:
     """F-01: Sinh mật khẩu HMAC tĩnh cho MediaMTX Control API (/v3/*)."""
-    key = getattr(settings, "INTERNAL_SERVICE_KEY", "") or ""
+    key = settings.INTERNAL_SERVICE_KEY or ""
     if not key:
         return ""
     return hmac.new(key.encode("utf-8"), b"mediamtx-api", hashlib.sha256).hexdigest()
@@ -96,7 +96,7 @@ def decrypt_mqtt_secret(value: Optional[str], service_key: Optional[str] = None)
     if not isinstance(value, str) or not value.startswith(ENC_ETM_PREFIX):
         return value
 
-    key = service_key if service_key is not None else (getattr(settings, "INTERNAL_SERVICE_KEY", "") or "")
+    key = service_key if service_key is not None else (settings.INTERNAL_SERVICE_KEY or "")
     if not key:
         raise ValueError("Thiếu INTERNAL_SERVICE_KEY để giải mã thông tin RTSP từ MQTT")
 

@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     FACE_CROP_MAX_DIM: int = Field(default=480, validation_alias="FACE_CROP_MAX_DIM")
     # SCRFD: đệm mọi ảnh <= cạnh này về đúng kích thước vuông cố định (ONNX CUDA chậm ~5 lần khi input đổi cỡ). 0 = tắt
     FACE_DETECT_FIXED_INPUT: int = Field(default=480, validation_alias="FACE_DETECT_FIXED_INPUT")
+    # Việc #1: người đứng gần nhau dùng chung một lần SCRFD khi vùng gộp (ở độ phân giải của crop cần phóng to nhất)
+    # vừa khung FACE_DETECT_FIXED_INPUT. Tắt = quét từng người như trước.
+    FACE_DETECT_MERGE_NEARBY_CROPS: bool = Field(default=True, validation_alias="FACE_DETECT_MERGE_NEARBY_CROPS")
+    # Việc #2: ArcFace (và MiniFASNet nếu model có batch động) chạy một lần cho mọi khuôn mặt của khung hình.
+    FACE_MATCH_BATCH: bool = Field(default=True, validation_alias="FACE_MATCH_BATCH")
     # Ảnh đăng ký khuôn mặt có cạnh dài > giá trị này thì tự động thu nhỏ về ngưỡng này trước khi đưa vào SCRFD. 0 = tắt
     FACE_REGISTRATION_MAX_DIM: int = Field(default=640, validation_alias="FACE_REGISTRATION_MAX_DIM")
     # Chỉ luồng đăng ký / gắn ảnh: ảnh đã bị thu về FACE_REGISTRATION_MAX_DIM thì chạy thêm 1 lượt SCRFD ở cạnh dài này
@@ -119,10 +124,10 @@ class Settings(BaseSettings):
     FACE_REGISTRATION_COUNT_MAX_DIM: int = Field(default=1280, validation_alias="FACE_REGISTRATION_COUNT_MAX_DIM")
     FACE_MIN_LAPLACIAN_VARIANCE: float = Field(default=15.0, validation_alias="FACE_MIN_LAPLACIAN_VARIANCE")
     # Chống giả mạo bằng ảnh in (src/core/face_liveness.py), chỉ chạy khi ArcFace đã khớp ra danh tính.
-    #   off: tắt. shadow: chỉ đo và ghi log, không đổi kết quả nhận diện. enforce: khung hình bị kết luận ảnh in thì
-    #   bỏ kết quả khớp của khung đó; track có >= FACE_LIVENESS_SPOOF_FRAMES khung ảnh in LIÊN TIẾP thì bị khoá danh tính
+    #   off: tắt. enforce: khung hình bị kết luận ảnh in thì bỏ kết quả khớp của khung đó;
+    #   track có >= FACE_LIVENESS_SPOOF_FRAMES khung ảnh in LIÊN TIẾP thì bị khoá danh tính
     #   (xử lý như người lạ) tới khi mất dấu.
-    FACE_LIVENESS_MODE: str = Field(default="shadow", validation_alias="FACE_LIVENESS_MODE")
+    FACE_LIVENESS_MODE: str = Field(default="enforce", validation_alias="FACE_LIVENESS_MODE")
     FACE_LIVENESS_SPOOF_FRAMES: int = Field(default=2, validation_alias="FACE_LIVENESS_SPOOF_FRAMES")
     # enforce: mặt khớp danh tính nhưng quá nhỏ để kiểm tra người thật (FACE_TOO_SMALL), track chưa từng qua LIVE
     #   -> CHỜ XÁC MINH: chưa nhận danh tính, giữ trạng thái ĐANG KIỂM TRA thêm tối đa chừng này giây (tính sau
@@ -171,7 +176,7 @@ class Settings(BaseSettings):
     INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS")
     INCIDENT_RECORDING_MAX_DURATION_SECONDS: float = Field(default=300.0, validation_alias="INCIDENT_RECORDING_MAX_DURATION_SECONDS")
     # V125 / V151: khoảng cách tối thiểu giữa 2 cảnh báo vật chuyển động lạ trên cùng camera (mặc định 30s, sửa được trên màn Cấu hình)
-    # V174: công tắc cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT), mặc định BẬT (admin tự tắt); Backend đồng bộ qua "suspicious_motion_enabled"
+    # Chuyển động lạ khi edge CHƯA nhận cài đặt phát hiện của camera từ Backend (V178: công tắc chỉ còn theo camera)
     SUSPICIOUS_MOTION_ENABLED: bool = Field(default=True, validation_alias="SUSPICIOUS_MOTION_ENABLED")
     SUSPICIOUS_MOTION_COOLDOWN_SECONDS: float = Field(default=30.0, validation_alias="SUSPICIOUS_MOTION_COOLDOWN_SECONDS")
     SUSPICIOUS_MOTION_MIN_DURATION: float = Field(default=0.5, validation_alias="SUSPICIOUS_MOTION_MIN_DURATION")

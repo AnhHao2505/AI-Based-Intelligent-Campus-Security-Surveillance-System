@@ -80,6 +80,23 @@ class BoundingBox:
         min_a = min(self.area, other.area)
         return (inter / min_a) if min_a > 0.0 else 0.0
 
+    def is_double_box_glitch(self, other: "BoundingBox") -> bool:
+        """Hai khung gần như trùng khít nhau là box kép detector sinh cho CÙNG một người, không phải hai người."""
+        iou = self.iou(other)
+        if iou >= 0.85:
+            return True
+        if iou < 0.50:
+            return False
+        min_w = min(self.width, other.width)
+        min_h = min(self.height, other.height)
+        if min_w <= 0 or min_h <= 0:
+            return False
+        dx = abs(self.center.x - other.center.x)
+        dy = abs(self.center.y - other.center.y)
+        # Box kép của 1 người: tâm hai box gần như trùng khớp (< 20% kích thước)
+        # Hai người thật đứng sát / luồn sau lưng nhau: tâm tách biệt (dx >= 20% min_w hoặc dy >= 20% min_h)
+        return dx < 0.20 * min_w and dy < 0.20 * min_h
+
 @dataclass
 class FaceDetectionResult:
     bbox: BoundingBox

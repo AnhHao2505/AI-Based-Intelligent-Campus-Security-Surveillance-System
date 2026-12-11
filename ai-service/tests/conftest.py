@@ -24,6 +24,13 @@ os.environ["RECORDING_BASE_DIR"] = os.path.join(_OUTBOX_DIR, "recording")
 os.environ["BACKEND_API_URL"] = "http://localhost:8080"
 os.environ["MINIO_ENDPOINT"] = "localhost:9000"
 os.environ["MINIO_SECURE"] = "false"
+# Không kết nối MinIO thật: localhost:9000 không chạy thì client thử lại 3 lần có backoff (~19 s mỗi lần dựng
+# VideoPipeline trên Windows). Test cần StorageService có client tự bật lại (vd test_p1_04 mock lớp Minio).
+os.environ["MINIO_ENABLED"] = "false"
+# Test cũ thay detect_best_face_in_crop / match_face / check bằng mock trên từng đối tượng: chạy đường quét từng người,
+# khớp từng mặt. Đường gộp vùng quét + chạy theo lô có test riêng (test_face_scan_batching.py) tự bật hai cờ này.
+os.environ["FACE_DETECT_MERGE_NEARBY_CROPS"] = "false"
+os.environ["FACE_MATCH_BATCH"] = "false"
 atexit.register(shutil.rmtree, _OUTBOX_DIR, ignore_errors=True)
 
 import pytest

@@ -91,12 +91,12 @@ class FrameAnalysisEngine:
         self.after_hour_start = after_hour_start or settings.DEFAULT_AFTER_HOUR_START
         self.after_hour_end = after_hour_end or settings.DEFAULT_AFTER_HOUR_END
         self.unknown_alert_cooldown = unknown_alert_cooldown if unknown_alert_cooldown is not None else settings.DEFAULT_UNKNOWN_ALERT_COOLDOWN_SECONDS
-        self.camera_unknown_min_interval = camera_unknown_min_interval if camera_unknown_min_interval is not None else getattr(settings, 'CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS', 3.0)
-        self.access_grace_period = access_grace_period if access_grace_period is not None else getattr(settings, 'ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS', 1.5)
-        self.unauthorized_alert_cooldown = unauthorized_alert_cooldown if unauthorized_alert_cooldown is not None else getattr(settings, 'DEFAULT_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS', 30.0)
+        self.camera_unknown_min_interval = camera_unknown_min_interval if camera_unknown_min_interval is not None else settings.CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS
+        self.access_grace_period = access_grace_period if access_grace_period is not None else settings.ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS
+        self.unauthorized_alert_cooldown = unauthorized_alert_cooldown if unauthorized_alert_cooldown is not None else settings.DEFAULT_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS
         # Hold buffer: hết access_grace_period mà vẫn đang thấy mặt đủ chất lượng nhưng chưa khớp -> chờ thêm tối đa
         # identity_hold_seconds trước khi chốt UNKNOWN (cấu hình AI_IDENTITY_HOLD_SECONDS trên màn Cấu hình hệ thống).
-        self.identity_hold_seconds = getattr(settings, 'ACCESS_RESOLUTION_HOLD_SECONDS', 1.0)
+        self.identity_hold_seconds = settings.ACCESS_RESOLUTION_HOLD_SECONDS
         self.active_tracks: Dict[int, TrackedPerson] = {}
         self.pending_faces: Dict[int, FaceDetectionResult] = {}
         self.last_unknown_alert_time: Dict[str, float] = {}  # camera_code -> timestamp
@@ -115,6 +115,21 @@ class FrameAnalysisEngine:
         # G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View: roi_session_id -> {bbox, time, track_id}.
         # Giữ UNKNOWN_MARKER_SECONDS (đọc settings mỗi lần); IDENTITY_UPDATE AUTHORIZED của phiên đó -> xoá sớm.
         self.fast_pass_markers: Dict[str, Dict[str, Any]] = {}
+        # V178: loại cảnh báo được phát theo cài đặt phát hiện của camera (pipeline.detection_settings).
+        # None: chưa có cài đặt từ Backend -> luật cũ (khu công cộng ban ngày không cảnh báo người lạ).
+        self.alert_policy = None
+
+    def _stranger_alert_allowed(self, is_public_area: bool, after_hours: bool) -> bool:
+        """Có phát cảnh báo KHÔNG danh tính (UNKNOWN_PERSON ban ngày / PERSON_INTRUSION ban đêm) không."""
+        policy = self.alert_policy
+        if policy is None:
+            return (not is_public_area) or after_hours
+        return policy.stranger_allowed(after_hours)
+
+    def _violation_alert_allowed(self, after_hours: bool) -> bool:
+        """Có phát cảnh báo cho người ĐÃ nhận diện mà không có quyền (UNAUTHORIZED_PERSON / PERSON_INTRUSION) không."""
+        policy = self.alert_policy
+        return True if policy is None else policy.violation_allowed(after_hours)
 
     @staticmethod
     def _bbox_with_bottom_center_at(bbox: BoundingBox, point: Point) -> BoundingBox:
@@ -278,20 +293,7 @@ class FrameAnalysisEngine:
     @staticmethod
     def _is_double_box_glitch(b1: BoundingBox, b2: BoundingBox) -> bool:
         """Hai box gần như trùng nhau là box kép detector sinh cho CÙNG một người, không phải hai người."""
-        iou = b1.iou(b2)
-        if iou >= 0.85:
-            return True
-        if iou < 0.50:
-            return False
-        min_w = min(b1.width, b2.width)
-        min_h = min(b1.height, b2.height)
-        if min_w <= 0 or min_h <= 0:
-            return False
-        dx = abs(b1.center.x - b2.center.x)
-        dy = abs(b1.center.y - b2.center.y)
-        # Box kép của 1 người: tâm hai box gần như trùng khớp (< 20% kích thước)
-        # Hai người thật đứng sát nhau: tâm tách biệt (dx >= 20% min_w hoặc dy >= 20% min_h)
-        return dx < 0.20 * min_w and dy < 0.20 * min_h
+        return b1.is_double_box_glitch(b2)
 
     def _release_identity(self, person: TrackedPerson, current_time: float, camera_code: str, reason: str) -> None:
         """
@@ -380,7 +382,7 @@ class FrameAnalysisEngine:
         matched_at = getattr(person.face_info, "matched_at", None) if person.face_info else None
         if matched_at is None:
             return False
-        wait = float(getattr(settings, "ACCESS_CHECK_TIMEOUT_SECONDS", 1.5)) + ACCESS_DECISION_EXTRA_WAIT_SECONDS
+        wait = float(settings.ACCESS_CHECK_TIMEOUT_SECONDS) + ACCESS_DECISION_EXTRA_WAIT_SECONDS
         return (current_time - matched_at) < wait
 
     def _has_usable_face_since(self, person: TrackedPerson, since: float) -> bool:
@@ -684,7 +686,7 @@ class FrameAnalysisEngine:
         if not self.fast_pass_markers:
             return []
         now = time.time() if current_time is None else current_time
-        ttl = float(getattr(settings, "UNKNOWN_MARKER_SECONDS", 3.0) or 0.0)
+        ttl = float(settings.UNKNOWN_MARKER_SECONDS or 0.0)
         for sid in [sid for sid, m in self.fast_pass_markers.items() if (now - m["time"]) >= ttl]:
             del self.fast_pass_markers[sid]
         return list(self.fast_pass_markers.values())
@@ -731,7 +733,7 @@ class FrameAnalysisEngine:
         if not (person.face_detected and face and face.matched_code) or getattr(face, "access_checked", False):
             person.crossing_check_since = None
             return
-        wait = float(getattr(settings, "ACCESS_CHECK_TIMEOUT_SECONDS", 1.5)) + ACCESS_DECISION_EXTRA_WAIT_SECONDS
+        wait = float(settings.ACCESS_CHECK_TIMEOUT_SECONDS) + ACCESS_DECISION_EXTRA_WAIT_SECONDS
         if (current_time - since) < wait:
             return
         face.is_authorized = False
@@ -742,7 +744,7 @@ class FrameAnalysisEngine:
 
     @staticmethod
     def _track_debug_enabled() -> bool:
-        return bool(getattr(settings, "AI_TRACK_DEBUG_LOG", False))
+        return bool(settings.AI_TRACK_DEBUG_LOG)
 
     def _track_debug_frame(
         self, camera_code: str, person: TrackedPerson, bc: Point, prev_bc: Optional[Point], current_time: float
@@ -986,9 +988,7 @@ class FrameAnalysisEngine:
                 )
             return False
 
-        allowed_night_sources = getattr(settings, "NIGHT_ALLOWED_ACCESS_SOURCES", [
-            "ASSIGNED_PERSONNEL", "ACCESS_REQUEST", "GUEST_VISIT", "INCIDENT_RESPONSE"
-        ])
+        allowed_night_sources = settings.NIGHT_ALLOWED_ACCESS_SOURCES
         return access_source in allowed_night_sources
 
     def _set_security_display_state(
@@ -1319,7 +1319,7 @@ class FrameAnalysisEngine:
                 if getattr(person, "security_display_state", "NEUTRAL") == "VERIFYING" and exit_code == "UNKNOWN" and (
                     duration >= ROI_MIN_DWELL_SECONDS or passed_through
                 ):
-                    should_alert = (not is_public_area) or after_hours
+                    should_alert = self._stranger_alert_allowed(is_public_area, after_hours)
                     if should_alert:
                         self._emit_identityless_alert(
                             person, camera_code, area_name, exit_label, after_hours, current_time,
@@ -1361,7 +1361,7 @@ class FrameAnalysisEngine:
                     elif (
                         getattr(person, "security_display_state", "NEUTRAL") in ("NEUTRAL", "VERIFYING")
                         and not person.alert_unknown_sent
-                        and ((not is_public_area) or after_hours)
+                        and self._stranger_alert_allowed(is_public_area, after_hours)
                     ):
                         self._emit_identityless_alert(
                             person, camera_code, area_name, crossed_label or active_roi_label, after_hours, current_time,
@@ -1456,6 +1456,9 @@ class FrameAnalysisEngine:
                         # BUG-02: Grace period cho người đã xác định danh tính nhưng access_checked == False
                         # để cho Backend phản hồi kiểm tra quyền truy cập, tránh bắn cảnh báo vi phạm giả.
                         self._set_security_display_state(person, "VERIFYING", camera_code, "Đang xác thực trong ROI")
+                    elif not self._violation_alert_allowed(after_hours):
+                        # V178: camera tắt loại cảnh báo này -> không chốt vi phạm, không cảnh báo, không ghi video sự cố
+                        self._set_security_display_state(person, "NEUTRAL", camera_code, "Cảnh báo vi phạm đã tắt cho camera")
                     else:
                         if after_hours:
                             self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
@@ -1524,7 +1527,7 @@ class FrameAnalysisEngine:
                         # - Khu vực thông thường (is_public_area=False): Bất kỳ người lạ nào cũng bị cảnh báo UNKNOWN_PERSON (hoặc PERSON_INTRUSION ngoài giờ).
                         # - Ngoài giờ (after_hours=True): Mọi đối tượng lạ hoặc không được duyệt đều là PERSON_INTRUSION.
                         # - Khu vực công cộng (is_public_area=True) ban ngày: Cho phép người lạ tự do đi lại (0 cảnh báo UNKNOWN_PERSON).
-                        should_alert_stranger = (not is_public_area) or after_hours
+                        should_alert_stranger = self._stranger_alert_allowed(is_public_area, after_hours)
                         if should_alert_stranger:
                             roi_start = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
                             elapsed_in_roi = current_time - roi_start
@@ -1554,7 +1557,7 @@ class FrameAnalysisEngine:
 
                             # Chờ xác minh người thật (liveness): mặt khớp danh tính nhưng quá nhỏ để biết là người thật
                             # hay ảnh in -> giữ ĐANG KIỂM TRA để người đó tiến lại gần; hết giờ -> chốt UNKNOWN như dưới.
-                            pending_max = float(getattr(settings, "FACE_LIVENESS_PENDING_MAX_SECONDS", 0.0) or 0.0)
+                            pending_max = float(settings.FACE_LIVENESS_PENDING_MAX_SECONDS or 0.0)
                             if (
                                 not is_identity_resolved
                                 and getattr(person, "liveness_pending_since", None) is not None
@@ -1711,7 +1714,7 @@ class FrameAnalysisEngine:
                     p.is_currently_visible = False
                     # Fail-secure: người chưa xác thực biến mất NGAY TRONG ROI (đi thẳng qua cửa nằm trong ROI, điểm chân
                     # không bao giờ ra khỏi ROI nên nhánh Early Exit không chạy) -> chốt cảnh báo người lạ.
-                    if tid not in detected_tids_all and self._vanished_unverified_in_roi(p, visible_bboxes) and ((not is_public_area) or after_hours):
+                    if tid not in detected_tids_all and self._vanished_unverified_in_roi(p, visible_bboxes) and self._stranger_alert_allowed(is_public_area, after_hours):
                         logger.info(
                             f"🫥 [FrameAnalysisEngine:{camera_code}] Track #{tid} biến mất trong ROI khi chưa xác thực "
                             f"({inactive_sec:.1f}s không thấy) -> chốt cảnh báo người lạ"

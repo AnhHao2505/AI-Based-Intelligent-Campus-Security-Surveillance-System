@@ -40,11 +40,11 @@ class SharedFaceCache:
         auto_refresh: bool = False
     ):
         self.db_params = {
-            "host": db_host or getattr(settings, "DB_HOST", "localhost"),
-            "port": db_port or getattr(settings, "DB_PORT", 5432),
-            "user": db_user or getattr(settings, "POSTGRES_USER", "postgres"),
-            "password": db_pass or getattr(settings, "POSTGRES_PASSWORD", "postgres"),
-            "dbname": db_name or getattr(settings, "POSTGRES_DB", "sep_dev")
+            "host": db_host or settings.DB_HOST,
+            "port": db_port or settings.DB_PORT,
+            "user": db_user or settings.POSTGRES_USER,
+            "password": db_pass or settings.POSTGRES_PASSWORD,
+            "dbname": db_name or settings.POSTGRES_DB
         }
         self.cache_ttl = cache_ttl
         self._initial_backoff = 2.0
@@ -209,7 +209,7 @@ class SharedFaceCache:
             from ..utils.clock_sync import synced_time, update_clock_offset_from_http_response
             from ..utils.http_client import get_http_session
 
-            backend_url = getattr(settings, "BACKEND_API_URL", "http://localhost:8080").rstrip("/")
+            backend_url = settings.BACKEND_API_URL.rstrip("/")
             url = sync_url or f"{backend_url}/api/internal/ai/sync-data"
             headers = {INTERNAL_SERVICE_KEY_HEADER: settings.INTERNAL_SERVICE_KEY}
 

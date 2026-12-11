@@ -33,10 +33,9 @@ VALID_NIGHT_ALLOWED_SOURCES: Tuple[str, ...] = (
 _VALID_NIGHT_ALLOWED_SOURCES_SET = frozenset(VALID_NIGHT_ALLOWED_SOURCES)
 
 # Khoá bật/tắt (bool) trong payload -> thuộc tính settings. Code đọc thẳng settings ở mỗi frame nên áp ngay.
-BOOL_FIELDS: Dict[str, str] = {
-    # V174: cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT)
-    "suspicious_motion_enabled": "SUSPICIOUS_MOTION_ENABLED",
-}
+# V178: "suspicious_motion_enabled" (V174) đã chuyển sang cài đặt phát hiện theo camera (mục detection của cấu hình
+# camera); Backend cũ còn gửi khoá này thì coi là khoá lạ và bỏ qua.
+BOOL_FIELDS: Dict[str, str] = {}
 
 
 def _parse_bool(raw: Any) -> Optional[bool]:
@@ -380,7 +379,7 @@ def apply_system_config_atomic(data: Dict[str, Any], apply_fn: Callable[[], None
 def current_runtime_config() -> Dict[str, Any]:
     """Giá trị AI đang dùng cho mọi khoá runtime (đọc từ settings)."""
     result: Dict[str, Any] = {key: getattr(settings, attr) for key, (attr, _) in RUNTIME_FIELDS.items()}
-    result["night_allowed_access_sources"] = list(getattr(settings, "NIGHT_ALLOWED_ACCESS_SOURCES", []))
+    result["night_allowed_access_sources"] = list(settings.NIGHT_ALLOWED_ACCESS_SOURCES)
     for key, attr in BOOL_FIELDS.items():
         result[key] = bool(getattr(settings, attr, False))
     return result
