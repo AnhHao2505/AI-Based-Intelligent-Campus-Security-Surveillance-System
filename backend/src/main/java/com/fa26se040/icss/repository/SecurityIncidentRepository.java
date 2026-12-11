@@ -155,4 +155,11 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         @Param("manualReason") String manualReason,
                         @Param("imageKey") String imageKey,
                         @Param("note") String note);
+
+        /** G2: ghi kết quả đối chiếu một lần (chỉ khi đã có on_site_at và chưa có kết quả). */
+        @Modifying(clearAutomatically = true, flushAutomatically = true)
+        @Query(value = "UPDATE security_incidents SET on_site_crosscheck = :crosscheck, version = version + 1, "
+                        + "updated_at = now() WHERE id = :id AND on_site_at IS NOT NULL AND on_site_crosscheck IS NULL",
+                        nativeQuery = true)
+        int setOnSiteCrosscheck(@Param("id") UUID id, @Param("crosscheck") String crosscheck);
 }

@@ -1,22 +1,43 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentOnSiteAuditSnapshot;
+import com.fa26se040.icss.dto.audit.AuditActor;
+import com.fa26se040.icss.dto.incident.IncidentOnSiteResponse;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
+import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AreaLevel;
+import com.fa26se040.icss.enums.AuditAction;
+import com.fa26se040.icss.enums.AuditTargetType;
+import com.fa26se040.icss.enums.CameraStatus;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.IncidentResolutionCategory;
+import com.fa26se040.icss.enums.IncidentStatus;
+import com.fa26se040.icss.enums.OnSiteCrosscheck;
+import com.fa26se040.icss.enums.OnSiteManualReason;
 import com.fa26se040.icss.enums.OnSiteMethod;
+import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.exception.IncidentOnSiteException;
+import com.fa26se040.icss.exception.ResourceNotFoundException;
+import com.fa26se040.icss.repository.CameraAccessLogRepository;
+import com.fa26se040.icss.repository.CameraRepository;
 import com.fa26se040.icss.repository.SecurityIncidentRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -24,6 +45,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * G2: xác minh tại chỗ cho sự cố vật thể chuyển động bất thường (SUSPICIOUS_MOVING_OBJECT, gồm lớp vật thể đặt
@@ -44,6 +67,12 @@ public class IncidentOnSiteService {
     private final SecurityIncidentRepository incidentRepository;
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final CameraRepository cameraRepository;
+    private final CameraAccessLogRepository cameraAccessLogRepository;
+    private final SystemConfigService systemConfigService;
+    private final MinioStorageService minioStorageService;
+    private final AuditService auditService;
+    private final PlatformTransactionManager transactionManager;
 
     /** Sự cố đi theo luồng G2. */
     public static boolean isG2(String eventType) {
@@ -113,6 +142,166 @@ public class IncidentOnSiteService {
             }
         }
         return recorded;
+    }
+
+    // ------------------------------------------------------------------ xác nhận thủ công kèm ảnh
+
+    /**
+     * POST /api/incidents/{id}/on-site: bảo vệ đang giữ sự cố vật thể xác nhận đã đến nơi khi camera không nhận ra.
+     * Ảnh lưu bằng MinioStorageService.uploadSecurityEvidence (bucket bằng chứng), chỉ lưu object key, không trả link.
+     * Đối chiếu ngay phần cửa sổ đã qua; chưa thấy người và cửa sổ chưa hết thì đối chiếu lại khi hết cửa sổ.
+     */
+    @Transactional
+    public IncidentOnSiteResponse confirmManually(UUID incidentId, MultipartFile image, OnSiteManualReason reason,
+                                                  String guardEmail) {
+        SecurityIncident incident = incidentRepository.findById(incidentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự cố an ninh"));
+        User guard = userRepository.findByEmail(guardEmail)
+                .orElseThrow(() -> new AccessDeniedException("Không tìm thấy tài khoản bảo vệ"));
+        if (incident.getStatus() != IncidentStatus.CLAIMED || incident.getClaimedBy() == null
+                || !guard.getId().equals(incident.getClaimedBy().getId())) {
+            throw new AccessDeniedException("Chỉ bảo vệ đang giữ sự cố mới xác nhận đến nơi được");
+        }
+        if (!isG2(incident.getEventType())) {
+            throw new IncidentOnSiteException(HttpStatus.BAD_REQUEST, IncidentOnSiteException.ONSITE_NOT_APPLICABLE,
+                    "Chỉ sự cố vật thể chuyển động bất thường mới xác nhận đến nơi");
+        }
+        if (incident.getOnSiteAt() != null) {
+            throw alreadyRecorded();
+        }
+        byte[] bytes = readJpeg(image);
+        IncidentOnSiteAuditSnapshot before = IncidentOnSiteAuditSnapshot.from(incident);
+
+        String imageKey = storeImage(bytes, incident.getCameraCode());
+        OffsetDateTime now = OffsetDateTime.now();
+        String note = "[Đến nơi " + NOTE_TIME.format(now) + "] Bảo vệ " + guard.getFullName() + " (" + guard.getUserCode()
+                + ") xác nhận thủ công kèm ảnh" + (reason != null ? ", camera không nhận ra: " + reasonLabel(reason) : "") + ".";
+        if (incidentRepository.markOnSite(incidentId, guard.getId(), now, OnSiteMethod.MANUAL.name(),
+                reason != null ? reason.name() : null, imageKey, note) != 1) {
+            // Camera vừa ghi nhận trước (hoặc sự cố vừa đổi người giữ / đã đóng): bỏ ảnh vừa lưu
+            minioStorageService.deleteEvidenceObjectByUrl(imageKey);
+            throw alreadyRecorded();
+        }
+
+        SecurityIncident marked = incidentRepository.findById(incidentId).orElseThrow();
+        OnSiteCrosscheck crosscheck = evaluateCrosscheck(marked, now, now);
+        if (crosscheck != null) {
+            incidentRepository.setOnSiteCrosscheck(incidentId, crosscheck.name());
+        } else {
+            scheduleCrosscheck(incidentId, now);
+        }
+        SecurityIncident saved = incidentRepository.findById(incidentId).orElseThrow();
+
+        auditService.record(AuditTargetType.SECURITY_INCIDENT, AuditAction.CONFIRM_ON_SITE, incidentId.toString(),
+                saved.getArea(), null, before, IncidentOnSiteAuditSnapshot.from(saved),
+                "Xác nhận đến nơi thủ công" + (reason != null ? " (" + reason.name() + ")" : ""), AuditActor.user(guard));
+        pushOnSiteUpdate(saved, guard, now, OnSiteMethod.MANUAL, crosscheck != null ? crosscheck.name() : null);
+        log.info("[G2] Sự cố [{}]: bảo vệ [{}] xác nhận đến nơi thủ công, đối chiếu {}", incidentId, guard.getUserCode(),
+                crosscheck != null ? crosscheck : "chờ hết cửa sổ");
+        return new IncidentOnSiteResponse(incidentId, saved.getOnSiteAt(), saved.getOnSiteMethod(),
+                saved.getOnSiteManualReason(), saved.getOnSiteCrosscheck(), true);
+    }
+
+    /**
+     * Đối chiếu: trong ±ONSITE_CROSSCHECK_SECONDS quanh {@code at}, camera của khu có ghi nhận người không. Nguồn: nhật ký
+     * ra vào camera_access_logs (mỗi lượt camera thấy người vào vùng ROI, đã nhận ra hoặc người lạ). Không camera nào
+     * của khu đang ONLINE -> CAMERA_OFFLINE. Có lượt ghi nhận -> PERSON_SEEN. Chưa có mà cửa sổ chưa hết -> null.
+     */
+    OnSiteCrosscheck evaluateCrosscheck(SecurityIncident incident, OffsetDateTime at, OffsetDateTime now) {
+        List<Camera> areaCameras = incident.getArea() != null
+                ? cameraRepository.findByAreaIdAndDeletedAtIsNull(incident.getArea().getId())
+                : cameraRepository.findByCameraCodeAndDeletedAtIsNull(incident.getCameraCode()).map(List::of).orElse(List.of());
+        List<Camera> inService = areaCameras.stream().filter(c -> c.getStatus() != CameraStatus.DECOMMISSIONED).toList();
+        if (inService.stream().noneMatch(c -> c.getOperationalStatus() == OperationalStatus.ONLINE)) {
+            return OnSiteCrosscheck.CAMERA_OFFLINE;
+        }
+        int seconds = systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        OffsetDateTime end = at.plusSeconds(seconds);
+        long seen = cameraAccessLogRepository.countByCameraCodeInAndLoggedAtBetween(
+                inService.stream().map(Camera::getCameraCode).toList(), at.minusSeconds(seconds), end);
+        if (seen > 0) {
+            return OnSiteCrosscheck.PERSON_SEEN;
+        }
+        return now.isBefore(end) ? null : OnSiteCrosscheck.NO_PERSON;
+    }
+
+    /** Đối chiếu lại khi hết cửa sổ (job hẹn giờ hoặc gọi tay). Đã có kết quả thì trả kết quả cũ. */
+    @Transactional
+    public OnSiteCrosscheck completeCrosscheck(UUID incidentId, OffsetDateTime now) {
+        SecurityIncident incident = incidentRepository.findById(incidentId).orElse(null);
+        if (incident == null || incident.getOnSiteAt() == null) {
+            return null;
+        }
+        if (incident.getOnSiteCrosscheck() != null) {
+            return incident.getOnSiteCrosscheck();
+        }
+        OnSiteCrosscheck crosscheck = evaluateCrosscheck(incident, incident.getOnSiteAt(), now);
+        if (crosscheck == null || incidentRepository.setOnSiteCrosscheck(incidentId, crosscheck.name()) != 1) {
+            return crosscheck;
+        }
+        SecurityIncident saved = incidentRepository.findById(incidentId).orElseThrow();
+        if (saved.getOnSiteBy() != null && saved.getOnSiteMethod() != null) {
+            pushOnSiteUpdate(saved, saved.getOnSiteBy(), saved.getOnSiteAt(), saved.getOnSiteMethod(), crosscheck.name());
+        }
+        return crosscheck;
+    }
+
+    /** Hẹn đối chiếu lại sau khi hết cửa sổ (sau commit). Mất khi backend khởi động lại: kết quả giữ NULL. */
+    private void scheduleCrosscheck(UUID incidentId, OffsetDateTime at) {
+        int seconds = systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        long delayMs = Math.max(0, Duration.between(OffsetDateTime.now(), at.plusSeconds(seconds)).toMillis()) + 1000;
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        IncidentDispatchService.runAfterCommit(() -> CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS)
+                .execute(() -> {
+                    try {
+                        tx.executeWithoutResult(status -> completeCrosscheck(incidentId, OffsetDateTime.now()));
+                    } catch (Exception e) {
+                        log.warn("[G2] Đối chiếu đến nơi của sự cố [{}] lỗi: {}", incidentId, e.getMessage());
+                    }
+                }));
+    }
+
+    private static byte[] readJpeg(MultipartFile image) {
+        if (image == null || image.isEmpty()) {
+            throw IncidentOnSiteException.validation("image", "Cần chụp ảnh tại nơi xảy ra sự cố");
+        }
+        byte[] bytes;
+        try {
+            bytes = image.getBytes();
+        } catch (IOException e) {
+            throw IncidentOnSiteException.validation("image", "Không đọc được ảnh tải lên");
+        }
+        boolean jpeg = bytes.length >= 3 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF;
+        if (!jpeg) {
+            throw IncidentOnSiteException.validation("image", "Ảnh phải là JPEG");
+        }
+        return bytes;
+    }
+
+    /** Lưu theo đường lưu bằng chứng sẵn có; trả object key trong bucket bằng chứng. */
+    private String storeImage(byte[] bytes, String cameraCode) {
+        String url = minioStorageService.uploadSecurityEvidence(bytes, cameraCode, "ONSITE_MANUAL", 0L);
+        String bucket = minioStorageService.getEvidenceBucket();
+        int idx = url != null && bucket != null ? url.indexOf("/" + bucket + "/") : -1;
+        if (idx < 0) {
+            throw new IncidentOnSiteException(HttpStatus.SERVICE_UNAVAILABLE, IncidentOnSiteException.ONSITE_STORAGE_ERROR,
+                    "Không lưu được ảnh xác nhận, vui lòng thử lại");
+        }
+        return url.substring(idx + bucket.length() + 2);
+    }
+
+    private static IncidentOnSiteException alreadyRecorded() {
+        return new IncidentOnSiteException(HttpStatus.CONFLICT, IncidentOnSiteException.ONSITE_ALREADY_RECORDED,
+                "Sự cố đã được ghi nhận bảo vệ đến nơi");
+    }
+
+    private static String reasonLabel(OnSiteManualReason reason) {
+        return switch (reason) {
+            case BACKLIGHT -> "ngược sáng";
+            case FACE_COVERED -> "che mặt";
+            case TOO_FAR -> "quá xa";
+            case OTHER -> "lý do khác";
+        };
     }
 
     /** Đẩy realtime như các cập nhật sự cố khác (/topic/incidents/updates), chỉ sau commit. */

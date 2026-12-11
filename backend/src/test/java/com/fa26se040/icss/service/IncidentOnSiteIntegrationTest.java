@@ -8,10 +8,13 @@ import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Building;
 import com.fa26se040.icss.entity.Camera;
+import com.fa26se040.icss.entity.CameraAccessLog;
 import com.fa26se040.icss.entity.Floor;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.AccessResult;
 import com.fa26se040.icss.enums.AccessSource;
+import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.CameraStatus;
@@ -22,6 +25,7 @@ import com.fa26se040.icss.enums.IncidentStatus;
 import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.repository.AreaRepository;
+import com.fa26se040.icss.repository.CameraAccessLogRepository;
 import com.fa26se040.icss.repository.BuildingRepository;
 import com.fa26se040.icss.repository.CameraRepository;
 import com.fa26se040.icss.repository.FloorRepository;
@@ -34,7 +38,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -52,11 +58,14 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
@@ -71,9 +80,15 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     private AuditService auditService;
     @SpyBean
     private SimpMessagingTemplate messagingTemplate;
+    /** Không gọi MinIO thật: ảnh xác nhận "lưu" vào bucket bằng chứng giả lập. */
+    @MockBean
+    private MinioStorageService minioStorageService;
 
     @Autowired private SecurityIncidentService incidentService;
     @Autowired private AccessDecisionService accessDecisionService;
+    @Autowired private IncidentOnSiteService onSiteService;
+    @Autowired private CameraAccessLogRepository accessLogRepository;
+    @Autowired private SystemConfigService systemConfigService;
     @Autowired private SecurityIncidentRepository incidentRepository;
     @Autowired private CameraRepository cameraRepository;
     @Autowired private AreaRepository areaRepository;
@@ -84,6 +99,9 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper objectMapper;
+
+    private static final String EVIDENCE_BUCKET = "security-evidence";
+    private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
 
     private String suffix;
     private String eventIdPrefix;
@@ -103,6 +121,10 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 .orElseGet(() -> floorRepository.save(Floor.builder().building(building).name("Tầng 1").floorOrder(1).build()));
         doReturn(null).when(auditService).record(eq(AuditTargetType.SECURITY_INCIDENT), any(), any(), any(), any(),
                 any(), any(), any(), nullable(AuditActor.class));
+        when(minioStorageService.getEvidenceBucket()).thenReturn(EVIDENCE_BUCKET);
+        when(minioStorageService.uploadSecurityEvidence(any(), anyString(), eq("ONSITE_MANUAL"), any()))
+                .thenAnswer(inv -> "http://minio:9000/" + EVIDENCE_BUCKET + "/2026-12-11/" + inv.getArgument(1)
+                        + "/ONSITE_MANUAL_Track0_" + UUID.randomUUID() + ".jpg");
         Object target = AopTestUtils.getUltimateTargetObject(incidentService);
         originalAiServiceUrl = ReflectionTestUtils.getField(target, "aiServiceUrl");
         ReflectionTestUtils.setField(target, "aiServiceUrl", "");
@@ -231,6 +253,89 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(dbStatus(incident.getId())).isEqualTo("RESOLVED_DISMISSED");
     }
 
+    // ------------------------------------------------------------------ TC-G2-05
+
+    @Test
+    @DisplayName("TC-G2-05: xác nhận đến nơi thủ công kèm ảnh -> MANUAL, lưu object key (không trả link), audit CONFIRM_ON_SITE; đối chiếu PERSON_SEEN / NO_PERSON / CAMERA_OFFLINE; thiếu ảnh, sai ảnh, gửi lại -> lỗi")
+    void manualConfirmation_withImageAndCrosscheck() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User guard = guard("F");
+
+        // a. có người trong cửa sổ đối chiếu (camera ghi nhận người lạ 10 s trước) -> PERSON_SEEN ngay
+        SecurityIncident seen = claimedG2(camera, guard, true);
+        accessLogRepository.save(CameraAccessLog.builder().cameraCode(camera.getCameraCode()).area(camera.getArea())
+                .userCode("UNKNOWN").fullName("Người lạ").accessResult(AccessResult.UNKNOWN_PERSON)
+                .loggedAt(OffsetDateTime.now().minusSeconds(10)).build());
+
+        MvcResult missing = onSite(seen.getId(), guard, null, "FACE_COVERED");
+        assertThat(missing.getResponse().getStatus()).isEqualTo(400);
+        assertThat(body(missing)).contains("\"errorCode\":\"VALIDATION_ERROR\"").contains("\"image\"");
+        MvcResult png = onSite(seen.getId(), guard, new byte[]{(byte) 0x89, 'P', 'N', 'G'}, "FACE_COVERED");
+        assertThat(png.getResponse().getStatus()).isEqualTo(400);
+        assertThat(onSiteAt(seen.getId())).isNull();
+
+        MvcResult ok = onSite(seen.getId(), guard, JPEG, "FACE_COVERED");
+        assertThat(ok.getResponse().getStatus()).as(body(ok)).isEqualTo(200);
+        assertThat(body(ok)).contains("\"onSiteMethod\":\"MANUAL\"").contains("\"onSiteCrosscheck\":\"PERSON_SEEN\"")
+                .doesNotContain("http://").doesNotContain("ONSITE_MANUAL_Track");
+        Map<String, Object> row = jdbc.queryForMap("SELECT on_site_at, on_site_by, on_site_method, on_site_manual_reason, "
+                + "on_site_manual_image_key, on_site_crosscheck, resolution_notes FROM security_incidents WHERE id = ?", seen.getId());
+        assertThat(row.get("on_site_by")).isEqualTo(guard.getId());
+        assertThat(row.get("on_site_method")).isEqualTo("MANUAL");
+        assertThat(row.get("on_site_manual_reason")).isEqualTo("FACE_COVERED");
+        assertThat((String) row.get("on_site_manual_image_key")).startsWith("2026-12-11/" + camera.getCameraCode() + "/ONSITE_MANUAL")
+                .doesNotContain("http");
+        assertThat(row.get("on_site_crosscheck")).isEqualTo("PERSON_SEEN");
+        assertThat((String) row.get("resolution_notes")).contains("xác nhận thủ công").contains("che mặt");
+        verify(auditService).record(eq(AuditTargetType.SECURITY_INCIDENT), eq(AuditAction.CONFIRM_ON_SITE),
+                eq(seen.getId().toString()), any(), any(), any(), any(), any(), nullable(AuditActor.class));
+
+        MvcResult again = onSite(seen.getId(), guard, JPEG, null);
+        assertThat(again.getResponse().getStatus()).isEqualTo(409);
+        assertThat(body(again)).contains("\"errorCode\":\"INCIDENT_ONSITE_ALREADY_RECORDED\"");
+        MvcResult resolved = resolve(seen.getId(), guard, dismiss(FalseAlarmReason.OTHER));
+        assertThat(resolved.getResponse().getStatus()).as(body(resolved)).isEqualTo(200);
+
+        // b. không có người: chưa hết cửa sổ -> chưa có kết quả; hết cửa sổ -> NO_PERSON
+        SecurityIncident empty = claimedG2(camera, guard, true);
+        jdbc.update("DELETE FROM camera_access_logs WHERE camera_code = ?", camera.getCameraCode());
+        MvcResult pending = onSite(empty.getId(), guard, JPEG, "TOO_FAR");
+        assertThat(pending.getResponse().getStatus()).as(body(pending)).isEqualTo(200);
+        assertThat(body(pending)).contains("\"onSiteCrosscheck\":null");
+        int window = systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        assertThat(onSiteService.completeCrosscheck(empty.getId(), OffsetDateTime.now().plusSeconds(window + 1)))
+                .hasToString("NO_PERSON");
+        assertThat(jdbc.queryForObject("SELECT on_site_crosscheck FROM security_incidents WHERE id = ?", String.class,
+                empty.getId())).isEqualTo("NO_PERSON");
+
+        // c. mọi camera của khu ngoại tuyến -> CAMERA_OFFLINE
+        Camera offline = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        jdbc.update("UPDATE cameras SET operational_status = 'OFFLINE' WHERE id = ?", offline.getId());
+        SecurityIncident dark = claimedG2(offline, guard, true);
+        MvcResult offlineResult = onSite(dark.getId(), guard, JPEG, "BACKLIGHT");
+        assertThat(offlineResult.getResponse().getStatus()).as(body(offlineResult)).isEqualTo(200);
+        assertThat(body(offlineResult)).contains("\"onSiteCrosscheck\":\"CAMERA_OFFLINE\"");
+    }
+
+    // ------------------------------------------------------------------ TC-G2-09
+
+    @Test
+    @DisplayName("TC-G2-09: bảo vệ không giữ sự cố gọi on-site -> 403, không ghi gì; FM -> 403")
+    void notHolder_forbidden() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User holder = guard("G");
+        User other = guard("H");
+        SecurityIncident incident = claimedG2(camera, holder, true);
+
+        MvcResult forbidden = onSite(incident.getId(), other, JPEG, "OTHER");
+        assertThat(forbidden.getResponse().getStatus()).isEqualTo(403);
+        User fm = userRepository.findByEmail("manager.binh@fpt.edu.vn").orElseThrow();
+        assertThat(onSite(incident.getId(), fm, JPEG, "OTHER").getResponse().getStatus()).isEqualTo(403);
+        assertThat(onSiteAt(incident.getId())).isNull();
+        org.mockito.Mockito.verify(minioStorageService, org.mockito.Mockito.never())
+                .uploadSecurityEvidence(any(), anyString(), anyString(), any());
+    }
+
     // ------------------------------------------------------------------ dựng dữ liệu
 
     private Camera camera(AreaLevel level) {
@@ -311,6 +416,19 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andReturn();
+    }
+
+    private MvcResult onSite(UUID id, User guard, byte[] image, String reason) throws Exception {
+        org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder request =
+                multipart("/api/incidents/" + id + "/on-site");
+        request.header("Authorization", "Bearer " + jwtTokenProvider.generateToken(guard));
+        if (image != null) {
+            request.file(new MockMultipartFile("image", "onsite.jpg", "image/jpeg", image));
+        }
+        if (reason != null) {
+            request.param("reason", reason);
+        }
+        return mockMvc.perform(request).andReturn();
     }
 
     private boolean requiresOnSite(String eventId) {

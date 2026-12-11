@@ -94,7 +94,9 @@ public final class RoleRestrictedEndpoints {
             rule(HttpMethod.POST, "/api/ai-profile/republish", ADMIN),
             // SuspicionController (V180): FM chỉ xem
             rule(HttpMethod.POST, "/api/suspicions/{id}/escalate", ADMIN, GUARD),
-            rule(HttpMethod.POST, "/api/suspicions/{id}/dismiss", ADMIN, GUARD)
+            rule(HttpMethod.POST, "/api/suspicions/{id}/dismiss", ADMIN, GUARD),
+            // IncidentOnSiteController (G2, multipart)
+            rule(HttpMethod.POST, "/api/incidents/{id}/on-site", GUARD)
     );
 
     private static Rule rule(HttpMethod method, String pattern, String... roles) {

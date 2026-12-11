@@ -70,7 +70,9 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "POST /api/users/staff-accounts",
             "POST /api/guest-visits/{visitId}/guests/{guestId}/photo",
             "POST /api/guest-visits",
-            "POST /api/guard-chat/messages/image"
+            "POST /api/guard-chat/messages/image",
+            // G2: bảo vệ xác nhận đến nơi kèm ảnh
+            "POST /api/incidents/{id}/on-site"
     );
 
     private static final Set<String> BE03_ENDPOINTS = Set.of("POST /api/cameras/recordings/stream-token");
