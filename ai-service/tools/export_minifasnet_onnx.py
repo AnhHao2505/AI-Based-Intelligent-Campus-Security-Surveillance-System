@@ -4,7 +4,7 @@ Tạo 2 model ONNX MiniFASNet cho lớp B chống giả mạo bằng ảnh in (s
   1. Tải trọng số .pth gốc của Silent-Face-Anti-Spoofing (Minivision, Apache-2.0) và kiểm tra SHA-256.
   2. Dựng mạng bằng tools/third_party/minifasnet/MiniFASNet.py (bản sao nguyên gốc, đọc được trong repo),
      nạp trọng số bằng torch.load(weights_only=True) (không chạy code trong file .pth).
-  3. Xuất ONNX input cố định 1x3x80x80 (ảnh BGR 0-255), output logits 3 lớp; so kết quả ONNX với PyTorch.
+  3. Xuất ONNX input 1x3x80x80 (ảnh BGR 0-255, chiều batch động), output logits 3 lớp; so kết quả ONNX với PyTorch.
 
 Cần torch (CPU là đủ), chỉ dùng lúc xuất; AI Service chạy model bằng onnxruntime. torch mới (exporter dynamo) cần
 thêm: pip install onnxscript.

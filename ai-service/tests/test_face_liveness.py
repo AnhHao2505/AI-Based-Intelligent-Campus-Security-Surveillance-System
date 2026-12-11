@@ -3,7 +3,7 @@ Chống giả mạo bằng ảnh in (src/core/face_liveness.py) và cách VideoP
 
 Lớp A (màu): cảnh có màu + vùng da xám -> ảnh in đen trắng; khung hình xám (hồng ngoại) / mặt nhỏ -> không kết luận.
 Lớp B (MiniFASNet): tiền xử lý giữ đúng repo gốc (BGR 0-255, vùng cắt 2.7x / 4.0x, 80x80), điểm = trung bình P(lớp 1).
-Pipeline: shadow không đổi kết quả nhận diện; enforce bỏ kết quả khớp của frame ảnh in, khoá track sau N frame,
+Pipeline: off không chạy kiểm tra; enforce bỏ kết quả khớp của frame ảnh in, khoá track sau N frame,
 gỡ danh tính track đang có khi bị khoá.
 """
 from unittest.mock import MagicMock, patch
@@ -179,7 +179,7 @@ def test_missing_model_files_fall_back_to_color_layer(tmp_path):
 
 def test_mode_parsing_and_off_creates_nothing():
     assert normalize_liveness_mode(" Enforce ") == "enforce"
-    assert normalize_liveness_mode("shadow") == "shadow"
+    assert normalize_liveness_mode("shadow") == "off"
     assert normalize_liveness_mode("bogus") == "off"
     assert normalize_liveness_mode(None) == "off"
     with patch.object(fl.settings, "FACE_LIVENESS_MODE", "off"):
@@ -237,11 +237,11 @@ def _code(pipeline):
 
 
 @_with_patches
-def test_shadow_mode_never_changes_recognition(*_mocks):
-    pipeline = _make_pipeline("shadow", [VERDICT_SPOOF] * 5)
+def test_off_mode_never_changes_recognition(*_mocks):
+    pipeline = _make_pipeline("off", [VERDICT_SPOOF] * 5)
     pipeline.process_frame(FRAME, current_time=0.0)
     assert _code(pipeline) == "USER_GA"
-    assert pipeline.face_liveness.check.call_count == 1
+    assert pipeline.face_liveness.check.call_count == 0
 
 
 @_with_patches
@@ -445,8 +445,8 @@ def test_small_face_on_reverify_keeps_live_verified_identity(*_mocks):
 
 
 @_with_patches
-def test_small_face_does_not_block_in_shadow_mode(*_mocks):
-    pipeline = _make_pipeline("shadow", [])
+def test_small_face_does_not_block_in_off_mode(*_mocks):
+    pipeline = _make_pipeline("off", [])
     _set_verdicts(pipeline, [SMALL])
     pipeline.process_frame(FRAME, current_time=0.0)
     assert _code(pipeline) == "USER_GA"

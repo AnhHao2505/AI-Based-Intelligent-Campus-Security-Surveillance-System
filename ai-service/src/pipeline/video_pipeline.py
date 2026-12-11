@@ -772,7 +772,7 @@ class VideoPipeline:
         """Ảnh tĩnh đơn lẻ (analyze-frame): enforce -> bỏ kết quả khớp nếu ảnh bị kết luận là ảnh in."""
         checker = getattr(self, "face_liveness", None)
         mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
-        if checker is None or mode == LIVENESS_MODE_OFF:
+        if checker is None or mode != LIVENESS_MODE_ENFORCE:
             return False
         try:
             res = checker.check(frame, face_res.bbox.to_xyxy(), face_res.landmarks)
@@ -783,14 +783,14 @@ class VideoPipeline:
             logger.warning(
                 f"🖨️ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Ảnh tĩnh khớp {matched_code} nhưng nghi ẢNH IN ({res.short()})"
             )
-        return mode == LIVENESS_MODE_ENFORCE and res.is_spoof
+        return res.is_spoof
 
     def _liveness_spoof_blocks_match(self, track_id: int, frame: np.ndarray, face_result, matched_code: str,
                                      existing, current_time: float, perf: Optional[dict] = None,
                                      precomputed=None) -> bool:
         """
         Chống giả mạo bằng ảnh in cho khuôn mặt VỪA KHỚP danh tính (src/core/face_liveness.py).
-        - shadow: chỉ đo và ghi log, luôn trả False.
+        - off: tắt, trả False.
         - enforce: trả True (bỏ kết quả khớp của frame này) khi frame bị kết luận ảnh in, hoặc track đã bị khoá vì
           có >= FACE_LIVENESS_SPOOF_FRAMES frame ảnh in. Lúc bị khoá, danh tính đang có của chính track này bị gỡ.
         - enforce + mặt quá nhỏ (FACE_TOO_SMALL) khi track chưa có danh tính và chưa từng qua LIVE: trả True và đánh
@@ -799,15 +799,14 @@ class VideoPipeline:
         """
         checker = getattr(self, "face_liveness", None)
         mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
-        if checker is None or mode == LIVENESS_MODE_OFF:
+        if checker is None or mode != LIVENESS_MODE_ENFORCE:
             return False
         ctx = self._track_ctx(track_id, current_time)
         if ctx.liveness is None:
             ctx.liveness = {"spoof": 0, "live": 0, "flagged": False, "last_log": 0.0}
         state = ctx.liveness
         state["last_block"] = None
-        enforce = mode == LIVENESS_MODE_ENFORCE
-        if enforce and state["flagged"]:
+        if state["flagged"]:
             state["last_block"] = "SPOOF"
             return True
 
@@ -843,7 +842,7 @@ class VideoPipeline:
 
         if res.is_spoof and (newly_flagged or (current_time - state["last_log"]) >= 2.0):
             state["last_log"] = current_time
-            action = "khoá danh tính" if (enforce and state["flagged"]) else ("bỏ kết quả khớp frame này" if enforce else "chỉ ghi nhận")
+            action = "khoá danh tính" if state["flagged"] else "bỏ kết quả khớp frame này"
             logger.warning(
                 f"🖨️ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} khớp {matched_code} nhưng nghi "
                 f"ẢNH IN ({res.short()}, frame ảnh in liên tiếp={state['spoof']}, frame thật={state['live']}) -> {action}"
@@ -853,8 +852,6 @@ class VideoPipeline:
                 f"[VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} ({matched_code}): {res.short()}"
             )
 
-        if not enforce:
-            return False
         if newly_flagged and existing is not None and getattr(existing, "track_id", None) == track_id \
                 and existing.face_info is not None and existing.face_info.matched_code:
             old_code = existing.face_info.matched_code
@@ -1932,13 +1929,13 @@ class VideoPipeline:
         """Chấm chống giả mạo theo lô cho các mặt vừa khớp danh tính (track đã bị khoá ở chế độ enforce thì không chấm)."""
         checker = getattr(self, "face_liveness", None)
         mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
-        if not settings.FACE_MATCH_BATCH or checker is None or mode == LIVENESS_MODE_OFF:
+        if not settings.FACE_MATCH_BATCH or checker is None or mode != LIVENESS_MODE_ENFORCE:
             return
         if not callable(getattr(type(checker), "check_many", None)):
             return
         cands = [
             j for j in jobs
-            if j.match and not (mode == LIVENESS_MODE_ENFORCE and (j.ctx.liveness or {}).get("flagged"))
+            if j.match and not (j.ctx.liveness or {}).get("flagged")
         ]
         if len(cands) < 2:
             return

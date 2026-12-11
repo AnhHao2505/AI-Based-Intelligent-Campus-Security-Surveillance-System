@@ -6,8 +6,8 @@ từ loại camera / cấp khu vực (truy vấn DB trong SharedFaceCache):
 - day_enabled / night_enabled: AI chạy trong khung ban ngày / ban đêm (ban đêm = AI_AFTER_HOUR_START..END).
 - unknown_alert_enabled / unauthorized_alert_enabled / intrusion_alert_enabled: loại cảnh báo được phát.
 - suspicious_motion_enabled: cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT).
-- liveness_mode: off | enforce (chống giả mạo khuôn mặt bằng ảnh in). Không có chế độ chỉ ghi log theo camera;
-  FACE_LIVENESS_MODE=shadow trong .env chỉ để chỉnh ngưỡng bằng tools/eval_liveness.py.
+- liveness_mode: off | enforce (chống giả mạo khuôn mặt bằng ảnh in). Không còn chế độ chỉ ghi log;
+  dùng tools/eval_liveness.py để chỉnh ngưỡng trong .env.
 - area_public: camera thuộc khu công cộng. CHỈ dùng cho phân quyền (Backend không phản hồi thì cho qua, người đã
   nhận diện trong khu công cộng ban ngày là hợp lệ), không quyết định AI có chạy / có cảnh báo hay không.
 

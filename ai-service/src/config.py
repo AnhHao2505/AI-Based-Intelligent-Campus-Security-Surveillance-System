@@ -124,10 +124,10 @@ class Settings(BaseSettings):
     FACE_REGISTRATION_COUNT_MAX_DIM: int = Field(default=1280, validation_alias="FACE_REGISTRATION_COUNT_MAX_DIM")
     FACE_MIN_LAPLACIAN_VARIANCE: float = Field(default=15.0, validation_alias="FACE_MIN_LAPLACIAN_VARIANCE")
     # Chống giả mạo bằng ảnh in (src/core/face_liveness.py), chỉ chạy khi ArcFace đã khớp ra danh tính.
-    #   off: tắt. shadow: chỉ đo và ghi log, không đổi kết quả nhận diện. enforce: khung hình bị kết luận ảnh in thì
-    #   bỏ kết quả khớp của khung đó; track có >= FACE_LIVENESS_SPOOF_FRAMES khung ảnh in LIÊN TIẾP thì bị khoá danh tính
+    #   off: tắt. enforce: khung hình bị kết luận ảnh in thì bỏ kết quả khớp của khung đó;
+    #   track có >= FACE_LIVENESS_SPOOF_FRAMES khung ảnh in LIÊN TIẾP thì bị khoá danh tính
     #   (xử lý như người lạ) tới khi mất dấu.
-    FACE_LIVENESS_MODE: str = Field(default="shadow", validation_alias="FACE_LIVENESS_MODE")
+    FACE_LIVENESS_MODE: str = Field(default="enforce", validation_alias="FACE_LIVENESS_MODE")
     FACE_LIVENESS_SPOOF_FRAMES: int = Field(default=2, validation_alias="FACE_LIVENESS_SPOOF_FRAMES")
     # enforce: mặt khớp danh tính nhưng quá nhỏ để kiểm tra người thật (FACE_TOO_SMALL), track chưa từng qua LIVE
     #   -> CHỜ XÁC MINH: chưa nhận danh tính, giữ trạng thái ĐANG KIỂM TRA thêm tối đa chừng này giây (tính sau

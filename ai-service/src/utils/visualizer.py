@@ -119,6 +119,130 @@ class FrameVisualizer:
         return frame
 
     @staticmethod
+    def _confirmed_identity_code(person: TrackedPerson) -> Optional[str]:
+        """Mã người đã xác nhận bằng khuôn mặt trên chính track này (không tính danh tính kế thừa tạm)."""
+        if not (person.face_detected and person.face_info and person.face_info.matched_code):
+            return None
+        if getattr(person, "is_inherited_identity", False) or getattr(person.face_info, "is_inherited", False):
+            return None
+        return person.face_info.matched_code
+
+    @staticmethod
+    def _should_draw_person(person: TrackedPerson, only_in_roi: bool) -> bool:
+        if not getattr(person, "is_currently_visible", True):
+            return False
+        if only_in_roi and not person.is_in_roi:
+            has_violation = (
+                person.alert_unauthorized_sent
+                or getattr(person, "alert_unknown_sent", False)
+                or getattr(person, "alert_after_hours_sent", False)
+                or getattr(person, "liveness_flagged", False)
+            )
+            if not has_violation:
+                return False
+        return True
+
+    @staticmethod
+    def _is_same_person_box(cand: TrackedPerson, chosen: TrackedPerson) -> bool:
+        """
+        8b: Chỉ ẩn khung chồng nhau khi hai khung thực sự thuộc CÙNG một người:
+        - Cùng track_id hợp lệ (>= 0); hoặc
+        - Cùng mã khuôn mặt đã xác nhận trên hai khung chồng lên nhau (IoU > 0.35 hoặc IoM > 0.55); hoặc
+        - Không phải hai mã người khác nhau và hai khung trùng khít kiểu box kép detector sinh cho 1 người.
+        Hai người khác nhau đứng sát / luồn sau lưng nhau (2 track riêng, dù chồng lấn > 35%) vẫn vẽ đủ cả hai.
+        """
+        if cand.track_id >= 0 and cand.track_id == chosen.track_id:
+            return True
+
+        cand_code = FrameVisualizer._confirmed_identity_code(cand)
+        chosen_code = FrameVisualizer._confirmed_identity_code(chosen)
+        if cand_code and chosen_code:
+            if cand_code != chosen_code:
+                return False
+            return cand.bbox.iou(chosen.bbox) > 0.35 or cand.bbox.intersection_ratio(chosen.bbox) > 0.55
+
+        return cand.bbox.is_double_box_glitch(chosen.bbox)
+
+    @staticmethod
+    def _effective_display_state(p: TrackedPerson) -> str:
+        is_identified = bool(p.face_detected and p.face_info and p.face_info.matched_code)
+        is_authorized = bool(is_identified and p.face_info.is_authorized)
+        is_after_hours = getattr(p, "alert_after_hours_sent", False)
+        is_unauthorized = bool(p.alert_unauthorized_sent or (is_identified and not p.face_info.is_authorized))
+        state = getattr(p, "security_display_state", "NEUTRAL")
+        if state == "NEUTRAL" and p.is_in_roi:
+            if is_after_hours:
+                state = "INTRUSION"
+            elif is_authorized:
+                state = "AUTHORIZED"
+            elif is_unauthorized:
+                state = "UNAUTHORIZED"
+            else:
+                state = "UNKNOWN"
+        return state
+
+    @staticmethod
+    def _paint_layer_priority(p: TrackedPerson) -> int:
+        """Thứ tự vẽ từ nền ra trước: khung cảnh báo (đỏ/cam) luôn vẽ sau để không bị khung xanh/xám đè khuất."""
+        if getattr(p, "liveness_flagged", False):
+            return 3
+        state = FrameVisualizer._effective_display_state(p)
+        if state in ("UNAUTHORIZED", "INTRUSION", "UNKNOWN"):
+            return 3
+        if state == "VERIFYING":
+            return 2
+        if state == "AUTHORIZED":
+            return 1
+        return 0
+
+    @staticmethod
+    def _resolve_badge_y(
+        x1: int,
+        y1: int,
+        badge_w: int,
+        badge_h: int,
+        frame_w: int,
+        frame_h: int,
+        placed_badges: List[tuple],
+    ) -> int:
+        """Xếp chồng nhãn chữ khi hai người đứng sát/chồng nhau để nhãn người sau không đè mất tên người trước."""
+        badge_x2 = min(frame_w, x1 + badge_w)
+        badge_y1 = max(0, y1 - badge_h) if (y1 - badge_h >= 0) else y1
+
+        def _collides(cand_y1: int):
+            cand_y2 = cand_y1 + badge_h
+            for bx1, by1, bx2, by2 in placed_badges:
+                if x1 < bx2 and badge_x2 > bx1 and cand_y1 < by2 and cand_y2 > by1:
+                    return (bx1, by1, bx2, by2)
+            return None
+
+        hit = _collides(badge_y1)
+        if hit is not None:
+            # Thử xếp lên phía trên nhãn đang chiếm chỗ; nếu chạm mép trên ảnh thì xếp xuống dưới
+            for _ in range(len(placed_badges) + 1):
+                up_y1 = hit[1] - badge_h - 2
+                if up_y1 >= 0:
+                    badge_y1 = up_y1
+                    hit = _collides(badge_y1)
+                    if hit is None:
+                        break
+                else:
+                    break
+            if hit is not None:
+                for _ in range(len(placed_badges) + 1):
+                    down_y1 = hit[3] + 2
+                    if down_y1 + badge_h <= frame_h:
+                        badge_y1 = down_y1
+                        hit = _collides(badge_y1)
+                        if hit is None:
+                            break
+                    else:
+                        break
+
+        placed_badges.append((x1, badge_y1, badge_x2, badge_y1 + badge_h))
+        return badge_y1
+
+    @staticmethod
     def draw_tracked_persons(
         frame: np.ndarray,
         persons: List[TrackedPerson],
@@ -130,15 +254,16 @@ class FrameVisualizer:
         font_thickness = max(2, int(round(font_scale * 1.8)))
         box_thickness = max(2, int(round(w / 500.0)))
 
-        # Khử trùng lặp NMS trước khi vẽ: đảm bảo 1 người chỉ vẽ đúng 1 bounding box
+        # Khử trùng lặp trước khi vẽ (8b): chỉ ẩn khi hai khung là CÙNG một người, giữ đủ khung của người khác
         visible_candidates = [
             p for p in persons
-            if getattr(p, "is_currently_visible", True)
+            if FrameVisualizer._should_draw_person(p, only_in_roi)
         ]
         visible_candidates.sort(
             key=lambda p: (
                 1 if (p.face_detected and p.face_info and p.face_info.matched_code) else 0,
-                1 if (p.alert_unauthorized_sent or getattr(p, "alert_unknown_sent", False)) else 0,
+                1 if (p.alert_unauthorized_sent or getattr(p, "alert_unknown_sent", False) or getattr(p, "alert_after_hours_sent", False)) else 0,
+                1 if p.is_in_roi else 0,
                 getattr(p.bbox, "confidence", 1.0)
             ),
             reverse=True
@@ -146,44 +271,22 @@ class FrameVisualizer:
 
         deduped_persons = []
         for cand in visible_candidates:
-            is_dup = False
-            for chosen in deduped_persons:
-                if cand.bbox.iou(chosen.bbox) > 0.35 or cand.bbox.intersection_ratio(chosen.bbox) > 0.55:
-                    is_dup = True
-                    break
-            if not is_dup:
-                deduped_persons.append(cand)
+            if any(FrameVisualizer._is_same_person_box(cand, chosen) for chosen in deduped_persons):
+                continue
+            deduped_persons.append(cand)
+
+        deduped_persons.sort(key=FrameVisualizer._paint_layer_priority)
+        placed_badges: List[tuple] = []
 
         for p in deduped_persons:
-
-            # Nếu bật chế độ only_in_roi: Chỉ vẽ khung cho người đang trong ROI (hoặc đang có cảnh báo vi phạm)
-            if only_in_roi and not p.is_in_roi:
-                if not (p.alert_unauthorized_sent or getattr(p, "alert_unknown_sent", False) or getattr(p, "alert_after_hours_sent", False)
-                        or getattr(p, "liveness_flagged", False)):
-                    continue
-
             x1, y1, x2, y2 = p.bbox.to_int_xyxy()
 
             # Xác định các trạng thái nhận diện & phân quyền
             is_identified = bool(p.face_detected and p.face_info and p.face_info.matched_code)
             matched_name = p.face_info.matched_name if (is_identified and p.face_info.matched_name) else None
-            is_authorized = bool(is_identified and p.face_info.is_authorized)
-            is_after_hours = getattr(p, "alert_after_hours_sent", False)
-            is_unauthorized = bool(p.alert_unauthorized_sent or (is_identified and not p.face_info.is_authorized))
 
             # Quy tắc màu và nhãn theo security_display_state (Sticky Security State):
-            state = getattr(p, "security_display_state", "NEUTRAL")
-
-            # Fallback an toàn nếu state là NEUTRAL nhưng person đang trong ROI
-            if state == "NEUTRAL" and p.is_in_roi:
-                if is_after_hours:
-                    state = "INTRUSION"
-                elif is_authorized:
-                    state = "AUTHORIZED"
-                elif is_unauthorized:
-                    state = "UNAUTHORIZED"
-                else:
-                    state = "UNKNOWN"
+            state = FrameVisualizer._effective_display_state(p)
 
             # Nhãn ngắn: màu khung đã thể hiện trạng thái, chữ chỉ gồm mã track + tên + 1 từ khoá khi cần.
             id_prefix = f"#{p.track_id}"
@@ -242,7 +345,7 @@ class FrameVisualizer:
             badge_h = th + baseline + 12
             badge_w = tw + 16
 
-            badge_y1 = max(0, y1 - badge_h) if (y1 - badge_h >= 0) else y1
+            badge_y1 = FrameVisualizer._resolve_badge_y(x1, y1, badge_w, badge_h, w, h, placed_badges)
             badge_y2 = badge_y1 + badge_h
             badge_x2 = min(w, x1 + badge_w)
 

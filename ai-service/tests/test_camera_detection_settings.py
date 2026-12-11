@@ -45,7 +45,7 @@ def test_parse_bad_values_are_skipped_not_fatal():
 
 
 def test_shadow_is_not_a_per_camera_mode():
-    """Chỉ ghi log không còn là lựa chọn theo camera: giá trị lạ bị bỏ qua, dùng FACE_LIVENESS_MODE của edge."""
+    """Chỉ ghi log không còn tồn tại: giá trị shadow bị từ chối ở parser theo camera."""
     d, errors = parse_detection_settings({"liveness_mode": "shadow"})
     assert d.liveness_mode is None
     assert len(errors) == 1

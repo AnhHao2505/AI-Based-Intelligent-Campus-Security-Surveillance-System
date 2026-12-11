@@ -293,20 +293,7 @@ class FrameAnalysisEngine:
     @staticmethod
     def _is_double_box_glitch(b1: BoundingBox, b2: BoundingBox) -> bool:
         """Hai box gần như trùng nhau là box kép detector sinh cho CÙNG một người, không phải hai người."""
-        iou = b1.iou(b2)
-        if iou >= 0.85:
-            return True
-        if iou < 0.50:
-            return False
-        min_w = min(b1.width, b2.width)
-        min_h = min(b1.height, b2.height)
-        if min_w <= 0 or min_h <= 0:
-            return False
-        dx = abs(b1.center.x - b2.center.x)
-        dy = abs(b1.center.y - b2.center.y)
-        # Box kép của 1 người: tâm hai box gần như trùng khớp (< 20% kích thước)
-        # Hai người thật đứng sát nhau: tâm tách biệt (dx >= 20% min_w hoặc dy >= 20% min_h)
-        return dx < 0.20 * min_w and dy < 0.20 * min_h
+        return b1.is_double_box_glitch(b2)
 
     def _release_identity(self, person: TrackedPerson, current_time: float, camera_code: str, reason: str) -> None:
         """
