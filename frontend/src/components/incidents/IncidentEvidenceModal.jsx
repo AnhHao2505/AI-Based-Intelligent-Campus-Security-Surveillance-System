@@ -57,28 +57,28 @@ export default function IncidentEvidenceModal({
 	const navigate = useNavigate();
 	const playerRef = useRef(null);
 
+	const { imageUrl, evidenceImageUrl } = incident ?? {};
 	const imageCandidates = useMemo(() => {
-		if (!incident) return [];
 		const list = [];
-		if (incident.imageUrl) {
+		if (imageUrl) {
 			list.push({
 				key: "ai",
 				label: "Ảnh phát hiện AI",
-				url: incident.imageUrl,
+				url: imageUrl,
 			});
 		}
 		if (
-			incident.evidenceImageUrl &&
-			incident.evidenceImageUrl !== incident.imageUrl
+			evidenceImageUrl &&
+			evidenceImageUrl !== imageUrl
 		) {
 			list.push({
 				key: "guard",
 				label: "Ảnh xác minh",
-				url: incident.evidenceImageUrl,
+				url: evidenceImageUrl,
 			});
 		}
 		return list;
-	}, [incident?.imageUrl, incident?.evidenceImageUrl]);
+	}, [imageUrl, evidenceImageUrl]);
 
 	const hasImage = imageCandidates.length > 0;
 	const hasCameraVideo = canViewVideo && Boolean(incident?.cameraCode);

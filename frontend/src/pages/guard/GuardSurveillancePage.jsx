@@ -39,6 +39,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import WebRtcPlayer from "../../components/video/WebRtcPlayer";
 import EvidenceImage from "../../components/incidents/EvidenceImage";
+import { IncidentResolutionActions, IncidentResolutionDialog } from "../../components/incidents/IncidentResolutionActions";
 import IncidentOnSiteDetails, { IncidentOnSiteBanner } from "../../components/incidents/IncidentOnSiteDetails";
 import { INCIDENT_UPDATES_TOPIC, incidentWorkflowFields, isObjectIncident, needsIncidentDetailsRefresh } from "../../utils/incidentOnSite";
 import SuspicionPanel from "../../components/suspicions/SuspicionPanel";
@@ -592,6 +593,7 @@ export function SecuritySurveillancePage() {
 	const [flashAlertCamera, setFlashAlertCamera] = useState(null);
 	const [statusNotification, setStatusNotification] = useState(null);
 	const [evidenceModalAlert, setEvidenceModalAlert] = useState(null);
+	const [resolutionMode, setResolutionMode] = useState(null);
 	const [evidenceModalTab, setEvidenceModalTab] = useState("image"); // "image" | "video"
 	const [isEvidenceImageZoomed, setIsEvidenceImageZoomed] = useState(false);
 	const evidencePlayerRef = useRef(null);
@@ -691,6 +693,7 @@ export function SecuritySurveillancePage() {
 	// Phím tắt ESC để đóng dropdown/modal và Space / Mũi tên trái-phải điều khiển video bằng chứng
 	useEffect(() => {
 		const handleKeyDown = (e) => {
+			if (resolutionMode) return;
 			if (e.key === "Escape") {
 				if (isEvidenceImageZoomed) {
 					setIsEvidenceImageZoomed(false);
@@ -729,6 +732,7 @@ export function SecuritySurveillancePage() {
 		evidenceModalTab,
 		isCategoryDropdownOpen,
 		isEvidenceImageZoomed,
+		resolutionMode,
 	]);
 
 	// Đồng bộ class body.soc-theater-active để ẩn chat/menu nổi và khóa nền tối toàn màn hình
@@ -1569,6 +1573,14 @@ export function SecuritySurveillancePage() {
 	};
 
 	// Mở modal xem Ảnh hoặc Video hiện trường (YouTube-Live DVR Playback tại mốc sự cố)
+	const patchIncidentWorkflow = (id, update) => {
+		const apply = (alert) => alert && String(alert.id) === String(id)
+			? { ...alert, ...incidentWorkflowFields(update) }
+			: alert;
+		setActiveAlerts((alerts) => alerts.map(apply));
+		setEvidenceModalAlert(apply);
+	};
+
 	const handleOpenIncidentMedia = (alert, initialTab = "image") => {
 		setEvidenceModalAlert(alert);
 		setEvidenceModalTab(initialTab);
@@ -2745,6 +2757,7 @@ export function SecuritySurveillancePage() {
 			{evidenceModalAlert && (
 				<div
 					className="soc-evidence-modal-backdrop"
+					aria-hidden={resolutionMode ? true : undefined}
 					onClick={() => {
 						setEvidenceModalAlert(null);
 					}}
@@ -2814,12 +2827,14 @@ export function SecuritySurveillancePage() {
 
 							{evidenceModalTab === "image" ? (
 								<div className="soc-evidence-image-container">
-									<EvidenceImage
-										key={evidenceModalAlert.id}
-										src={evidenceModalAlert.imageUrl}
-										alt="Ảnh bằng chứng vi phạm an ninh"
-										className="soc-evidence-full-img"
-									/>
+									{evidenceModalAlert.imageUrl ? (
+										<EvidenceImage
+											key={evidenceModalAlert.id}
+											src={evidenceModalAlert.imageUrl}
+											alt="Ảnh bằng chứng vi phạm an ninh"
+											className="soc-evidence-full-img"
+										/>
+									) : <span className="soc-evidence-loading">Sự cố này chưa có ảnh bằng chứng.</span>}
 									{resolvedEvidenceImageUrl && (
 										<button
 											type="button"
@@ -2971,6 +2986,13 @@ export function SecuritySurveillancePage() {
 								})()}
 							</div>
 							<IncidentOnSiteDetails incident={evidenceModalAlert} />
+							<IncidentResolutionActions
+								key={evidenceModalAlert.id}
+								incident={evidenceModalAlert}
+								user={user}
+								onChange={patchIncidentWorkflow}
+								onOpenResolution={setResolutionMode}
+							/>
 						</div>
 
 						<div className="soc-evidence-modal-footer">
@@ -3096,6 +3118,21 @@ export function SecuritySurveillancePage() {
 						</div>
 					</div>
 				</div>
+			)}
+
+			{evidenceModalAlert && resolutionMode && (
+				<IncidentResolutionDialog
+					key={`${evidenceModalAlert.id}-${resolutionMode}`}
+					incident={evidenceModalAlert}
+					user={user}
+					mode={resolutionMode}
+					onClose={() => setResolutionMode(null)}
+					onChange={patchIncidentWorkflow}
+					onArrivalConflict={(id) => {
+						patchIncidentWorkflow(id, { requiresOnSite: true, onSiteAt: null });
+						reloadActiveIncidentsRef.current?.({ silent: true });
+					}}
+				/>
 			)}
 
 			{/* Lightbox phóng to ảnh bằng chứng */}

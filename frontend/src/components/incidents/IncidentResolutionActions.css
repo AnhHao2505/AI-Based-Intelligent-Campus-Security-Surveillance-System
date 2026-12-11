@@ -1,0 +1,36 @@
+.soc-incident-resolution-popup > .ui-modal-backdrop {
+  z-index: 10002;
+}
+
+.incident-resolution-actions,
+.incident-resolution-form,
+.incident-resolution-notes {
+  display: grid;
+  gap: 8px;
+}
+
+.incident-resolution-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.incident-resolution-form p,
+.incident-resolution-error {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.incident-resolution-notes textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--theme-border, #e2e8f0);
+  border-radius: 4px;
+  background: var(--theme-bg-surface-elevated, #fff);
+  color: inherit;
+}
+
+.incident-resolution-error {
+  color: var(--theme-danger, #b91c1c);
+}

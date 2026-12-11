@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 let server;
 let Details;
+let actions;
 const incident = { eventType: "SUSPICIOUS_MOVING_OBJECT", requiresOnSite: true };
 
 before(async () => {
@@ -22,6 +23,7 @@ before(async () => {
 		optimizeDeps: { noDiscovery: true, include: [] },
 	});
 	Details = (await server.ssrLoadModule("/src/components/incidents/IncidentOnSiteDetails.jsx")).default;
+	actions = await server.ssrLoadModule("/src/components/incidents/IncidentResolutionActions.jsx");
 });
 
 after(async () => server?.close());
@@ -52,4 +54,33 @@ test("shows the manual reason, crosscheck, and separately available related evid
 	assert.match(render({ onSiteCrosscheck: "PERSON_SEEN", onSiteManualImageKey: "cam/onsite.jpg" }), /Thấy người.*Xem ảnh xác nhận đến nơi/);
 	assert.match(render({ onSiteCrosscheck: "NO_PERSON" }), /Không thấy người/);
 	assert.match(render({ onSiteCrosscheck: "CAMERA_OFFLINE" }), /Camera offline/);
+});
+
+const holdingGuard = { id: "guard", role: "GUARD" };
+const claimed = { ...incident, status: "CLAIMED", claimedById: holdingGuard.id };
+
+test("guard conclusion buttons stay disabled until onSiteAt arrives", () => {
+	const render = (row, user) => renderToStaticMarkup(createElement(actions.IncidentResolutionActions, { incident: row, user }));
+	const blocked = render(claimed, holdingGuard);
+	assert.equal((blocked.match(/<button[^>]+disabled=""/g) || []).length, 2);
+	const arrived = render({ ...claimed, onSiteAt: "2026-12-12T08:00:00+07:00" }, holdingGuard);
+	assert.match(arrived, /Kết luận/);
+	assert.match(arrived, /Bỏ qua/);
+	assert.doesNotMatch(arrived, /disabled=""/);
+	assert.equal(render(claimed, { id: "another", role: "GUARD" }), "");
+});
+
+test("false-alarm popup requires a reason and presents the four backend choices and a notes field", () => {
+	const html = renderToStaticMarkup(createElement(actions.IncidentResolutionDialog, {
+		incident: { ...claimed, onSiteAt: "2026-12-12T08:00:00+07:00" },
+		mode: "dismiss",
+		user: holdingGuard,
+	}));
+	assert.match(html, /Bạn có chắc đây là báo động giả\? Vui lòng xem lại vật thể bất thường này nếu cần\. Nếu chắc chắn, nhấn Bỏ qua\./);
+	assert.match(html, /<select[^>]+required=""/);
+	for (const reason of ["ANIMAL", "HANGING_OBJECT", "LIGHTING", "OTHER"]) {
+		assert.match(html, new RegExp(`<option value="${reason}"`));
+	}
+	assert.match(html, /<textarea/);
+	assert.match(html, /<button[^>]+type="submit"[^>]+disabled=""/);
 });

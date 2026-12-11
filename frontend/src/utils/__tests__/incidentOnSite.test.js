@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	buildObjectResolution,
+	canConcludeObjectIncident,
 	incidentWorkflowFields,
 	isOnSiteBlocked,
+	isOnSiteRequiredError,
 	needsIncidentDetailsRefresh,
 	securityEvidenceObjectPath,
 } from "../incidentOnSite.js";
@@ -30,4 +33,33 @@ test("evidence keys go through the authenticated media endpoint", () => {
 	for (const value of [null, "", "../abc.jpg", "/file.jpg", "https://storage.invalid/a.jpg", "camera/pic.jpg?x=1"]) {
 		assert.equal(securityEvidenceObjectPath(value), "");
 	}
+});
+
+test("only the guard holding the object incident can conclude it", () => {
+	const incident = { eventType: "SUSPICIOUS_MOVING_OBJECT", status: "CLAIMED", claimedById: "guard" };
+	assert.equal(canConcludeObjectIncident(incident, { id: "guard", role: "GUARD" }), true);
+	assert.equal(canConcludeObjectIncident(incident, { id: "other", role: "GUARD" }), false);
+	assert.equal(canConcludeObjectIncident(incident, { id: "guard", role: "ADMIN" }), false);
+	assert.equal(canConcludeObjectIncident({ ...incident, status: "RESOLVED_DISMISSED" }, { id: "guard", role: "GUARD" }), false);
+});
+
+test("dismiss sends FALSE_ALARM only with an allowed reason and preserves notes", () => {
+	assert.equal(buildObjectResolution("dismiss", "", ""), null);
+	assert.equal(buildObjectResolution("dismiss", "PERSON_SEEN", ""), null);
+	for (const reason of ["ANIMAL", "HANGING_OBJECT", "LIGHTING", "OTHER"]) {
+		assert.deepEqual(buildObjectResolution("dismiss", reason, "  xác nhận  "), {
+			outcome: "DISMISSED", resolutionCategory: "FALSE_ALARM", falseAlarmReason: reason, resolutionNotes: "xác nhận",
+		});
+	}
+	assert.deepEqual(buildObjectResolution("verify", "REPORT_FILED", " "), {
+		outcome: "VERIFIED", resolutionCategory: "REPORT_FILED", resolutionNotes: null,
+	});
+	assert.equal(buildObjectResolution("verify", "FALSE_ALARM", ""), null);
+});
+
+test("recognizes the backend arrival conflict from either error code field", () => {
+	assert.equal(isOnSiteRequiredError({ status: 409, code: "INCIDENT_ONSITE_REQUIRED" }), true);
+	assert.equal(isOnSiteRequiredError({ status: 409, data: { errorCode: "INCIDENT_ONSITE_REQUIRED" } }), true);
+	assert.equal(isOnSiteRequiredError({ status: 409, code: "INCIDENT_ALREADY_RESOLVED" }), false);
+	assert.equal(isOnSiteRequiredError({ status: 400, code: "INCIDENT_ONSITE_REQUIRED" }), false);
 });

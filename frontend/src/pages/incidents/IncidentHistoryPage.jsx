@@ -169,6 +169,7 @@ export default function IncidentHistoryPage({
 	useEffect(() => {
 		if (!evidenceOpen) return undefined;
 		const refresh = () => loadIncidents({ silent: true });
+		refresh();
 		window.addEventListener("icss-ws-reconnected", refresh);
 		return () => window.removeEventListener("icss-ws-reconnected", refresh);
 	}, [evidenceOpen, loadIncidents]);
