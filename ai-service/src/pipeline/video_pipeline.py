@@ -95,12 +95,13 @@ class VideoPipeline:
         logger.info(
             f"Khởi tạo VideoPipeline cho Camera [{camera_code}] (device={yolo_device}, onnx_device_id={onnx_device_id})..."
         )
-        # G4 P3: detector mới (đổi model) chờ thay ở đầu frame kế tiếp, dưới lock
+        # G4 P3: detector mới (đổi model) chờ thay ở đầu frame kế tiếp, dưới lock. Tạo TRƯỚC khi đăng ký với
+        # model_switcher: commit đổi model chạy xen giữa có thể giao detector mới ngay.
         self._detector_swap_lock = threading.Lock()
         self._pending_detector: Optional[Any] = None
         # G4 P3: pipeline tạo sau khi đã đổi model dùng model đang có hiệu lực (ONNX tải lên) + chính sách lớp
         from .model_switcher import active_detector_kwargs
-        active_kwargs = active_detector_kwargs()
+        active_kwargs = active_detector_kwargs(self)
         if model_yolo_path is None and active_kwargs.get("model_path"):
             yolo_path = active_kwargs["model_path"]
         detector_kwargs = {"class_policies": active_kwargs["class_policies"]} if active_kwargs.get("class_policies") else {}

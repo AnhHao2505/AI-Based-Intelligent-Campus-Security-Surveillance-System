@@ -1,10 +1,12 @@
 """
 G4 P3: đổi model YOLO đang chạy theo khoá "model" của config/system (đi qua runtime_config.apply_system_config_atomic).
 
-Khoá "model" trong payload:
-  {"source": "UPLOADED", "id": "<uuid>", "name": "...", "sha256": "<64 hex>", "format": "onnx",
-   "class_policies": {"car": "ALERT", "dog": "LOG_ONLY"}}           # hoặc [{"class_name": "car", "policy": "ALERT"}]
-  {"source": "BUILT_IN", "class_policies": {...}}                    # .pt gốc (settings.MODEL_YOLO_PATH)
+Khoá "model" trong payload (Backend AiProfileService.modelPayloadOf, gửi trong MỌI lần cấu hình):
+  {"id": "<uuid>", "name": "...", "sha256": "<64 hex>", "format": "onnx", "built_in": false, "imgsz": 640,
+   "class_policies": [{"class_name": "person", "action": "EVALUATE_ACCESS"}, {"class_name": "dog", "action": "ALERT"}]}
+  {"id": "<uuid>", "name": "yolo26n", "sha256": null, "format": "pt", "built_in": true, "class_policies": [...]}
+built_in = true  -> chạy settings.MODEL_YOLO_PATH như cũ, không kiểm format / sha256, chính sách lớp sai thì bỏ qua (log).
+built_in = false -> kiểm chặt: format "onnx", sha256 64 hex, chính sách hợp lệ; sai -> từ chối cả bộ cấu hình.
 Không có khoá "model" -> giữ nguyên model đang chạy.
 
 Hai pha (để áp NGUYÊN KHỐI cùng các khoá khác):
@@ -15,6 +17,7 @@ Hai pha (để áp NGUYÊN KHỐI cùng các khoá khác):
 """
 import logging
 import threading
+import weakref
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
@@ -27,19 +30,30 @@ logger = logging.getLogger(__name__)
 
 SOURCE_BUILT_IN = "BUILT_IN"
 SOURCE_UPLOADED = "UPLOADED"
-_SOURCES = (SOURCE_BUILT_IN, SOURCE_UPLOADED)
 
 
 class ModelSwitchError(Exception):
     """Không đổi được model; thông điệp đi vào apply_error dạng 'model: <thông điệp>'."""
 
 
+# Hành động của lớp person trong class_policies (Backend bắt buộc); person luôn đi luồng nhận diện / kiểm quyền hiện tại
+PERSON_ACTION = "EVALUATE_ACCESS"
+
 # Model đang chạy (mọi pipeline mới tạo cũng đọc từ đây)
 _state_lock = threading.Lock()
 _active: Dict[str, Any] = {"source": SOURCE_BUILT_IN, "sha256": None, "path": None, "id": None, "class_policies": {}}
+# Mỗi lần commit đổi model tăng 1. Pipeline ghi thế hệ model nó đang giữ (_model_generation) khi tạo / khi được giao
+# detector mới; pipeline tạo trong lúc đổi model (chưa có trong danh sách prepare) được nạp bù ở commit.
+_generation = 0
+_registry: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
 
-def _norm_policies(raw: Any) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+def _norm_policies(raw: Any, strict: bool = True) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+    """
+    class_policies -> {tên lớp: IGNORE | LOG_ONLY | ALERT} (không có person). Nhận list [{class_name, action}] của
+    Backend (chấp nhận thêm khoá policy / className và dạng dict {tên: hành động}).
+    strict=False (model dựng sẵn): mục sai bị bỏ qua kèm log, không lỗi.
+    """
     if raw is None:
         return {}, None
     items: List[Tuple[Any, Any]] = []
@@ -48,23 +62,46 @@ def _norm_policies(raw: Any) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
     elif isinstance(raw, list):
         for entry in raw:
             if not isinstance(entry, dict):
-                return None, f"class_policies chứa phần tử sai kiểu: {entry!r}"
+                if strict:
+                    return None, f"class_policies chứa phần tử sai kiểu: {entry!r}"
+                logger.warning(f"⚠️ [ModelSwitcher] Bỏ qua chính sách lớp sai kiểu: {entry!r}")
+                continue
             name = entry.get("class_name") or entry.get("className") or entry.get("name")
-            items.append((name, entry.get("policy")))
+            action = entry.get("action") if entry.get("action") is not None else entry.get("policy")
+            items.append((name, action))
     else:
-        return None, f"class_policies không hợp lệ: {raw!r}"
+        if strict:
+            return None, f"class_policies không hợp lệ: {raw!r}"
+        logger.warning(f"⚠️ [ModelSwitcher] Bỏ qua class_policies không hợp lệ: {raw!r}")
+        return {}, None
     out: Dict[str, str] = {}
     for name, policy in items:
-        if not isinstance(name, str) or not name.strip():
-            return None, f"class_policies có tên lớp không hợp lệ: {name!r}"
+        problem = None
         pol = str(policy or "").strip().upper()
-        if pol not in CLASS_POLICIES:
-            return None, f"class_policies['{name}'] không hợp lệ: {policy!r} (IGNORE | LOG_ONLY | ALERT)"
-        key = name.strip().lower()
-        if key == PERSON_CLASS_NAME:
-            continue  # person luôn đi luồng hiện tại
-        out[key] = pol
+        if not isinstance(name, str) or not name.strip():
+            problem = f"class_policies có tên lớp không hợp lệ: {name!r}"
+        elif name.strip().lower() == PERSON_CLASS_NAME:
+            if pol != PERSON_ACTION:
+                problem = f"class_policies['{name}'] phải là {PERSON_ACTION}, nhận {policy!r}"
+            else:
+                continue  # person luôn đi luồng hiện tại
+        elif pol not in CLASS_POLICIES:
+            problem = f"class_policies['{name}'] không hợp lệ: {policy!r} (IGNORE | LOG_ONLY | ALERT)"
+        if problem:
+            if strict:
+                return None, problem
+            logger.warning(f"⚠️ [ModelSwitcher] Model dựng sẵn: bỏ qua {problem}")
+            continue
+        out[name.strip().lower()] = pol
     return out, None
+
+
+def _is_built_in(raw: Dict[str, Any]) -> bool:
+    flag = raw.get("built_in")
+    if flag is not None:
+        return flag is True or str(flag).strip().lower() == "true"
+    # Dạng cũ (trước hợp đồng Backend): source / type
+    return str(raw.get("source") or raw.get("type") or "").strip().upper() == SOURCE_BUILT_IN
 
 
 def parse_model_spec(raw: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
@@ -73,26 +110,26 @@ def parse_model_spec(raw: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]
 
     if not isinstance(raw, dict):
         return None, f"cần object, nhận {raw!r}"
-    source = str(raw.get("source") or raw.get("type") or (SOURCE_UPLOADED if raw.get("sha256") else "")).strip().upper()
-    if source not in _SOURCES:
-        return None, f"source không hợp lệ: {raw.get('source')!r} (BUILT_IN | UPLOADED)"
-    policies, pol_err = _norm_policies(raw.get("class_policies"))
+    if _is_built_in(raw):
+        # Model dựng sẵn: chạy settings.MODEL_YOLO_PATH như cũ; format "pt", sha256 có thể null -> không kiểm
+        policies, _ = _norm_policies(raw.get("class_policies"), strict=False)
+        return {"source": SOURCE_BUILT_IN, "class_policies": policies, "name": raw.get("name")}, None
+
+    policies, pol_err = _norm_policies(raw.get("class_policies"), strict=True)
     if pol_err:
         return None, pol_err
-    spec: Dict[str, Any] = {"source": source, "class_policies": policies, "name": raw.get("name")}
-    if source == SOURCE_UPLOADED:
-        model_id = raw.get("id") or raw.get("model_id")
-        if not model_id or not isinstance(model_id, (str, int)):
-            return None, "thiếu id của model"
-        sha = raw.get("sha256")
-        if not is_sha256_hex(sha):
-            return None, f"sha256 không hợp lệ: {sha!r}"
-        fmt = str(raw.get("format") or "onnx").strip().lower()
-        if fmt != "onnx":
-            # .pt người dùng tải lên không bao giờ được nạp trong tiến trình ai-service, phải chuyển sang ONNX trước
-            return None, f"chỉ chạy được model ONNX, nhận format {fmt!r}"
-        spec.update({"id": str(model_id), "sha256": sha.lower(), "format": "onnx"})
-    return spec, None
+    model_id = raw.get("id") or raw.get("model_id")
+    if not model_id or not isinstance(model_id, (str, int)):
+        return None, "thiếu id của model"
+    sha = raw.get("sha256")
+    if not is_sha256_hex(sha):
+        return None, f"sha256 không hợp lệ: {sha!r}"
+    fmt = str(raw.get("format") or "").strip().lower()
+    if fmt != "onnx":
+        # .pt người dùng tải lên không bao giờ được nạp trong tiến trình ai-service, phải chuyển sang ONNX trước
+        return None, f"chỉ chạy được model ONNX, nhận format {fmt!r}"
+    return {"source": SOURCE_UPLOADED, "class_policies": policies, "name": raw.get("name"),
+            "id": str(model_id), "sha256": sha.lower(), "format": "onnx"}, None
 
 
 def active_model() -> Dict[str, Any]:
@@ -100,16 +137,26 @@ def active_model() -> Dict[str, Any]:
         return {**_active, "class_policies": dict(_active["class_policies"])}
 
 
-def active_detector_kwargs() -> Dict[str, Any]:
-    """Tham số cho HumanDetector của pipeline MỚI tạo: model đang chạy + chính sách lớp."""
+def active_detector_kwargs(pipeline: Any = None) -> Dict[str, Any]:
+    """
+    Tham số cho HumanDetector của pipeline MỚI tạo: model đang có hiệu lực (sau commit gần nhất) + chính sách lớp.
+    Có pipeline -> ghi pipeline vào danh sách (cùng lock với commit): nếu commit đổi model chạy xen giữa lúc pipeline
+    đang dựng detector cũ, commit sẽ nạp bù detector mới cho pipeline đó.
+    """
     with _state_lock:
         path = _active["path"] if _active["source"] == SOURCE_UPLOADED else None
+        if pipeline is not None:
+            _registry.add(pipeline)
+            pipeline._model_generation = _generation
         return {"model_path": path, "class_policies": dict(_active["class_policies"])}
 
 
 def reset_for_tests() -> None:
+    global _generation
     with _state_lock:
         _active.update({"source": SOURCE_BUILT_IN, "sha256": None, "path": None, "id": None, "class_policies": {}})
+        _generation = 0
+        _registry.clear()
 
 
 def _default_detector_factory(model_path: str, pipeline: Any, class_policies: Dict[str, str]) -> Any:
@@ -133,6 +180,14 @@ def _warmup(detector: Any) -> None:
         detect(np.zeros((640, 640, 3), dtype=np.uint8))
 
 
+def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
+    pipeline._model_generation = generation
+    if hasattr(pipeline, "request_detector_swap"):
+        pipeline.request_detector_swap(detector)
+    else:
+        pipeline.human_detector = detector
+
+
 def _unique_pipelines(pipelines: Iterable[Any]) -> List[Any]:
     out, seen = [], set()
     for p in pipelines:
@@ -152,7 +207,9 @@ def prepare(
     Chuẩn bị đổi model. Trả hàm commit (gọi khi cả bộ cấu hình đã áp xong) hoặc None nếu không có gì đổi.
     Lỗi -> ModelSwitchError, model đang chạy giữ nguyên.
     """
-    targets = _unique_pipelines(pipelines)
+    with _state_lock:
+        registered = list(_registry)
+    targets = _unique_pipelines(list(pipelines) + registered)
     current = active_model()
     policies = dict(spec.get("class_policies") or {})
     same_model = (
@@ -168,7 +225,8 @@ def prepare(
         def _commit_policies() -> None:
             with _state_lock:
                 _active["class_policies"] = dict(policies)
-            for p in targets:
+                registered = list(_registry)
+            for p in _unique_pipelines(targets + registered):
                 det = getattr(p, "human_detector", None)
                 if det is not None and hasattr(det, "set_class_policies"):
                     det.set_class_policies(policies)
@@ -204,6 +262,7 @@ def prepare(
     label = spec.get("name") or (spec.get("sha256") or "")[:12] or spec["source"]
 
     def _commit_model() -> None:
+        global _generation
         with _state_lock:
             _active.update({
                 "source": spec["source"],
@@ -212,18 +271,32 @@ def prepare(
                 "id": spec.get("id"),
                 "class_policies": dict(policies),
             })
+            _generation += 1
+            generation = _generation
+            prepared_ids = {id(p) for p, _ in prepared}
+            # Pipeline tạo sau prepare nhưng trước commit: đang giữ model cũ, không có trong danh sách đã nạp
+            late = [p for p in _registry
+                    if id(p) not in prepared_ids and getattr(p, "_model_generation", generation) < generation]
         try:
             ai_profile.register_model(path)
         except Exception as err:
             logger.warning(f"⚠️ [ModelSwitcher] Không ghi được thông tin model cho heartbeat: {err}")
         for p, det in prepared:
-            if hasattr(p, "request_detector_swap"):
-                p.request_detector_swap(det)
-            else:
-                p.human_detector = det
+            _hand_over(p, det, generation)
+        for p in late:
+            try:
+                det = factory(path, p, policies)
+                _warmup(det)
+            except Exception as err:
+                logger.error(
+                    f"❌ [ModelSwitcher] Pipeline {getattr(p, 'camera_code', '?')} tạo trong lúc đổi model: "
+                    f"không nạp được model mới ({type(err).__name__}: {err}), vẫn chạy model cũ"
+                )
+                continue
+            _hand_over(p, det, generation)
         logger.info(
-            f"🔁 [ModelSwitcher] Đã đổi model YOLO sang [{label}] ({spec['source']}) cho {len(prepared)} pipeline; "
-            "tracker reset ở frame kế tiếp"
+            f"🔁 [ModelSwitcher] Đã đổi model YOLO sang [{label}] ({spec['source']}) cho {len(prepared) + len(late)} "
+            f"pipeline ({len(late)} pipeline tạo trong lúc đổi); tracker reset ở frame kế tiếp"
         )
 
     return _commit_model
