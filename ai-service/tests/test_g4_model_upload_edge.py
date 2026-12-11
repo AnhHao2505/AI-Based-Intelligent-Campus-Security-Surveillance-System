@@ -391,6 +391,32 @@ def test_rpc_for_other_edge_is_ignored(monkeypatch):
     mqtt.publish_json.assert_not_called()
 
 
+
+def test_model_rpc_requires_payload_target_and_reports_internal_error(monkeypatch):
+    agent, mqtt = _agent()
+    submit = MagicMock()
+    monkeypatch.setattr(agent._model_executor, "submit", submit)
+    for action in ("VALIDATE_MODEL", "CONVERT_MODEL"):
+        for target in ({}, {"target_edge_id": None}, {"target_edge_id": ""}):
+            agent._handle_rpc_request({
+                "correlationId": "c-no-target",
+                "action": action,
+                "target_edge_id": settings.MQTT_CLIENT_ID,
+                "payload": {"model_id": "m", **target},
+            })
+    mqtt.publish_json.assert_not_called()
+
+    fail = MagicMock(side_effect=RuntimeError("unexpected model worker error"))
+    monkeypatch.setattr(agent, "_rpc_validate_model", fail)
+    agent._run_model_rpc("c-error", "VALIDATE_MODEL", {}, "campus/edge/rpc/reply/c-error", 0)
+    reply = _reply(mqtt)
+    assert (submit.call_count, reply["success"], reply["errorCode"], reply.get("data")) == (
+        0, False, "ERR_EDGE_INTERNAL", {"edge_id": settings.MQTT_CLIENT_ID},
+    )
+    assert reply["correlationId"] == "c-error"
+    assert reply["errorMessage"] == "unexpected model worker error"
+
+
 # ----------------------------------------------------------------------
 # 4. Đổi model qua config/system
 # ----------------------------------------------------------------------
