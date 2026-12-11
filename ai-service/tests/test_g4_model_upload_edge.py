@@ -1087,6 +1087,46 @@ def test_pa3_pipeline_created_after_commit_does_not_report_sha_while_others_wait
     pipe_b.stop()
 
 
+def test_pa3_new_model_reusing_track_id_does_not_read_old_person_records(monkeypatch, tmp_path, _motion_settings):
+    """
+    ByteTrack mới (ultralytics BYTETracker.__init__ gọi reset_id) cấp lại ID từ 1. Hai detector giả trả cùng ID 1 cho
+    2 người khác nhau: người mới không được nhận bản ghi của người cũ (_tracks, active_tracks, tailgating).
+    """
+    pipe, agent, mqtt, created, sha, onnx, clock, frame, t0 = _pa3_setup(monkeypatch, tmp_path, 0)
+    person_b = BoundingBox(470, 160, 540, 410, confidence=0.9)     # người khác, ở xa người A
+    import dataclasses
+    pipe.detection_settings = dataclasses.replace(pipe.detection_settings, tailgating_alert_enabled=True)
+    pipe.human_detector.detect_and_track = MagicMock(return_value=[(1, PERSON)])
+    pipe.process_frame(frame, current_time=t0)
+    old_person = pipe.analysis_engine.active_tracks[1]
+    old_ctx = pipe._track_ctx(1, t0)
+    old_tail = pipe.tailgating_detector._tracks.get(1)
+    assert old_tail is not None and old_tail.bbox == PERSON
+    agent._handle_system_config({"ai_profile_version": 96, "model": _uploaded_spec(sha)})
+    created[0].detect_and_track = MagicMock(return_value=[(1, person_b)])  # detector mới: cùng ID 1, người B
+    for k in range(3):
+        pipe.process_frame(frame, current_time=t0 + 0.3 * (k + 1))
+    assert pipe.human_detector is created[0]
+    new_records = [p for p in pipe.analysis_engine.active_tracks.values() if p.bbox == person_b]
+    assert len(new_records) == 1 and new_records[0] is not old_person   # B không kế thừa bản ghi của A
+    new_tid = new_records[0].track_id
+    assert new_tid != 1 and old_person.bbox == PERSON
+    assert pipe._tracks.get(new_tid) is not old_ctx and pipe._tracks.get(1) in (None, old_ctx)
+    tail = pipe.tailgating_detector._tracks
+    assert tail[1] is old_tail and old_tail.bbox == PERSON          # trạng thái tailgating của A không bị B ghi đè
+    assert tail[new_tid] is not old_tail and tail[new_tid].bbox == person_b
+    assert tail[new_tid].first_time > old_tail.first_time            # B là track mới sinh (xét xuất hiện đột ngột)
+    # Lần thay sau: ID vẫn không trùng ID đã cấp
+    agent._handle_system_config({"ai_profile_version": 97, "model": _uploaded_spec(sha, {"dog": "LOG_ONLY"})})
+    agent._handle_system_config({"ai_profile_version": 98, "model": {**_uploaded_spec(sha), "imgsz": 320}})
+    created[-1].detect_and_track = MagicMock(return_value=[(1, PERSON)])
+    pipe.process_frame(frame, current_time=t0 + 1.2)
+    pipe.process_frame(frame, current_time=t0 + 1.5)
+    assert pipe.human_detector is created[-1]
+    newest = [p for p in pipe.analysis_engine.active_tracks.values() if p.yolo_last_seen_time == t0 + 1.5]
+    assert newest and all(p.track_id > new_tid for p in newest)
+
+
 def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):
     import asyncio
     import src.main as main

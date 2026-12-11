@@ -103,6 +103,10 @@ class VideoPipeline:
         self._pending_requested_at: Optional[float] = None
         self._pending_on_swapped: Optional[Any] = None
         self._last_yolo_track_count: Optional[int] = None
+        # G4 PA3: ByteTrack của model mới cấp lại ID từ 1 (BYTETracker.__init__ gọi reset_id). ID của detector mới được
+        # cộng offset = ID lớn nhất đã cấp + 1, để người mới không đọc nhầm bản ghi cũ (_tracks, active_tracks, tailgating)
+        self._track_id_offset: int = 0
+        self._max_track_id_seen: int = -1
         # G4 P3: pipeline tạo sau khi đã đổi model dùng model đang có hiệu lực (ONNX tải lên) + chính sách lớp
         from .model_switcher import active_detector_kwargs
         active_kwargs = active_detector_kwargs(self)
@@ -1151,6 +1155,8 @@ class VideoPipeline:
             self._reset_suspicious_episode()
             self._logged_object_keys.clear()
             self._object_alert_episodes.clear()
+            # ID mới bắt đầu trên mọi ID đã cấp; bản ghi của track cũ tự hết hạn như người rời khung hình
+            self._track_id_offset = getattr(self, "_max_track_id_seen", -1) + 1
         logger.info(
             f"🔁 [VideoPipeline:{self.camera_code}] Đã thay model YOLO ({getattr(new_detector, 'model_path', '?')}); "
             "ByteTrack tracker reset, track ID mới bắt đầu từ frame này"
@@ -1160,6 +1166,16 @@ class VideoPipeline:
                 on_swapped()
             except Exception as err:
                 logger.warning(f"⚠️ [VideoPipeline:{self.camera_code}] Lỗi báo đã thay model: {err}")
+
+    def _remap_track_ids(self, tracks: List[Tuple[int, BoundingBox]]) -> List[Tuple[int, BoundingBox]]:
+        """G4 PA3: cộng offset cho track ID (>= 0) của detector hiện tại; nhớ ID lớn nhất đã cấp."""
+        offset = getattr(self, "_track_id_offset", 0)
+        if offset:
+            tracks = [(tid + offset if tid >= 0 else tid, bbox) for tid, bbox in tracks]
+        ids = [tid for tid, _ in tracks if tid >= 0]
+        if ids:
+            self._max_track_id_seen = max(getattr(self, "_max_track_id_seen", -1), max(ids))
+        return tracks
 
     def _handle_detected_objects(self, w: int, h: int) -> List[Tuple[str, BoundingBox]]:
         """
@@ -1761,6 +1777,7 @@ class VideoPipeline:
         self._last_heartbeat_time = current_time
         t_human_start = time.perf_counter()
         detected_tracks = self.human_detector.detect_and_track(frame, persist=True)
+        detected_tracks = self._remap_track_ids(detected_tracks)   # G4 PA3: không dùng lại ID của model trước
         human_ms = (time.perf_counter() - t_human_start) * 1000.0
         perf_by_tid: Dict[int, Dict[str, Any]] = {}
         for tid, tb in detected_tracks:
