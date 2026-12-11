@@ -1621,6 +1621,41 @@ def test_h1b_resending_same_config_before_retried_camera_swaps_keeps_error_and_o
     assert calls == [] and ai_profile.get_apply_error() is None   # mọi camera đã thay: trả về sớm
 
 
+def test_heartbeat_payload_built_and_published_atomically(monkeypatch, tmp_path):
+    """Hai luồng heartbeat xen kẽ: luồng 1 dựng payload (SHA cũ) rồi chậm; luồng 2 chạy sau khi SHA đổi.
+    Payload gửi cuối cùng phải mang SHA mới nhất."""
+    import threading
+    old_path, new_path = tmp_path / "old.onnx", tmp_path / "new.onnx"
+    old_path.write_bytes(b"model-old")
+    new_path.write_bytes(b"model-new")
+    sha_old, sha_new = _sha(old_path.read_bytes()), _sha(new_path.read_bytes())
+    ai_profile.register_model(str(old_path), generation=1, sha256=sha_old)
+    agent, mqtt = _agent({})
+    sent = []
+    mqtt.publish_json.side_effect = lambda topic, payload, **kw: sent.append(payload["model"]["sha256"])
+    real_collect = agent.collect_edge_status
+    built, calls = threading.Event(), []
+
+    def _collect(status="ONLINE"):
+        payload = real_collect(status=status)
+        calls.append(payload["model"]["sha256"])
+        if len(calls) == 1:
+            built.set()
+            threading.Event().wait(0.3)                 # luồng 1 bị chậm giữa lúc dựng và lúc publish
+        return payload
+
+    monkeypatch.setattr(agent, "collect_edge_status", _collect)
+    t1 = threading.Thread(target=agent.publish_status)
+    t1.start()
+    assert built.wait(5)
+    ai_profile.register_model(str(new_path), generation=2, sha256=sha_new)   # model mới đã chạy thật
+    t2 = threading.Thread(target=agent.publish_status)
+    t2.start()
+    t1.join(5)
+    t2.join(5)
+    assert sent[0] == sha_old and sent[-1] == sha_new, sent
+
+
 def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
     import asyncio
     from fastapi import HTTPException

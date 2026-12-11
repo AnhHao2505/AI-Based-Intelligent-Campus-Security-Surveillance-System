@@ -111,6 +111,8 @@ class EdgeMqttAgent:
         model_switcher.set_pipeline_offline_checker(self._pipeline_offline)
         # G4: executor có 4 luồng, hai bản cấu hình hệ thống tới sát nhau không được áp xen kẽ
         self._system_config_lock = threading.Lock()
+        # G4: dựng payload heartbeat và publish dưới cùng một lock -> payload cũ không bao giờ gửi sau payload mới
+        self._publish_lock = threading.RLock()
         # M4: Luồng heartbeat định kỳ
         self._heartbeat_stop = threading.Event()
         self._heartbeat_thread: Optional[threading.Thread] = None
@@ -198,6 +200,11 @@ class EdgeMqttAgent:
         return ai_profile.get_model_info()
 
     def publish_status(self, status: str = "ONLINE"):
+        """Heartbeat (định kỳ, đổi kết nối, sau khi áp cấu hình, khi model mới đã chạy thật) gửi tuần tự từng cái."""
+        with self._publish_lock:
+            self._publish_status_unlocked(status)
+
+    def _publish_status_unlocked(self, status: str = "ONLINE"):
         payload = self.collect_edge_status(status=status)
         edge_id = payload["edge_id"]
         topic = f"campus/edge/status/{edge_id}"
