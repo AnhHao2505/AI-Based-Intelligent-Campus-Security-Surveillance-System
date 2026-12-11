@@ -35,8 +35,16 @@ Không có edge ONLINE, hoặc backend chưa kết nối MQTT: model giữ `UPLO
 Kết quả lần kiểm gần nhất (mọi lần, kể cả lần đầu và quá hạn) nằm ở `lastCheckStatus` (`PASSED` / `FAILED`),
 `lastCheckMessage`, `lastCheckEdgeId`, `lastCheckAt`.
 
-**Kiểm lại model mà version ACTIVE đang dùng:** backend vẫn gửi `VALIDATE_MODEL` nhưng KHÔNG đổi status (vẫn
-`VALIDATED`), chỉ ghi `lastCheck*`. Edge không cần phân biệt trường hợp này: lệnh và reply y hệt.
+**Model mà version ACTIVE đang dùng không bao giờ bị đổi status bởi kết quả kiểm tra.** Luật áp ở hai lúc:
+- Lúc gửi lệnh: kiểm lại model version ACTIVE đang dùng thì backend vẫn gửi `VALIDATE_MODEL`, nhưng status giữ
+  `VALIDATED` (không sang `VALIDATING`).
+- Lúc NHẬN kết quả kiểm tra (reply MQTT, reply lỗi, quá hạn): backend xét lại trong cùng transaction giành kết quả (dòng
+  model đang bị khoá). Nếu lúc đó model là model của version ACTIVE (ví dụ ADMIN rollback sang version dùng model này
+  trong lúc chờ edge), backend chỉ ghi `lastCheck*`, kể cả khi `FAILED`. Status / metadata / `rejectReason` giữ nguyên;
+  riêng `VALIDATING` trả về `VALIDATED`.
+
+Rollback chỉ bị chặn khi model của version đích là `REJECTED` / `RETIRED` (400 `AI_MODEL_NOT_USABLE`); `VALIDATING` không
+chặn. Edge không cần phân biệt các trường hợp này: lệnh và reply y hệt.
 
 ## 3. Khung bản tin RPC
 
@@ -76,7 +84,8 @@ Reply đầu tiên hợp lệ thắng; reply sau cùng `correlationId` bị bỏ
 `payload.timeout_s` = `AI_MODEL_CONVERT_TIMEOUT_SECONDS` (mặc định 300, khoảng 60–1800). Quá thời gian tính từ lúc
 gửi mà chưa có kết quả thì:
 - model đang `CONVERTING` / `VALIDATING` → `REJECTED`, lý do "Edge … không phản hồi sau N s";
-- kiểm lại model version ACTIVE đang dùng → status giữ nguyên, chỉ `lastCheckStatus = FAILED`.
+- model lúc đó là model của version ACTIVE (kiểm lại model đang dùng, hoặc rollback trong lúc chờ) → status giữ
+  nguyên (`VALIDATING` trả về `VALIDATED`), chỉ `lastCheckStatus = FAILED`.
 
 Edge nên tự bỏ việc khi quá `timeout_s`.
 
@@ -236,7 +245,7 @@ Backend kết luận `VALIDATED` hay `REJECTED`. Lý do REJECTED:
 - `imgsz` thiếu, sai kiểu, hoặc `[w, h]` không vuông;
 - `sha256` khác file đã lưu.
 
-Với model version ACTIVE đang dùng: chỉ ghi `lastCheck*`.
+Model lúc nhận kết quả là model của version ACTIVE: chỉ ghi `lastCheck*` (§2).
 
 ### 5.4. Reply lỗi
 

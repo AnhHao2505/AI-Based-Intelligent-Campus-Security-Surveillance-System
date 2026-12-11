@@ -901,6 +901,42 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals(usable, aiProfileService.getActive().getModel().getId());
     }
 
+    @Test
+    @DisplayName("Kiểm lại model chưa ACTIVE -> rollback sang version dùng model đó (VALIDATING không chặn) -> edge báo lỗi / quá hạn -> model vẫn VALIDATED, last_check FAILED")
+    void resultAfterRollbackToValidatingModel_keepsValidated() throws Exception {
+        UUID builtInId = builtIn().getId();
+        UUID id = uploadValidated(List.of("person"), 640);
+        int versionOfModel = activateModel(id);
+        activateModel(builtInId);
+
+        // Edge báo lỗi sau khi rollback
+        assertEquals(200, call(post(BASE + "/models/" + id + "/revalidate"), admin, null).getResponse().getStatus());
+        assertEquals("VALIDATING", model(id).getStatus());
+        MvcResult rolled = rollback(versionOfModel);
+        assertEquals(201, rolled.getResponse().getStatus(), body(rolled));
+        assertEquals(id, aiProfileService.getActive().getModel().getId());
+        assertTrue(reply(id, false, Map.of("edge_id", EDGE_A), "ERR_MODEL_LOAD", "lỗi sau khi rollback"));
+        AiModel afterReply = model(id);
+        assertEquals("VALIDATED", afterReply.getStatus());
+        assertNull(afterReply.getRejectReason());
+        assertNull(afterReply.getRpcCorrelationId());
+        assertEquals(AiModelService.CHECK_FAILED, afterReply.getLastCheckStatus());
+        assertTrue(afterReply.getLastCheckMessage().contains("lỗi sau khi rollback"), afterReply.getLastCheckMessage());
+        assertEquals(List.of("person"), afterReply.getClassNames());
+
+        // Quá hạn sau khi rollback
+        activateModel(builtInId);
+        assertEquals(200, call(post(BASE + "/models/" + id + "/revalidate"), admin, null).getResponse().getStatus());
+        assertEquals("VALIDATING", model(id).getStatus());
+        assertEquals(201, rollback(versionOfModel).getResponse().getStatus());
+        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_CONVERT_TIMEOUT_SECONDS);
+        assertTrue(aiModelService.expireTimedOut(OffsetDateTime.now().plusSeconds(timeout + 1L)) >= 1);
+        AiModel afterTimeout = model(id);
+        assertEquals("VALIDATED", afterTimeout.getStatus());
+        assertEquals(AiModelService.CHECK_FAILED, afterTimeout.getLastCheckStatus());
+        assertTrue(afterTimeout.getLastCheckMessage().contains("không phản hồi"), afterTimeout.getLastCheckMessage());
+    }
+
     // ------------------------------------------------------------------ race xoá model vs tạo version
 
     @Test

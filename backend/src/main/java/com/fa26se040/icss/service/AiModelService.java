@@ -69,7 +69,9 @@ import java.util.regex.Pattern;
  *   CONVERTED (file gốc, không chạy trực tiếp; convertedModelId trỏ tới bản .onnx).</li>
  *   <li>Mọi lần chuyển đổi / kiểm tra ghi last_check_* (PASSED / FAILED, câu kết quả, edge, lúc nào). Kiểm lại model mà
  *   version ACTIVE đang dùng: gửi VALIDATE_MODEL nhưng KHÔNG đổi status (chỉ ghi last_check_*), để version đang chạy không
- *   trỏ tới model REJECTED.</li>
+ *   trỏ tới model REJECTED. Lúc NHẬN kết quả kiểm tra (reply, API nội bộ, quá hạn) cũng xét lại trong transaction giành
+ *   kết quả: model lúc đó là model của version ACTIVE (vd. rollback trong lúc chờ) thì chỉ ghi last_check_*, VALIDATING
+ *   trả về VALIDATED.</li>
  *   <li>Xoá vs tạo version: cả hai UPDATE có điều kiện dòng ai_models ({@code retireIfDeletable} / {@code lockUsableForVersion})
  *   nên chạy tuần tự; xoá đếm version sau khi giữ khoá dòng.</li>
  * </ul>
@@ -433,6 +435,11 @@ public class AiModelService {
         AiModelAuditSnapshot before = snapshot(fresh, edgeId);
         fresh.setRpcEdgeId(null);
         fresh.setRpcSentAt(null);
+        // Xét lại lúc nhận kết quả (dòng model đang bị khoá bởi claimRpcResult): model đã thành model của version ACTIVE
+        // (vd. rollback trong lúc chờ edge) -> chỉ ghi last_check_*, không đổi status.
+        if (!keepStatus && !AiModelStatus.CONVERTING.is(status) && usedByActiveVersion(fresh.getId())) {
+            keepStatus = true;
+        }
         if (AiModelStatus.CONVERTING.is(status)) {
             onConverted(fresh, success, errorCode, errorMessage, data, edgeId, before);
         } else {
@@ -477,7 +484,9 @@ public class AiModelService {
         recordCheck(model, passed, passed ? passedSummary(result) : problemText, edgeId);
 
         if (keepStatus) {
-            // Kiểm lại model version ACTIVE đang dùng: status, metadata, reject_reason giữ nguyên; chỉ last_check_*.
+            // Model version ACTIVE đang dùng: metadata, reject_reason giữ nguyên; chỉ last_check_*. Đang VALIDATING (vừa
+            // được rollback tới trong lúc chờ edge) -> trả về VALIDATED, không để version ACTIVE trỏ tới model kẹt / REJECTED.
+            keepUsableStatus(model);
             modelRepository.save(model);
             auditService.record(AuditTargetType.AI_MODEL, passed ? AuditAction.VALIDATE : AuditAction.REJECT,
                     model.getId().toString(), null, null, before, snapshot(model, edgeId),
@@ -655,12 +664,15 @@ public class AiModelService {
                 }
                 AiModel model = modelRepository.findById(stale.getId()).orElseThrow();
                 AiModelAuditSnapshot before = snapshot(model, stale.getRpcEdgeId());
-                boolean keepStatus = !PENDING_STATUSES.contains(stale.getStatus());
+                boolean keepStatus = !PENDING_STATUSES.contains(stale.getStatus())
+                        || (AiModelStatus.VALIDATING.is(stale.getStatus()) && usedByActiveVersion(model.getId()));
                 String reason = "Edge " + stale.getRpcEdgeId() + " không phản hồi sau " + timeout + " s ("
                         + (AiModelStatus.CONVERTING.is(stale.getStatus()) ? "chuyển .pt sang .onnx" : "kiểm tra model")
                         + "); bấm kiểm tra lại khi thiết bị biên trực tuyến";
                 recordCheck(model, false, reason, stale.getRpcEdgeId());
-                if (!keepStatus) {
+                if (keepStatus) {
+                    keepUsableStatus(model);
+                } else {
                     model.setStatus(AiModelStatus.REJECTED.name());
                     model.setRejectReason(reason);
                 }
@@ -736,6 +748,17 @@ public class AiModelService {
             counts.put((UUID) row[0], ((Number) row[1]).longValue());
         }
         return counts;
+    }
+
+    private boolean usedByActiveVersion(UUID modelId) {
+        return modelId.equals(activeModelId());
+    }
+
+    /** Model version ACTIVE đang dùng mà đang VALIDATING (rollback tới trong lúc chờ edge) -> VALIDATED; khác giữ nguyên. */
+    private static void keepUsableStatus(AiModel model) {
+        if (AiModelStatus.VALIDATING.is(model.getStatus())) {
+            model.setStatus(AiModelStatus.VALIDATED.name());
+        }
     }
 
     private UUID activeModelId() {
