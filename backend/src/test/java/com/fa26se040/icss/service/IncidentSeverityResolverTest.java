@@ -61,6 +61,9 @@ class IncidentSeverityResolverTest {
         seed("SUSPICIOUS_MOVING_OBJECT", AreaLevel.CONFIDENTIAL, IncidentTimeWindow.IN_HOURS, IncidentSeverity.HIGH);
         seed("SUSPICIOUS_MOVING_OBJECT", AreaLevel.CONFIDENTIAL, IncidentTimeWindow.AFTER_HOURS, IncidentSeverity.CRITICAL);
         seed("SUSPICIOUS_MOVING_OBJECT", AreaLevel.HIGHLY_CONFIDENTIAL, IncidentTimeWindow.ANY, IncidentSeverity.CRITICAL);
+        seed("FACE_SPOOF", AreaLevel.PUBLIC, IncidentTimeWindow.ANY, IncidentSeverity.HIGH);
+        seed("FACE_SPOOF", AreaLevel.CONFIDENTIAL, IncidentTimeWindow.ANY, IncidentSeverity.CRITICAL);
+        seed("FACE_SPOOF", AreaLevel.HIGHLY_CONFIDENTIAL, IncidentTimeWindow.ANY, IncidentSeverity.CRITICAL);
 
         lenient().when(ruleRepository.findByEventTypeAndAreaLevelCodeAndTimeWindow(any(), any(), any()))
                 .thenAnswer(inv -> rules.stream()

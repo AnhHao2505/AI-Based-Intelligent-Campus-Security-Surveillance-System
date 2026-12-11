@@ -250,4 +250,31 @@ class EdgeStatusServiceTest {
 
         verify(lifecycle, never()).republishDesiredStreamConfigs();
     }
+
+    @Test
+    @DisplayName("G1: 2 edge ONLINE cùng khai một camera, một edge connected=false và edge kia connected=true -> camera vẫn true (ONLINE), mọi thứ tự")
+    void getOnlineEdgeCameraStatuses_oneEdgeWithoutVideo_cameraStaysConnected() {
+        EdgeDeviceStatus noVideo = EdgeDeviceStatus.builder().edgeId("edge-a").status("ONLINE").lastSeen(OffsetDateTime.now())
+                .camerasJson("[{\"camera_code\":\"cam-001\",\"connected\":false},{\"camera_code\":\"CAM-002\",\"connected\":false}]").build();
+        EdgeDeviceStatus withVideo = EdgeDeviceStatus.builder().edgeId("edge-b").status("ONLINE").lastSeen(OffsetDateTime.now())
+                .camerasJson("[{\"camera_code\":\"CAM-001\",\"connected\":true}]").build();
+
+        when(repository.findByStatusAndLastSeenAfter(eq("ONLINE"), any(OffsetDateTime.class)))
+                .thenReturn(List.of(noVideo, withVideo))
+                .thenReturn(List.of(withVideo, noVideo));
+
+        for (int i = 0; i < 2; i++) {
+            java.util.Map<String, Boolean> map = service.getOnlineEdgeCameraStatuses();
+            assertEquals(Boolean.TRUE, map.get("CAM-001"), "lần " + i);
+            assertEquals(Boolean.FALSE, map.get("CAM-002"), "chỉ edge không có hình báo -> false, lần " + i);
+        }
+    }
+
+    @Test
+    @DisplayName("G1: edge đã quá 90 giây không heartbeat không được tính (repository chỉ trả edge ONLINE còn mới); không edge nào báo camera -> không có khoá")
+    void getOnlineEdgeCameraStatuses_noEdges_empty() {
+        when(repository.findByStatusAndLastSeenAfter(eq("ONLINE"), any(OffsetDateTime.class))).thenReturn(List.of());
+
+        assertTrue(service.getOnlineEdgeCameraStatuses().isEmpty());
+    }
 }

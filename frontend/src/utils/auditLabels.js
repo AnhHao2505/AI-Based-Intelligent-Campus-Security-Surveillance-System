@@ -87,6 +87,8 @@ export const TARGET_TYPE_LABELS = {
 	SECURITY_INCIDENT: "Sự cố an ninh",
 	// V162
 	INCIDENT_DEAD_LETTER: "Tin MQTT sự cố lỗi",
+	// V180
+	SURVEILLANCE_SUSPICION: "Nghi ngờ người nấp",
 };
 
 // PR-AUDIT: lý do nội bộ của LOGIN_FAILED (chỉ ADMIN xem; người đăng nhập luôn nhận câu chung BR-AU-32)
@@ -176,6 +178,9 @@ export const getActionLabel = (targetType, action) => {
 	// V162
 	else if (action === "REVIEW") actionLabel = "Đánh dấu đã xem";
 	else if (action === "PURGE") actionLabel = "Dọn tin quá hạn";
+	// V180
+	else if (action === "ESCALATE") actionLabel = "Nâng thành sự cố";
+	else if (action === "DISMISS") actionLabel = "Bỏ qua";
 
 	if (targetType === "CAMERA") {
 		if (action === "DEACTIVATE") actionLabel = "Tắt camera";

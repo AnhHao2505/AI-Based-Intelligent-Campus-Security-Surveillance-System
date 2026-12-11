@@ -131,6 +131,10 @@ public class SecurityIncident {
     @Column(name = "verification_status", length = 32)
     private String verificationStatus;
 
+    // V172 (G4 P1): version AI Profile edge báo kèm cảnh báo; null với sự cố cũ / edge chưa gửi
+    @Column(name = "ai_profile_version")
+    private Integer aiProfileVersion;
+
     @Version
     @Column(name = "version", nullable = false)
     @Builder.Default

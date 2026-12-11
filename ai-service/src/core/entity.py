@@ -3,7 +3,9 @@ from typing import List, Tuple, Optional, Dict, Any
 from datetime import datetime, timezone
 import time
 import uuid
+from ..config import settings
 from ..utils.clock_sync import synced_time
+from .ai_profile import get_running_profile_version
 
 
 def format_utc_iso_ms(ts: Optional[float] = None) -> str:
@@ -82,6 +84,37 @@ class BoundingBox:
         min_a = min(self.area, other.area)
         return (inter / min_a) if min_a > 0.0 else 0.0
 
+    def is_front_back_pair(self, other: "BoundingBox", tolerance: float) -> bool:
+        """
+        Hai khung chồng nhau là HAI người đứng trước sau (True) hay một người bị detector vẽ 2 khung (False),
+        dựa trên vị trí chân. Cùng một người: đáy hai khung lệch <= tolerance x chiều cao khung thấp hơn VÀ
+        chiều cao hai khung lệch không quá mức đó. Người phía sau có chân cao hơn rõ rệt hoặc khung thấp hơn hẳn.
+        """
+        min_h = min(self.height, other.height)
+        if min_h <= 0:
+            return False
+        limit = tolerance * min_h
+        return abs(self.y2 - other.y2) > limit or abs(self.height - other.height) > limit
+
+    def is_double_box_glitch(self, other: "BoundingBox") -> bool:
+        """Hai khung gần như trùng khít nhau là box kép detector sinh cho CÙNG một người, không phải hai người."""
+        if self.is_front_back_pair(other, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE):
+            return False
+        iou = self.iou(other)
+        if iou >= 0.85:
+            return True
+        if iou < 0.50:
+            return False
+        min_w = min(self.width, other.width)
+        min_h = min(self.height, other.height)
+        if min_w <= 0 or min_h <= 0:
+            return False
+        dx = abs(self.center.x - other.center.x)
+        dy = abs(self.center.y - other.center.y)
+        # Box kép của 1 người: tâm hai box gần như trùng khớp (< 20% kích thước)
+        # Hai người thật đứng sát / luồn sau lưng nhau: tâm tách biệt (dx >= 20% min_w hoặc dy >= 20% min_h)
+        return dx < 0.20 * min_w and dy < 0.20 * min_h
+
 @dataclass
 class FaceDetectionResult:
     bbox: BoundingBox
@@ -130,6 +163,15 @@ class TrackedPerson:
     roi_enter_time: Optional[float] = None
     entered_roi_label: Optional[str] = None
     roi_entry_logged: bool = False
+    # G1 (TH8): cạnh ROI lúc bước vào (chỉ số polygon, chỉ số cạnh); None = không xác định (track sinh ra trong ROI,
+    # hoặc frame trước không có track này). Ra ở cạnh khác -> đi xuyên qua, không áp ROI_MIN_DWELL_SECONDS.
+    roi_entry_edge: Optional[Tuple[int, int]] = None
+    # Thời điểm vừa bước ra khỏi ROI (đếm số người cùng lúc trong vùng khi cảnh báo "đi qua nhanh")
+    roi_exit_time: Optional[float] = None
+    # G1-a: bbox cuối cùng của track khi còn trong ROI (vị trí dấu đỏ "Đi qua nhanh" trên AI View)
+    last_roi_bbox: Optional[BoundingBox] = None
+    # G1: người ĐÃ nhận ra mặt cắt ngang ROI giữa 2 frame -> đã gửi check-entry lúc này, đang chờ kết quả
+    crossing_check_since: Optional[float] = None
     
     # Thông tin khuôn mặt
     face_detected: bool = False
@@ -171,6 +213,16 @@ class TrackedPerson:
     roi_first_entered_time: Optional[float] = None
     security_display_state: str = "NEUTRAL"  # NEUTRAL, VERIFYING, AUTHORIZED, UNAUTHORIZED, UNKNOWN, INTRUSION
 
+    # Chống giả mạo khuôn mặt (liveness) - chỉ để vẽ OSD. Kết luận rõ ràng gần nhất: None (chưa đo), "LIVE", "SPOOF"
+    # (kết luận UNKNOWN như mặt quá nhỏ không ghi đè). liveness_flagged: đã có đủ frame ảnh in liên tiếp.
+    liveness_verdict: Optional[str] = None
+    liveness_live_score: Optional[float] = None
+    liveness_flagged: bool = False
+    liveness_spoof_code: Optional[str] = None  # Mã người mà ảnh in khớp vào
+    # Chờ xác minh người thật: mặt khớp danh tính nhưng quá nhỏ để kiểm tra liveness (engine giữ VERIFYING)
+    liveness_pending_since: Optional[float] = None
+    liveness_pending_code: Optional[str] = None
+
     # Bộ đếm hiệu năng và độ trễ nhận diện (Task 1)
     first_matched_time: Optional[float] = None
     access_checked_time: Optional[float] = None
@@ -199,7 +251,7 @@ class MotionResult:
 class SecurityAlertEvent:
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     camera_code: str = ""
-    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, IDENTITY_UPDATE
+    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE, TAILGATING_SUSPECTED
     track_id: int = -1
     duration_seconds: float = 0.0
     confidence: float = 1.0
@@ -218,6 +270,19 @@ class SecurityAlertEvent:
     mqtt_published_at: Optional[str] = None
     # Phân biệt sự cố phát sinh do check-entry timeout/backend không phản hồi ('UNVERIFIED_TIMEOUT')
     verification_status: Optional[str] = None
+    # G4: phiên bản AI profile đang chạy tại thời điểm tạo cảnh báo (None nếu backend chưa gửi ai_profile_version)
+    ai_profile_version: Optional[int] = field(default_factory=get_running_profile_version)
+    # Chỉ dùng cho event_type = TAILGATING_SUSPECTED (core/tailgating_detector.py). image_url là ảnh toàn cảnh.
+    trigger: Optional[str] = None  # OCCLUSION | SUDDEN_APPEARANCE
+    track_ids: Optional[List[int]] = None
+    front_identity_code: Optional[str] = None
+    occlusion_ratio: Optional[float] = None
+    appear_point: Optional[Dict[str, float]] = None
+    crop_image_url: Optional[str] = None
+    # Ngoài giờ theo engine lúc phát hiện: Backend dùng để chọn loại sự cố khi nâng cấp nghi ngờ
+    after_hours: Optional[bool] = None
+    # Ảnh cắt chờ upload; không gửi qua MQTT
+    crop_frame: Optional[Any] = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         data = {
@@ -230,7 +295,8 @@ class SecurityAlertEvent:
             "image_url": self.image_url,
             "detected_at": self.detected_at,
             "details": self.details,
-            "location": self.location or {}
+            "location": self.location or {},
+            "ai_profile_version": self.ai_profile_version,
         }
         for key in (
             "roi_session_id",
@@ -240,6 +306,13 @@ class SecurityAlertEvent:
             "frame_captured_at",
             "mqtt_published_at",
             "verification_status",
+            "trigger",
+            "track_ids",
+            "front_identity_code",
+            "occlusion_ratio",
+            "appear_point",
+            "crop_image_url",
+            "after_hours",
         ):
             value = getattr(self, key)
             if value is not None:

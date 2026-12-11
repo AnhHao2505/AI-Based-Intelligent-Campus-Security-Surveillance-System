@@ -94,6 +94,7 @@ const ACCESS_RESULT_FILL = {
 	SUSPICIOUS_MOVING_OBJECT: "var(--theme-warning)",
 	ANIMAL_INTRUSION: "#f59e0b",
 	DISGUISED_PERSON: "#ec4899",
+	FACE_SPOOF: "var(--theme-danger)",
 };
 
 const ACCESS_RESULT_CODES = CANONICAL_ACCESS_RESULTS;

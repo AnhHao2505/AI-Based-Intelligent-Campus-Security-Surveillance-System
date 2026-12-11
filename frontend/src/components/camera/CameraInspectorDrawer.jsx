@@ -7,6 +7,7 @@ import {
 	Power,
 	PowerOff,
 	Trash2,
+	ScanFace,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -30,6 +31,7 @@ import {
 import RoiEditorModal from "./RoiEditorModal";
 import CameraGeneralTab from "./CameraGeneralTab";
 import CameraStreamTab from "./CameraStreamTab";
+import CameraDetectionTab from "./CameraDetectionTab";
 import CameraSurveillanceTab from "./CameraSurveillanceTab";
 import { LoadingState, ErrorState, Modal, Button } from "../ui";
 import { formatCameraCodeOrUnknown } from "../../utils/cameraGridHelpers";
@@ -39,6 +41,7 @@ import "../../styles/CameraDetailPage.css";
 const VALID_TABS = [
 	"general",
 	"stream",
+	"detection",
 	"surveillance",
 ];
 
@@ -615,6 +618,19 @@ export default function CameraInspectorDrawer({
 						<button
 							type="button"
 							role="tab"
+							aria-selected={activeTab === "detection"}
+							className={`cam-inspector-tab ${activeTab === "detection" ? "cam-inspector-tab--active" : ""}`}
+							onClick={() => {
+								setTestResult(null);
+								setActiveTab("detection");
+							}}
+						>
+							<ScanFace size={14} />
+							<span>Cài đặt phát hiện</span>
+						</button>
+						<button
+							type="button"
+							role="tab"
 							aria-selected={activeTab === "surveillance"}
 							className={`cam-inspector-tab ${activeTab === "surveillance" ? "cam-inspector-tab--active" : ""}`}
 							onClick={() => {
@@ -648,7 +664,15 @@ export default function CameraInspectorDrawer({
 								hasUpdatedPinInEdit={hasUpdatedPinInEdit}
 								onEditScopeChange={onEditScopeChange}
 								onCancelEdit={onCancelGeneralEdit}
+								onNavigateTab={(tab) => {
+									setTestResult(null);
+									setActiveTab(tab);
+								}}
 							/>
+						)}
+
+						{activeTab === "detection" && (
+							<CameraDetectionTab camera={camera} isAdmin={isAdmin} />
 						)}
 
 						{activeTab === "stream" && isAdmin && (

@@ -162,12 +162,16 @@ icss:
     access-log-retention-cron: ${ACCESS_LOG_RETENTION_CRON:0 30 2 * * *}
     # V156: dọn ảnh sự cố (INCIDENT_IMAGE_RETENTION_DAYS) và ảnh mặt tài khoản đã xóa (DELETED_USER_FACE_RETENTION_DAYS)
     media-retention-cron: ${MEDIA_RETENTION_CRON:0 45 2 * * *}
+    # G1: dọn video ghi hình / bằng chứng quá hạn + file mồ côi trên MinIO (RECORDING_RETENTION_HOURS, EVIDENCE_RETENTION_DAYS)
+    recording-retention-cron: ${RECORDING_RETENTION_CRON:0 */10 * * * *}
     # Đợt điều động đội bảo vệ đã qua ngày kết thúc -> COMPLETED (GuardTeamDispatchService), mặc định 00:00 mỗi ngày
     guard-dispatch-expire-cron: ${GUARD_DISPATCH_EXPIRE_CRON:0 0 0 * * *}
     # Job leo thang sự cố: chu kỳ đọc từ INCIDENT_ESCALATION_CHECK_SECONDS (system_configurations), cờ này chỉ bật/tắt job
     incident-escalation-enabled: ${INCIDENT_ESCALATION_ENABLED:true}
     # Job hết hạn lời mời phân phối sự cố (V93): chu kỳ đọc từ DISPATCH_CHECK_SECONDS, cờ này chỉ bật/tắt job
     incident-dispatch-enabled: ${INCIDENT_DISPATCH_ENABLED:true}
+    # G4 P1: kiểm camera áp dụng AI Profile thất bại (thời gian chờ: AI_PROFILE_APPLY_TIMEOUT_SECONDS), báo ADMIN một lần
+    ai-profile-apply-check-cron: ${AI_PROFILE_APPLY_CHECK_CRON:*/15 * * * * *}
   internal:
     # Khoá dùng chung AI service ↔ backend (header X-Service-Key) cho check-entry và /api/internal/**.
     # Bắt buộc, tối thiểu 32 ký tự: thiếu thì backend không khởi động. Giá trị chỉ đặt trong .env, không commit.

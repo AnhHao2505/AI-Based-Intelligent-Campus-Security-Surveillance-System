@@ -241,7 +241,7 @@ def enforce_emergency_evidence_retention(
                         from ..integration.mqtt_client import get_security_mqtt_client
                         mqtt = get_security_mqtt_client()
                         if mqtt is not None:
-                            edge_id = getattr(settings, "MQTT_CLIENT_ID", "campus-security-ai-service")
+                            edge_id = settings.MQTT_CLIENT_ID
                             mqtt.publish_json(
                                 f"campus/edge/health/{edge_id}",
                                 {
@@ -324,8 +324,8 @@ def retry_pending_uploads(
             pass
 
     from ..config import settings
-    rec_base = recording_dir or getattr(settings, "RECORDING_BASE_DIR", "")
-    evid_base = evidence_dir or getattr(settings, "EVIDENCE_BASE_DIR", "")
+    rec_base = recording_dir or settings.RECORDING_BASE_DIR
+    evid_base = evidence_dir or settings.EVIDENCE_BASE_DIR
 
     now_ts = time.time()
     pending_targets = []
@@ -376,9 +376,9 @@ def retry_pending_uploads(
                 obj_name = rel_path
 
                 if rec_type == "INCIDENT_EVIDENCE":
-                    bucket = getattr(settings, "MINIO_BUCKET_EVIDENCE", "security-evidence")
+                    bucket = settings.MINIO_BUCKET_EVIDENCE
                 else:
-                    bucket = getattr(settings, "MINIO_BUCKET_RECORDINGS", "camera-recordings")
+                    bucket = settings.MINIO_BUCKET_RECORDINGS
 
                 success = storage_service.upload_video_file(norm_path, bucket, obj_name)
                 if success:
@@ -542,7 +542,7 @@ class StreamRecorder:
             # Luôn đồng bộ cấu hình thời lượng phân đoạn mới nhất từ settings hệ thống nếu có
             try:
                 from ..config import settings
-                global_seg = getattr(settings, "RECORDING_SEGMENT_SECONDS", None)
+                global_seg = settings.RECORDING_SEGMENT_SECONDS
                 if global_seg is not None:
                     new_seg = max(10, int(float(global_seg)))
                     if self.segment_seconds != new_seg:
@@ -734,7 +734,7 @@ class StreamRecorder:
                 norm_path = os.path.normpath(file_path)
                 filename = os.path.basename(norm_path)
                 obj_name = f"{camera_code}/{start_dt.strftime('%Y/%m/%d')}/{filename}"
-                bucket = getattr(settings, "MINIO_BUCKET_RECORDINGS", "camera-recordings")
+                bucket = settings.MINIO_BUCKET_RECORDINGS
 
                 telemetry_payload = build_recording_completed_payload(
                     camera_code=camera_code,
@@ -781,7 +781,7 @@ class StreamRecorder:
                         })
                 else:
                     rec_dir = getattr(self, "base_dir", os.path.dirname(file_path))
-                    max_mb = getattr(settings, "LOCAL_RECORDING_MAX_MB", 2048)
+                    max_mb = settings.LOCAL_RECORDING_MAX_MB
                     enforce_local_recording_retention(rec_dir, max_mb=max_mb)
             except Exception as e:
                 logger.error(f"❌ [Recorder MinIO Upload Task] Lỗi: {e}")

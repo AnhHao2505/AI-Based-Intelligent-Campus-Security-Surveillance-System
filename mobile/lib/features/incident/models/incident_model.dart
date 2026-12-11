@@ -102,6 +102,8 @@ class IncidentModel {
       case 'UNAUTHORIZED':
       case 'ACCESS_OUT_OF_TIME':
       case 'OUT_OF_TIME':
+      case 'FACE_SPOOF':
+      case 'FACE_SPOOFING':
         return 3; // 🔴 CỰC KỲ NGUY CẤP (Critical)
       case 'PERSON_INTRUSION':
       case 'INTRUSION':
@@ -164,6 +166,9 @@ class IncidentModel {
       case 'SUSPICIOUS_MOTION':
       case 'MOVING_OBJECT':
         return 'Vật thể chuyển động bất thường';
+      case 'FACE_SPOOF':
+      case 'FACE_SPOOFING':
+        return 'Giả mạo khuôn mặt';
       case 'AUTHORIZED_PERSON':
         return 'Hợp lệ';
       default:

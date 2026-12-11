@@ -470,13 +470,16 @@ class MapProvider extends ChangeNotifier {
     return resolveIncidentFocus(pin, targetCampus).floorOrder;
   }
 
-  void clearIncidentFocus() {
+  void clearIncidentFocus({bool notify = true}) {
     _incidentAreaId = null;
     _incidentPin = null;
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   void selectArea(AreaPinModel? area) {
+    if (_currentRoute != null && area?.id != _selectedArea?.id) {
+      _clearRouteState();
+    }
     _selectedArea = area;
     final targetCampus = _visibleCampus ?? _campus;
     _highlightRoomId = area == null ? null : resolveIncidentFocus(area, targetCampus).roomId;
@@ -486,6 +489,7 @@ class MapProvider extends ChangeNotifier {
   /// Mở bản đồ từ thẻ sự cố: chọn khu, chuyển tới đúng toà / tầng của khu và tô nổi phòng chứa tâm khu.
   /// [pin] có thể là ghim tạm (chưa có toà / tầng) → thử ghép lại với ghim thật theo id / tên khi đã có danh sách khu.
   IncidentMapFocus focusIncident(AreaPinModel pin) {
+    _clearRouteState();
     final isCorridorPin = pin.id.startsWith('corridor_');
     final resolved = isCorridorPin
         ? pin
@@ -563,12 +567,27 @@ class MapProvider extends ChangeNotifier {
     }
   }
 
-  void clearRoute() {
+  void _clearRouteState() {
     _currentRoute = null;
     _lastRoutedGps = null;
     _navigationStartFloorOrder = null;
     _navigationForceOutdoor = false;
-    notifyListeners();
+  }
+
+  void clearRoute({bool notify = true}) {
+    _clearRouteState();
+    if (notify) notifyListeners();
+  }
+
+  /// Dọn toàn bộ trạng thái dẫn đường/chọn khu khi thoát hoặc mở lại màn bản đồ.
+  void resetNavigationSession({bool notify = false}) {
+    _clearRouteState();
+    _selectedArea = null;
+    _highlightRoomId = null;
+    _incidentAreaId = null;
+    _incidentPin = null;
+    _errorMessage = null;
+    if (notify) notifyListeners();
   }
 
   /// Tìm hoặc tạo pin tương ứng với sự cố (dùng để preview trên bản đồ).

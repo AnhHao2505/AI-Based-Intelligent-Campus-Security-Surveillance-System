@@ -152,3 +152,26 @@ class TestRuntimeConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSuspiciousMotionToggleMovedToCamera(unittest.TestCase):
+    """V178: công tắc chuyển động lạ chỉ còn theo camera; khoá hệ thống suspicious_motion_enabled (V174) bị bỏ qua."""
+
+    def setUp(self):
+        self._saved = settings.SUSPICIOUS_MOTION_ENABLED
+
+    def tearDown(self):
+        settings.SUSPICIOUS_MOTION_ENABLED = self._saved
+
+    def test_system_key_is_ignored(self):
+        settings.SUSPICIOUS_MOTION_ENABLED = True
+        values, errors = apply_runtime_config({"suspicious_motion_enabled": False, "unknown_alert_cooldown": 20},
+                                              _fake_pipeline(), [])
+        self.assertEqual(errors, [])
+        self.assertNotIn("suspicious_motion_enabled", values)
+        self.assertIs(settings.SUSPICIOUS_MOTION_ENABLED, True)
+        self.assertNotIn("suspicious_motion_enabled", current_runtime_config())
+
+    def test_old_backend_payload_still_valid(self):
+        from src.pipeline.runtime_config import validate_system_config
+        self.assertTrue(validate_system_config({"suspicious_motion_enabled": "maybe", "unknown_alert_cooldown": 20}).ok)

@@ -329,6 +329,7 @@ export default function ReportDocumentView({ reportData }) {
                   {res.code === 'SUSPICIOUS_MOVING_OBJECT' && 'Vật thể chuyển động bất thường trong vùng ROI không gắn với người'}
                   {res.code === 'ANIMAL_INTRUSION' && 'Phát hiện động vật đi vào vùng giám sát'}
                   {res.code === 'DISGUISED_PERSON' && 'Phát hiện người nghi vấn hoá trang / che mặt không nhận diện được khuôn mặt'}
+                  {res.code === 'FACE_SPOOF' && 'Phát hiện hành vi dùng ảnh in hoặc màn hình giả mạo khuôn mặt'}
                 </td>
                 <td className="report-col-right font-mono font-medium">{res.count.toLocaleString()}</td>
                 <td className="report-col-right font-mono">{percentFormat(res.percentage)}</td>

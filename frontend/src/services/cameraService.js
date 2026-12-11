@@ -279,3 +279,16 @@ export function buildDirectDvrStreamUrl(playbackBaseUrl, { path, startMs, durati
 	});
 	return `${base}/get?${params.toString()}`;
 }
+
+/** V178: cài đặt phát hiện của camera (ADMIN / FACILITY_MANAGER xem). */
+export function fetchDetectionSettings(cameraId) {
+	return request(`/api/cameras/${cameraId}/detection-settings`);
+}
+
+/** V178: ADMIN lưu cài đặt phát hiện (gửi đủ mọi trường). */
+export function updateDetectionSettings(cameraId, data) {
+	return request(`/api/cameras/${cameraId}/detection-settings`, {
+		method: "PUT",
+		body: JSON.stringify(data),
+	});
+}

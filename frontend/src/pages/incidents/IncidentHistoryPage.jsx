@@ -27,6 +27,7 @@ const INCIDENT_TYPE_OPTIONS = [
 	{ value: "SUSPICIOUS_MOVING_OBJECT", label: "Vật thể bất thường" },
 	{ value: "ANIMAL_INTRUSION", label: "Động vật xâm nhập" },
 	{ value: "DISGUISED_PERSON", label: "Người hoá trang" },
+	{ value: "FACE_SPOOF", label: "Giả mạo khuôn mặt" },
 ];
 
 const INCIDENT_STATUS_OPTIONS = [
@@ -55,6 +56,8 @@ export default function IncidentHistoryPage({
 }) {
 	const { user } = useAuth();
 	const canViewVideo = user?.role === ROLES.ADMIN || user?.role === ROLES.GUARD;
+	// Màn Cấu hình hệ thống (lịch sử AI Profile) chỉ ADMIN vào được
+	const canOpenAiProfile = user?.role === ROLES.ADMIN;
 
 	const [localAreaOptions, setLocalAreaOptions] = useState([{ value: "", label: "Tất cả khu vực" }]);
 	const [localAreaId, setLocalAreaId] = useState("");
@@ -381,6 +384,7 @@ export default function IncidentHistoryPage({
 					incident={evidenceModal.incident}
 					initialTab={evidenceModal.tab}
 					canViewVideo={canViewVideo}
+					canOpenAiProfile={canOpenAiProfile}
 					onClose={() => setEvidenceModal(null)}
 				/>
 			)}

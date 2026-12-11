@@ -42,5 +42,8 @@ public enum NotificationType {
     // V151: camera đang ONLINE bị mất kết nối đột ngột quá NOTIFICATION_CAMERA_OFFLINE_SECONDS giây
     CAMERA_OFFLINE,
     // V154: bảo vệ nhận khi FM xác nhận có mặt, chuyển ca VẮNG MẶT sang ĐANG TRỰC
-    SHIFT_PRESENCE_CONFIRMED
+    SHIFT_PRESENCE_CONFIRMED,
+    // V172 (G4 P1): FM nhận khi ADMIN kích hoạt / rollback AI Profile; ADMIN nhận khi camera áp dụng thất bại
+    AI_PROFILE_ACTIVATED,
+    AI_PROFILE_APPLY_FAILED
 }

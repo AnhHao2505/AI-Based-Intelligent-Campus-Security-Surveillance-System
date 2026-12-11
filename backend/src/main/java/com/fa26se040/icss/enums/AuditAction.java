@@ -56,5 +56,12 @@ public enum AuditAction {
     RESOLVE,
     // V162: dead-letter MQTT sự cố: đánh dấu đã xem / dọn tin quá hạn
     REVIEW,
-    PURGE
+    PURGE,
+    // V172 (G4 P1): AI Profile
+    ACTIVATE,
+    ROLLBACK,
+    APPLY_FAILED,
+    // V180: nghi ngờ người nấp: nâng thành sự cố / bỏ qua
+    ESCALATE,
+    DISMISS
 }

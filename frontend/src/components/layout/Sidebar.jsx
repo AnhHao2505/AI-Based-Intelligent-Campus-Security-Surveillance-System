@@ -24,6 +24,7 @@ import {
 	Film,
 	FileText,
 	UserRound,
+	UserSearch,
 } from "lucide-react";
 import { ROLES, ROLE_SHORT_LABELS } from "../../constants/roles";
 import { useTheme } from "../../context/ThemeContext";
@@ -185,6 +186,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 		if (isGuard) {
 			items.push(
 				{ to: "/guard", label: "Trung tâm Giám sát", Icon: ShieldAlert },
+				{ to: "/suspicions", label: "Nghi ngờ người nấp", Icon: UserSearch },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 			);
@@ -203,6 +205,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 					label: "Lịch sử vào khu vực và sự cố",
 					Icon: History,
 				},
+				{ to: "/suspicions", label: "Nghi ngờ người nấp", Icon: UserSearch },
 				{
 					to: "/admin/guard-teams",
 					label: "Quản lý Đội bảo vệ",
@@ -229,6 +232,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 					label: "Lịch sử vào khu vực và sự cố",
 					Icon: History,
 				},
+				{ to: "/suspicions", label: "Nghi ngờ người nấp", Icon: UserSearch },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },

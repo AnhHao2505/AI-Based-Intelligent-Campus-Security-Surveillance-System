@@ -192,7 +192,7 @@ export default function CameraCreateModal({
 									disabled={loading}
 								>
 									<span className="cam-type-option-btn__title">Trong phòng</span>
-									<span className="cam-type-option-btn__sub">Tự động nhận AI theo cấp phòng</span>
+									<span className="cam-type-option-btn__sub">Dùng mặc định AI theo khu vực</span>
 								</button>
 								<button
 									type="button"
@@ -203,7 +203,7 @@ export default function CameraCreateModal({
 									disabled={loading}
 								>
 									<span className="cam-type-option-btn__title">Hành lang</span>
-									<span className="cam-type-option-btn__sub">AI giờ giới nghiêm</span>
+									<span className="cam-type-option-btn__sub">Dùng mặc định AI ngoài giờ</span>
 								</button>
 							</div>
 						</div>
@@ -213,8 +213,8 @@ export default function CameraCreateModal({
 								<label htmlFor="areaId">
 									Khu vực phụ trách (
 									{formData.cameraType === "PUBLIC_AREA"
-										? "Công khai · AI giờ giới nghiêm"
-										: "Hạn chế · AI 24/7"}
+										? "Công khai · Mặc định ngoài giờ"
+										: "Hạn chế · Mặc định 24/7"}
 									) <span className="required">*</span>
 								</label>
 								<AreaSelectWithFilter

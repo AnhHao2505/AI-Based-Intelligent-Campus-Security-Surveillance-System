@@ -184,7 +184,7 @@ class SecurityDashboardIntegrationTest extends AbstractIntegrationTest {
         assertThat(data.path("accessResultsByDay").size()).isEqualTo(7);
         JsonNode firstDay = data.path("accessResultsByDay").get(0);
         assertThat(firstDay.path("date").asText()).matches("\\d{4}-\\d{2}-\\d{2}");
-        assertThat(firstDay.path("counts").size()).isEqualTo(5);
+        assertThat(firstDay.path("counts").size()).isEqualTo(6);
         assertThat(data.has("dismissedRate")).isTrue();
         assertThat(data.path("topAreas").isArray()).isTrue();
     }

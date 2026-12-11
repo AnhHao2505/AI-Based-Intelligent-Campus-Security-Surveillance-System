@@ -54,7 +54,7 @@ class SecurityMqttClient:
             self._flush_thread.start()
 
     def _init_client(self):
-        if not getattr(settings, "MQTT_ENABLED", True):
+        if not settings.MQTT_ENABLED:
             logger.info("ℹ️ MQTT integration đang ở trạng thái TẮT (MQTT_ENABLED=False).")
             return
 
@@ -63,8 +63,8 @@ class SecurityMqttClient:
             return
 
         try:
-            client_id = getattr(settings, "MQTT_CLIENT_ID", "campus-security-ai-service")
-            transport = getattr(settings, "MQTT_TRANSPORT", "tcp")
+            client_id = settings.MQTT_CLIENT_ID
+            transport = settings.MQTT_TRANSPORT
             if transport not in ("tcp", "websockets"):
                 logger.warning(f"MQTT_TRANSPORT không hợp lệ ({transport}), dùng mặc định 'tcp'")
                 transport = "tcp"
@@ -90,13 +90,13 @@ class SecurityMqttClient:
                 self.client.username_pw_set(settings.MQTT_USERNAME, settings.MQTT_PASSWORD)
 
             # M1: Cấu hình TLS nếu MQTT_TLS_ENABLED=True (mặc định tắt)
-            if getattr(settings, "MQTT_TLS_ENABLED", False):
-                ca_path = getattr(settings, "MQTT_TLS_CA_PATH", None)
+            if settings.MQTT_TLS_ENABLED:
+                ca_path = settings.MQTT_TLS_CA_PATH
                 try:
                     self.client.tls_set(ca_certs=ca_path if ca_path else None)
-                    if getattr(settings, "MQTT_TLS_INSECURE", False):
+                    if settings.MQTT_TLS_INSECURE:
                         self.client.tls_insecure_set(True)
-                    logger.info(f"🔒 [MQTT Client] Đã kích hoạt TLS (ca_certs={ca_path}, insecure={getattr(settings, 'MQTT_TLS_INSECURE', False)}, transport={transport})")
+                    logger.info(f"🔒 [MQTT Client] Đã kích hoạt TLS (ca_certs={ca_path}, insecure={settings.MQTT_TLS_INSECURE}, transport={transport})")
                 except Exception as te:
                     logger.warning(f"⚠️ [MQTT Client] Không thể thiết lập TLS: {te}")
 
@@ -179,7 +179,7 @@ class SecurityMqttClient:
         self.outbox.mark_sent(event_id)
 
     def _stamp_publish_ts_if_alert(self, topic: str, payload: str) -> str:
-        alerts_topic = getattr(settings, "MQTT_TOPIC_ALERTS", "campus/alerts/incidents")
+        alerts_topic = settings.MQTT_TOPIC_ALERTS
         if topic != alerts_topic:
             return payload
         try:
@@ -222,7 +222,7 @@ class SecurityMqttClient:
         Trả True nghĩa là cảnh báo đã được lưu bền vào outbox (sẽ gửi tới khi broker xác nhận),
         không có nghĩa là broker đã nhận.
         """
-        topic_name = topic or getattr(settings, "MQTT_TOPIC_ALERTS", "campus/alerts/incidents")
+        topic_name = topic or settings.MQTT_TOPIC_ALERTS
         event_dict = event.to_dict()
         payload = json.dumps(event_dict, ensure_ascii=False)
 
@@ -275,7 +275,7 @@ class SecurityMqttClient:
         Đi qua outbox với event_id = "recording:<event_type>:<object_key>" (backend upsert theo storage key nên gửi lại an toàn).
         Payload không có object_key thì gửi thẳng (không bảo đảm tới nơi).
         """
-        topic_name = getattr(settings, "MQTT_TOPIC_RECORDINGS", "campus/recordings/completed")
+        topic_name = settings.MQTT_TOPIC_RECORDINGS
         event_type = str(payload.get("event_type") or "RECORDING_COMPLETED")
         object_key = payload.get("object_key")
         if not object_key:

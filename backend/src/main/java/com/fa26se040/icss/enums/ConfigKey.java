@@ -30,12 +30,10 @@ public enum ConfigKey {
     // V83 (BR-AL-24): FM và ADMIN tạo mới mặc định cấp 3; tài khoản đang có không đổi
     ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER("ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER", "3"),
     ACCESS_LEVEL_DEFAULT_ADMIN("ACCESS_LEVEL_DEFAULT_ADMIN", "3"),
-    // V125: mặc định 0.50 theo đánh giá trên camera thật (0.75 khiến người đã đăng ký gần như không bao giờ được nhận ra)
-    AI_FACE_MATCH_THRESHOLD("AI_FACE_MATCH_THRESHOLD", "0.50"),
-    // V145: ngưỡng độ tin cậy phát hiện người YOLO (trước đây cố định 0.35 trong ai-service)
-    AI_DETECTION_CONFIDENCE("AI_DETECTION_CONFIDENCE", "0.35"),
-    // V146: ngưỡng độ tin cậy phát hiện khuôn mặt SCRFD (trước đây cố định 0.45 trong ai-service)
-    AI_FACE_CONFIDENCE("AI_FACE_CONFIDENCE", "0.45"),
+    // V171 (G4 P1): AI_FACE_MATCH_THRESHOLD, AI_DETECTION_CONFIDENCE, AI_FACE_CONFIDENCE chuyển sang AI Profile có version
+    // (ai_profile_versions.params), đọc qua AiProfileService. Khoá đã xoá khỏi system_configurations.
+    // V173 (G4 P1): thời gian chờ camera xác nhận đã áp dụng AI Profile mới
+    AI_PROFILE_APPLY_TIMEOUT_SECONDS("AI_PROFILE_APPLY_TIMEOUT_SECONDS", "30"),
     AI_AFTER_HOUR_START("AI_AFTER_HOUR_START", "22:00"),
     AI_AFTER_HOUR_END("AI_AFTER_HOUR_END", "06:00"),
     // V150: nguồn cấp quyền được miễn cảnh báo ngoài giờ khi Backend đã cho phép (GUARD luôn miễn)
@@ -47,6 +45,7 @@ public enum ConfigKey {
     // V125: chính sách cảnh báo của AI, trước đây chỉ nằm trong .env / code
     AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS("AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS", "30"),
     AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS("AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS", "30"),
+    // V178: AI_SUSPICIOUS_MOTION_ENABLED đã xoá, thay bằng camera_detection_settings.suspicious_motion_enabled
     // V115 (EV-N1, EV-N2): bỏ EVENT_MODE_MAX_HOURS, EVENT_MODE_WINDOW_DAYS, EVENT_MODE_BUDGET_HOURS,
     // EVENT_MODE_MAX_SCHEDULES_PER_AREA (không còn trần giờ / ngân sách / số lịch chờ)
     EVENT_MODE_MIN_MINUTES("EVENT_MODE_MIN_MINUTES", "15"),
@@ -99,6 +98,8 @@ public enum ConfigKey {
     ANNOTATED_STREAM_TOKEN_SECONDS("ANNOTATED_STREAM_TOKEN_SECONDS", "60"),
     // V126 (Checklist 6.1): thời hạn lưu trữ video ghi hình camera định kỳ (giờ), mặc định 0.5 giờ = 30 phút
     RECORDING_RETENTION_HOURS("RECORDING_RETENTION_HOURS", "0.5"),
+    // V177 (G1): thời hạn lưu video bằng chứng sự cố đã đóng (ngày, tính từ resolved_at); chỉ Backend đọc, không gửi AI
+    EVIDENCE_RETENTION_DAYS("EVIDENCE_RETENTION_DAYS", "30"),
     // V130: ghi thêm sau khi hết phát hiện sự cố (mặc định 0s). V142: bỏ RECORDING_SEGMENT_SECONDS và
     // INCIDENT_RECORDING_START_DELAY_SECONDS khỏi màn Cấu hình (AI đọc từ .env)
     INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS("INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS", "0.0"),
@@ -128,7 +129,18 @@ public enum ConfigKey {
     // V158: giới hạn khoảng ngày tối đa khi tạo báo cáo an ninh (ngày)
     REPORT_MAX_RANGE_DAYS("REPORT_MAX_RANGE_DAYS", "366"),
     // V161: thời hạn lưu tin MQTT sự cố lỗi (dead-letter) đã được ADMIN xem (ngày)
-    INCIDENT_DEAD_LETTER_RETENTION_DAYS("INCIDENT_DEAD_LETTER_RETENTION_DAYS", "30");
+    INCIDENT_DEAD_LETTER_RETENTION_DAYS("INCIDENT_DEAD_LETTER_RETENTION_DAYS", "30"),
+    // V180: nghi ngờ người nấp sau người có quyền. 7 khoá AI_ gửi xuống AI; 2 khoá SUSPICION_ chỉ Backend dùng
+    AI_TAILGATING_OCCLUSION_RATIO("AI_TAILGATING_OCCLUSION_RATIO", "0.5"),
+    AI_TAILGATING_MIN_DURATION_SECONDS("AI_TAILGATING_MIN_DURATION_SECONDS", "1.0"),
+    AI_TAILGATING_MIN_FRAMES("AI_TAILGATING_MIN_FRAMES", "5"),
+    AI_TAILGATING_EDGE_MARGIN_RATIO("AI_TAILGATING_EDGE_MARGIN_RATIO", "0.3"),
+    AI_TAILGATING_REAPPEAR_SECONDS("AI_TAILGATING_REAPPEAR_SECONDS", "2.0"),
+    AI_TAILGATING_REAPPEAR_RADIUS_RATIO("AI_TAILGATING_REAPPEAR_RADIUS_RATIO", "0.5"),
+    AI_TAILGATING_COOLDOWN_SECONDS("AI_TAILGATING_COOLDOWN_SECONDS", "30"),
+    AI_TAILGATING_GAP_TOLERANCE_SECONDS("AI_TAILGATING_GAP_TOLERANCE_SECONDS", "0.5"),
+    SUSPICION_TTL_MINUTES("SUSPICION_TTL_MINUTES", "10"),
+    SUSPICION_DEDUP_SECONDS("SUSPICION_DEDUP_SECONDS", "30");
 
     private final String key;
     private final String defaultValue;

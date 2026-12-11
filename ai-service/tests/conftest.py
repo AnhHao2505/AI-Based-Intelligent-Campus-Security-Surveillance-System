@@ -9,10 +9,28 @@ import tempfile
 _OUTBOX_DIR = tempfile.mkdtemp(prefix="icss-test-outbox-")
 os.environ["MQTT_OUTBOX_PATH"] = os.path.join(_OUTBOX_DIR, "mqtt_outbox.sqlite3")
 os.environ["MQTT_ENABLED"] = "false"
+# Liveness tắt khi chạy test (kể cả khi .env bật enforce): khung hình giả lập trong test không phải mặt thật,
+# model MiniFASNet thật sẽ chặn kết quả khớp. Test liveness tự gắn checker / mode riêng.
+os.environ["FACE_LIVENESS_MODE"] = "off"
 os.environ.setdefault("POSTGRES_PASSWORD", "testpass")
 os.environ.setdefault("MINIO_ROOT_USER", "minioadmin")
 os.environ.setdefault("MINIO_ROOT_PASSWORD", "minioadmin")
 os.environ.setdefault("INTERNAL_SERVICE_KEY", "0123456789abcdef0123456789abcdef")
+# Video / ảnh bằng chứng do test sinh ra ghi vào thư mục tạm: thư mục thật (evidence/, recording/) được AI-service đang
+# chạy quét và đồng bộ lên Cloud -> test từng đẩy hàng chục video sự cố của camera giả (CAM-TEST...) lên production.
+os.environ["EVIDENCE_BASE_DIR"] = os.path.join(_OUTBOX_DIR, "evidence")
+os.environ["RECORDING_BASE_DIR"] = os.path.join(_OUTBOX_DIR, "recording")
+# Không để .env của máy dev (trỏ Backend / MinIO production) lọt vào test: dùng giá trị mặc định cục bộ như trên CI.
+os.environ["BACKEND_API_URL"] = "http://localhost:8080"
+os.environ["MINIO_ENDPOINT"] = "localhost:9000"
+os.environ["MINIO_SECURE"] = "false"
+# Không kết nối MinIO thật: localhost:9000 không chạy thì client thử lại 3 lần có backoff (~19 s mỗi lần dựng
+# VideoPipeline trên Windows). Test cần StorageService có client tự bật lại (vd test_p1_04 mock lớp Minio).
+os.environ["MINIO_ENABLED"] = "false"
+# Test cũ thay detect_best_face_in_crop / match_face / check bằng mock trên từng đối tượng: chạy đường quét từng người,
+# khớp từng mặt. Đường gộp vùng quét + chạy theo lô có test riêng (test_face_scan_batching.py) tự bật hai cờ này.
+os.environ["FACE_DETECT_MERGE_NEARBY_CROPS"] = "false"
+os.environ["FACE_MATCH_BATCH"] = "false"
 atexit.register(shutil.rmtree, _OUTBOX_DIR, ignore_errors=True)
 
 import pytest

@@ -18,6 +18,7 @@ import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.service.CameraService;
 import com.fa26se040.icss.service.CameraConnectionService;
 import com.fa26se040.icss.service.CameraStreamLifecycleService;
+import com.fa26se040.icss.service.CameraDetectionSettingsService;
 import com.fa26se040.icss.service.CameraRecordingService;
 import com.fa26se040.icss.service.AnnotatedStreamTokenService;
 import com.fa26se040.icss.service.MediaMtxService;
@@ -41,6 +42,7 @@ public class CameraController {
     private final CameraService cameraService;
     private final CameraConnectionService cameraConnectionService;
     private final CameraStreamLifecycleService cameraStreamLifecycleService;
+    private final CameraDetectionSettingsService cameraDetectionSettingsService;
     private final CameraRecordingService cameraRecordingService;
     private final AnnotatedStreamTokenService annotatedStreamTokenService;
     private final RecordingStreamTokenService recordingStreamTokenService;
@@ -166,6 +168,23 @@ public class CameraController {
         log.info("REST request to test RTSP stream connection for camera: {}", id);
         TestConnectionResponse response = cameraConnectionService.testConnection(id, req);
         return ResponseEntity.ok(ApiResponse.success(response, "Kiểm tra kết nối camera hoàn tất"));
+    }
+
+    /** V178: cài đặt phát hiện của camera (AI chạy lúc nào, bật loại cảnh báo nào). */
+    @GetMapping("/{id}/detection-settings")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<CameraDetectionSettingsResponse>> getDetectionSettings(@PathVariable UUID id) {
+        return ResponseEntity.ok(ApiResponse.success(cameraDetectionSettingsService.get(id), "Lấy cài đặt phát hiện thành công"));
+    }
+
+    @PutMapping("/{id}/detection-settings")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<CameraDetectionSettingsResponse>> updateDetectionSettings(
+            @PathVariable UUID id,
+            @Valid @RequestBody CameraDetectionSettingsRequest request) {
+        log.info("REST request to update detection settings for camera: {}", id);
+        CameraDetectionSettingsResponse response = cameraDetectionSettingsService.update(id, request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã lưu cài đặt phát hiện"));
     }
 
     @PutMapping("/{id}/roi")

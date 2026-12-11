@@ -2000,6 +2000,40 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   flex-wrap: wrap;
 }
 
+.cam-general-read__value-row--between {
+  justify-content: space-between;
+}
+
+.cam-general-read__pin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.cam-general-read__pin-pill--ok {
+  background: var(--theme-success-bg, rgba(22, 163, 74, 0.1));
+  color: var(--theme-success-text, #16a34a);
+}
+
+.cam-general-read__pin-pill--warn {
+  background: var(--theme-warning-bg, rgba(217, 119, 6, 0.1));
+  color: var(--theme-warning-text, #d97706);
+}
+
+.cam-map-card__hint--warn {
+  color: var(--theme-warning-text, #b45309);
+  font-weight: 500;
+}
+
+.cam-map-card__hint--ok {
+  color: var(--theme-success-text, #15803d);
+  font-weight: 500;
+}
+
 .cam-general-read__value-primary {
   font-size: 0.925rem;
   font-weight: 700;

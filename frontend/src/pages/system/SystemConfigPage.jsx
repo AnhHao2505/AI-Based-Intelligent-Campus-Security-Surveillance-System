@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
 	Save,
 	RotateCcw,
@@ -37,6 +37,8 @@ import { formatDateTime } from "../../utils/formatDateTime";
 import { maskEmail } from "../../utils/auditLabels";
 import "../../styles/SystemConfigPage.css";
 import { useReasonLimits } from "../../hooks/useReasonLimits";
+import { useAuth } from "../../context/AuthContext";
+import AiProfileSection from "../../components/aiProfile/AiProfileSection";
 
 /** Thứ tự ưu tiên các tab cấu hình (V165). */
 const CONFIG_GROUP_ORDER = [
@@ -55,9 +57,6 @@ const CONFIG_SUBGROUPS = {
 		{
 			title: "Nhận diện & Ngoài giờ",
 			keys: [
-				"AI_FACE_MATCH_THRESHOLD",
-				"AI_DETECTION_CONFIDENCE",
-				"AI_FACE_CONFIDENCE",
 				"AI_AFTER_HOUR_START",
 				"AI_AFTER_HOUR_END",
 				"AI_NIGHT_ALLOWED_ACCESS_SOURCES",
@@ -73,9 +72,14 @@ const CONFIG_SUBGROUPS = {
 			],
 		},
 		{
+			title: "Nghi ngờ người nấp",
+			prefixes: ["AI_TAILGATING_", "SUSPICION_"],
+		},
+		{
 			title: "Ghi hình & Luồng xem",
 			prefixes: [
 				"RECORDING_RETENTION_",
+				"EVIDENCE_RETENTION_",
 				"INCIDENT_RECORDING_",
 				"RECORDING_STREAM_",
 				"ANNOTATED_STREAM_",
@@ -161,6 +165,15 @@ const CONFIG_SUBGROUPS = {
 	],
 };
 
+/** Bộ lọc mục con của AI Profile trong tab AI & Camera (phần hiển thị trong AiProfileSection). */
+const AI_PROFILE_FILTERS = [
+	{ id: "AIP_A", title: "Nhận diện danh tính", parts: ["params:A"] },
+	{ id: "AIP_B", title: "Phát hiện người", parts: ["params:B"] },
+	{ id: "AIP_RUNTIME", title: "Trạng thái áp dụng", parts: ["runtime"] },
+	{ id: "AIP_HISTORY", title: "Lịch sử version", parts: ["history"] },
+];
+const SUBGROUP_ALL = "ALL";
+
 /** EV-N8: một dòng kết quả "khu · tên: giờ cũ → mới / đã huỷ / đã tắt". */
 function describeNightAdjustment(a) {
 	const head = `${a.areaName}${a.title ? ` · ${a.title}` : ""}: ${a.startAt ? formatDateTime(a.startAt) : "?"} → ${formatDateTime(a.oldEndAt)}`;
@@ -224,6 +237,10 @@ function matchesConfigSearch(cfg, normalizedQuery) {
 
 export default function SystemConfigPage() {
 	const navigate = useNavigate();
+	const { user } = useAuth();
+	const [searchParams] = useSearchParams();
+	// ?aiProfileVersion=N (liên kết từ chi tiết sự cố): mở sẵn chi tiết version AI Profile đó
+	const initialAiProfileVersion = Number.parseInt(searchParams.get("aiProfileVersion") ?? "", 10);
 	const reasonLimits = useReasonLimits();
 	const [configs, setConfigs] = useState([]);
 	const [editedValues, setEditedValues] = useState({});
@@ -236,6 +253,8 @@ export default function SystemConfigPage() {
 
 	// Tab state: active groupKey (no 'ALL' tab)
 	const [activeTab, setActiveTab] = useState("");
+	// Bộ lọc mục con trong tab đang mở (SUBGROUP_ALL, id AI_PROFILE_FILTERS, hoặc tiêu đề nhóm con)
+	const [activeSubgroup, setActiveSubgroup] = useState(SUBGROUP_ALL);
 	const [searchQuery, setSearchQuery] = useState("");
 
 	// History modal state
@@ -500,6 +519,23 @@ export default function SystemConfigPage() {
 		return [...buckets, others].filter((bucket) => bucket.items.length > 0);
 	};
 
+	// Bộ lọc mục con của tab đang mở: các phần AI Profile (tab AI & Camera) + các nhóm con cấu hình hệ thống
+	const subgroupFilters = [
+		...(effectiveTab === "AI_CONFIG"
+			? AI_PROFILE_FILTERS.map((f) => ({ ...f, group: "AI Profile", count: null }))
+			: []),
+		...splitIntoSubgroups(effectiveTab, groupedConfigs[effectiveTab] || [])
+			.filter((sub) => sub.title)
+			.map((sub) => ({ id: sub.title, title: sub.title, count: sub.items.length })),
+	];
+	const currentSubgroup = subgroupFilters.some((f) => f.id === activeSubgroup)
+		? activeSubgroup
+		: SUBGROUP_ALL;
+	const selectedAiProfileFilter = AI_PROFILE_FILTERS.find((f) => f.id === currentSubgroup);
+	// null = hiện đủ AI Profile; false = ẩn (đang lọc một nhóm cấu hình hệ thống); mảng = chỉ các phần đó
+	const aiProfileParts =
+		currentSubgroup === SUBGROUP_ALL ? null : selectedAiProfileFilter ? selectedAiProfileFilter.parts : false;
+
 	const getGroupTitle = (groupKey) => {
 		switch (groupKey) {
 			case "AI_CONFIG":
@@ -710,7 +746,10 @@ export default function SystemConfigPage() {
 									key={groupKey}
 									type="button"
 									className={`syscfg-tab-btn ${effectiveTab === groupKey ? "syscfg-tab-btn--active" : ""} ${isEmptyMatch ? "syscfg-tab-btn--empty" : ""}`}
-									onClick={() => setActiveTab(groupKey)}
+									onClick={() => {
+										setActiveTab(groupKey);
+										setActiveSubgroup(SUBGROUP_ALL);
+									}}
 								>
 									{getGroupIcon(groupKey)}
 									<span>{getGroupTitle(groupKey)}</span>
@@ -719,6 +758,35 @@ export default function SystemConfigPage() {
 							);
 						})}
 					</div>
+
+					{/* Lọc nhanh theo mục con của tab đang mở (ẩn khi đang tìm kiếm: kết quả tìm luôn hiện đủ) */}
+					{!normalizedSearch && subgroupFilters.length > 1 && (
+						<div
+							className="syscfg-subnav"
+							role="toolbar"
+							aria-label="Lọc theo mục con"
+						>
+							{[{ id: SUBGROUP_ALL, title: "Tất cả", count: null }, ...subgroupFilters].map(
+								(f) => (
+									<button
+										key={f.id}
+										type="button"
+										className={`syscfg-subnav__chip ${currentSubgroup === f.id ? "syscfg-subnav__chip--active" : ""}`}
+										aria-pressed={currentSubgroup === f.id}
+										onClick={() => setActiveSubgroup(f.id)}
+									>
+										{f.group && (
+											<span className="syscfg-subnav__tag">{f.group}</span>
+										)}
+										{f.title}
+										{f.count != null && (
+											<span className="syscfg-subnav__count">{f.count}</span>
+										)}
+									</button>
+								),
+							)}
+						</div>
+					)}
 
 					{normalizedSearch && totalMatches === 0 ? (
 						<EmptyState
@@ -765,7 +833,21 @@ export default function SystemConfigPage() {
 											</span>
 										</div>
 									)}
-									{splitIntoSubgroups(groupKey, groupItems).map((sub) => (
+									{/* G4 P1: AI Profile có version (tham số nhận diện, trạng thái áp dụng, lịch sử) nằm trước các khoá vận hành */}
+									{groupKey === "AI_CONFIG" && !normalizedSearch && aiProfileParts !== false && (
+										<AiProfileSection
+											parts={aiProfileParts}
+											role={user?.role}
+											initialVersionNo={
+												Number.isNaN(initialAiProfileVersion)
+													? null
+													: initialAiProfileVersion
+											}
+										/>
+									)}
+									{splitIntoSubgroups(groupKey, groupItems)
+										.filter((sub) => normalizedSearch || currentSubgroup === SUBGROUP_ALL || sub.title === currentSubgroup)
+										.map((sub) => (
 										<div
 											key={sub.title || "all"}
 											className="syscfg-group-section"

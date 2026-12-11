@@ -66,6 +66,15 @@ def warmup_pipeline_models(pipeline) -> bool:
         except Exception as e:
             logger.warning(f"⚠️ [Warmup] Lỗi khi warm-up ArcFace FaceEmbedder: {e}")
 
+    # 4. Warm-up MiniFASNet (chống giả mạo bằng ảnh in), chỉ khi đã nạp model
+    face_liveness = getattr(pipeline, "face_liveness", None)
+    if face_liveness is not None and getattr(face_liveness, "model_ready", False):
+        try:
+            face_liveness.warmup()
+            warmed_count += 1
+        except Exception as e:
+            logger.warning(f"⚠️ [Warmup] Lỗi khi warm-up FaceLiveness (MiniFASNet): {e}")
+
     elapsed_ms = (time.perf_counter() - t_start) * 1000.0
     logger.info(f"🔥 [ModelWarmup] Đã hoàn thành warm-up {warmed_count} mô hình AI ({elapsed_ms:.1f}ms).")
     return True

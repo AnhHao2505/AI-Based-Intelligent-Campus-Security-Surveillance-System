@@ -1,10 +1,11 @@
+import copy
 import threading
 import time
 import logging
 from concurrent.futures import TimeoutError as FutureTimeoutError
 import cv2
 import numpy as np
-from typing import List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Tuple, Any
 
 from ..config import settings
 from ..core.entity import Point, TrackedPerson, SecurityAlertEvent, RoiPolygonConfig, BoundingBox, MotionResult, format_utc_iso_ms
@@ -14,8 +15,18 @@ from ..core.human_detector import HumanDetector
 from ..core.pose_orientation import PoseOrientationChecker
 from ..core.face_detector import FaceDetector
 from ..core.face_matcher import FaceMatcher
+from ..core.face_liveness import (
+    LIVENESS_MODE_ENFORCE,
+    LIVENESS_MODE_OFF,
+    REASON_FACE_TOO_SMALL,
+    create_face_liveness_checker,
+    normalize_liveness_mode,
+)
 from ..core.access_reasons import is_identity_gone_reason
+from .detection_settings import DetectionSettings
+from .track_context import FaceScanJob, TrackContext, new_identify_stats
 from ..core.frame_analysis_engine import FrameAnalysisEngine
+from ..core.tailgating_detector import TailgatingDetector, TailgatingSuspicion, TRIGGER_OCCLUSION
 from ..integration.mqtt_client import get_security_mqtt_client
 from ..integration.storage_service import StorageService
 from ..utils.visualizer import FrameVisualizer
@@ -58,7 +69,7 @@ class VideoPipeline:
         analysis_max_fps: Optional[float] = None,
         device: Optional[Any] = None
     ):
-        self.analysis_max_fps = analysis_max_fps if analysis_max_fps is not None else getattr(settings, "ANALYSIS_MAX_FPS", 10.0)
+        self.analysis_max_fps = analysis_max_fps if analysis_max_fps is not None else settings.ANALYSIS_MAX_FPS
         self.camera_code = camera_code
         self.roi_polygon = roi_polygon or []
         self.roi_polygons: List[RoiPolygonConfig] = []
@@ -79,7 +90,7 @@ class VideoPipeline:
         self.assigned_device = yolo_device
         self.assigned_device_id = onnx_device_id
 
-        req_dev_str = str(device if device is not None else getattr(settings, "AI_DEVICE", "auto")).strip().lower()
+        req_dev_str = str(device if device is not None else settings.AI_DEVICE).strip().lower()
         hd_device = yolo_device if (yolo_device != "cpu" or req_dev_str == "cpu") else "auto"
 
         logger.info(
@@ -101,6 +112,13 @@ class VideoPipeline:
             if not onnx_device_id
             else FaceMatcher(device_id=onnx_device_id)
         )
+        # Chống giả mạo bằng ảnh in (chỉ chạy sau khi ArcFace khớp); mode off -> None
+        self.face_liveness_mode = normalize_liveness_mode(settings.FACE_LIVENESS_MODE)
+        self.face_liveness = create_face_liveness_checker(device_id=onnx_device_id)
+        self._onnx_device_id = onnx_device_id
+        # V178: cài đặt phát hiện của camera do Backend gửi (EdgeMqttAgent -> apply_detection_settings).
+        # Mặc định legacy: chưa nhận từ Backend -> giữ hành vi cũ (camera công cộng ngủ ban ngày).
+        self.detection_settings = DetectionSettings.legacy()
         self.analysis_engine = FrameAnalysisEngine(after_hour_start=ah_start, after_hour_end=ah_end)
         self.pose_checker = PoseOrientationChecker(
             model_path=getattr(settings, "MODEL_POSE_PATH", "yolo11n-pose.pt"),
@@ -111,11 +129,11 @@ class VideoPipeline:
 
         # Khởi tạo module Motion Detector & State Machine
         self.enable_motion_gating = enable_motion_gating
-        self.max_motion_track_hold_seconds = max_motion_track_hold_seconds if max_motion_track_hold_seconds is not None else getattr(settings, 'MAX_MOTION_TRACK_HOLD_SECONDS', 3.0)
+        self.max_motion_track_hold_seconds = max_motion_track_hold_seconds if max_motion_track_hold_seconds is not None else settings.MAX_MOTION_TRACK_HOLD_SECONDS
         self.motion_detector = MotionDetector(
             history=500,
             var_threshold=25.0,
-            min_motion_area=getattr(settings, "MIN_MOTION_AREA", 3000),
+            min_motion_area=settings.MIN_MOTION_AREA,
             lighting_spike_ratio=0.70
         )
         self.state_machine = ZoneStateMachine(
@@ -124,30 +142,41 @@ class VideoPipeline:
         )
 
         # Cấu hình tối ưu nhận diện khuôn mặt cho track chưa định danh (P0-02)
-        self.face_scan_throttling_enabled = getattr(settings, "FACE_SCAN_THROTTLING_ENABLED", True)
-        self.face_scan_initial_interval = getattr(settings, "FACE_SCAN_INITIAL_INTERVAL", 0.2)
-        self.face_scan_initial_window = getattr(settings, "FACE_SCAN_INITIAL_WINDOW_SECONDS", 2.0)
-        self.face_scan_backoff_interval = getattr(settings, "FACE_SCAN_BACKOFF_INTERVAL", 0.2)
-        self.face_min_crop_size = getattr(settings, "FACE_MIN_CROP_SIZE", 24)
-        self.face_min_laplacian_variance = getattr(settings, "FACE_MIN_LAPLACIAN_VARIANCE", 15.0)
-        self._track_face_scan_times = {}
-        self._track_arcface_times = {}
-        self._track_identify_stats = {}
+        self.face_scan_throttling_enabled = settings.FACE_SCAN_THROTTLING_ENABLED
+        self.face_scan_initial_interval = settings.FACE_SCAN_INITIAL_INTERVAL
+        self.face_scan_initial_window = settings.FACE_SCAN_INITIAL_WINDOW_SECONDS
+        self.face_scan_backoff_interval = settings.FACE_SCAN_BACKOFF_INTERVAL
+        self.face_min_crop_size = settings.FACE_MIN_CROP_SIZE
+        self.face_min_laplacian_variance = settings.FACE_MIN_LAPLACIAN_VARIANCE
+        # Trạng thái theo track (throttle quét mặt / ArcFace, chống giả mạo, bộ đếm độ trễ): track_id -> TrackContext
+        self._tracks: Dict[int, TrackContext] = {}
         self._identify_stats_lock = threading.Lock()
         self._last_occupied_motion_time: float = 0.0
         self._cached_motion_res = None
         self._suspicious_motion_start_time: Optional[float] = None
         self._last_suspicious_candidate_time: Optional[float] = None
         self._last_suspicious_motion_time: float = 0.0
-        self._suspicious_motion_cooldown: float = float(getattr(settings, "SUSPICIOUS_MOTION_COOLDOWN_SECONDS", 30.0))
-        self.suspicious_motion_min_duration: float = float(getattr(settings, "SUSPICIOUS_MOTION_MIN_DURATION", 0.5))
-        self.suspicious_motion_gap_tolerance: float = float(getattr(settings, "SUSPICIOUS_MOTION_GAP_TOLERANCE", 0.6))
+        self._suspicious_motion_cooldown: float = float(settings.SUSPICIOUS_MOTION_COOLDOWN_SECONDS)
+        self.suspicious_motion_min_duration: float = float(settings.SUSPICIOUS_MOTION_MIN_DURATION)
+        self.suspicious_motion_gap_tolerance: float = float(settings.SUSPICIOUS_MOTION_GAP_TOLERANCE)
+        # G1 (TH4): chuyển động đủ min_duration -> PENDING, chờ thêm suspicious_motion_confirm_seconds; YOLO thấy người
+        # trùng vùng chuyển động trong lúc chờ -> huỷ. Hết giờ chờ -> phát với detected_at = lúc bắt đầu chuyển động,
+        # ảnh = frame có tổng diện tích chuyển động trong ROI lớn nhất từ lúc bắt đầu tới lúc phát.
+        self.suspicious_motion_confirm_seconds: float = float(settings.SUSPICIOUS_MOTION_CONFIRM_SECONDS)
+        self._suspicious_pending_since: Optional[float] = None
+        self._suspicious_region_boxes: List[BoundingBox] = []
+        self._suspicious_best_area: float = 0.0
+        self._suspicious_best_frame: Optional[np.ndarray] = None
+        self._suspicious_best_boxes: List[BoundingBox] = []
+        # event_id -> ảnh bằng chứng riêng của cảnh báo (thay cho frame lúc phát)
+        self._alert_snapshot_overrides: Dict[str, np.ndarray] = {}
+        self.tailgating_detector = TailgatingDetector()
         self._pending_access_checks = set()
         self._pending_checks_lock = threading.Lock()
         self._invalidated_users_lock = threading.Lock()
         self._invalidated_user_codes = set()
         self._invalidate_all_users = False
-        self.heartbeat_interval_seconds: float = float(getattr(settings, "MOTION_GATING_HEARTBEAT_SECONDS", 4.0))
+        self.heartbeat_interval_seconds: float = float(settings.MOTION_GATING_HEARTBEAT_SECONDS)
 
         # Khởi tạo các module tích hợp
         from concurrent.futures import ThreadPoolExecutor
@@ -168,8 +197,8 @@ class VideoPipeline:
         # 1. Bắt đầu ghi hình sau 2 giây kể từ phát hiện đầu tiên (2s start delay)
         # 2. Kết thúc ghi hình khi không còn phát hiện sự cố (end when no detection anymore)
         # 3. Bảo vệ click "Đã xem" không ngắt video
-        self.incident_start_delay_seconds: float = float(getattr(settings, "INCIDENT_RECORDING_START_DELAY_SECONDS", 2.0))
-        self.incident_no_detection_timeout_seconds: float = float(getattr(settings, "INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS", 2.0))
+        self.incident_start_delay_seconds: float = float(settings.INCIDENT_RECORDING_START_DELAY_SECONDS)
+        self.incident_no_detection_timeout_seconds: float = float(settings.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS)
         self._incident_first_detected_at: Optional[float] = None
         self._incident_last_detected_at: Optional[float] = None
         self._pending_incident_params: Optional[Dict[str, Any]] = None
@@ -191,9 +220,18 @@ class VideoPipeline:
         self._pending_incident_params = None
         self._incident_recording_active = False
 
+    def _track_ctx(self, track_id: int, current_time: float) -> TrackContext:
+        """TrackContext của track (tạo mới với bộ đếm độ trễ bắt đầu từ current_time nếu chưa có)."""
+        ctx = self._tracks.get(track_id)
+        if ctx is None:
+            ctx = TrackContext(stats=new_identify_stats(current_time))
+            self._tracks[track_id] = ctx
+        return ctx
+
     def _record_access_checked(self, track_id: int, user_code: Optional[str], current_time: Optional[float] = None):
         """Ghi nhận mốc thời gian có kết quả thẩm định quyền và kích hoạt log hiệu năng (IdentifyLatency)"""
-        stats = self._track_identify_stats.get(track_id)
+        ctx = self._tracks.get(track_id)
+        stats = ctx.stats if ctx is not None else None
         if not stats:
             return
         # Được gọi từ cả luồng phân tích lẫn access_executor -> khoá để không in log 2 lần
@@ -591,6 +629,8 @@ class VideoPipeline:
                             # Điểm mốc là toạ độ tuyệt đối trên frame -> căn mặt trên frame gốc (trước đây truyền f_crop
                             # kèm toạ độ tuyệt đối nên phép căn lệch hẳn)
                             m = self.face_matcher.match_face(frame if lm else f_crop, landmarks=lm)
+                            if m and self._single_frame_is_spoof(frame, face_res, m[0]):
+                                m = None
                             if m:
                                 code, name, score, is_active, role = m
                                 face_res.matched_code = code
@@ -686,11 +726,11 @@ class VideoPipeline:
         if getattr(existing, "is_inherited_identity", False) or (face_info and getattr(face_info, "is_inherited", False)):
             return True
         prev_score = getattr(face_info, "score", 0.0) or 0.0
-        if prev_score >= getattr(settings, "FACE_REVERIFY_SCORE_THRESHOLD", 0.82):
+        if prev_score >= settings.FACE_REVERIFY_SCORE_THRESHOLD:
             return False
         last_match_t = getattr(existing, "last_face_match_time", 0.0) or existing.first_seen_time
         last_attempt_t = getattr(existing, "last_reverify_attempt_time", 0.0) or 0.0
-        interval = getattr(settings, "FACE_REVERIFY_MIN_INTERVAL_SECONDS", 3.0)
+        interval = settings.FACE_REVERIFY_MIN_INTERVAL_SECONDS
         if (current_time - max(last_match_t, last_attempt_t)) < interval:
             return False
         existing.last_reverify_attempt_time = current_time
@@ -710,7 +750,7 @@ class VideoPipeline:
         inherited = getattr(existing, "is_inherited_identity", False) or getattr(existing.face_info, "is_inherited", False)
         if not inherited:
             return False
-        revoke_max = float(getattr(settings, "FACE_REVOKE_MAX_SCORE", 0.30))
+        revoke_max = float(settings.FACE_REVOKE_MAX_SCORE)
         if best_score <= 0.0 or best_score >= revoke_max:
             return False
         existing.inherited_mismatch_count = getattr(existing, "inherited_mismatch_count", 0) + 1
@@ -718,7 +758,16 @@ class VideoPipeline:
             return False
 
         old_code = existing.face_info.matched_code
-        existing.face_info = face_result  # kết quả không khớp -> không còn danh tính
+        logger.warning(
+            f"🕵️ [VideoPipeline:{self.camera_code}] Track #{existing.track_id}: danh tính kế thừa [{old_code}] "
+            f"2 lần ra điểm rõ là người khác (< {revoke_max:.2f}) -> gỡ danh tính, xử lý như người lạ"
+        )
+        self._clear_track_identity(existing, face_result, f"Danh tính kế thừa {old_code} không khớp khuôn mặt")
+        return True
+
+    def _clear_track_identity(self, existing, face_result, display_reason: str) -> None:
+        """Gỡ danh tính của track (face_result không mang mã người) -> engine xử lý như người lạ từ frame sau."""
+        existing.face_info = face_result
         existing.face_detected = True
         existing.is_inherited_identity = False
         existing.inherited_mismatch_count = 0
@@ -730,14 +779,188 @@ class VideoPipeline:
         existing.identity_update_sent = False
         existing.entry_logged_as_unknown = False
         existing.roi_entry_logged = False
-        logger.warning(
-            f"🕵️ [VideoPipeline:{self.camera_code}] Track #{existing.track_id}: danh tính kế thừa [{old_code}] "
-            f"2 lần ra điểm rõ là người khác (< {revoke_max:.2f}) -> gỡ danh tính, xử lý như người lạ"
+        self.analysis_engine._set_security_display_state(existing, "UNKNOWN", self.camera_code, display_reason)
+
+    def _single_frame_is_spoof(self, frame: np.ndarray, face_res, matched_code: str) -> bool:
+        """Ảnh tĩnh đơn lẻ (analyze-frame): enforce -> bỏ kết quả khớp nếu ảnh bị kết luận là ảnh in."""
+        checker = getattr(self, "face_liveness", None)
+        mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
+        if checker is None or mode != LIVENESS_MODE_ENFORCE:
+            return False
+        try:
+            res = checker.check(frame, face_res.bbox.to_xyxy(), face_res.landmarks)
+        except Exception as e:
+            logger.debug(f"[VideoPipeline:{self.camera_code}] [Liveness] Lỗi kiểm tra ảnh tĩnh: {e}")
+            return False
+        if res.is_spoof:
+            logger.warning(
+                f"🖨️ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Ảnh tĩnh khớp {matched_code} nhưng nghi ẢNH IN ({res.short()})"
+            )
+        return res.is_spoof
+
+    def _liveness_spoof_blocks_match(self, track_id: int, frame: np.ndarray, face_result, matched_code: str,
+                                     existing, current_time: float, perf: Optional[dict] = None,
+                                     precomputed=None) -> bool:
+        """
+        Chống giả mạo bằng ảnh in cho khuôn mặt VỪA KHỚP danh tính (src/core/face_liveness.py).
+        - off: tắt, trả False.
+        - enforce: trả True (bỏ kết quả khớp của frame này) khi frame bị kết luận ảnh in, hoặc track đã bị khoá vì
+          có >= FACE_LIVENESS_SPOOF_FRAMES frame ảnh in. Lúc bị khoá, danh tính đang có của chính track này bị gỡ.
+        - enforce + mặt quá nhỏ (FACE_TOO_SMALL) khi track chưa có danh tính và chưa từng qua LIVE: trả True và đánh
+          dấu CHỜ XÁC MINH (state["pending_*"]); engine giữ ĐANG KIỂM TRA tối đa FACE_LIVENESS_PENDING_MAX_SECONDS.
+        Các kết luận UNKNOWN khác (thiếu model...) không chặn. state["last_block"] = "SPOOF" / "PENDING" / None.
+        """
+        checker = getattr(self, "face_liveness", None)
+        mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
+        if checker is None or mode != LIVENESS_MODE_ENFORCE:
+            return False
+        ctx = self._track_ctx(track_id, current_time)
+        if ctx.liveness is None:
+            ctx.liveness = {"spoof": 0, "live": 0, "flagged": False, "last_log": 0.0}
+        state = ctx.liveness
+        state["last_block"] = None
+        if state["flagged"]:
+            state["last_block"] = "SPOOF"
+            return True
+
+        try:
+            res = precomputed if precomputed is not None else checker.check(
+                frame, face_result.bbox.to_xyxy(), face_result.landmarks
+            )
+        except Exception as e:
+            logger.debug(f"[VideoPipeline:{self.camera_code}] [Liveness] Lỗi kiểm tra track #{track_id}: {e}")
+            return False
+        if perf is not None:
+            perf["lv"] = res
+        # Đếm frame ảnh in LIÊN TIẾP (frame LIVE reset): điểm của mặt thật dao động theo góc mặt / ánh sáng,
+        # cộng dồn thì người thật đứng lâu sẽ dần bị khoá. Frame UNKNOWN (mặt nhỏ, thiếu dữ kiện) không đổi bộ đếm.
+        if res.is_spoof:
+            state["spoof"] += 1
+        elif res.verdict == "LIVE":
+            state["live"] += 1
+            state["spoof"] = 0
+            state.pop("pending_since", None)
+            state.pop("pending_code", None)
+
+        newly_flagged = False
+        spoof_frames = max(1, int(settings.FACE_LIVENESS_SPOOF_FRAMES))
+        if res.is_spoof and not state["flagged"] and state["spoof"] >= spoof_frames:
+            state["flagged"] = True
+            newly_flagged = True
+        if res.verdict in ("LIVE", "SPOOF"):
+            state["verdict"] = res.verdict
+            state["live_score"] = res.model_live_score
+        if res.is_spoof:
+            state["spoof_code"] = matched_code
+
+        if res.is_spoof and (newly_flagged or (current_time - state["last_log"]) >= 2.0):
+            state["last_log"] = current_time
+            action = "khoá danh tính" if state["flagged"] else "bỏ kết quả khớp frame này"
+            logger.warning(
+                f"🖨️ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} khớp {matched_code} nhưng nghi "
+                f"ẢNH IN ({res.short()}, frame ảnh in liên tiếp={state['spoof']}, frame thật={state['live']}) -> {action}"
+            )
+        else:
+            logger.debug(
+                f"[VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} ({matched_code}): {res.short()}"
+            )
+
+        if newly_flagged and existing is not None and getattr(existing, "track_id", None) == track_id \
+                and existing.face_info is not None and existing.face_info.matched_code:
+            old_code = existing.face_info.matched_code
+            self._clear_track_identity(existing, face_result, f"Nghi giả mạo khuôn mặt {old_code} bằng ảnh in")
+        if res.is_spoof or state["flagged"]:
+            state["last_block"] = "SPOOF"
+            return True
+
+        # Chờ xác minh: mặt quá nhỏ để biết là người thật hay ảnh in. Track đã qua LIVE, hoặc đang giữ danh tính
+        # (quét lại định kỳ / kế thừa) thì không chặn: mặt nhỏ ở lần quét lại không làm mất danh tính.
+        has_identity = bool(
+            existing is not None and getattr(existing, "face_info", None) is not None
+            and getattr(existing.face_info, "matched_code", None)
         )
-        self.analysis_engine._set_security_display_state(
-            existing, "UNKNOWN", self.camera_code, f"Danh tính kế thừa {old_code} không khớp khuôn mặt"
-        )
-        return True
+        pending_max = float(settings.FACE_LIVENESS_PENDING_MAX_SECONDS or 0.0)
+        if (pending_max > 0 and res.reason == REASON_FACE_TOO_SMALL and state["live"] == 0 and not has_identity):
+            if state.get("pending_since") is None:
+                state["pending_since"] = current_time
+                logger.info(
+                    f"⏳ [VideoPipeline:{self.camera_code}] [Liveness:{mode}] Track #{track_id} khớp {matched_code} nhưng mặt "
+                    f"quá nhỏ để kiểm tra người thật -> CHỜ XÁC MINH (tối đa {pending_max:.0f}s sau thời gian đệm)"
+                )
+            state["pending_code"] = matched_code
+            state["last_block"] = "PENDING"
+            return True
+        return False
+
+    def _sync_liveness_to_tracks(self) -> None:
+        """
+        Chép kết luận liveness của từng track lên TrackedPerson để FrameVisualizer vẽ nhãn (luồng live-annotated,
+        ảnh/video sự cố). Gọi sau engine.process_frame: ở frame đầu, track chưa có trong engine lúc liveness chạy.
+        """
+        engine = getattr(self, "analysis_engine", None)
+        if engine is None:
+            return
+        for tid, ctx in self._tracks.items():
+            state = ctx.liveness
+            if not state:
+                continue
+            person = engine.active_tracks.get(tid)
+            if person is None:
+                continue
+            if state.get("verdict"):
+                person.liveness_verdict = state["verdict"]
+                person.liveness_live_score = state.get("live_score")
+            if state.get("spoof_code"):
+                person.liveness_spoof_code = state["spoof_code"]
+            person.liveness_flagged = bool(state.get("flagged"))
+            person.liveness_pending_since = state.get("pending_since")
+            person.liveness_pending_code = state.get("pending_code")
+
+    def apply_detection_settings(self, detection: DetectionSettings) -> None:
+        """V178: áp cài đặt phát hiện theo camera (lịch ban ngày/ban đêm, loại cảnh báo, chuyển động lạ, chống giả mạo)."""
+        if detection is None:
+            return
+        old = self.detection_settings
+        self.detection_settings = detection
+        self.analysis_engine.alert_policy = detection.alert_policy()
+        if self.face_matcher is not None and hasattr(self.face_matcher, "set_camera_public"):
+            self.face_matcher.set_camera_public(self.camera_code, detection.area_public)
+        if detection.liveness_mode is not None:
+            self._set_liveness_mode(detection.liveness_mode)
+        if not detection.suspicious_motion_enabled:
+            self._reset_suspicious_episode()
+        if not detection.tailgating_alert_enabled:
+            self.tailgating_detector.reset()
+        if detection != old:
+            logger.info(f"🎛️ [VideoPipeline:{self.camera_code}] Áp cài đặt phát hiện: {detection}")
+
+    def _set_liveness_mode(self, mode: str) -> None:
+        mode = normalize_liveness_mode(mode)
+        if mode == self.face_liveness_mode and (mode == LIVENESS_MODE_OFF or self.face_liveness is not None):
+            return
+        self.face_liveness_mode = mode
+        if mode == LIVENESS_MODE_OFF:
+            return
+        if self.face_liveness is None:
+            try:
+                from ..core.face_liveness import FaceLivenessChecker
+                self.face_liveness = FaceLivenessChecker(device_id=getattr(self, "_onnx_device_id", None))
+            except Exception as e:
+                logger.error(f"❌ [VideoPipeline:{self.camera_code}] Không bật được chống giả mạo ({mode}): {e}")
+                self.face_liveness_mode = LIVENESS_MODE_OFF
+
+    def _suspicious_motion_enabled(self) -> bool:
+        """Cài đặt của camera; chưa có cài đặt từ Backend thì theo SUSPICIOUS_MOTION_ENABLED của edge."""
+        if self.detection_settings.from_backend:
+            return self.detection_settings.suspicious_motion_enabled
+        return bool(settings.SUSPICIOUS_MOTION_ENABLED)
+
+    def _is_area_public(self) -> bool:
+        """Khu công cộng (chỉ cho phân quyền): ưu tiên cờ Backend gửi kèm cài đặt phát hiện, không có thì danh sách DB."""
+        area_public = self.detection_settings.area_public
+        if area_public is not None:
+            return area_public
+        return bool(self.face_matcher and self.face_matcher.is_camera_public(self.camera_code) is True)
 
     def _is_face_blurry(self, face_crop: np.ndarray) -> bool:
         """
@@ -834,13 +1057,194 @@ class VideoPipeline:
 
         return False
 
+    # ------------------------------------------------------------------
+    # G1 (TH4): chờ xác nhận cảnh báo chuyển động lạ
+    # ------------------------------------------------------------------
+    _SUSPICIOUS_REGION_MAX_BOXES = 64
+
+    def _clear_suspicious_evidence(self) -> None:
+        self._suspicious_pending_since = None
+        self._suspicious_region_boxes = []
+        self._suspicious_best_area = 0.0
+        self._suspicious_best_frame = None
+        self._suspicious_best_boxes = []
+
+    def _reset_suspicious_episode(self) -> None:
+        """Bỏ cả đợt chuyển động: lần sau phải đủ lại SUSPICIOUS_MOTION_MIN_DURATION."""
+        self._suspicious_motion_start_time = None
+        self._last_suspicious_candidate_time = None
+        self._clear_suspicious_evidence()
+
+    def _track_suspicious_evidence(self, frame: np.ndarray, motion_boxes: List[BoundingBox]) -> None:
+        """Ghi vùng chuyển động (để huỷ khi YOLO thấy người trùng vùng) và giữ frame có tổng diện tích chuyển động lớn nhất."""
+        if not motion_boxes:
+            return
+        self._suspicious_region_boxes.extend(copy.copy(b) for b in motion_boxes)
+        if len(self._suspicious_region_boxes) > self._SUSPICIOUS_REGION_MAX_BOXES:
+            self._suspicious_region_boxes = self._suspicious_region_boxes[-self._SUSPICIOUS_REGION_MAX_BOXES:]
+        area = float(sum(max(0.0, b.width) * max(0.0, b.height) for b in motion_boxes))
+        if self._suspicious_best_frame is None or area > self._suspicious_best_area:
+            self._suspicious_best_area = area
+            self._suspicious_best_frame = frame.copy()
+            self._suspicious_best_boxes = [copy.copy(b) for b in motion_boxes]
+
+    def _person_overlaps_suspicious_region(self, detected_tracks: List[Tuple[int, BoundingBox]]) -> bool:
+        """
+        Tiêu chí như khi lọc chuyển động của người: trong / gần 80px quanh người, hoặc IoU / intersection_ratio.
+        Chỉ track người hợp lệ (track_id >= 0) mới huỷ; phát hiện chưa có track_id là bằng chứng chuyển động.
+        """
+        person_boxes = [b for tid, b in detected_tracks if tid >= 0]
+        if not person_boxes:
+            return False
+        for mb in self._suspicious_region_boxes:
+            if self._is_box_overlapping_any(mb, person_boxes, overlap_threshold=0.08, margin=80.0):
+                return True
+            if any(mb.iou(pb) > 0.25 or mb.intersection_ratio(pb) > 0.45 for pb in person_boxes):
+                return True
+        return False
+
+    def _flush_suspicious_pending(
+        self,
+        current_time: float,
+        detected_tracks: List[Tuple[int, BoundingBox]],
+        alerts_out: List[SecurityAlertEvent],
+    ) -> None:
+        """PENDING: người trùng vùng chuyển động -> huỷ; hết suspicious_motion_confirm_seconds -> phát SUSPICIOUS_MOVING_OBJECT."""
+        if self._suspicious_pending_since is None:
+            return
+        if not bool(settings.SUSPICIOUS_MOTION_ENABLED):
+            self._reset_suspicious_episode()
+            return
+        if self._person_overlaps_suspicious_region(detected_tracks):
+            logger.info(
+                f"🙋 [VideoPipeline:{self.camera_code}] [SuspiciousMotion] Huỷ cảnh báo chờ xác nhận: "
+                f"phát hiện người trùng vùng chuyển động"
+            )
+            self._reset_suspicious_episode()
+            return
+        if (current_time - self._suspicious_pending_since) < float(self.suspicious_motion_confirm_seconds):
+            return
+
+        from ..utils.clock_sync import to_synced_epoch
+        start_t = self._suspicious_motion_start_time if self._suspicious_motion_start_time is not None else self._suspicious_pending_since
+        cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
+        loc_name = cam_area_name or "Khu vực giám sát"
+        logger.warning(
+            f"🕵️ [VideoPipeline:{self.camera_code}] [SuspiciousMotion] CẢNH BÁO: Chuyển động nghi vấn ngụy trang trong ROI (Vị trí: {loc_name})"
+        )
+        anomaly_alert = SecurityAlertEvent(
+            camera_code=self.camera_code,
+            event_type="SUSPICIOUS_MOVING_OBJECT",
+            details=f"[SUSPICIOUS_MOVING_OBJECT] Vị trí: {loc_name}",
+            confidence=0.9,
+            track_id=-1,
+            detected_at=format_utc_iso_ms(to_synced_epoch(start_t)),
+        )
+        if self._suspicious_best_frame is not None:
+            evidence = FrameVisualizer.draw_all_rois(
+                self._suspicious_best_frame,
+                polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None)
+            )
+            evidence = FrameVisualizer.draw_motion_boxes(evidence, self._suspicious_best_boxes)
+            self._alert_snapshot_overrides[anomaly_alert.event_id] = evidence
+        self._last_suspicious_motion_time = current_time
+        alerts_out.append(anomaly_alert)
+        self._clear_suspicious_evidence()
+
+    def _draw_fast_pass_markers(self, vis_frame: np.ndarray, current_time: Optional[float]) -> np.ndarray:
+        """G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" (engine giữ trong UNKNOWN_MARKER_SECONDS)."""
+        markers_fn = getattr(self.analysis_engine, "active_fast_pass_markers", None)
+        if not callable(markers_fn):
+            return vis_frame
+        return FrameVisualizer.draw_fast_pass_markers(vis_frame, markers_fn(current_time))
+
+    # ------------------------------------------------------------------
+    # V180: nghi ngờ người nấp sau người có quyền
+    # ------------------------------------------------------------------
+    def _roi_pixel_polygons(self, frame_w: int, frame_h: int) -> List[List[Point]]:
+        """Polygon ROI theo pixel; rỗng = cả khung hình là vùng giám sát."""
+        if self.roi_polygons:
+            polygons = [poly.to_pixel_points(frame_w, frame_h) for poly in self.roi_polygons]
+        elif self.roi_polygon:
+            polygons = [scale_polygon_to_frame(self.roi_polygon, frame_w, frame_h)]
+        else:
+            polygons = []
+        return [pts for pts in polygons if len(pts) >= 3]
+
+    def _detect_tailgating(self, frame, detected_tracks, w: int, h: int, current_time: float) -> List[SecurityAlertEvent]:
+        """Chỉ chạy khi camera bật; ngoài khung giờ được bật thì process_frame đã dừng từ _apply_schedule."""
+        if not self.detection_settings.tailgating_alert_enabled:
+            return []
+        suspicions = self.tailgating_detector.update(
+            frame,
+            detected_tracks,
+            self.analysis_engine.active_tracks,
+            in_roi=lambda bbox: self.is_bbox_in_roi(bbox, w, h)[0],
+            roi_polygons=self._roi_pixel_polygons(w, h),
+            current_time=current_time,
+        )
+        return [self._build_tailgating_alert(s) for s in suspicions]
+
+    def _build_tailgating_alert(self, suspicion: TailgatingSuspicion) -> SecurityAlertEvent:
+        from ..utils.clock_sync import to_synced_epoch
+        reason = (
+            "Người đứng khuất sau người có quyền"
+            if suspicion.trigger == TRIGGER_OCCLUSION
+            else "Người xuất hiện đột ngột giữa vùng giám sát"
+        )
+        ratio = suspicion.occlusion_ratio
+        alert = SecurityAlertEvent(
+            camera_code=self.camera_code,
+            event_type="TAILGATING_SUSPECTED",
+            track_id=suspicion.suspect_track_id,
+            duration_seconds=suspicion.duration_seconds,
+            confidence=float(suspicion.suspect_bbox.confidence),
+            detected_at=format_utc_iso_ms(to_synced_epoch(suspicion.started_at)),
+            details=f"[TAILGATING_SUSPECTED] {reason}",
+            trigger=suspicion.trigger,
+            track_ids=list(suspicion.track_ids),
+            front_identity_code=suspicion.front_identity_code,
+            occlusion_ratio=round(ratio, 3) if ratio is not None else None,
+            appear_point=suspicion.appear_point,
+            after_hours=self.analysis_engine.last_after_hours,
+            crop_frame=suspicion.crop,
+        )
+        snapshot = suspicion.snapshot.copy()
+        x1, y1, x2, y2 = suspicion.suspect_bbox.to_int_xyxy()
+        cv2.rectangle(snapshot, (x1, y1), (x2, y2), (0, 165, 255), 2)
+        self._alert_snapshot_overrides[alert.event_id] = snapshot
+        return alert
+
+    def _upload_alert_crop(self, alert: SecurityAlertEvent) -> None:
+        """Upload ảnh cắt người bị nghi ngờ, cùng bucket và quy tắc với ảnh bằng chứng: chỉ gửi key khi đã lên MinIO."""
+        crop = alert.crop_frame
+        alert.crop_frame = None
+        if not self.storage_service or crop.size == 0:
+            return
+        try:
+            object_name, object_key, file_name, date_str = self.storage_service.precompute_evidence_key(
+                self.camera_code, alert.track_id, event_type=f"{alert.event_type}_CROP"
+            )
+            result = self.storage_service.upload_frame_evidence_with_key(
+                crop, self.camera_code, object_name, object_key, file_name, date_str
+            )
+            if result == object_key:
+                alert.crop_image_url = object_key
+        except Exception as e:
+            logger.error(f"🚨 [VideoPipeline:{self.camera_code}] Upload ảnh cắt của nghi ngờ thất bại: {e}")
+
+    def _snapshot_for_alert(self, alert: SecurityAlertEvent, default_frame: np.ndarray) -> np.ndarray:
+        override = self._alert_snapshot_overrides.pop(alert.event_id, None)
+        return override if override is not None else default_frame
+
     def _render_overlay(
         self,
         base_frame: np.ndarray,
         active_persons: List[TrackedPerson],
         alerts: List[SecurityAlertEvent],
         motion_boxes: Optional[List[BoundingBox]] = None,
-        only_in_roi: Optional[bool] = None
+        only_in_roi: Optional[bool] = None,
+        current_time: Optional[float] = None
     ) -> np.ndarray:
         """Render các lớp đồ họa lên khung hình (P1-05 Lazy Overlay)."""
         vis_frame = base_frame.copy()
@@ -848,13 +1252,14 @@ class VideoPipeline:
             vis_frame,
             polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None)
         )
+        vis_frame = self._draw_fast_pass_markers(vis_frame, current_time)
         has_suspicious_motion_alert = any(a.event_type in ("SUSPICIOUS_MOVING_OBJECT", "SUSPICIOUS_MOTION") for a in alerts)
         if has_suspicious_motion_alert and motion_boxes:
             vis_frame = FrameVisualizer.draw_motion_boxes(vis_frame, motion_boxes)
 
         if active_persons:
             has_roi = bool(self.roi_polygons or self.roi_polygon)
-            roi_filter = only_in_roi if only_in_roi is not None else (getattr(settings, "DRAW_ONLY_IN_ROI", False) and has_roi)
+            roi_filter = only_in_roi if only_in_roi is not None else (settings.DRAW_ONLY_IN_ROI and has_roi)
             vis_frame = self.visualizer.draw_tracked_persons(
                 vis_frame,
                 active_persons,
@@ -871,11 +1276,11 @@ class VideoPipeline:
         self._is_daytime_sleeping = True
         self.analysis_engine.active_tracks.clear()
         self.analysis_engine.pending_faces.clear()
-        self._track_face_scan_times.clear()
-        self._track_arcface_times.clear()
-        self._track_identify_stats.clear()
-        self._suspicious_motion_start_time = None
-        self._last_suspicious_candidate_time = None
+        self._tracks.clear()
+        self._reset_suspicious_episode()
+        self.tailgating_detector.reset()
+        if hasattr(self.analysis_engine, "fast_pass_markers"):
+            self.analysis_engine.fast_pass_markers.clear()
         self._cached_motion_res = None
         if hasattr(self, "state_machine") and self.state_machine is not None:
             self.state_machine.reset()
@@ -912,11 +1317,114 @@ class VideoPipeline:
         if current_time is None:
             current_time = time.time()
 
-        # Phase 3: Camera PUBLIC_AREA & CORRIDOR ngủ 100% trong giờ hoạt động ban ngày
-        is_public = bool(self.face_matcher and self.face_matcher.is_camera_public(self.camera_code) is True)
-        if is_public and hasattr(self.analysis_engine, "is_after_hours"):
+        resting = self._apply_schedule(frame, current_time, need_annotated)
+        if resting is not None:
+            return resting
+
+        early_alerts: List[SecurityAlertEvent] = []
+        h, w = frame.shape[:2]
+
+        # 1. Chuyển động (MOG2) + cổng motion-gating
+        motion_res, has_any_motion, is_safe_authorized_state = self._run_motion_detection(frame, current_time)
+        gated = self._motion_gate(frame, current_time, need_annotated, motion_res, has_any_motion, early_alerts)
+        if gated is not None:
+            return gated
+
+        # 2. Người (YOLO + ByteTrack), vùng ROI, chuyển động lạ
+        detected_tracks, human_ms, perf_by_tid = self._detect_people(frame, current_time)
+        tracked_detections, untracked_in_roi, current_frame_tids = self._mask_human_motion(
+            detected_tracks, motion_res, w, h, current_time
+        )
+        tracked_person_in_roi = self._update_zone_state(tracked_detections, untracked_in_roi, motion_res, w, h, current_time)
+        is_suspicious_candidate = self._update_suspicious_motion(
+            frame, motion_res, tracked_detections, untracked_in_roi, tracked_person_in_roi,
+            is_safe_authorized_state, w, h, current_time
+        )
+        # G1 (TH4): xét huỷ / phát cảnh báo đang chờ xác nhận (người biến mất khỏi khung không làm huỷ)
+        self._flush_suspicious_pending(current_time, detected_tracks, early_alerts)
+
+        # 3. Khuôn mặt (SCRFD + ArcFace + chống giả mạo)
+        submitted_access_checks_this_frame = self._scan_faces(
+            frame, detected_tracks, current_frame_tids, perf_by_tid, w, h, current_time
+        )
+
+        # 4. Phân tích xâm nhập (FrameAnalysisEngine)
+        self._apply_pending_invalidations(current_time)
+        cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
+        self._sync_liveness_to_tracks()
+        active_persons, alerts, roi_events = self.analysis_engine.process_frame(
+            detected_tracks=detected_tracks,
+            roi_polygon=self.roi_polygon,
+            camera_code=self.camera_code,
+            current_time=current_time,
+            roi_polygons=self.roi_polygons,
+            frame_size=(w, h),
+            is_public_area=self._is_area_public(),
+            area_name=cam_area_name
+        )
+        self._sync_liveness_to_tracks()
+        # 4c. Nghi ngờ người nấp sau người có quyền: tách khỏi alerts vì không phải sự cố (không ghi hình sự cố)
+        suspicion_alerts = self._detect_tailgating(frame, detected_tracks, w, h, current_time)
+
+        if perf_by_tid:
+            self._log_perf_summary(perf_by_tid, active_persons, human_ms, current_time)
+        self._cleanup_track_state(current_time)
+
+        if early_alerts:
+            alerts = early_alerts + alerts
+
+        if (alerts or suspicion_alerts) and frame_captured_at is not None:
+            from ..utils.clock_sync import to_synced_epoch
+            captured_iso = format_utc_iso_ms(to_synced_epoch(frame_captured_at))
+            for alert in alerts + suspicion_alerts:
+                if getattr(alert, "frame_captured_at", None) is None:
+                    alert.frame_captured_at = captured_iso
+
+        if roi_events and self.face_matcher:
+            self._dispatch_roi_events(roi_events, submitted_access_checks_this_frame)
+
+        # 5. Vẽ khung (chỉ khi cần), ghi hình sự cố, gửi cảnh báo
+        is_incident_busy = (
+            self._incident_first_detected_at is not None
+            or self._incident_recording_active
+            or incident_recording_manager.is_recording(self.camera_code)
+        )
+        render_required = (
+            (need_annotated is True) or bool(alerts) or getattr(self, "has_active_client", False) or is_incident_busy
+        )
+        annotated_frame = None
+        if render_required:
+            annotated_frame = self._render_overlay(
+                frame,
+                active_persons,
+                alerts,
+                motion_boxes=motion_res.motion_boxes if motion_res else [],
+                current_time=current_time
+            )
+
+        self._update_incident_recording(alerts, is_suspicious_candidate, current_time)
+        if alerts:
+            self._dispatch_alerts(alerts, annotated_frame, frame)
+        if suspicion_alerts:
+            self._dispatch_alerts(suspicion_alerts, None, frame)
+
+        result_frame = annotated_frame if annotated_frame is not None else frame
+        return result_frame, active_persons, alerts
+
+    def _apply_schedule(self, frame: np.ndarray, current_time: float, need_annotated: Optional[bool]):
+        """Lịch hoạt động: ngoài khung giờ được bật -> AI nghỉ, trả kết quả rỗng; trong khung -> None (chạy tiếp)."""
+        # Lịch hoạt động (V178): AI chỉ chạy trong khung ban ngày / ban đêm được bật trong cài đặt phát hiện của camera.
+        # Chưa có cài đặt từ Backend: luật cũ (Phase 3) - camera PUBLIC_AREA / CORRIDOR ngủ trong giờ hành chính.
+        detection = self.detection_settings
+        if detection.from_backend:
+            can_sleep = not (detection.day_enabled and detection.night_enabled)
+        else:
+            can_sleep = self._is_area_public()
+        is_public = can_sleep  # giữ tên biến cũ cho nhánh đánh thức bên dưới
+        if can_sleep and hasattr(self.analysis_engine, "is_after_hours"):
             after_hours = self.analysis_engine.is_after_hours(current_time)
-            if not after_hours:
+            period_on = detection.period_enabled(after_hours) if detection.from_backend else after_hours
+            if not period_on:
                 if not getattr(self, "_is_daytime_sleeping", False):
                     self._reset_state_on_daytime_sleep()
                 if need_annotated is True and (self.roi_polygons or self.roi_polygon):
@@ -930,23 +1438,20 @@ class VideoPipeline:
                 self._is_daytime_sleeping = False
                 self._last_heartbeat_time = current_time
                 logger.info(
-                    f"☀️➡️🌙 [VideoPipeline:{self.camera_code}] Vào khung giờ ngoài giờ -> "
-                    f"Đánh thức toàn bộ pipeline AI (tắt ngủ đông ban ngày)"
+                    f"⏰ [VideoPipeline:{self.camera_code}] Vào khung giờ được bật "
+                    f"({'ban đêm' if after_hours else 'ban ngày'}) -> Đánh thức toàn bộ pipeline AI"
                 )
         elif not is_public and getattr(self, "_is_daytime_sleeping", False):
             self._is_daytime_sleeping = False
             self._last_heartbeat_time = current_time
             logger.info(
-                f"🔄 [VideoPipeline:{self.camera_code}] Camera chuyển sang khu vực hạn chế -> "
-                f"Đánh thức toàn bộ pipeline AI (tắt ngủ đông ban ngày)"
+                f"🔄 [VideoPipeline:{self.camera_code}] Camera chạy cả ban ngày lẫn ban đêm -> "
+                f"Đánh thức toàn bộ pipeline AI"
             )
+        return None
 
-        early_alerts: List[SecurityAlertEvent] = []
-        h, w = frame.shape[:2]
-
-        # ------------------------------------------------------------------
-        # 1. TIỀN XỬ LÝ CHUYỂN ĐỘNG BẰNG OPENCV MOTION DETECTOR (~1ms)
-        # ------------------------------------------------------------------
+    def _run_motion_detection(self, frame: np.ndarray, current_time: float):
+        """Bước 1: MOG2 (giãn tần suất khi trong phòng chỉ có người hợp lệ). Trả (motion_res, có chuyển động, phòng an toàn)."""
         # Dynamic MOG2: Khi có người HỢP LỆ (AUTHORIZED) trong phòng, giảm tần suất xuống 3 lần/s
         active_persons_list = list(self.analysis_engine.active_tracks.values())
         has_authorized_person = any(
@@ -955,7 +1460,7 @@ class VideoPipeline:
             for p in active_persons_list
         )
         has_unverified_or_threat = any(
-            getattr(p, "security_display_state", "NEUTRAL") in ("UNKNOWN", "UNAUTHORIZED", "INTRUSION", "VERIFYING")
+            getattr(p, "security_display_state", "NEUTRAL") in ("UNKNOWN", "UNAUTHORIZED", "INTRUSION", "SPOOF", "VERIFYING")
             for p in active_persons_list
         )
         is_safe_authorized_state = has_authorized_person and not has_unverified_or_threat
@@ -981,7 +1486,10 @@ class VideoPipeline:
                 f"⚡ [VideoPipeline:{self.camera_code}] [MotionDetector] Phát hiện chuyển động (Full-Frame={has_any_motion}, ROI={getattr(motion_res, 'has_motion_roi', motion_res.has_motion)}): "
                 f"diện tích={motion_res.motion_area}px, số box ROI={len(motion_res.motion_boxes)}"
             )
+        return motion_res, has_any_motion, is_safe_authorized_state
 
+    def _motion_gate(self, frame: np.ndarray, current_time: float, need_annotated: Optional[bool], motion_res, has_any_motion: bool, early_alerts: List[SecurityAlertEvent]):
+        """Bước 1b: phòng trống, không chuyển động -> bỏ qua suy luận nặng (trả kết quả), trừ nhịp heartbeat. None = chạy tiếp."""
         # 1b. Cổng Motion-Gating: Nếu ở IDLE và hoàn toàn không có chuyển động trên TOÀN BỘ KHUNG HÌNH
         #     Bỏ qua 100% suy luận Deep Learning nặng (YOLO26, SCRFD, ArcFace) để giải phóng CPU/GPU.
         #     Tuy nhiên, cứ mỗi heartbeat_interval_seconds (mặc định 4s), chạy 1 frame YOLO thăm dò
@@ -1003,17 +1511,21 @@ class VideoPipeline:
                     logger.debug(
                         f"💤 [VideoPipeline:{self.camera_code}] [Motion-Gating] Trạng thái IDLE (phòng trống) -> Bỏ qua Deep Learning để tiết kiệm CPU/GPU"
                     )
+                # G1 (TH4): phòng đã yên (không chạy YOLO) mà cảnh báo chuyển động đang chờ xác nhận hết giờ -> phát
+                self._flush_suspicious_pending(current_time, [], early_alerts)
                 if early_alerts:
-                    annotated_frame = self._render_overlay(frame, [], early_alerts, motion_boxes=[])
+                    annotated_frame = self._render_overlay(frame, [], early_alerts, motion_boxes=[], current_time=current_time)
                     for alert in early_alerts:
+                        snapshot = self._snapshot_for_alert(alert, annotated_frame)
                         if self.io_executor and not getattr(self.io_executor, "_shutdown", False):
-                            self.io_executor.submit(self._dispatch_alert_async, alert, annotated_frame)
+                            self.io_executor.submit(self._dispatch_alert_async, alert, snapshot)
                     return annotated_frame, [], early_alerts
                 elif need_annotated is True:
                     annotated_frame = FrameVisualizer.draw_all_rois(
                         frame.copy(),
                         polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None)
                     )
+                    annotated_frame = self._draw_fast_pass_markers(annotated_frame, current_time)
                     return annotated_frame, [], []
                 else:
                     return frame, [], []
@@ -1022,10 +1534,10 @@ class VideoPipeline:
                 logger.debug(
                     f"💓 [VideoPipeline:{self.camera_code}] [Heartbeat] Chạy thăm dò YOLO26 định kỳ ({self.heartbeat_interval_seconds}s) để rà soát người ngồi yên trong ROI"
                 )
+        return None
 
-        # ------------------------------------------------------------------
-        # 2. ĐÁNH THỨC PHÁT HIỆN & THEO DÕI NGƯỜI (YOLO26 + BYTETRACK)
-        # ------------------------------------------------------------------
+    def _detect_people(self, frame: np.ndarray, current_time: float):
+        """Bước 2: YOLO + ByteTrack. Trả (detected_tracks, human_ms, perf_by_tid)."""
         self._last_heartbeat_time = current_time
         t_human_start = time.perf_counter()
         detected_tracks = self.human_detector.detect_and_track(frame, persist=True)
@@ -1044,7 +1556,10 @@ class VideoPipeline:
                     "m_ms": 0.0,
                     "m_res": "NO_MATCH",
                 }
+        return detected_tracks, human_ms, perf_by_tid
 
+    def _mask_human_motion(self, detected_tracks, motion_res, w: int, h: int, current_time: float):
+        """Bước 2a: bỏ box chuyển động nằm trên người (vừa thấy hoặc đang track). Trả (tracked_detections, untracked_in_roi, current_frame_tids)."""
         # 2a. TRIỆT TIÊU MOTION DETECTION TRONG BOUNDING BOX NGƯỜI (HUMAN MASKING)
         # Loại bỏ 100% các bounding box vàng của motion detection nằm bên trong hoặc trùng lên người.
         # Bao gồm cả người vừa phát hiện trong frame và người đang được duy trì track (active tracks).
@@ -1053,6 +1568,18 @@ class VideoPipeline:
         current_frame_tids = {tid for tid, _ in detected_tracks if tid >= 0}
         detected_boxes = [bbox for _, bbox in detected_tracks]
         active_tracked_boxes: List[BoundingBox] = []
+        # G1: người YOLO thấy nhưng ByteTrack CHƯA cấp track_id (track_id < 0, thường là 1-2 frame đầu của người chạy
+        # nhanh): engine bỏ qua, nên không dùng để che chuyển động; nằm trong ROI thì là bằng chứng chuyển động cho
+        # SUSPICIOUS_MOVING_OBJECT (vẫn qua bước chờ xác nhận).
+        tracked_detections = [(tid, b) for tid, b in detected_tracks if tid >= 0]
+        untracked_in_roi = [b for tid, b in detected_tracks if tid < 0 and self.is_bbox_in_roi(b, w, h)[0]]
+        if settings.AI_TRACK_DEBUG_LOG:
+            untracked_count = sum(1 for tid, _ in detected_tracks if tid < 0)
+            if untracked_count:
+                logging.getLogger("ai_service.track_debug").debug(
+                    f"[TrackDebug:{self.camera_code}] t={current_time:.3f} YOLO thấy {untracked_count} người chưa có "
+                    f"track_id ({len(untracked_in_roi)} trong ROI)"
+                )
 
         for tid, p in list(self.analysis_engine.active_tracks.items()):
             inactive_dur = current_time - p.last_seen_time
@@ -1082,7 +1609,7 @@ class VideoPipeline:
                         p.is_currently_visible = False
                 active_tracked_boxes.append(p.bbox)
 
-        all_human_boxes = [bbox for _, bbox in detected_tracks] + active_tracked_boxes
+        all_human_boxes = [bbox for _, bbox in tracked_detections] + active_tracked_boxes
         if all_human_boxes and motion_res.motion_boxes:
             non_human_motion_boxes = [
                 mb for mb in motion_res.motion_boxes
@@ -1091,10 +1618,13 @@ class VideoPipeline:
             motion_res.motion_boxes = non_human_motion_boxes
             if not motion_res.motion_boxes:
                 motion_res.motion_area = 0
+        return tracked_detections, untracked_in_roi, current_frame_tids
 
+    def _update_zone_state(self, tracked_detections, untracked_in_roi, motion_res, w: int, h: int, current_time: float) -> bool:
+        """Bước 2b: có người trong ROI không; cập nhật máy trạng thái vùng. Trả tracked_person_in_roi."""
         # 2b. Kiểm tra người trong ROI và cập nhật Máy trạng thái chốt giữ
         person_in_roi = False
-        for track_id, bbox in detected_tracks:
+        for track_id, bbox in tracked_detections:
             in_roi, _ = self.is_bbox_in_roi(bbox, w, h)
             if in_roi:
                 person_in_roi = True
@@ -1109,21 +1639,28 @@ class VideoPipeline:
                         person_in_roi = True
                         break
 
+        tracked_person_in_roi = person_in_roi
         self.state_machine.update(
             has_motion=motion_res.has_motion,
-            person_in_roi=person_in_roi,
+            person_in_roi=person_in_roi or bool(untracked_in_roi),
             current_time=current_time
         )
+        return tracked_person_in_roi
 
+    def _update_suspicious_motion(self, frame: np.ndarray, motion_res, tracked_detections, untracked_in_roi, tracked_person_in_roi: bool, is_safe_authorized_state: bool, w: int, h: int, current_time: float) -> bool:
+        """Bước 2c: chuyển động lạ trong ROI mà không có người (SUSPICIOUS_MOVING_OBJECT). Trả is_suspicious_candidate."""
         # 2c. Phát hiện Đột nhập Ngụy trang (SUSPICIOUS_MOVING_OBJECT):
         # Có chuyển động đáng kể trong ROI nhưng YOLO không nhận diện được dáng người (và không phải do người tạo ra).
         # Tăng margin ức chế lên 80px để bao trọn bóng đổ, tà áo và vật dụng của người đi lại.
         # Yêu cầu chuyển động phải duy trì liên tục >= 0.5 giây (15 frames ở 30 FPS) mới kích hoạt cảnh báo!
         has_roi_attr = getattr(motion_res, "has_motion_roi", None)
         has_roi_motion = has_roi_attr if isinstance(has_roi_attr, bool) else bool(getattr(motion_res, "has_motion", False))
+        has_roi_motion = has_roi_motion or bool(untracked_in_roi)
+        # Không ghi vào motion_res (có thể là kết quả cache dùng lại ở frame sau)
+        suspicious_motion_boxes = list(motion_res.motion_boxes) + untracked_in_roi
         has_nearby_human = any(
             self.is_bbox_near_or_in_roi(bbox, w, h, margin=80.0)
-            for _, bbox in detected_tracks
+            for _, bbox in tracked_detections
         ) or any(
             self.is_bbox_near_or_in_roi(p.bbox, w, h, margin=80.0)
             for p in self.analysis_engine.active_tracks.values()
@@ -1135,12 +1672,13 @@ class VideoPipeline:
         )
 
         is_suspicious_candidate = (
-            has_roi_motion
-            and not person_in_roi
+            self._suspicious_motion_enabled()  # V178: công tắc theo camera
+            and has_roi_motion
+            and not tracked_person_in_roi
             and not has_nearby_human
             and not has_recent_roi_human
             and not is_safe_authorized_state
-            and len(motion_res.motion_boxes) > 0
+            and len(suspicious_motion_boxes) > 0
         )
 
         if is_suspicious_candidate:
@@ -1151,438 +1689,596 @@ class VideoPipeline:
                     self._suspicious_motion_start_time = current_time
 
             self._last_suspicious_candidate_time = current_time
+            self._track_suspicious_evidence(frame, suspicious_motion_boxes)
 
             if (current_time - self._suspicious_motion_start_time) >= self.suspicious_motion_min_duration:
-                if (current_time - self._last_suspicious_motion_time) >= self._suspicious_motion_cooldown:
-                    self._last_suspicious_motion_time = current_time
-                    cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
-                    loc_name = cam_area_name or "Khu vực giám sát"
-                    logger.warning(
-                        f"🕵️ [VideoPipeline:{self.camera_code}] [SuspiciousMotion] CẢNH BÁO: Chuyển động nghi vấn ngụy trang trong ROI (Vị trí: {loc_name})"
+                if (
+                    self._suspicious_pending_since is None
+                    and (current_time - self._last_suspicious_motion_time) >= self._suspicious_motion_cooldown
+                ):
+                    # G1 (TH4): chưa phát ngay, chờ xác nhận (YOLO có thể nhận ra người trong giây tiếp theo)
+                    self._suspicious_pending_since = current_time
+                    logger.info(
+                        f"⏳ [VideoPipeline:{self.camera_code}] [SuspiciousMotion] Chuyển động lạ đủ "
+                        f"{self.suspicious_motion_min_duration}s -> chờ xác nhận {self.suspicious_motion_confirm_seconds}s"
                     )
-
-                    anomaly_alert = SecurityAlertEvent(
-                        camera_code=self.camera_code,
-                        event_type="SUSPICIOUS_MOVING_OBJECT",
-                        details=f"[SUSPICIOUS_MOVING_OBJECT] Vị trí: {loc_name}",
-                        confidence=0.9,
-                        track_id=-1
-                    )
-                    early_alerts.append(anomaly_alert)
         else:
             if self._last_suspicious_candidate_time is not None:
                 if (current_time - self._last_suspicious_candidate_time) > self.suspicious_motion_gap_tolerance:
                     self._suspicious_motion_start_time = None
                     self._last_suspicious_candidate_time = None
+                    if self._suspicious_pending_since is None:
+                        self._clear_suspicious_evidence()
+        return is_suspicious_candidate
 
-        # ------------------------------------------------------------------
-        # 3. QUÉT KHUÔN MẶT TRÊN TỪNG NGƯỜI (SCRFD + ARCFACE)
-        # ------------------------------------------------------------------
-        submitted_access_checks_this_frame = set()
+    def _scan_faces(self, frame: np.ndarray, detected_tracks, current_frame_tids, perf_by_tid, w: int, h: int, current_time: float) -> set:
+        """
+        Bước 3: quét mặt (SCRFD + ArcFace + chống giả mạo), chạy theo pha cho cả khung hình:
+        chuẩn bị từng track -> phát hiện mặt (gộp người đứng gần nhau, việc #1) -> lọc chất lượng -> khớp theo lô
+        (việc #2) -> áp kết quả từng track. Trả mã người đã gửi check-entry ở frame này.
+        """
+        submitted_access_checks_this_frame: set = set()
+        jobs: List[FaceScanJob] = []
         for track_id, bbox in detected_tracks:
             if track_id < 0:
                 continue
             if getattr(bbox, "object_type", "person") == "animal":
                 continue
+            job = self._prepare_face_job(frame, track_id, bbox, detected_tracks, current_frame_tids,
+                                         submitted_access_checks_this_frame, w, h, current_time)
+            if job is not None:
+                jobs.append(job)
+        if not jobs:
+            return submitted_access_checks_this_frame
 
-            if track_id not in self._track_identify_stats:
-                self._track_identify_stats[track_id] = {
-                    "first_seen_time": current_time,
-                    "first_matched_time": None,
-                    "access_checked_time": None,
-                    "matched_code": None,
-                    "drop_no_face": 0,
-                    "drop_too_small": 0,
-                    "drop_blurry": 0,
-                    "drop_low_score": 0,
-                    "best_unmatched_score": 0.0,
-                    "latency_logged": False
-                }
-            track_stats = self._track_identify_stats[track_id]
+        self._detect_faces_for_jobs(frame, jobs, perf_by_tid)
+        ready: List[FaceScanJob] = []
+        for job in jobs:
+            if job.skip:
+                continue
+            if not job.face_result:
+                job.ctx.stats["drop_no_face"] += 1
+                if (
+                    job.in_roi
+                    and job.existing is not None
+                    and self.pose_checker.model is not None
+                    and job.bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
+                    and (current_time - self._track_pose_scan_times.get(job.track_id, 0.0)) >= 1.0
+                ):
+                    self._track_pose_scan_times[job.track_id] = current_time
+                    x1, y1, x2, y2 = job.bbox.to_int_xyxy()
+                    person_full_crop = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
+                    facing = self.pose_checker.check_crop(person_full_crop)
+                    if facing is not None:
+                        job.existing.is_facing_camera = facing
+                continue
+            if self._qualify_face_job(frame, job, w, h, current_time):
+                ready.append(job)
 
-            in_roi, roi_label = self.is_bbox_in_roi(bbox, w, h)
+        self._match_face_jobs(ready)
+        self._precompute_liveness(frame, ready)
+        for job in ready:
+            self._apply_face_job(frame, job, perf_by_tid, submitted_access_checks_this_frame, current_time)
+        return submitted_access_checks_this_frame
 
-            # Tối ưu hiệu năng: Nếu Track ID này đã nhận diện được danh tính trong active_tracks,
-            # ByteTrack tiếp tục bám theo mượt mà mà không cần chạy lại SCRFD + ArcFace + pgvector mỗi frame!
-            existing = self.analysis_engine.active_tracks.get(track_id)
-            is_parent_inherited = False
-            if not existing and hasattr(self.analysis_engine, "find_matching_parent_track"):
-                parent_res = self.analysis_engine.find_matching_parent_track(
-                    bbox=bbox,
-                    current_time=current_time,
-                    exclude_tids=current_frame_tids,
-                    frame_size=(w, h)
+    def _prepare_face_job(self, frame: np.ndarray, track_id: int, bbox: BoundingBox, detected_tracks, current_frame_tids,
+                          submitted_access_checks_this_frame: set, w: int, h: int, current_time: float) -> Optional[FaceScanJob]:
+        """Track có cần quét mặt ở frame này không (đã định danh / quét lại / throttle theo ROI). None = không quét."""
+        ctx = self._track_ctx(track_id, current_time)
+        track_stats = ctx.stats
+
+        in_roi, roi_label = self.is_bbox_in_roi(bbox, w, h)
+
+        # Tối ưu hiệu năng: Nếu Track ID này đã nhận diện được danh tính trong active_tracks,
+        # ByteTrack tiếp tục bám theo mượt mà mà không cần chạy lại SCRFD + ArcFace + pgvector mỗi frame!
+        existing = self.analysis_engine.active_tracks.get(track_id)
+        is_parent_inherited = False
+        if not existing and hasattr(self.analysis_engine, "find_matching_parent_track"):
+            parent_res = self.analysis_engine.find_matching_parent_track(
+                bbox=bbox,
+                current_time=current_time,
+                exclude_tids=current_frame_tids,
+                frame_size=(w, h)
+            )
+            if parent_res:
+                existing = parent_res[1]
+                # Track cha chỉ khớp theo khoảng cách khi có người khác trong frame: không mượn danh tính của họ
+                safe_check = getattr(self.analysis_engine, "parent_identity_is_safe", None)
+                if callable(safe_check) and not safe_check(bbox, existing, visible_count=len(current_frame_tids)):
+                    existing = None
+                else:
+                    is_parent_inherited = True
+
+        is_reverifying = False
+        if existing and existing.face_detected and existing.face_info and existing.face_info.matched_code:
+            if is_parent_inherited:
+                # G3.5: Track mới mượn danh tính từ cha parent_res phải đánh dấu kế thừa
+                # và bắt buộc kích hoạt kiểm tra khuôn mặt ngay ở frame đầu tiên (reverify_due = True)
+                # bất kể điểm match trước đó của track cha cao bao nhiêu (kể cả >= 0.82).
+                existing.is_inherited_identity = True
+                if existing.face_info:
+                    existing.face_info.is_inherited = True
+
+            if track_stats.get("first_matched_time") is None:
+                # Danh tính có sẵn (kế thừa từ track cha / bộ đếm tạo lại sau khi track bị xoá rồi xuất hiện lại):
+                # độ trễ đã được đo và in ở lần nhận diện gốc. Không đo lại ở đây, vì first_seen_time của người
+                # có thể từ hàng chục giây trước -> ra số vô nghĩa ("khớp→có quyền 55s") và in trùng dòng log.
+                track_stats["first_matched_time"] = current_time
+                track_stats["matched_code"] = existing.face_info.matched_code
+                track_stats["latency_logged"] = True
+
+            # Nếu người này trước đó ở ngoài ROI, nay bước chân vào ROI:
+            if in_roi and not getattr(existing.face_info, "access_checked", False):
+                if self._resolve_access_for_person(
+                    track_id,
+                    existing.face_info,
+                    existing.face_info.matched_code,
+                    roi_label or "Vùng giám sát"
+                ):
+                    submitted_access_checks_this_frame.add(existing.face_info.matched_code)
+
+            # Điểm 8: Kiểm tra điều kiện Re-verification / Face Quality Upgrade
+            if is_parent_inherited or self._is_reverify_due(existing, current_time):
+                is_reverifying = True
+            else:
+                return
+        if not is_reverifying:
+            # Track CHƯA định danh: Throttling theo vị trí ROI (Cascade Quality Gate)
+            if in_roi and existing and not getattr(existing, "was_in_roi", False):
+                # Vừa bước chân chạm vào ROI -> Reset ngay timer để quét tức thì ở frame này
+                ctx.face_scan_time = None
+                ctx.arcface_time = None
+
+            if not in_roi:
+                # NGOÀI ROI: Áp dụng throttling 1.0s/lần (Cách B - Thăm dò từ xa)
+                if self.face_scan_throttling_enabled and ctx.face_scan_time is not None:
+                    last_scan_t = ctx.face_scan_time
+                    if (current_time - last_scan_t) < (self.face_scan_backoff_interval - 1e-4):
+                        return
+        x1, y1, x2, y2 = bbox.to_int_xyxy()
+        x1, y1 = max(0, x1), max(0, y1)
+        x2, y2 = min(w, x2), min(h, y2)
+        if not ((x2 - x1) > 20 and (y2 - y1) > 20):
+            track_stats["drop_too_small"] += 1
+            return None
+        box_w, box_h = (x2 - x1), (y2 - y1)
+        crop_ratio = 1.0 if (box_h / max(1, box_w)) < 1.35 else settings.UPPER_BODY_CROP_RATIO
+        crop_h = int(box_h * crop_ratio)
+        if frame[y1:y1 + crop_h, x1:x2].size == 0:
+            track_stats["drop_no_face"] += 1
+            return None
+        if not is_reverifying:
+            ctx.face_scan_time = current_time
+        crop_box = BoundingBox(x1=x1, y1=y1, x2=x2, y2=y1 + crop_h)
+        other_bboxes = [
+            ob for otid, ob in detected_tracks
+            if otid >= 0 and otid != track_id and crop_box.iou(ob) > 0.0
+        ]
+        return FaceScanJob(
+            track_id=track_id, bbox=bbox, ctx=ctx, in_roi=in_roi, roi_label=roi_label, existing=existing,
+            is_parent_inherited=is_parent_inherited, is_reverifying=is_reverifying,
+            crop_box=(x1, y1, x2, y1 + crop_h), other_bboxes=other_bboxes,
+        )
+
+    def _detect_faces_for_jobs(self, frame: np.ndarray, jobs: List[FaceScanJob], perf_by_tid) -> None:
+        """Phát hiện mặt cho các job: người đứng gần nhau dùng chung một lần SCRFD (việc #1), còn lại từng người."""
+        groups = self._group_face_jobs(jobs) if settings.FACE_DETECT_MERGE_NEARBY_CROPS else [[j] for j in jobs]
+        for group in groups:
+            if len(group) == 1:
+                self._detect_face_single(frame, group[0], perf_by_tid)
+            else:
+                self._detect_faces_merged(frame, group, perf_by_tid)
+
+    def _group_face_jobs(self, jobs: List[FaceScanJob]) -> List[List[FaceScanJob]]:
+        """
+        Gộp các vùng quét mặt khi vùng bao của cả nhóm, đổi cỡ theo hệ số của crop cần PHÓNG TO NHẤT trong nhóm, vẫn
+        vừa khung SCRFD cố định (FACE_DETECT_FIXED_INPUT). Mỗi người vì thế được quét ở độ phân giải >= khi quét riêng,
+        còn chi phí chỉ còn MỘT lần chạy thay vì N lần (mỗi crop nhỏ vốn đã được đệm thành khung cố định).
+        """
+        det = self.face_detector
+        fixed = int(getattr(det, "fixed_input_size", 0) or 0)
+        if fixed <= 0 or not hasattr(det, "crop_scale") or not hasattr(det, "detect_faces_in_region") or len(jobs) < 2:
+            return [[j] for j in jobs]
+        groups: List[Dict[str, Any]] = []
+        for job in sorted(jobs, key=lambda j: (j.crop_box[0], j.crop_box[1])):
+            x1, y1, x2, y2 = job.crop_box
+            s_job = float(det.crop_scale(x2 - x1, y2 - y1))
+            for g in groups:
+                gx1, gy1, gx2, gy2 = g["box"]
+                ux1, uy1, ux2, uy2 = min(gx1, x1), min(gy1, y1), max(gx2, x2), max(gy2, y2)
+                s = max(g["scale"], s_job)
+                if (ux2 - ux1) * s <= fixed and (uy2 - uy1) * s <= fixed:
+                    g["jobs"].append(job)
+                    g["box"], g["scale"] = (ux1, uy1, ux2, uy2), s
+                    break
+            else:
+                groups.append({"jobs": [job], "box": job.crop_box, "scale": s_job})
+        return [g["jobs"] for g in groups]
+
+    def _detect_faces_merged(self, frame: np.ndarray, group: List[FaceScanJob], perf_by_tid) -> None:
+        """Một lần SCRFD cho cả nhóm; mỗi người nhận mặt (tâm nằm trong vùng quét của mình) thuộc về chính mình."""
+        det = self.face_detector
+        ux1 = min(j.crop_box[0] for j in group)
+        uy1 = min(j.crop_box[1] for j in group)
+        ux2 = max(j.crop_box[2] for j in group)
+        uy2 = max(j.crop_box[3] for j in group)
+        scale = max(float(det.crop_scale(j.crop_box[2] - j.crop_box[0], j.crop_box[3] - j.crop_box[1])) for j in group)
+        t0 = time.perf_counter()
+        faces = det.detect_faces_in_region(frame, (ux1, uy1, ux2, uy2), scale)
+        per_job_ms = (time.perf_counter() - t0) * 1000.0 / len(group)
+        for job in group:
+            x1, y1, x2, y2 = job.crop_box
+            in_crop = [
+                f for f in faces
+                if x1 <= (f.bbox.x1 + f.bbox.x2) / 2.0 <= x2 and y1 <= (f.bbox.y1 + f.bbox.y2) / 2.0 <= y2
+            ]
+            owned = (
+                [f for f in in_crop if self._is_face_owned_by(f.bbox, job.bbox, job.other_bboxes)]
+                if job.other_bboxes else in_crop
+            )
+            best = max(owned, key=lambda f: f.score) if owned else None
+            if job.track_id in perf_by_tid:
+                ps = perf_by_tid[job.track_id]
+                ps["f_ran"] = True
+                ps["f_ms"] = per_job_ms
+                ps["f_score"] = float(max((f.score for f in in_crop), default=0.0) or 0.0)
+            if in_crop and best is None:
+                job.ctx.stats["drop_foreign_face"] = job.ctx.stats.get("drop_foreign_face", 0) + 1
+                logger.debug(
+                    f"👥 [VideoPipeline:{self.camera_code}] [FaceOwner] Track #{job.track_id}: mặt trong vùng quét "
+                    f"thuộc người đứng chồng lên -> không dùng để định danh track này"
                 )
-                if parent_res:
-                    existing = parent_res[1]
-                    # Track cha chỉ khớp theo khoảng cách khi có người khác trong frame: không mượn danh tính của họ
-                    safe_check = getattr(self.analysis_engine, "parent_identity_is_safe", None)
-                    if callable(safe_check) and not safe_check(bbox, existing, visible_count=len(current_frame_tids)):
-                        existing = None
-                    else:
-                        is_parent_inherited = True
+                job.skip = True
+            job.face_result = best
 
-            is_reverifying = False
-            if existing and existing.face_detected and existing.face_info and existing.face_info.matched_code:
-                if is_parent_inherited:
-                    # G3.5: Track mới mượn danh tính từ cha parent_res phải đánh dấu kế thừa
-                    # và bắt buộc kích hoạt kiểm tra khuôn mặt ngay ở frame đầu tiên (reverify_due = True)
-                    # bất kể điểm match trước đó của track cha cao bao nhiêu (kể cả >= 0.82).
-                    existing.is_inherited_identity = True
+    def _detect_face_single(self, frame: np.ndarray, job: FaceScanJob, perf_by_tid) -> None:
+        """Phát hiện mặt trong vùng quét của MỘT người (người khác chồng lên thì chỉ nhận mặt thuộc về người này)."""
+        track_id, bbox = job.track_id, job.bbox
+        x1, y1, x2, crop_y2 = job.crop_box
+        person_upper_crop = frame[y1:crop_y2, x1:x2]
+        track_stats = job.ctx.stats
+        other_bboxes = job.other_bboxes
+        t_face_start = time.perf_counter()
+        face_result = self.face_detector.detect_best_face_in_crop(
+            person_upper_crop,
+            offset_xy=(x1, y1)
+        )
+        face_ms = (time.perf_counter() - t_face_start) * 1000.0
+        if track_id in perf_by_tid:
+            ps = perf_by_tid[track_id]
+            ps["f_ran"] = True
+            ps["f_ms"] = face_ms
+            ps["f_score"] = float(getattr(face_result, "score", 0.0) or 0.0) if face_result else 0.0
+        # Người khác đứng chồng lên vùng quét mặt của người này: mặt điểm cao nhất có thể là của họ
+        # -> chỉ nhận mặt thuộc về chính người này (quét lại có lọc), không thấy thì bỏ qua frame này.
+        if face_result and other_bboxes and not self._is_face_owned_by(face_result.bbox, bbox, other_bboxes):
+            face_result = self.face_detector.detect_best_face_in_crop(
+                person_upper_crop,
+                offset_xy=(x1, y1),
+                face_filter=lambda f, _b=bbox, _o=other_bboxes: self._is_face_owned_by(f.bbox, _b, _o)
+            )
+            if face_result and not self._is_face_owned_by(face_result.bbox, bbox, other_bboxes):
+                face_result = None
+            if not face_result:
+                track_stats["drop_foreign_face"] = track_stats.get("drop_foreign_face", 0) + 1
+                logger.debug(
+                    f"👥 [VideoPipeline:{self.camera_code}] [FaceOwner] Track #{track_id}: mặt trong vùng quét "
+                    f"thuộc người đứng chồng lên -> không dùng để định danh track này"
+                )
+                job.skip = True
+                return
+        job.face_result = face_result
+
+    def _qualify_face_job(self, frame: np.ndarray, job: FaceScanJob, w: int, h: int, current_time: float) -> bool:
+        """Lọc chất lượng mặt (kích thước, độ mờ), chuẩn bị ảnh căn mặt và throttle ArcFace. False = bỏ mặt này."""
+        track_id, face_result, ctx = job.track_id, job.face_result, job.ctx
+        track_stats = ctx.stats
+        in_roi, is_reverifying = job.in_roi, job.is_reverifying
+        fx1, fy1, fx2, fy2 = face_result.bbox.to_int_xyxy()
+        fx1, fy1 = max(0, fx1), max(0, fy1)
+        fx2, fy2 = min(w, fx2), min(h, fy2)
+        face_w = fx2 - fx1
+        face_h = fy2 - fy1
+
+        # Lọc chất lượng mặt (P0-02):
+        # 1. Kích thước tối thiểu
+        if face_w < self.face_min_crop_size or face_h < self.face_min_crop_size:
+            # Mặt quá nhỏ, chất lượng kém -> Bỏ qua, không xóa danh tính cũ và không phá vỡ grace period
+            track_stats["drop_too_small"] += 1
+            return False
+        face_crop = frame[fy1:fy2, fx1:fx2]
+        if face_crop.size == 0:
+            track_stats["drop_too_small"] += 1
+            return False
+        face_result.is_masked = PoseOrientationChecker.is_face_masked(face_crop)
+        if (
+            not face_result.is_masked
+            and in_roi
+            and self.pose_checker.mask_model is not None
+            and job.bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
+            and (current_time - self._track_pose_scan_times.get(track_id, 0.0)) >= 1.0
+        ):
+            self._track_pose_scan_times[track_id] = current_time
+            ux1, uy1, ux2, uy2 = job.crop_box
+            if self.pose_checker.check_mask_in_upper_crop(frame[uy1:uy2, ux1:ux2]):
+                face_result.is_masked = True
+        if existing is not None:
+            existing.is_face_masked = face_result.is_masked
+        # 2. Lọc độ mờ (Laplacian variance)
+        if self._is_face_blurry(face_crop):
+            track_stats["drop_blurry"] += 1
+            logger.debug(
+                f"⚠️ [VideoPipeline:{self.camera_code}] [FaceFilter] Track #{track_id}: Mặt bị mờ do chuyển động -> Bỏ qua ArcFace"
+            )
+            # Mặt bị mờ do chuyển động -> Bỏ qua, không xóa danh tính cũ và không phá vỡ grace period
+            return False
+        # Căn mặt trên FRAME GỐC với điểm mốc tuyệt đối (giống InsightFace norm_crop): cắt sát khung mặt
+        # trước rồi mới căn sẽ để lại viền đen trong ảnh 112x112 đưa vào ArcFace.
+        align_src = frame if face_result.landmarks else face_crop
+        align_landmarks = face_result.landmarks if face_result.landmarks else None
+
+        # Tầng 2: ArcFace Throttling (0.2s/lần trong ROI để chống bão CPU)
+        can_run_arcface = True
+        if in_roi and not is_reverifying:
+            if ctx.arcface_time is not None:
+                last_arcface_t = ctx.arcface_time
+                if (current_time - last_arcface_t) < (self.face_scan_initial_interval - 1e-4):
+                    can_run_arcface = False
+
+        if can_run_arcface:
+            ctx.arcface_time = current_time
+        job.align_src, job.align_landmarks, job.can_run_arcface = align_src, align_landmarks, can_run_arcface
+        return True
+
+    def _match_face_jobs(self, jobs: List[FaceScanJob]) -> None:
+        """Khớp ArcFace cho các job được phép chạy (việc #2: một lần chạy cho cả lô khi FACE_MATCH_BATCH)."""
+        run = [j for j in jobs if j.can_run_arcface]
+        if not run:
+            return
+        if settings.FACE_MATCH_BATCH and len(run) > 1 and callable(getattr(type(self.face_matcher), "match_faces_batch", None)):
+            results = self.face_matcher.match_faces_batch(
+                [(j.align_src, j.align_landmarks) for j in run], threshold=settings.FACE_MATCH_THRESHOLD
+            )
+            for job, (match, best_score, ms) in zip(run, results):
+                job.match, job.best_score_raw, job.match_ms_raw = match, best_score, ms
+            return
+        for job in run:
+            job.match = self.face_matcher.match_face(
+                job.align_src,
+                threshold=settings.FACE_MATCH_THRESHOLD,
+                landmarks=job.align_landmarks
+            )
+            job.best_score_raw = getattr(self.face_matcher, "last_best_score", 0.0)
+            job.match_ms_raw = getattr(self.face_matcher, "last_match_ms", 0.0)
+
+    def _precompute_liveness(self, frame: np.ndarray, jobs: List[FaceScanJob]) -> None:
+        """Chấm chống giả mạo theo lô cho các mặt vừa khớp danh tính (track đã bị khoá ở chế độ enforce thì không chấm)."""
+        checker = getattr(self, "face_liveness", None)
+        mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
+        if not settings.FACE_MATCH_BATCH or checker is None or mode != LIVENESS_MODE_ENFORCE:
+            return
+        if not callable(getattr(type(checker), "check_many", None)):
+            return
+        cands = [
+            j for j in jobs
+            if j.match and not (j.ctx.liveness or {}).get("flagged")
+        ]
+        if len(cands) < 2:
+            return
+        try:
+            results = checker.check_many(frame, [(j.face_result.bbox.to_xyxy(), j.face_result.landmarks) for j in cands])
+        except Exception as e:
+            logger.debug(f"[VideoPipeline:{self.camera_code}] [Liveness] Chấm theo lô lỗi, chấm từng mặt: {e}")
+            return
+        for job, res in zip(cands, results):
+            job.lv_result = res
+
+    def _apply_face_job(self, frame: np.ndarray, job: FaceScanJob, perf_by_tid, submitted_access_checks_this_frame: set,
+                        current_time: float) -> None:
+        """Áp kết quả khớp của MỘT track: chống giả mạo, quét lại / đổi danh tính, xét quyền, gắn mặt cho engine."""
+        track_id, ctx = job.track_id, job.ctx
+        track_stats = ctx.stats
+        in_roi, roi_label, existing = job.in_roi, job.roi_label, job.existing
+        is_reverifying, is_parent_inherited = job.is_reverifying, job.is_parent_inherited
+        face_result, match, can_run_arcface = job.face_result, job.match, job.can_run_arcface
+        spoof_blocked = False
+        if can_run_arcface:
+            if match and self._liveness_spoof_blocks_match(
+                track_id, frame, face_result, match[0], existing, current_time,
+                perf=perf_by_tid.get(track_id), precomputed=job.lv_result,
+            ):
+                spoof_blocked = True
+                lv_state = ctx.liveness or {}
+                block_kind = lv_state.get("last_block") or "SPOOF"
+                stat_key = "drop_liveness_pending" if block_kind == "PENDING" else "drop_spoof"
+                track_stats[stat_key] = track_stats.get(stat_key, 0) + 1
+                if track_id in perf_by_tid:
+                    perf_by_tid[track_id]["m_res"] = f"{block_kind} ({match[0]})"
+                match = None
+            if track_id in perf_by_tid:
+                ps = perf_by_tid[track_id]
+                ps["m_ran"] = True
+                ps["m_ms"] = float(job.match_ms_raw or 0.0)
+                ps["m_score"] = float(job.best_score_raw or 0.0)
+                if not spoof_blocked:
+                    ps["m_res"] = f"{match[0]} ({match[1]})" if match else "NO_MATCH"
+        if match:
+            if len(match) >= 5:
+                code, name, score, is_active, role = match
+            else:
+                code, name, score, is_active = match[:4]
+                role = "NORMAL_USER"
+
+            if track_stats.get("first_matched_time") is None:
+                track_stats["first_matched_time"] = current_time
+                track_stats["matched_code"] = code
+
+            logger.debug(
+                f"✅ [VideoPipeline:{self.camera_code}] [FaceMatcher] Track #{track_id} -> Nhận diện: {code} ({name}) "
+                f"[Khớp: {score:.1%}, Vai trò: {role}, Hoạt động: {is_active}]"
+            )
+            # Điểm 8: Nếu đang re-verify cho 1 track đã có danh tính:
+            identity_switched = False
+            if is_reverifying and existing and existing.face_info and existing.face_info.matched_code:
+                prev_code = existing.face_info.matched_code
+                prev_score = getattr(existing.face_info, "score", 0.0) or 0.0
+                existing.last_face_match_time = current_time
+
+                if code == prev_code:
+                    # Cùng mã: xóa candidate pending
+                    existing.pending_reverify_code = None
+                    existing.pending_reverify_count = 0
+                    # Đã xác thực khuôn mặt độc lập trên track này -> Xóa cờ kế thừa!
+                    existing.is_inherited_identity = False
+                    existing.inherited_mismatch_count = 0
                     if existing.face_info:
-                        existing.face_info.is_inherited = True
+                        existing.face_info.is_inherited = False
+                    # Chỉ cập nhật điểm nếu điểm mới cao hơn điểm cũ
+                    if score > prev_score:
+                        existing.face_info.score = score
+                        face_result.score = score
+                    if not is_parent_inherited:
+                        existing.identity_verified_at = current_time
+                        return
+                else:
+                    # Mã mới KHÁC danh tính hiện tại:
+                    # Điểm mới phải >= prev_score + 0.05. Riêng danh tính KẾ THỪA: prev_score là điểm mặt của
+                    # track cha (có thể là người khác đứng gần), không phải mặt quét được trên track này
+                    # -> không bắt vượt điểm đó, chỉ cần 2 lần khớp liên tiếp cùng mã mới.
+                    inherited_identity = (
+                        getattr(existing, "is_inherited_identity", False)
+                        or getattr(existing.face_info, "is_inherited", False)
+                    )
+                    if not inherited_identity and score < (prev_score + 0.05):
+                        return
+                    # Yêu cầu 2 lần match liên tiếp cùng mã mới trước khi đổi (POINT-08a)
+                    if getattr(existing, "pending_reverify_code", None) == code:
+                        existing.pending_reverify_count = getattr(existing, "pending_reverify_count", 0) + 1
+                    else:
+                        existing.pending_reverify_code = code
+                        existing.pending_reverify_count = 1
 
-                if track_stats.get("first_matched_time") is None:
-                    # Danh tính có sẵn (kế thừa từ track cha / bộ đếm tạo lại sau khi track bị xoá rồi xuất hiện lại):
-                    # độ trễ đã được đo và in ở lần nhận diện gốc. Không đo lại ở đây, vì first_seen_time của người
-                    # có thể từ hàng chục giây trước -> ra số vô nghĩa ("khớp→có quyền 55s") và in trùng dòng log.
-                    track_stats["first_matched_time"] = current_time
-                    track_stats["matched_code"] = existing.face_info.matched_code
-                    track_stats["latency_logged"] = True
+                    if existing.pending_reverify_count < 2:
+                        # Lần 1: chưa đủ 2 lần liên tiếp -> BỎ QUA, không đổi
+                        return
+                    # Lần 2 liên tiếp cùng mã mới -> Thực hiện đổi danh tính:
+                    logger.info(
+                        f"🔄 [Face Re-verify] Track #{track_id} đổi danh tính từ {prev_code} "
+                        f"sang {code} (score mới: {score:.3f}, score cũ: {prev_score:.3f})"
+                    )
+                    existing.pending_reverify_code = None
+                    existing.pending_reverify_count = 0
+                    existing.is_inherited_identity = False
+                    if existing.face_info:
+                        existing.face_info.is_inherited = False
 
-                # Nếu người này trước đó ở ngoài ROI, nay bước chân vào ROI:
-                if in_roi and not getattr(existing.face_info, "access_checked", False):
+                    # POINT-08b: Reset cảnh báo vi phạm
+                    existing.alert_unauthorized_sent = False
+                    existing.alert_unknown_sent = False
+                    existing.unknown_verdict_time = None
+                    existing.unknown_verdict_session_id = None
+                    existing.identity_update_sent = False
+                    # Cooldown cảnh báo vi phạm theo track nằm ở engine (track_last_unauthorized_alert_time),
+                    # không phải thuộc tính trên person: xoá đúng chỗ engine đọc để B không bị chặn bởi
+                    # cooldown 30s còn lại của A.
+                    self.analysis_engine.track_last_unauthorized_alert_time.pop(track_id, None)
+
+                    # POINT-08c: Đổi danh tính A -> B: Ghi ENTRY(B) nếu đang trong ROI (Backend không ghi nhận EXIT)
+                    need_entry = in_roi
+
+                    if need_entry and self.face_matcher:
+                        if self.access_executor and not getattr(self.access_executor, "_shutdown", False):
+                            self.access_executor.submit(
+                                self._handle_identity_switch,
+                                track_id,
+                                prev_code,
+                                code,
+                                roi_label or "Vùng giám sát",
+                                need_entry
+                            )
+                        else:
+                            self._handle_identity_switch(
+                                track_id,
+                                prev_code,
+                                code,
+                                roi_label or "Vùng giám sát",
+                                need_entry
+                            )
+                        # Đang trong ROI: ENTRY(B) do chính _handle_identity_switch gửi -> đánh dấu đã ghi
+                        # để engine không gửi thêm một ENTRY(B) thứ hai.
+                        # Ngoài ROI: chưa ghi ENTRY(B), engine tự ghi khi B bước vào ROI.
+                        existing.roi_entry_logged = True
+                        identity_switched = True
+
+            face_result.matched_code = code
+            face_result.matched_name = name
+            face_result.is_active = is_active
+            face_result.role = role
+            face_result.score = score
+            face_result.matched_at = current_time
+
+            if existing:
+                existing.last_face_match_time = current_time
+
+            # CHỈ kiểm tra thẩm quyền và ghi nhận truy cập khi đã thực sự bước chân vào vùng ROI!
+            if in_roi:
+                if not identity_switched:
                     if self._resolve_access_for_person(
                         track_id,
-                        existing.face_info,
-                        existing.face_info.matched_code,
+                        face_result,
+                        code,
                         roi_label or "Vùng giám sát"
                     ):
-                        submitted_access_checks_this_frame.add(existing.face_info.matched_code)
-
-                # Điểm 8: Kiểm tra điều kiện Re-verification / Face Quality Upgrade
-                if is_parent_inherited or self._is_reverify_due(existing, current_time):
-                    is_reverifying = True
-                else:
-                    continue
-
-            if not is_reverifying:
-                # Track CHƯA định danh: Throttling theo vị trí ROI (Cascade Quality Gate)
-                if in_roi and existing and not getattr(existing, "was_in_roi", False):
-                    # Vừa bước chân chạm vào ROI -> Reset ngay timer để quét tức thì ở frame này
-                    self._track_face_scan_times.pop(track_id, None)
-                    self._track_arcface_times.pop(track_id, None)
-
-                if not in_roi:
-                    # NGOÀI ROI: Áp dụng throttling 1.0s/lần (Cách B - Thăm dò từ xa)
-                    if self.face_scan_throttling_enabled and track_id in self._track_face_scan_times:
-                        last_scan_t = self._track_face_scan_times[track_id]
-                        if (current_time - last_scan_t) < (self.face_scan_backoff_interval - 1e-4):
-                            continue
-
-            x1, y1, x2, y2 = bbox.to_int_xyxy()
-            x1, y1 = max(0, x1), max(0, y1)
-            x2, y2 = min(w, x2), min(h, y2)
-
-            if (x2 - x1) > 20 and (y2 - y1) > 20:
-                box_w, box_h = (x2 - x1), (y2 - y1)
-                crop_ratio = 1.0 if (box_h / max(1, box_w)) < 1.35 else settings.UPPER_BODY_CROP_RATIO
-                crop_h = int(box_h * crop_ratio)
-                person_upper_crop = frame[y1:y1 + crop_h, x1:x2]
-                
-                if person_upper_crop.size > 0:
-                    if not is_reverifying:
-                        self._track_face_scan_times[track_id] = current_time
-
-                    t_face_start = time.perf_counter()
-                    face_result = self.face_detector.detect_best_face_in_crop(
-                        person_upper_crop,
-                        offset_xy=(x1, y1)
-                    )
-                    face_ms = (time.perf_counter() - t_face_start) * 1000.0
-                    if track_id in perf_by_tid:
-                        ps = perf_by_tid[track_id]
-                        ps["f_ran"] = True
-                        ps["f_ms"] = face_ms
-                        ps["f_score"] = float(getattr(face_result, "score", 0.0) or 0.0) if face_result else 0.0
-                    # Người khác đứng chồng lên vùng quét mặt của người này: mặt điểm cao nhất có thể là của họ
-                    # -> chỉ nhận mặt thuộc về chính người này (quét lại có lọc), không thấy thì bỏ qua frame này.
-                    crop_box = BoundingBox(x1=x1, y1=y1, x2=x2, y2=y1 + crop_h)
-                    other_bboxes = [
-                        ob for otid, ob in detected_tracks
-                        if otid >= 0 and otid != track_id and crop_box.iou(ob) > 0.0
-                    ]
-                    if face_result and other_bboxes and not self._is_face_owned_by(face_result.bbox, bbox, other_bboxes):
-                        face_result = self.face_detector.detect_best_face_in_crop(
-                            person_upper_crop,
-                            offset_xy=(x1, y1),
-                            face_filter=lambda f, _b=bbox, _o=other_bboxes: self._is_face_owned_by(f.bbox, _b, _o)
-                        )
-                        if face_result and not self._is_face_owned_by(face_result.bbox, bbox, other_bboxes):
-                            face_result = None
-                        if not face_result:
-                            track_stats["drop_foreign_face"] = track_stats.get("drop_foreign_face", 0) + 1
-                            logger.debug(
-                                f"👥 [VideoPipeline:{self.camera_code}] [FaceOwner] Track #{track_id}: mặt trong vùng quét "
-                                f"thuộc người đứng chồng lên -> không dùng để định danh track này"
-                            )
-                            continue
-                    if not face_result:
-                        track_stats["drop_no_face"] += 1
-                        if (
-                            in_roi
-                            and existing is not None
-                            and self.pose_checker.model is not None
-                            and bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
-                            and (current_time - self._track_pose_scan_times.get(track_id, 0.0)) >= 1.0
-                        ):
-                            self._track_pose_scan_times[track_id] = current_time
-                            person_full_crop = frame[y1:y2, x1:x2]
-                            facing = self.pose_checker.check_crop(person_full_crop)
-                            if facing is not None:
-                                existing.is_facing_camera = facing
-                    else:
-                        fx1, fy1, fx2, fy2 = face_result.bbox.to_int_xyxy()
-                        fx1, fy1 = max(0, fx1), max(0, fy1)
-                        fx2, fy2 = min(w, fx2), min(h, fy2)
-                        face_w = fx2 - fx1
-                        face_h = fy2 - fy1
-
-                        # Lọc chất lượng mặt (P0-02):
-                        # 1. Kích thước tối thiểu
-                        if face_w < self.face_min_crop_size or face_h < self.face_min_crop_size:
-                            # Mặt quá nhỏ, chất lượng kém -> Bỏ qua, không xóa danh tính cũ và không phá vỡ grace period
-                            track_stats["drop_too_small"] += 1
-                            continue
-
-                        face_crop = frame[fy1:fy2, fx1:fx2]
-                        if face_crop.size == 0:
-                            track_stats["drop_too_small"] += 1
-                            continue
-                        face_result.is_masked = PoseOrientationChecker.is_face_masked(face_crop)
-                        if (
-                            not face_result.is_masked
-                            and in_roi
-                            and self.pose_checker.mask_model is not None
-                            and bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
-                            and (current_time - self._track_pose_scan_times.get(track_id, 0.0)) >= 1.0
-                        ):
-                            self._track_pose_scan_times[track_id] = current_time
-                            if self.pose_checker.check_mask_in_upper_crop(person_upper_crop):
-                                face_result.is_masked = True
-                        if existing is not None:
-                            existing.is_face_masked = face_result.is_masked
-
-                        # 2. Lọc độ mờ (Laplacian variance)
-                        if self._is_face_blurry(face_crop):
-                            track_stats["drop_blurry"] += 1
-                            logger.debug(
-                                f"⚠️ [VideoPipeline:{self.camera_code}] [FaceFilter] Track #{track_id}: Mặt bị mờ do chuyển động -> Bỏ qua ArcFace"
-                            )
-                            # Mặt bị mờ do chuyển động -> Bỏ qua, không xóa danh tính cũ và không phá vỡ grace period
-                            continue
-
-                        # Căn mặt trên FRAME GỐC với điểm mốc tuyệt đối (giống InsightFace norm_crop): cắt sát khung mặt
-                        # trước rồi mới căn sẽ để lại viền đen trong ảnh 112x112 đưa vào ArcFace.
-                        align_src = frame if face_result.landmarks else face_crop
-                        align_landmarks = face_result.landmarks if face_result.landmarks else None
-
-                        # Tầng 2: ArcFace Throttling (0.2s/lần trong ROI để chống bão CPU)
-                        match = None
-                        can_run_arcface = True
-                        if in_roi and not is_reverifying:
-                            if track_id in self._track_arcface_times:
-                                last_arcface_t = self._track_arcface_times[track_id]
-                                if (current_time - last_arcface_t) < (self.face_scan_initial_interval - 1e-4):
-                                    can_run_arcface = False
-
-                        if can_run_arcface:
-                            self._track_arcface_times[track_id] = current_time
-                            match = self.face_matcher.match_face(
-                                align_src,
-                                threshold=settings.FACE_MATCH_THRESHOLD,
-                                landmarks=align_landmarks
-                            )
-                            if track_id in perf_by_tid:
-                                ps = perf_by_tid[track_id]
-                                ps["m_ran"] = True
-                                ps["m_ms"] = float(getattr(self.face_matcher, "last_match_ms", 0.0) or 0.0)
-                                ps["m_score"] = float(getattr(self.face_matcher, "last_best_score", 0.0) or 0.0)
-                                ps["m_res"] = f"{match[0]} ({match[1]})" if match else "NO_MATCH"
-                        if match:
-                            if len(match) >= 5:
-                                code, name, score, is_active, role = match
-                            else:
-                                code, name, score, is_active = match[:4]
-                                role = "NORMAL_USER"
-
-                            if track_stats.get("first_matched_time") is None:
-                                track_stats["first_matched_time"] = current_time
-                                track_stats["matched_code"] = code
-
-                            logger.debug(
-                                f"✅ [VideoPipeline:{self.camera_code}] [FaceMatcher] Track #{track_id} -> Nhận diện: {code} ({name}) "
-                                f"[Khớp: {score:.1%}, Vai trò: {role}, Hoạt động: {is_active}]"
-                            )
-                            # Điểm 8: Nếu đang re-verify cho 1 track đã có danh tính:
-                            identity_switched = False
-                            if is_reverifying and existing and existing.face_info and existing.face_info.matched_code:
-                                prev_code = existing.face_info.matched_code
-                                prev_score = getattr(existing.face_info, "score", 0.0) or 0.0
-                                existing.last_face_match_time = current_time
-
-                                if code == prev_code:
-                                    # Cùng mã: xóa candidate pending
-                                    existing.pending_reverify_code = None
-                                    existing.pending_reverify_count = 0
-                                    # Đã xác thực khuôn mặt độc lập trên track này -> Xóa cờ kế thừa!
-                                    existing.is_inherited_identity = False
-                                    existing.inherited_mismatch_count = 0
-                                    if existing.face_info:
-                                        existing.face_info.is_inherited = False
-                                    # Chỉ cập nhật điểm nếu điểm mới cao hơn điểm cũ
-                                    if score > prev_score:
-                                        existing.face_info.score = score
-                                        face_result.score = score
-                                    if not is_parent_inherited:
-                                        existing.identity_verified_at = current_time
-                                        continue
-                                else:
-                                    # Mã mới KHÁC danh tính hiện tại:
-                                    # Điểm mới phải >= prev_score + 0.05. Riêng danh tính KẾ THỪA: prev_score là điểm mặt của
-                                    # track cha (có thể là người khác đứng gần), không phải mặt quét được trên track này
-                                    # -> không bắt vượt điểm đó, chỉ cần 2 lần khớp liên tiếp cùng mã mới.
-                                    inherited_identity = (
-                                        getattr(existing, "is_inherited_identity", False)
-                                        or getattr(existing.face_info, "is_inherited", False)
-                                    )
-                                    if not inherited_identity and score < (prev_score + 0.05):
-                                        continue
-
-                                    # Yêu cầu 2 lần match liên tiếp cùng mã mới trước khi đổi (POINT-08a)
-                                    if getattr(existing, "pending_reverify_code", None) == code:
-                                        existing.pending_reverify_count = getattr(existing, "pending_reverify_count", 0) + 1
-                                    else:
-                                        existing.pending_reverify_code = code
-                                        existing.pending_reverify_count = 1
-
-                                    if existing.pending_reverify_count < 2:
-                                        # Lần 1: chưa đủ 2 lần liên tiếp -> BỎ QUA, không đổi
-                                        continue
-
-                                    # Lần 2 liên tiếp cùng mã mới -> Thực hiện đổi danh tính:
-                                    logger.info(
-                                        f"🔄 [Face Re-verify] Track #{track_id} đổi danh tính từ {prev_code} "
-                                        f"sang {code} (score mới: {score:.3f}, score cũ: {prev_score:.3f})"
-                                    )
-                                    existing.pending_reverify_code = None
-                                    existing.pending_reverify_count = 0
-                                    existing.is_inherited_identity = False
-                                    if existing.face_info:
-                                        existing.face_info.is_inherited = False
-
-                                    # POINT-08b: Reset cảnh báo vi phạm
-                                    existing.alert_unauthorized_sent = False
-                                    existing.alert_unknown_sent = False
-                                    existing.unknown_verdict_time = None
-                                    existing.unknown_verdict_session_id = None
-                                    existing.identity_update_sent = False
-                                    # Cooldown cảnh báo vi phạm theo track nằm ở engine (track_last_unauthorized_alert_time),
-                                    # không phải thuộc tính trên person: xoá đúng chỗ engine đọc để B không bị chặn bởi
-                                    # cooldown 30s còn lại của A.
-                                    self.analysis_engine.track_last_unauthorized_alert_time.pop(track_id, None)
-
-                                    # POINT-08c: Đổi danh tính A -> B: Ghi ENTRY(B) nếu đang trong ROI (Backend không ghi nhận EXIT)
-                                    need_entry = in_roi
-
-                                    if need_entry and self.face_matcher:
-                                        if self.access_executor and not getattr(self.access_executor, "_shutdown", False):
-                                            self.access_executor.submit(
-                                                self._handle_identity_switch,
-                                                track_id,
-                                                prev_code,
-                                                code,
-                                                roi_label or "Vùng giám sát",
-                                                need_entry
-                                            )
-                                        else:
-                                            self._handle_identity_switch(
-                                                track_id,
-                                                prev_code,
-                                                code,
-                                                roi_label or "Vùng giám sát",
-                                                need_entry
-                                            )
-                                        # Đang trong ROI: ENTRY(B) do chính _handle_identity_switch gửi -> đánh dấu đã ghi
-                                        # để engine không gửi thêm một ENTRY(B) thứ hai.
-                                        # Ngoài ROI: chưa ghi ENTRY(B), engine tự ghi khi B bước vào ROI.
-                                        existing.roi_entry_logged = True
-                                        identity_switched = True
-
-                            face_result.matched_code = code
-                            face_result.matched_name = name
-                            face_result.is_active = is_active
-                            face_result.role = role
-                            face_result.score = score
-                            face_result.matched_at = current_time
-
-                            if existing:
-                                existing.last_face_match_time = current_time
-
-                            # CHỈ kiểm tra thẩm quyền và ghi nhận truy cập khi đã thực sự bước chân vào vùng ROI!
-                            if in_roi:
-                                if not identity_switched:
-                                    if self._resolve_access_for_person(
-                                        track_id,
-                                        face_result,
-                                        code,
-                                        roi_label or "Vùng giám sát"
-                                    ):
-                                        submitted_access_checks_this_frame.add(code)
-                            else:
-                                # Người dùng đang ở ngoài vùng ROI:
-                                cached_decision = self.face_matcher.get_cached_access(self.camera_code, code) if self.face_matcher else None
-                                if existing and getattr(existing, "has_entered_roi", False) and existing.face_info and getattr(existing.face_info, "access_checked", False):
-                                    # Giữ nguyên thẩm quyền đã được thẩm định khi vào ROI (Sticky State)
-                                    face_result.is_authorized = existing.face_info.is_authorized
-                                    face_result.access_reason = existing.face_info.access_reason
-                                    face_result.access_checked = True
-                                elif cached_decision is not None:
-                                    face_result.is_authorized = cached_decision[0]
-                                    face_result.access_reason = cached_decision[1]
-                                    face_result.access_checked = True
-                                    self._record_access_checked(track_id, code, current_time=current_time)
-                                else:
-                                    face_result.is_authorized = False
-                                    face_result.access_reason = "Đang ở ngoài vùng ROI"
-                                    face_result.access_checked = False
-                                    # Pre-warm: Tải trước quyền truy cập từ Backend ngay khi nhận diện ngoài hành lang
-                                    if self.face_matcher:
-                                        cache_key = f"{self.camera_code}:{code}"
-                                        should_submit = False
-                                        with self._pending_checks_lock:
-                                            if cache_key not in self._pending_access_checks:
-                                                self._pending_access_checks.add(cache_key)
-                                                should_submit = True
-                                        if should_submit and self.access_executor and not getattr(self.access_executor, "_shutdown", False):
-                                            self.access_executor.submit(self._async_resolve_camera_access, track_id, code, roi_label or "Vùng giám sát")
-                        elif can_run_arcface:
-                            # Chỉ đếm khi ArcFace thực sự chạy (frame bị throttle không phải "dưới ngưỡng")
-                            track_stats["drop_low_score"] += 1
-                            raw_sc = getattr(self.face_matcher, "last_best_score", 0.0)
-                            try:
-                                last_sc = float(raw_sc)
-                            except (TypeError, ValueError):
-                                last_sc = 0.0
-                            if last_sc > track_stats["best_unmatched_score"]:
-                                track_stats["best_unmatched_score"] = last_sc
-                            logger.debug(
-                                f"❓ [VideoPipeline:{self.camera_code}] [FaceMatcher] Track #{track_id} -> Không khớp khuôn mặt trong CSDL (UNKNOWN)"
-                            )
-                            self._maybe_revoke_inherited_identity(existing, is_reverifying, face_result, last_sc)
-
-                        # Mặt đã qua lọc kích thước và độ mờ: engine dùng mốc này để quyết định có giữ thêm (hold) trước khi chốt UNKNOWN
-                        face_result.seen_at = current_time
-                        if not (is_parent_inherited and not getattr(face_result, "matched_code", None) and getattr(existing, "face_info", None) and getattr(existing.face_info, "matched_code", None)):
-                            self.analysis_engine.associate_face(track_id, face_result)
-                else:
-                    track_stats["drop_no_face"] += 1
+                        submitted_access_checks_this_frame.add(code)
             else:
-                track_stats["drop_too_small"] += 1
+                # Người dùng đang ở ngoài vùng ROI:
+                cached_decision = self.face_matcher.get_cached_access(self.camera_code, code) if self.face_matcher else None
+                if existing and getattr(existing, "has_entered_roi", False) and existing.face_info and getattr(existing.face_info, "access_checked", False):
+                    # Giữ nguyên thẩm quyền đã được thẩm định khi vào ROI (Sticky State)
+                    face_result.is_authorized = existing.face_info.is_authorized
+                    face_result.access_reason = existing.face_info.access_reason
+                    face_result.access_checked = True
+                elif cached_decision is not None:
+                    face_result.is_authorized = cached_decision[0]
+                    face_result.access_reason = cached_decision[1]
+                    face_result.access_checked = True
+                    self._record_access_checked(track_id, code, current_time=current_time)
+                else:
+                    face_result.is_authorized = False
+                    face_result.access_reason = "Đang ở ngoài vùng ROI"
+                    face_result.access_checked = False
+                    # Pre-warm: Tải trước quyền truy cập từ Backend ngay khi nhận diện ngoài hành lang
+                    if self.face_matcher:
+                        cache_key = f"{self.camera_code}:{code}"
+                        should_submit = False
+                        with self._pending_checks_lock:
+                            if cache_key not in self._pending_access_checks:
+                                self._pending_access_checks.add(cache_key)
+                                should_submit = True
+                        if should_submit and self.access_executor and not getattr(self.access_executor, "_shutdown", False):
+                            self.access_executor.submit(self._async_resolve_camera_access, track_id, code, roi_label or "Vùng giám sát")
+        elif can_run_arcface and not spoof_blocked:
+            # Chỉ đếm khi ArcFace thực sự chạy (frame bị throttle không phải "dưới ngưỡng")
+            track_stats["drop_low_score"] += 1
+            raw_sc = job.best_score_raw
+            try:
+                last_sc = float(raw_sc)
+            except (TypeError, ValueError):
+                last_sc = 0.0
+            if last_sc > track_stats["best_unmatched_score"]:
+                track_stats["best_unmatched_score"] = last_sc
+            logger.debug(
+                f"❓ [VideoPipeline:{self.camera_code}] [FaceMatcher] Track #{track_id} -> Không khớp khuôn mặt trong CSDL (UNKNOWN)"
+            )
+            self._maybe_revoke_inherited_identity(existing, is_reverifying, face_result, last_sc)
 
-        # ------------------------------------------------------------------
-        # 4. PHÂN TÍCH XÂM NHẬP VÙNG CẤM (FRAME ANALYSIS ENGINE)
-        # ------------------------------------------------------------------
+        # Mặt đã qua lọc kích thước và độ mờ: engine dùng mốc này để quyết định có giữ thêm (hold) trước khi chốt UNKNOWN
+        face_result.seen_at = current_time
+        if not (is_parent_inherited and not getattr(face_result, "matched_code", None) and getattr(existing, "face_info", None) and getattr(existing.face_info, "matched_code", None)):
+            self.analysis_engine.associate_face(track_id, face_result)
+
+    def _apply_pending_invalidations(self, current_time: float) -> None:
+        """Quyền của người dùng vừa đổi (Backend báo): hết hạn quyền đang giữ để xét lại."""
         invalidate_all = False
         invalidated_codes = set()
         with self._invalidated_users_lock:
@@ -1604,97 +2300,84 @@ class VideoPipeline:
                         f_info.expires_at = None
                         f_info.starts_at = None
 
-        is_public = bool(self.face_matcher and self.face_matcher.is_camera_public(self.camera_code) is True)
-        cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
-        active_persons, alerts, roi_events = self.analysis_engine.process_frame(
-            detected_tracks=detected_tracks,
-            roi_polygon=self.roi_polygon,
-            camera_code=self.camera_code,
-            current_time=current_time,
-            roi_polygons=self.roi_polygons,
-            frame_size=(w, h),
-            is_public_area=is_public,
-            area_name=cam_area_name
-        )
 
-        if perf_by_tid:
-            if not hasattr(self, "_perf_logged_face_tids"):
-                self._perf_logged_face_tids = set()
-                self._perf_logged_match_tids = {}
-                self._perf_last_states = {}
+    def _log_perf_summary(self, perf_by_tid, active_persons, human_ms: float, current_time: float) -> None:
+        """Một dòng log hiệu năng (ưu tiên track có sự kiện mới), tối đa mỗi AI_PERF_LOG_INTERVAL_SECONDS."""
+        if not hasattr(self, "_perf_logged_face_tids"):
+            self._perf_logged_face_tids = set()
+            self._perf_logged_match_tids = {}
+            self._perf_last_states = {}
 
-            person_state_by_tid = {
-                p.track_id: getattr(p, "security_display_state", "NEUTRAL") or "NEUTRAL"
-                for p in active_persons
-            }
+        person_state_by_tid = {
+            p.track_id: getattr(p, "security_display_state", "NEUTRAL") or "NEUTRAL"
+            for p in active_persons
+        }
 
-            # Ưu tiên track có sự kiện mới (lần đầu thấy mặt / lần đầu khớp hoặc đổi danh tính / đổi trạng thái)
-            transition_ps = None
-            for tid, ps in perf_by_tid.items():
-                st = person_state_by_tid.get(tid, "NEUTRAL")
-                first_face = ps["f_score"] > 0.0 and tid not in self._perf_logged_face_tids
-                match_changed = ps["m_ran"] and ps["m_res"] != "NO_MATCH" and self._perf_logged_match_tids.get(tid) != ps["m_res"]
-                state_changed = tid in self._perf_last_states and self._perf_last_states[tid] != st
-                if first_face or match_changed or state_changed:
-                    transition_ps = ps
-                    break
+        # Ưu tiên track có sự kiện mới (lần đầu thấy mặt / lần đầu khớp hoặc đổi danh tính / đổi trạng thái)
+        transition_ps = None
+        for tid, ps in perf_by_tid.items():
+            st = person_state_by_tid.get(tid, "NEUTRAL")
+            first_face = ps["f_score"] > 0.0 and tid not in self._perf_logged_face_tids
+            match_changed = ps["m_ran"] and ps["m_res"] != "NO_MATCH" and self._perf_logged_match_tids.get(tid) != ps["m_res"]
+            state_changed = tid in self._perf_last_states and self._perf_last_states[tid] != st
+            if first_face or match_changed or state_changed:
+                transition_ps = ps
+                break
 
-            last_perf_log = getattr(self, "_last_perf_summary_log_time", 0.0)
-            perf_interval = float(getattr(settings, "AI_PERF_LOG_INTERVAL_SECONDS", 1.0) or 1.0)
-            if transition_ps is not None or (current_time - last_perf_log) >= perf_interval:
-                chosen_ps = transition_ps
-                if chosen_ps is None:
-                    # Chọn track có chạy Matcher > chạy FaceDetector > track đầu tiên
-                    chosen_ps = max(
-                        perf_by_tid.values(),
-                        key=lambda ps: (2 if ps["m_ran"] else (1 if ps["f_ran"] else 0), -ps["tid"]),
-                    )
-                self._last_perf_summary_log_time = current_time
-                tid = chosen_ps["tid"]
-                st = person_state_by_tid.get(tid, "NEUTRAL")
-                if chosen_ps["f_score"] > 0.0:
-                    self._perf_logged_face_tids.add(tid)
-                if chosen_ps["m_ran"] and chosen_ps["m_res"] != "NO_MATCH":
-                    self._perf_logged_match_tids[tid] = chosen_ps["m_res"]
-                self._perf_last_states[tid] = st
-
-                raw_h_conf = getattr(self.human_detector, "conf_threshold", settings.DEFAULT_DETECTION_CONFIDENCE)
-                human_conf = float(raw_h_conf) if isinstance(raw_h_conf, (int, float)) else float(settings.DEFAULT_DETECTION_CONFIDENCE)
-                raw_f_conf = getattr(self.face_detector, "score_threshold", settings.DEFAULT_FACE_CONFIDENCE)
-                face_conf = float(raw_f_conf) if isinstance(raw_f_conf, (int, float)) else float(settings.DEFAULT_FACE_CONFIDENCE)
-                match_th = float(settings.FACE_MATCH_THRESHOLD)
-                total_ms = human_ms + chosen_ps["f_ms"] + chosen_ps["m_ms"]
-                budget_flag = " ⚠️" if total_ms > 50.0 else ""
-                face_part = (
-                    f"Mặt: {chosen_ps['f_score']:.2f}/{face_conf:.2f} ({chosen_ps['f_ms']:4.1f}ms)"
-                    if chosen_ps["f_ran"]
-                    else "Mặt: -                 "
+        last_perf_log = getattr(self, "_last_perf_summary_log_time", 0.0)
+        perf_interval = float(settings.AI_PERF_LOG_INTERVAL_SECONDS or 1.0)
+        if transition_ps is not None or (current_time - last_perf_log) >= perf_interval:
+            chosen_ps = transition_ps
+            if chosen_ps is None:
+                # Chọn track có chạy Matcher > chạy FaceDetector > track đầu tiên
+                chosen_ps = max(
+                    perf_by_tid.values(),
+                    key=lambda ps: (2 if ps["m_ran"] else (1 if ps["f_ran"] else 0), -ps["tid"]),
                 )
-                match_part = (
-                    f"Khớp: {chosen_ps['m_score']:.3f}/{match_th:.2f} ({chosen_ps['m_ms']:4.1f}ms) -> {chosen_ps['m_res']}"
-                    if chosen_ps["m_ran"]
-                    else "Khớp: -"
-                )
-                logger.info(
-                    f"[{self.camera_code}] #{tid:<3} | "
-                    f"Người: {chosen_ps['h_score']:.2f}/{human_conf:.2f} ({human_ms:4.1f}ms) | "
-                    f"{face_part} | {match_part:<34} | {st:<12} | Tổng: {total_ms:5.1f}ms{budget_flag}"
-                )
+            self._last_perf_summary_log_time = current_time
+            tid = chosen_ps["tid"]
+            st = person_state_by_tid.get(tid, "NEUTRAL")
+            if chosen_ps["f_score"] > 0.0:
+                self._perf_logged_face_tids.add(tid)
+            if chosen_ps["m_ran"] and chosen_ps["m_res"] != "NO_MATCH":
+                self._perf_logged_match_tids[tid] = chosen_ps["m_res"]
+            self._perf_last_states[tid] = st
 
-        # Dọn dẹp track cũ trong bộ nhớ đệm throttling (P0-02) và in tóm tắt độ trễ nhận diện (Task 1)
+            raw_h_conf = getattr(self.human_detector, "conf_threshold", settings.DEFAULT_DETECTION_CONFIDENCE)
+            human_conf = float(raw_h_conf) if isinstance(raw_h_conf, (int, float)) else float(settings.DEFAULT_DETECTION_CONFIDENCE)
+            raw_f_conf = getattr(self.face_detector, "score_threshold", settings.DEFAULT_FACE_CONFIDENCE)
+            face_conf = float(raw_f_conf) if isinstance(raw_f_conf, (int, float)) else float(settings.DEFAULT_FACE_CONFIDENCE)
+            match_th = float(settings.FACE_MATCH_THRESHOLD)
+            lv = chosen_ps.get("lv")
+            total_ms = human_ms + chosen_ps["f_ms"] + chosen_ps["m_ms"] + (lv.elapsed_ms if lv is not None else 0.0)
+            budget_flag = " ⚠️" if total_ms > 50.0 else ""
+            face_part = (
+                f"Mặt: {chosen_ps['f_score']:.2f}/{face_conf:.2f} ({chosen_ps['f_ms']:4.1f}ms)"
+                if chosen_ps["f_ran"]
+                else "Mặt: -                 "
+            )
+            match_part = (
+                f"Khớp: {chosen_ps['m_score']:.3f}/{match_th:.2f} ({chosen_ps['m_ms']:4.1f}ms) -> {chosen_ps['m_res']}"
+                if chosen_ps["m_ran"]
+                else "Khớp: -"
+            )
+            lv_part = f" | Sống: {lv.short()} ({lv.elapsed_ms:3.1f}ms)" if lv is not None else ""
+            logger.info(
+                f"[{self.camera_code}] #{tid:<3} | "
+                f"Người: {chosen_ps['h_score']:.2f}/{human_conf:.2f} ({human_ms:4.1f}ms) | "
+                f"{face_part} | {match_part:<34}{lv_part} | {st:<12} | Tổng: {total_ms:5.1f}ms{budget_flag}"
+            )
+
+
+    def _cleanup_track_state(self, current_time: float) -> None:
+        """Dọn trạng thái theo track của track đã biến mất (TrackContext, log hiệu năng) và in tóm tắt độ trễ nhận diện."""
         active_tids = set(self.analysis_engine.active_tracks.keys())
-        for tid in list(self._track_face_scan_times.keys()):
+        for tid in list(self._tracks.keys()):
             if tid not in active_tids:
-                del self._track_face_scan_times[tid]
-        for tid in list(self._track_arcface_times.keys()):
-            if tid not in active_tids:
-                del self._track_arcface_times[tid]
-        for tid in list(self._track_identify_stats.keys()):
-            if tid not in active_tids:
-                stats = self._track_identify_stats.pop(tid)
+                ctx = self._tracks.pop(tid)
                 with self._identify_stats_lock:
-                    if not stats.get("latency_logged", False):
-                        self._log_identify_latency(tid, stats, current_time)
+                    if not ctx.stats.get("latency_logged", False):
+                        self._log_identify_latency(tid, ctx.stats, current_time)
         if hasattr(self, "_perf_logged_face_tids"):
             self._perf_logged_face_tids.intersection_update(active_tids)
             for tid in list(self._perf_logged_match_tids.keys()):
@@ -1704,16 +2387,8 @@ class VideoPipeline:
                 if tid not in active_tids:
                     del self._perf_last_states[tid]
 
-        if early_alerts:
-            alerts = early_alerts + alerts
-
-        if alerts and frame_captured_at is not None:
-            from ..utils.clock_sync import to_synced_epoch
-            captured_iso = format_utc_iso_ms(to_synced_epoch(frame_captured_at))
-            for alert in alerts:
-                if getattr(alert, "frame_captured_at", None) is None:
-                    alert.frame_captured_at = captured_iso
-
+    def _dispatch_roi_events(self, roi_events, submitted_access_checks_this_frame: set) -> None:
+        """Bước 4b: ghi nhật ký VÀO vùng ROI (bất đồng bộ). Sự kiện RA không ghi."""
         # 4b. Xử lý ghi log sự kiện RA / VÀO vùng ROI ngầm (Async qua ThreadPoolExecutor)
         # Lưu ý: Chức năng ghi log khi out ROI đã bị xoá, bỏ qua toàn bộ sự kiện EXIT
         if roi_events and self.face_matcher:
@@ -1738,29 +2413,9 @@ class VideoPipeline:
                         bool(ev.get("force_recheck", False))
                     )
 
-        has_roi = bool(self.roi_polygons or self.roi_polygon)
 
-        # ------------------------------------------------------------------
-        # 5. XỬ LÝ LƯU BẰNG CHỨNG & GỬI CẢNH BÁO TỰ ĐỘNG + LAZY OVERLAY (P1-05)
-        # ------------------------------------------------------------------
-        annotated_frame = None
-        has_alerts = bool(alerts)
-        is_client_active = getattr(self, "has_active_client", False)
-        is_incident_busy = (
-            self._incident_first_detected_at is not None
-            or self._incident_recording_active
-            or incident_recording_manager.is_recording(self.camera_code)
-        )
-        render_required = (need_annotated is True) or has_alerts or is_client_active or is_incident_busy
-
-        if render_required:
-            annotated_frame = self._render_overlay(
-                frame,
-                active_persons,
-                alerts,
-                motion_boxes=motion_res.motion_boxes if motion_res else []
-            )
-
+    def _update_incident_recording(self, alerts: List[SecurityAlertEvent], is_suspicious_candidate: bool, current_time: float) -> None:
+        """Bước 5a: vòng đời ghi hình sự cố (bắt đầu sau INCIDENT_RECORDING_START_DELAY_SECONDS, dừng khi hết phát hiện)."""
         # ------------------------------------------------------------------
         # 5a. QUẢN LÝ VÒNG ĐỜI GHI HÌNH SỰ CỐ (INCIDENT RECORDING):
         # - Bắt đầu ghi hình sau 2 giây kể từ phát hiện đầu tiên (2s start delay)
@@ -1880,6 +2535,9 @@ class VideoPipeline:
                         self._incident_last_detected_at = None
                         self._pending_incident_params = None
 
+
+    def _dispatch_alerts(self, alerts: List[SecurityAlertEvent], annotated_frame: Optional[np.ndarray], frame: np.ndarray) -> None:
+        """Gửi cảnh báo kèm ảnh bằng chứng (dùng lại khung đã vẽ nếu có)."""
         if alerts:
             # Tái sử dụng kết quả vẽ giữa snapshot và annotated (P1-05)
             snapshot_frame = annotated_frame if annotated_frame is not None else frame
@@ -1888,11 +2546,10 @@ class VideoPipeline:
                     f"🚨 [VideoPipeline:{self.camera_code}] [SecurityAlert] PHÁT HIỆN SỰ CỐ AN NINH: "
                     f"Loại=[{alert.event_type}], Track=#{alert.track_id}, Vị trí=[{alert.camera_code}], Chi tiết: {alert.details}"
                 )
+                alert_snapshot = self._snapshot_for_alert(alert, snapshot_frame)
                 if self.io_executor and not getattr(self.io_executor, "_shutdown", False):
-                    self.io_executor.submit(self._dispatch_alert_async, alert, snapshot_frame)
+                    self.io_executor.submit(self._dispatch_alert_async, alert, alert_snapshot)
 
-        result_frame = annotated_frame if annotated_frame is not None else frame
-        return result_frame, active_persons, alerts
 
     def _dispatch_alert_async(self, alert: SecurityAlertEvent, snapshot_frame: np.ndarray):
         # 1. Tính trước object key của ảnh bằng chứng và gán alert.image_url ngay lập tức (POINT-13)
@@ -1974,7 +2631,7 @@ class VideoPipeline:
                 uploaded = _upload_task()
 
         # 3. Chờ kết quả upload tối đa ALERT_IMAGE_WAIT_SECONDS (mặc định 0.8s) trước khi gửi alert (POINT-13)
-        wait_seconds = float(getattr(settings, "ALERT_IMAGE_WAIT_SECONDS", 0.8))
+        wait_seconds = float(settings.ALERT_IMAGE_WAIT_SECONDS)
         if upload_future is not None:
             try:
                 uploaded = upload_future.result(timeout=wait_seconds)
@@ -1998,6 +2655,8 @@ class VideoPipeline:
             )
         if uploaded is not True:
             alert.image_url = None
+        if alert.crop_frame is not None:
+            self._upload_alert_crop(alert)
 
         # 4. Gửi cảnh báo qua MQTT / Durable Outbox (image_url = key đã upload xong, hoặc None)
         try:

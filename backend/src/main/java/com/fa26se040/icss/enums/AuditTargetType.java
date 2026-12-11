@@ -37,5 +37,9 @@ public enum AuditTargetType {
     // V149: sự cố an ninh (thao tác tiếp nhận, từ chối lời mời, xử lý đóng)
     SECURITY_INCIDENT,
     // V162: tin MQTT sự cố lỗi (dead-letter): ADMIN đánh dấu đã xem, tác vụ dọn dẹp xoá tin quá hạn
-    INCIDENT_DEAD_LETTER
+    INCIDENT_DEAD_LETTER,
+    // V172 (G4 P1): AI Profile có version (kích hoạt, rollback, camera áp dụng thất bại)
+    AI_PROFILE,
+    // V180: nghi ngờ người nấp sau người có quyền (nâng thành sự cố, bỏ qua)
+    SURVEILLANCE_SUSPICION
 }

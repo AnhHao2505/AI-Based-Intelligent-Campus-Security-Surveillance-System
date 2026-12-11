@@ -164,13 +164,13 @@ def allocate_worker_device(
       + Máy Apple Silicon MPS -> ("mps", None)
       + Còn lại (Intel Iris / AMD / CPU) -> ("cpu", None) cho PyTorch; ONNX tự nhận OpenVINO/DirectML.
     """
-    eff_prefer_gpu = bool(getattr(settings, "AI_PREFER_GPU", True)) if prefer_gpu is None else bool(prefer_gpu)
+    eff_prefer_gpu = bool(settings.AI_PREFER_GPU) if prefer_gpu is None else bool(prefer_gpu)
     # Nếu AI_PREFER_GPU=False (và caller không truyền cứng requested_device khác None, hoặc truyền rõ prefer_gpu=False)
     # thì thống nhất ép CPU cho cả YOLO lẫn ONNX, tránh lệch thiết bị khi .env còn AI_DEVICE=0.
     if not eff_prefer_gpu and (requested_device is None or prefer_gpu is False):
         return "cpu", None
 
-    eff_req = getattr(settings, "AI_DEVICE", "auto") if requested_device is None else requested_device
+    eff_req = settings.AI_DEVICE if requested_device is None else requested_device
 
     if eff_req is not None:
         req_str = str(eff_req).strip()
@@ -225,7 +225,7 @@ def resolve_yolo_model_and_device(
     if explicit_cpu_requested or str(resolved_device).strip().lower() != "cpu":
         return model_path, resolved_device
 
-    if not bool(getattr(settings, "AI_PREFER_GPU", True)):
+    if not bool(settings.AI_PREFER_GPU):
         return model_path, resolved_device
 
     if importlib.util.find_spec("openvino") is None:

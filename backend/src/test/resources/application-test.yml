@@ -24,6 +24,8 @@ icss:
     event-mode-tick-cron: "-"
     expire-overdue-cron: "-"
     finish-elapsed-cron: "-"
+    # Hết hạn nghi ngờ (SuspicionExpiryScheduler, V180): test gọi thẳng expirePending()
+    suspicion-expiry-cron: "-"
     # Nhịp job thông báo (NotificationScanScheduler, V113): test gọi thẳng tick(now)
     notification-scan-tick-cron: "-"
     # Job tự đánh vắng mặt ca trực (GuardShiftAbsentScanJob, V154): test gọi thẳng tick(now)
@@ -31,8 +33,12 @@ icss:
     rate-limiter-cleanup-cron: "-"
     # Job lượt khách (GuestVisitJobService)
     guest-visit-tick-cron: "-"
+    # Job kiểm AI Profile áp dụng thất bại (AiProfileRuntimeService): test gọi thẳng checkApplyFailures(now)
+    ai-profile-apply-check-cron: "-"
     # Job dọn nhật ký ra vào (AccessLogRetentionService)
     access-log-retention-cron: "-"
+    # Job dọn video quá hạn / file mồ côi (RecordingRetentionService): test gọi thẳng purge(now)
+    recording-retention-cron: "-"
     # Job hết hạn đợt điều động đội bảo vệ (GuardTeamDispatchService, O1): cron đưa ra cấu hình nên tắt được như job khác
     guard-dispatch-expire-cron: "-"
     # Job leo thang sự cố (IncidentEscalationJob, Trigger động nên không tắt bằng cron "-")

@@ -806,3 +806,65 @@
 .syscfg-card table tbody tr:last-child td {
   border-bottom: none;
 }
+
+/* Lọc nhanh theo mục con trong tab (AI Profile: Nhận diện danh tính, Phát hiện người...; nhóm con cấu hình) */
+.syscfg-subnav {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0;
+  margin-top: 4px;
+  background: var(--theme-bg, var(--theme-surface));
+  border-bottom: 1px dashed var(--theme-border);
+}
+
+.syscfg-subnav__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-surface);
+  color: var(--theme-text-secondary, inherit);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.syscfg-subnav__chip:hover {
+  border-color: var(--brand-subtle-border);
+}
+
+.syscfg-subnav__chip:focus-visible {
+  outline: 2px solid var(--brand-subtle-border);
+  outline-offset: 2px;
+}
+
+.syscfg-subnav__chip--active {
+  background: var(--brand-subtle);
+  color: var(--brand-text);
+  border-color: var(--brand-subtle-border);
+  font-weight: 600;
+}
+
+.syscfg-subnav__tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.syscfg-subnav__count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--theme-border);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
