@@ -182,11 +182,12 @@ export function clearCameraMapLocation(cameraId) {
 /**
  * Lấy token xác thực ngắn hạn để mở luồng video live-annotated từ AI Service.
  */
-export function getAnnotatedStreamToken(cameraCode) {
+export function getAnnotatedStreamToken(cameraCode, { signal } = {}) {
 	return request(
 		`/api/cameras/${encodeURIComponent(cameraCode)}/annotated-stream-token`,
 		{
 			method: "POST",
+			signal,
 		},
 	);
 }
