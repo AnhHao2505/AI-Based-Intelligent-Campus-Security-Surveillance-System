@@ -72,7 +72,7 @@ def _serve(monkeypatch, content: bytes, status: int = 200):
     """Backend trả link mới mỗi lần; link tải trả content. Ghi số lần hỏi link."""
     calls = {"url": 0, "get_headers": []}
 
-    def _fetch(model_id):
+    def _fetch(model_id, *, deadline=None):
         calls["url"] += 1
         return f"https://minio.local/ai-models/{model_id}?sig={calls['url']}"
 
@@ -229,6 +229,77 @@ def _convert_payload(model_id, sha, corr="c-1"):
             "output_object_key": f"converted/{model_id}/{corr}.onnx"}
 
 
+
+def test_model_rpc_timeout_skips_expired_jobs_and_caps_http_phases(monkeypatch):
+    from src.integration import edge_agent
+    import requests
+
+    content = b"model-fixture"
+    clock = [100.0]
+    fake_time = SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0])
+    monkeypatch.setattr(edge_agent, "time", fake_time)
+    monkeypatch.setattr(ma, "time", fake_time)
+    monkeypatch.setattr(ma, "find_docker", lambda: "/usr/bin/docker")
+    seen = []
+
+    def signed_url(method, url, **kwargs):
+        seen.append(("sign-" + method, kwargs["timeout"]))
+        clock[0] += 1
+        return SimpleNamespace(status_code=200, json=lambda: {"data": {
+            "url": "https://minio.local/mock",
+            "object_key": "converted/m/c-1.onnx",
+        }})
+
+    def get(url, *, stream, timeout):
+        seen.append(("download", timeout))
+        return _FakeResp(content)
+
+    def put(url, *, data, timeout):
+        seen.append(("upload", timeout))
+        return SimpleNamespace(status_code=200)
+
+    def run(cmd, **kwargs):
+        if cmd[1] == "run":
+            mount = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-v"][1]
+            with open(os.path.join(mount.removesuffix(":/out"), "model.onnx"), "wb") as output:
+                output.write(b"converted-model-fixture")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return _child_ok(VALID_CHILD)
+
+    monkeypatch.setattr("src.utils.http_client.get_http_session", lambda: SimpleNamespace(request=signed_url))
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests, "put", put)
+    monkeypatch.setattr(ma.subprocess, "run", run)
+    cases = (
+        ("VALIDATE_MODEL", _validate_payload("m", _sha(content))),
+        ("CONVERT_MODEL", _convert_payload("m", _sha(content))),
+    )
+    expired = []
+    for action, payload in cases:
+        agent, mqtt = _agent()
+        agent._run_model_rpc("c-1", action, {**payload, "timeout_s": 1}, "campus/edge/rpc/reply/c-1", 98)
+        reply = _reply(mqtt)
+        expired.append((reply["success"], reply.get("errorCode")))
+
+    assert (expired, seen) == ([(False, "ERR_MODEL_TIMEOUT")] * 2, [])
+
+    for action, payload in cases:
+        agent, mqtt = _agent()
+        _rpc(agent, action, {**payload, "timeout_s": 4})
+        assert _reply(mqtt)["success"] is True
+    assert seen == [
+        ("sign-GET", 4.0), ("download", (3.0, 3.0)),
+        ("sign-GET", 4.0), ("download", (3.0, 3.0)),
+        ("sign-POST", 3.0), ("upload", (2.0, 2.0)),
+    ]
+
+    seen.clear()
+    agent, mqtt = _agent()
+    _rpc(agent, "VALIDATE_MODEL", dict(cases[0][1]))
+    assert _reply(mqtt)["success"] is True
+    assert seen == [("sign-GET", 10.0), ("download", (10.0, 60.0))]
+
+
 def test_convert_model_without_docker(monkeypatch):
     monkeypatch.setattr(ma.shutil, "which", lambda name: None)
     agent, mqtt = _agent()
@@ -285,7 +356,7 @@ def test_convert_model_success_puts_onnx_via_signed_url(monkeypatch):
             json.dump({"class_names": ["person", "knife"], "torch_version": "2.15.0"}, fh)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    def _upload_url(model_id, corr):
+    def _upload_url(model_id, corr, *, deadline=None):
         seen["upload_url_args"] = (model_id, corr)
         return {"model_id": model_id, "object_key": f"converted/{model_id}/{corr}.onnx", "format": "onnx",
                 "url": "https://minio.local/put?sig=1", "expires_in_seconds": 300}
@@ -336,7 +407,7 @@ def test_convert_model_upload_url_refused_is_error(monkeypatch):
         open(os.path.join(out_dir, "model.onnx"), "wb").write(b"onnx")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    def _refuse(model_id, corr):
+    def _refuse(model_id, corr, *, deadline=None):
         raise ma.ModelJobError(ma.ERR_MODEL_UPLOAD, "Backend trả HTTP 409 khi lấy link tải lên bản .onnx")
 
     monkeypatch.setattr(ma.subprocess, "run", _run)

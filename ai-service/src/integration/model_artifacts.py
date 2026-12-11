@@ -36,9 +36,10 @@ _SAFE_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "DOCKER_HOST", "DO
 ERR_MODEL_DOWNLOAD = "ERR_MODEL_DOWNLOAD"
 ERR_MODEL_SHA256_MISMATCH = "ERR_MODEL_SHA_MISMATCH"
 ERR_MODEL_INVALID = "ERR_MODEL_LOAD"
-ERR_MODEL_VALIDATE_TIMEOUT = "ERR_MODEL_TIMEOUT"
+ERR_MODEL_TIMEOUT = "ERR_MODEL_TIMEOUT"
+ERR_MODEL_VALIDATE_TIMEOUT = ERR_MODEL_TIMEOUT
 ERR_MODEL_CONVERT_NO_DOCKER = "ERR_MODEL_CONVERT"      # thông điệp riêng: "Edge không có Docker để chuyển .pt"
-ERR_MODEL_CONVERT_TIMEOUT = "ERR_MODEL_TIMEOUT"
+ERR_MODEL_CONVERT_TIMEOUT = ERR_MODEL_TIMEOUT
 ERR_MODEL_CONVERT_FAILED = "ERR_MODEL_CONVERT"
 ERR_MODEL_UPLOAD = "ERR_MODEL_UPLOAD"
 ERR_MODEL_BAD_REQUEST = "ERR_MODEL_BAD_REQUEST"         # payload thiếu / sai (không có trong bảng gợi ý của §7)
@@ -51,6 +52,16 @@ class ModelJobError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def remaining_model_time(deadline: Optional[float], what: str) -> float:
+    """Thời gian còn lại theo đồng hồ monotonic; None dùng cho tải cache ngoài RPC."""
+    if deadline is None:
+        return float("inf")
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise ModelJobError(ERR_MODEL_TIMEOUT, f"Hết thời gian cho phép trước khi {what}")
+    return left
 
 
 def safe_env() -> Dict[str, str]:
@@ -89,7 +100,7 @@ def cached_model_path(sha256: str, suffix: str = ".onnx") -> str:
 # Tải file
 # ----------------------------------------------------------------------
 def _backend_signed_url(method: str, path: str, params: Optional[Dict[str, str]], err_code: str,
-                        what: str) -> Dict[str, Any]:
+                        what: str, *, deadline: Optional[float] = None) -> Dict[str, Any]:
     """
     Gọi API nội bộ của Backend (X-Service-Key) trả AiModelDownloadUrlResponse
     {model_id, object_key, sha256, format, url, expires_in_seconds} (bọc trong ApiResponse.data). Lỗi -> ModelJobError.
@@ -98,13 +109,16 @@ def _backend_signed_url(method: str, path: str, params: Optional[Dict[str, str]]
 
     backend_url = str(settings.BACKEND_API_URL).rstrip("/")
     endpoint = f"{backend_url}{path}"
+    timeout = min(10.0, remaining_model_time(deadline, f"lấy {what}"))
     try:
         resp = get_http_session().request(
             method, endpoint, params=params,
-            headers={INTERNAL_SERVICE_KEY_HEADER: settings.INTERNAL_SERVICE_KEY}, timeout=10.0,
+            headers={INTERNAL_SERVICE_KEY_HEADER: settings.INTERNAL_SERVICE_KEY}, timeout=timeout,
         )
     except Exception as err:
+        remaining_model_time(deadline, f"lấy {what}")
         raise ModelJobError(err_code, f"Không gọi được Backend lấy {what}: {type(err).__name__}")
+    remaining_model_time(deadline, f"đọc {what}")
     if resp.status_code != 200:
         message = ""
         try:
@@ -125,16 +139,17 @@ def _backend_signed_url(method: str, path: str, params: Optional[Dict[str, str]]
     return data
 
 
-def fetch_download_url(model_id: str) -> str:
+def fetch_download_url(model_id: str, *, deadline: Optional[float] = None) -> str:
     """GET /api/internal/ai-models/{id}/download-url: link tải mới (presigned, 5 phút). Lỗi -> ERR_MODEL_DOWNLOAD."""
     if not model_id:
         raise ModelJobError(ERR_MODEL_BAD_REQUEST, "Thiếu model_id")
     data = _backend_signed_url("GET", f"/api/internal/ai-models/{model_id}/download-url", None,
-                               ERR_MODEL_DOWNLOAD, f"link tải model {model_id}")
+                               ERR_MODEL_DOWNLOAD, f"link tải model {model_id}", deadline=deadline)
     return data["url"]
 
 
-def fetch_converted_upload_url(model_id: str, correlation_id: str) -> Dict[str, Any]:
+def fetch_converted_upload_url(model_id: str, correlation_id: str, *,
+                               deadline: Optional[float] = None) -> Dict[str, Any]:
     """
     POST /api/internal/ai-models/{id}/converted-upload-url?correlation_id=<corr>: link PUT ký tạm cho bản .onnx
     (khoá converted/<id>/<corr>.onnx do Backend định). Trả {url, object_key, ...}. Lỗi -> ERR_MODEL_UPLOAD.
@@ -142,23 +157,26 @@ def fetch_converted_upload_url(model_id: str, correlation_id: str) -> Dict[str, 
     if not correlation_id:
         raise ModelJobError(ERR_MODEL_BAD_REQUEST, "Thiếu correlation_id để lấy link tải lên bản .onnx")
     return _backend_signed_url("POST", f"/api/internal/ai-models/{model_id}/converted-upload-url",
-                               {"correlation_id": correlation_id}, ERR_MODEL_UPLOAD, "link tải lên bản .onnx")
+                               {"correlation_id": correlation_id}, ERR_MODEL_UPLOAD, "link tải lên bản .onnx",
+                               deadline=deadline)
 
 
 def put_file_to_signed_url(url: str, path: str, timeout_s: float) -> None:
     """PUT file lên link ký tạm (requests thường: không gửi X-Service-Key, không ghi link ra log)."""
     import requests
 
+    timeout = (min(10.0, timeout_s), timeout_s)
     try:
         with open(path, "rb") as fh:
-            resp = requests.put(url, data=fh, timeout=(10.0, max(10.0, float(timeout_s))))
+            resp = requests.put(url, data=fh, timeout=timeout)
     except Exception as err:
         raise ModelJobError(ERR_MODEL_UPLOAD, f"Tải bản .onnx lên kho lưu trữ thất bại: {type(err).__name__}")
     if resp.status_code not in (200, 201, 204):
         raise ModelJobError(ERR_MODEL_UPLOAD, f"Tải bản .onnx lên kho lưu trữ thất bại (HTTP {resp.status_code})")
 
 
-def _stream_to_file(url: str, dest_path: str, expected_sha256: Optional[str]) -> str:
+def _stream_to_file(url: str, dest_path: str, expected_sha256: Optional[str], *,
+                    deadline: Optional[float] = None) -> str:
     """Tải url vào dest_path, băm trong lúc tải. Sai sha256 / quá cỡ -> xoá file, ném ModelJobError."""
     import requests
 
@@ -166,13 +184,16 @@ def _stream_to_file(url: str, dest_path: str, expected_sha256: Optional[str]) ->
     digest = hashlib.sha256()
     written = 0
     tmp_path = f"{dest_path}.part-{uuid.uuid4().hex[:8]}"
+    remaining = remaining_model_time(deadline, "tải file model")
+    timeout = (min(10.0, remaining), min(60.0, remaining))
     try:
         # requests thường (không dùng session có X-Service-Key): link presigned không cần, và không được lộ khoá
-        with requests.get(url, stream=True, timeout=(10.0, 60.0)) as resp:
+        with requests.get(url, stream=True, timeout=timeout) as resp:
             if resp.status_code != 200:
                 raise ModelJobError(ERR_MODEL_DOWNLOAD, f"Tải file model thất bại (HTTP {resp.status_code})")
             with open(tmp_path, "wb") as fh:
                 for chunk in resp.iter_content(chunk_size=1 << 20):
+                    remaining_model_time(deadline, "tải xong file model")
                     if not chunk:
                         continue
                     written += len(chunk)
@@ -180,6 +201,7 @@ def _stream_to_file(url: str, dest_path: str, expected_sha256: Optional[str]) ->
                         raise ModelJobError(ERR_MODEL_DOWNLOAD, f"File model vượt {max_bytes // (1024 * 1024)} MB")
                     digest.update(chunk)
                     fh.write(chunk)
+        remaining_model_time(deadline, "tải xong file model")
         actual = digest.hexdigest()
         if expected_sha256 and actual.lower() != expected_sha256.lower():
             raise ModelJobError(
@@ -191,6 +213,7 @@ def _stream_to_file(url: str, dest_path: str, expected_sha256: Optional[str]) ->
     except ModelJobError:
         raise
     except Exception as err:
+        remaining_model_time(deadline, "tải xong file model")
         raise ModelJobError(ERR_MODEL_DOWNLOAD, f"Tải file model thất bại: {type(err).__name__}")
     finally:
         if os.path.exists(tmp_path):
@@ -200,10 +223,11 @@ def _stream_to_file(url: str, dest_path: str, expected_sha256: Optional[str]) ->
                 pass
 
 
-def download_model_file(model_id: str, dest_path: str, expected_sha256: Optional[str]) -> str:
+def download_model_file(model_id: str, dest_path: str, expected_sha256: Optional[str], *,
+                        deadline: Optional[float] = None) -> str:
     """Lấy link mới rồi tải về dest_path (kiểm sha256 nếu có). Trả sha256 thật."""
-    url = fetch_download_url(model_id)
-    sha = _stream_to_file(url, dest_path, expected_sha256)
+    url = fetch_download_url(model_id, deadline=deadline)
+    sha = _stream_to_file(url, dest_path, expected_sha256, deadline=deadline)
     logger.info(f"📥 [ModelArtifacts] Đã tải model {model_id} ({os.path.getsize(dest_path)} byte, sha256 {sha[:12]}…)")
     return sha
 
@@ -343,13 +367,6 @@ def run_convert_container(pt_dir: str, out_dir: str, timeout_s: float, imgsz: in
     return metadata
 
 
-def _remaining(deadline: float, what: str, code: str) -> float:
-    left = deadline - time.time()
-    if left <= 0:
-        raise ModelJobError(code, f"Hết thời gian cho phép trước khi {what}")
-    return left
-
-
 def convert_pt_model(model_id: str, pt_sha256: Optional[str], timeout_s: float, imgsz: int,
                      correlation_id: str, expected_object_key: Optional[str] = None) -> Dict[str, Any]:
     """
@@ -357,7 +374,8 @@ def convert_pt_model(model_id: str, pt_sha256: Optional[str], timeout_s: float, 
     -> container -> PUT .onnx lên link ký tạm của Backend. Trả data reply {object_key, sha256, size_bytes}.
     Không kiểm ONNX ở đây: Backend tạo bản model .onnx rồi gửi VALIDATE_MODEL riêng. Thư mục tạm luôn được xoá.
     """
-    deadline = time.time() + float(timeout_s)
+    deadline = time.monotonic() + float(timeout_s)
+    remaining_model_time(deadline, "bắt đầu chuyển model")
     docker_bin = find_docker()
     if not docker_bin:
         raise ModelJobError(ERR_MODEL_CONVERT_NO_DOCKER, "Edge không có Docker để chuyển .pt")
@@ -369,28 +387,28 @@ def convert_pt_model(model_id: str, pt_sha256: Optional[str], timeout_s: float, 
         os.makedirs(out_dir)
         pt_path = os.path.join(pt_dir, "model.pt")
         # File .pt chỉ được ghi ra đĩa rồi mount chỉ đọc vào container, không mở bằng torch / ultralytics ở đây
-        download_model_file(model_id, pt_path, pt_sha256)
+        download_model_file(model_id, pt_path, pt_sha256, deadline=deadline)
 
         # Chừa thời gian để PUT file lên (tối đa 30 s hoặc 10% hạn của lệnh)
         reserve = min(30.0, float(timeout_s) * 0.1)
-        container_timeout = _remaining(deadline, "chạy container chuyển đổi", ERR_MODEL_CONVERT_TIMEOUT) - reserve
+        container_timeout = remaining_model_time(deadline, "chạy container chuyển đổi") - reserve
         if container_timeout <= 0:
             raise ModelJobError(ERR_MODEL_CONVERT_TIMEOUT, "Không còn đủ thời gian để chuyển .pt sang .onnx")
-        t0 = time.time()
+        t0 = time.monotonic()
         metadata = run_convert_container(pt_dir, out_dir, container_timeout, imgsz=imgsz, docker_bin=docker_bin)
-        convert_ms = int((time.time() - t0) * 1000)
+        convert_ms = int((time.monotonic() - t0) * 1000)
 
         onnx_path = os.path.join(out_dir, "model.onnx")
         onnx_sha = sha256_file(onnx_path)
         size = os.path.getsize(onnx_path)
 
-        target = fetch_converted_upload_url(model_id, correlation_id)
+        target = fetch_converted_upload_url(model_id, correlation_id, deadline=deadline)
         object_key = str(target.get("object_key") or expected_object_key or "")
         if expected_object_key and object_key != expected_object_key:
             logger.warning(f"⚠️ [ModelArtifacts] Backend cấp khoá {object_key} khác output_object_key {expected_object_key}; "
                            "dùng khoá Backend cấp")
-        put_file_to_signed_url(target["url"], onnx_path,
-                               _remaining(deadline, "tải bản .onnx lên", ERR_MODEL_CONVERT_TIMEOUT))
+        put_file_to_signed_url(target["url"], onnx_path, remaining_model_time(deadline, "tải bản .onnx lên"))
+        remaining_model_time(deadline, "tải xong bản .onnx")
 
         # Giữ bản trong cache (đã biết sha256) để lần kiểm / đổi model sau khỏi tải lại
         cache_path = cached_model_path(onnx_sha)
@@ -431,7 +449,7 @@ def validate_uploaded_model(model_id: str, sha256: str, timeout_s: Optional[floa
     Trả data reply {task, class_names, imgsz (số nguyên), infer_ms, ultralytics_version, sha256}. Việc so task / lớp
     person là của Backend (BR-AIM-07), edge chỉ báo đúng những gì model có.
     """
-    deadline = time.time() + float(timeout_s if timeout_s else settings.MODEL_VALIDATE_TIMEOUT_SECONDS)
+    deadline = time.monotonic() + float(timeout_s if timeout_s is not None else settings.MODEL_VALIDATE_TIMEOUT_SECONDS)
     fmt = str(model_format or "onnx").strip().lower()
     if fmt != "onnx":
         raise ModelJobError(ERR_MODEL_BAD_REQUEST, f"Edge chỉ kiểm được model ONNX, nhận format {fmt!r}")
@@ -439,8 +457,8 @@ def validate_uploaded_model(model_id: str, sha256: str, timeout_s: Optional[floa
         raise ModelJobError(ERR_MODEL_BAD_REQUEST, f"sha256 không hợp lệ: {sha256!r}")
     # Luôn lấy link mới và tải lại, kể cả khi cache đã có (kể cả model đang chạy): kiểm đúng file đang nằm trên kho
     path = cached_model_path(sha256)
-    actual_sha = download_model_file(model_id, path, sha256)
-    checked = validate_onnx_in_subprocess(path, _remaining(deadline, "kiểm model", ERR_MODEL_VALIDATE_TIMEOUT))
+    actual_sha = download_model_file(model_id, path, sha256, deadline=deadline)
+    checked = validate_onnx_in_subprocess(path, remaining_model_time(deadline, "kiểm model"))
     return {
         "task": checked.get("task"),
         "class_names": list(checked.get("class_names") or []),
