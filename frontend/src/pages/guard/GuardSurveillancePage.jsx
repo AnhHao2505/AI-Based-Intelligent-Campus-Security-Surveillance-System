@@ -128,6 +128,20 @@ const EVENT_SEVERITY_CONFIG = {
 		color: "#f97316",
 		icon: Box,
 	},
+	ANIMAL_INTRUSION: {
+		weight: 2,
+		label: "Động vật xâm nhập",
+		badgeClass: "severity-high",
+		color: "#f59e0b",
+		icon: AlertTriangle,
+	},
+	DISGUISED_PERSON: {
+		weight: 3,
+		label: "Người hoá trang",
+		badgeClass: "severity-critical",
+		color: "#ec4899",
+		icon: ShieldAlert,
+	},
 
 	// Tương thích ngược các mã sự cố cũ
 	AUTHORIZED_ACCESS: {
@@ -2876,6 +2890,10 @@ export function SecuritySurveillancePage() {
 									const fallbackDescByType = {
 										SUSPICIOUS_MOVING_OBJECT:
 											"Phát hiện vật thể chuyển động bất thường",
+										ANIMAL_INTRUSION:
+											"Phát hiện động vật xâm nhập khu vực",
+										DISGUISED_PERSON:
+											"Phát hiện người nghi vấn hoá trang / che mặt",
 										PERSON_INTRUSION:
 											"Phát hiện đối tượng xuất hiện ngoài giờ hoạt động",
 										UNAUTHORIZED_PERSON:
