@@ -109,6 +109,12 @@ def _rpc(agent, action, payload, **extra):
 # ----------------------------------------------------------------------
 # 1. VALIDATE_MODEL
 # ----------------------------------------------------------------------
+def _validate_payload(model_id, sha, fmt="onnx"):
+    """Như AiModelService.buildRpcPayload(VALIDATE_MODEL)."""
+    return {"target_edge_id": settings.MQTT_CLIENT_ID, "model_id": model_id, "sha256": sha, "timeout_s": 300,
+            "object_key": f"{sha}.{fmt}", "format": fmt, "required_task": "detect", "required_class": "person"}
+
+
 VALID_CHILD = {"ok": True, "class_names": ["person", "car", "knife"], "imgsz": [640, 640], "task": "detect",
                "ultralytics_version": "8.4.219", "infer_ms": 12.5}
 
@@ -124,17 +130,18 @@ def test_validate_model_ok_downloads_fresh_link_checks_sha_and_runs_child(monkey
 
     monkeypatch.setattr(ma.subprocess, "run", _run)
     agent, mqtt = _agent()
-    _rpc(agent, "VALIDATE_MODEL", {"model_id": "m-1", "sha256": _sha(content)})
+    _rpc(agent, "VALIDATE_MODEL", _validate_payload("m-1", _sha(content)))
+    # Kiểm lại model đang chạy: cùng model, reply giống hệt (Backend tự quyết)
     _rpc_again_agent, mqtt2 = _agent()
-    _rpc(_rpc_again_agent, "validate_model", {"model_id": "m-1", "sha256": _sha(content)})
+    _rpc(_rpc_again_agent, "VALIDATE_MODEL", _validate_payload("m-1", _sha(content)))
 
     reply = _reply(mqtt)
     assert reply["success"] is True
-    assert reply["data"]["class_names"] == ["person", "car", "knife"]
-    assert reply["data"]["sha256"] == _sha(content)
-    assert reply["data"]["edge_id"] == settings.MQTT_CLIENT_ID
-    assert {"imgsz", "task", "ultralytics_version", "infer_ms"} <= set(reply["data"])
-    assert _reply(mqtt2)["success"] is True
+    # Đúng tên trường Backend đọc (AiModelService.onValidated): imgsz là SỐ NGUYÊN
+    assert reply["data"] == {"edge_id": settings.MQTT_CLIENT_ID, "task": "detect",
+                             "class_names": ["person", "car", "knife"], "imgsz": 640, "infer_ms": 12.5,
+                             "ultralytics_version": "8.4.219", "sha256": _sha(content)}
+    assert _reply(mqtt2)["data"] == reply["data"]
     assert calls["url"] == 2                                  # lấy link mới mỗi lần
     assert all(h is None for h in calls["get_headers"])       # không gửi X-Service-Key tới link presigned
     # Tiến trình con: python -I <script> <file.onnx>, env không có secret
@@ -147,21 +154,35 @@ def test_validate_model_child_error_and_timeout(monkeypatch):
     _serve(monkeypatch, content)
     monkeypatch.setattr(ma.subprocess, "run", lambda cmd, **kw: _child_ok({"ok": False, "error": "InvalidGraph: bad"}))
     agent, mqtt = _agent()
-    _rpc(agent, "VALIDATE_MODEL", {"model_id": "m-2", "sha256": _sha(content)})
+    _rpc(agent, "VALIDATE_MODEL", _validate_payload("m-2", _sha(content)))
     reply = _reply(mqtt)
     assert reply["success"] is False
     assert reply["errorCode"] == ma.ERR_MODEL_INVALID
     assert "InvalidGraph" in reply["errorMessage"]
+    assert reply["data"] == {"edge_id": settings.MQTT_CLIENT_ID}
+
+    seen_timeout = []
 
     def _timeout(cmd, **kw):
+        seen_timeout.append(kw.get("timeout"))
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
 
     monkeypatch.setattr(ma.subprocess, "run", _timeout)
     agent, mqtt = _agent()
-    _rpc(agent, "VALIDATE_MODEL", {"model_id": "m-2", "sha256": _sha(content), "timeout_s": 5})
+    _rpc(agent, "VALIDATE_MODEL", {**_validate_payload("m-2", _sha(content)), "timeout_s": 5})
     reply = _reply(mqtt)
     assert reply["errorCode"] == ma.ERR_MODEL_VALIDATE_TIMEOUT
-    assert "5 giây" in reply["errorMessage"]
+    assert "giây" in reply["errorMessage"]
+    assert 4.0 < seen_timeout[0] <= 5.0                       # timeout_s của lệnh, không phải env dự phòng (120)
+
+
+def test_validate_model_rejects_pt_format_without_downloading(monkeypatch):
+    calls = _serve(monkeypatch, b"x")
+    agent, mqtt = _agent()
+    _rpc(agent, "VALIDATE_MODEL", _validate_payload("m-pt", "d" * 64, fmt="pt"))
+    reply = _reply(mqtt)
+    assert reply["success"] is False and reply["errorCode"] == ma.ERR_MODEL_BAD_REQUEST
+    assert calls["url"] == 0
 
 
 def test_validate_model_sha256_mismatch_leaves_no_file(monkeypatch):
@@ -170,7 +191,7 @@ def test_validate_model_sha256_mismatch_leaves_no_file(monkeypatch):
     monkeypatch.setattr(ma.subprocess, "run", run)
     wrong = "0" * 64
     agent, mqtt = _agent()
-    _rpc(agent, "VALIDATE_MODEL", {"model_id": "m-3", "sha256": wrong})
+    _rpc(agent, "VALIDATE_MODEL", _validate_payload("m-3", wrong))
     reply = _reply(mqtt)
     assert reply["success"] is False
     assert reply["errorCode"] == ma.ERR_MODEL_SHA256_MISMATCH
@@ -181,10 +202,17 @@ def test_validate_model_sha256_mismatch_leaves_no_file(monkeypatch):
 # ----------------------------------------------------------------------
 # 2. CONVERT_MODEL
 # ----------------------------------------------------------------------
+def _convert_payload(model_id, sha, corr="c-1"):
+    """Như AiModelService.buildRpcPayload(CONVERT_MODEL)."""
+    return {"target_edge_id": settings.MQTT_CLIENT_ID, "model_id": model_id, "sha256": sha, "timeout_s": 300,
+            "source_object_key": f"{sha}.pt", "source_format": "pt",
+            "output_object_key": f"converted/{model_id}/{corr}.onnx"}
+
+
 def test_convert_model_without_docker(monkeypatch):
     monkeypatch.setattr(ma.shutil, "which", lambda name: None)
     agent, mqtt = _agent()
-    _rpc(agent, "CONVERT_MODEL", {"model_id": "pt-1", "sha256": "a" * 64})
+    _rpc(agent, "CONVERT_MODEL", _convert_payload("pt-1", "a" * 64))
     reply = _reply(mqtt)
     assert reply["success"] is False
     assert reply["errorCode"] == ma.ERR_MODEL_CONVERT_NO_DOCKER
@@ -196,69 +224,126 @@ def test_convert_model_timeout_kills_container(monkeypatch):
     _serve(monkeypatch, pt)
     monkeypatch.setattr(ma.shutil, "which", lambda name: "/usr/bin/docker")
     calls = []
+    run_timeouts = []
 
     def _run(cmd, **kw):
         calls.append(cmd)
         if cmd[1] == "run":
+            run_timeouts.append(kw.get("timeout"))
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(ma.subprocess, "run", _run)
     agent, mqtt = _agent()
-    _rpc(agent, "CONVERT_MODEL", {"model_id": "pt-2", "sha256": _sha(pt), "timeout_s": 3})
+    _rpc(agent, "CONVERT_MODEL", {**_convert_payload("pt-2", _sha(pt)), "timeout_s": 3})
     reply = _reply(mqtt)
     assert reply["errorCode"] == ma.ERR_MODEL_CONVERT_TIMEOUT
+    assert reply["data"] == {"edge_id": settings.MQTT_CLIENT_ID}
     name = calls[0][calls[0].index("--name") + 1]
     assert calls[1] == ["/usr/bin/docker", "kill", name]
+    # Hạn container theo timeout_s của lệnh (3 s, chừa 10% để tải lên), không theo env dự phòng (600 s)
+    assert 2.0 < run_timeouts[0] <= 2.7
 
 
-def test_convert_model_success_uploads_onnx_then_validates(monkeypatch):
+def test_convert_model_success_puts_onnx_via_signed_url(monkeypatch):
     pt = b"pickle-bytes-ok"
     onnx_bytes = b"onnx-graph-bytes"
     _serve(monkeypatch, pt)
     monkeypatch.setattr(ma.shutil, "which", lambda name: "/usr/bin/docker")
-    seen = {}
+    seen = {"puts": []}
 
     def _run(cmd, **kw):
-        if cmd[1] == "run":
-            seen["cmd"], seen["env"] = cmd, kw.get("env")
-            vols = [cmd[i + 1] for i, c in enumerate(cmd) if c == "-v"]
-            pt_dir = vols[0].split(":")[0]
-            out_dir = vols[1].split(":")[0]
-            seen["pt_on_disk"] = open(os.path.join(pt_dir, "model.pt"), "rb").read()
-            with open(os.path.join(out_dir, "model.onnx"), "wb") as fh:
-                fh.write(onnx_bytes)
-            with open(os.path.join(out_dir, "metadata.json"), "w") as fh:
-                json.dump({"class_names": ["person", "knife"], "torch_version": "2.15.0"}, fh)
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        return _child_ok({**VALID_CHILD, "class_names": ["person", "knife"]})
+        assert cmd[1] == "run", "CONVERT không chạy kiểm ONNX (Backend gửi VALIDATE_MODEL riêng)"
+        seen["cmd"], seen["env"] = cmd, kw.get("env")
+        vols = [cmd[i + 1] for i, c in enumerate(cmd) if c == "-v"]
+        pt_dir = vols[0].split(":")[0]
+        out_dir = vols[1].split(":")[0]
+        seen["pt_on_disk"] = open(os.path.join(pt_dir, "model.pt"), "rb").read()
+        with open(os.path.join(out_dir, "model.onnx"), "wb") as fh:
+            fh.write(onnx_bytes)
+        with open(os.path.join(out_dir, "metadata.json"), "w") as fh:
+            json.dump({"class_names": ["person", "knife"], "torch_version": "2.15.0"}, fh)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def _upload_url(model_id, corr):
+        seen["upload_url_args"] = (model_id, corr)
+        return {"model_id": model_id, "object_key": f"converted/{model_id}/{corr}.onnx", "format": "onnx",
+                "url": "https://minio.local/put?sig=1", "expires_in_seconds": 300}
+
+    import requests
+
+    def _put(url, data=None, timeout=None, headers=None):
+        seen["puts"].append((url, data.read(), headers))
+        return SimpleNamespace(status_code=200)
 
     monkeypatch.setattr(ma.subprocess, "run", _run)
+    monkeypatch.setattr(ma, "fetch_converted_upload_url", _upload_url)
+    monkeypatch.setattr(requests, "put", _put)
     storage = MagicMock()
-    storage.upload_bytes.return_value = True
     agent, mqtt = _agent(storage=storage)
-    _rpc(agent, "CONVERT_MODEL", {"model_id": "pt-3", "sha256": _sha(pt)}, target_edge_id=settings.MQTT_CLIENT_ID)
+    _rpc(agent, "CONVERT_MODEL", _convert_payload("pt-3", _sha(pt)))
 
     reply = _reply(mqtt)
     assert reply["success"] is True, reply
-    data = reply["data"]
-    assert data["onnx_sha256"] == _sha(onnx_bytes)
-    assert data["onnx_object_key"] == "pt-3/model.onnx" and data["bucket"] == "ai-models"
-    assert data["class_names"] == ["person", "knife"]
-    assert data["convert_metadata"]["torch_version"] == "2.15.0"
-    storage.upload_bytes.assert_called_once_with("ai-models", "pt-3/model.onnx", onnx_bytes,
-                                                 content_type="application/octet-stream")
+    # Đúng tên trường Backend đọc (AiModelService.onConverted)
+    assert reply["data"] == {"edge_id": settings.MQTT_CLIENT_ID, "object_key": "converted/pt-3/c-1.onnx",
+                             "sha256": _sha(onnx_bytes), "size_bytes": len(onnx_bytes)}
+    assert seen["upload_url_args"] == ("pt-3", "c-1")       # correlation_id của lệnh
+    assert seen["puts"] == [("https://minio.local/put?sig=1", onnx_bytes, None)]   # không gửi X-Service-Key
+    storage.upload_bytes.assert_not_called()                 # không dùng tài khoản MinIO để ghi
     cmd = seen["cmd"]
     assert seen["pt_on_disk"] == pt
-    for flag in (["--network", "none"], ["--cpus", "2"], ["--memory", "4g"], ["--pull", "never"]):
+    for flag in (["--network", "none"], ["--cpus", "2"], ["--memory", "4g"], ["--pull", "never"],
+                 ["--cap-drop", "ALL"]):
         i = cmd.index(flag[0])
         assert cmd[i + 1] == flag[1]
+    assert "--read-only" in cmd and "--user" in cmd
     assert any(v.endswith(":/in:ro") for v in cmd)
     assert "-e" not in cmd and "--env" not in cmd and "--env-file" not in cmd
     assert not any(".env" in str(c) for c in cmd)
     assert "INTERNAL_SERVICE_KEY" not in seen["env"]
     # Cache giữ bản ONNX theo sha256
     assert os.path.isfile(ma.cached_model_path(_sha(onnx_bytes)))
+
+
+def test_convert_model_upload_url_refused_is_error(monkeypatch):
+    pt = b"pickle"
+    _serve(monkeypatch, pt)
+    monkeypatch.setattr(ma.shutil, "which", lambda name: "/usr/bin/docker")
+
+    def _run(cmd, **kw):
+        out_dir = [cmd[i + 1] for i, c in enumerate(cmd) if c == "-v"][1].split(":")[0]
+        open(os.path.join(out_dir, "model.onnx"), "wb").write(b"onnx")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def _refuse(model_id, corr):
+        raise ma.ModelJobError(ma.ERR_MODEL_UPLOAD, "Backend trả HTTP 409 khi lấy link tải lên bản .onnx")
+
+    monkeypatch.setattr(ma.subprocess, "run", _run)
+    monkeypatch.setattr(ma, "fetch_converted_upload_url", _refuse)
+    agent, mqtt = _agent()
+    _rpc(agent, "CONVERT_MODEL", _convert_payload("pt-4", _sha(pt)))
+    reply = _reply(mqtt)
+    assert reply["success"] is False and reply["errorCode"] == ma.ERR_MODEL_UPLOAD
+    assert reply["data"] == {"edge_id": settings.MQTT_CLIENT_ID}
+
+
+def test_backend_signed_url_calls_internal_api_with_service_key(monkeypatch):
+    seen = []
+
+    def _request(method, url, params=None, headers=None, timeout=None):
+        seen.append((method, url, params, set(headers or {})))
+        body = {"data": {"model_id": "m", "object_key": "k", "url": "https://signed", "expires_in_seconds": 300}}
+        return SimpleNamespace(status_code=200, json=lambda: body)
+
+    monkeypatch.setattr(settings, "BACKEND_API_URL", "http://be:8080")
+    with patch("src.utils.http_client.get_http_session", return_value=SimpleNamespace(request=_request)):
+        assert ma.fetch_download_url("m-9") == "https://signed"
+        assert ma.fetch_converted_upload_url("m-9", "corr-1")["url"] == "https://signed"
+    assert seen[0][:3] == ("GET", "http://be:8080/api/internal/ai-models/m-9/download-url", None)
+    assert seen[1][:3] == ("POST", "http://be:8080/api/internal/ai-models/m-9/converted-upload-url",
+                           {"correlation_id": "corr-1"})
+    assert all("X-Service-Key" in h for *_, h in seen)
 
 
 # ----------------------------------------------------------------------
@@ -268,8 +353,8 @@ def test_rpc_for_other_edge_is_ignored(monkeypatch):
     agent, mqtt = _agent()
     run_job = MagicMock()
     monkeypatch.setattr(agent, "_run_model_rpc", run_job)
-    agent._handle_rpc_request({"correlationId": "c-9", "action": "VALIDATE_MODEL", "target_edge_id": OTHER_EDGE,
-                               "payload": {"model_id": "x", "sha256": "a" * 64}})
+    agent._handle_rpc_request({"correlationId": "c-9", "action": "VALIDATE_MODEL",
+                               "payload": {**_validate_payload("x", "a" * 64), "target_edge_id": OTHER_EDGE}})
     agent._handle_rpc_request({"correlationId": "c-10", "action": "TEST_CONNECTION",
                                "payload": {"target_edge_id": OTHER_EDGE, "host": "10.0.0.1"}})
     agent._model_executor.shutdown(wait=True)
@@ -314,7 +399,8 @@ def _bare_pipeline(detector):
     pipe._detector_swap_lock = threading.Lock()
     pipe._pending_detector = None
     pipe._logged_object_keys = set()
-    pipe._suspicious_object_label = None
+    pipe._object_alert_episodes = {}
+    pipe._object_alert_last_time = {}
     pipe._suspicious_motion_start_time = None
     pipe._last_suspicious_candidate_time = None
     pipe._suspicious_pending_since = None
@@ -327,9 +413,22 @@ def _bare_pipeline(detector):
     return pipe
 
 
+def _policy_list(policies):
+    """class_policies đúng dạng Backend (AiProfileService.validateClassPolicies): person luôn EVALUATE_ACCESS."""
+    return [{"class_name": "person", "action": "EVALUATE_ACCESS"}] + [
+        {"class_name": name, "action": action} for name, action in (policies or {}).items()]
+
+
 def _uploaded_spec(sha, policies=None):
-    return {"source": "UPLOADED", "id": "m-onnx", "name": "custom-v2", "sha256": sha, "format": "onnx",
-            "class_policies": policies or {}}
+    """Khối model như AiProfileService.modelPayloadOf (model đã tải lên)."""
+    return {"id": "m-onnx", "name": "custom-v2", "sha256": sha, "format": "onnx", "built_in": False, "imgsz": 640,
+            "class_policies": _policy_list(policies)}
+
+
+def _built_in_spec(policies=None, sha=None):
+    """Khối model của model dựng sẵn: format pt, sha256 có thể null."""
+    return {"id": "m-builtin", "name": "yolo26n", "sha256": sha, "format": "pt", "built_in": True, "imgsz": 640,
+            "class_policies": _policy_list(policies)}
 
 
 def test_switch_model_success_pipeline_uses_new_detector_and_heartbeat_reports_new_sha(monkeypatch, tmp_path):
@@ -420,6 +519,43 @@ def test_model_key_rejects_pt_format_and_bad_policy():
     assert "ONNX" in ai_profile.get_apply_error()
     agent._handle_system_config({"ai_profile_version": 2, "model": _uploaded_spec("c" * 64, {"car": "BLOCK"})})
     assert "class_policies" in ai_profile.get_apply_error()
+    bad_person = {**_uploaded_spec("c" * 64), "class_policies": [{"class_name": "person", "action": "ALERT"}]}
+    agent._handle_system_config({"ai_profile_version": 2, "model": bad_person})
+    assert "EVALUATE_ACCESS" in ai_profile.get_apply_error()
+
+
+def test_onnx_model_without_sha256_rejects_whole_config(monkeypatch):
+    factory = MagicMock()
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", factory)
+    ai_profile.set_profile_state(7, None)
+    threshold_before = settings.FACE_MATCH_THRESHOLD
+    agent, _ = _agent({}, _bare_pipeline(_FakeDetector("yolo26n.pt")))
+    agent._handle_system_config({"ai_profile_version": 8, "face_match_threshold": 0.6,
+                                 "model": {**_uploaded_spec("e" * 64), "sha256": None}})
+    assert ai_profile.get_running_profile_version() == 7
+    assert ai_profile.get_apply_error().startswith("model: sha256 không hợp lệ")
+    assert settings.FACE_MATCH_THRESHOLD == threshold_before
+    factory.assert_not_called()
+
+
+def test_built_in_model_block_applies_without_error(monkeypatch):
+    """Backend gửi khối model trong MỌI lần cấu hình; model dựng sẵn (pt, sha null) phải áp được như cũ."""
+    factory = MagicMock()
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", factory)
+    old = _FakeDetector("yolo26n.pt")
+    pipe = _bare_pipeline(old)
+    agent, mqtt = _agent({}, pipe)
+    agent._handle_system_config({"ai_profile_version": 4, "face_match_threshold": 0.57, "model": _built_in_spec()})
+    assert ai_profile.get_running_profile_version() == 4 and ai_profile.get_apply_error() is None
+    assert settings.FACE_MATCH_THRESHOLD == 0.57
+    assert mqtt.publish_json.call_args[0][1]["apply_error"] is None
+    # sha256 của model dựng sẵn có giá trị, chính sách lạ: vẫn không lỗi (mục sai bỏ qua), không nạp lại
+    agent._handle_system_config({"ai_profile_version": 5, "model": {
+        **_built_in_spec({"dog": "LOG_ONLY"}, sha="f" * 64),
+        "class_policies": _policy_list({"dog": "LOG_ONLY"}) + [{"class_name": "cat", "action": "WHATEVER"}]}})
+    assert ai_profile.get_running_profile_version() == 5 and ai_profile.get_apply_error() is None
+    factory.assert_not_called()
+    assert pipe.human_detector is old and old.class_policies == {"dog": "LOG_ONLY"}
 
 
 def test_no_model_key_or_built_in_keeps_current_model(monkeypatch):
@@ -429,13 +565,12 @@ def test_no_model_key_or_built_in_keeps_current_model(monkeypatch):
     pipe = _bare_pipeline(old)
     agent, _ = _agent({}, pipe)
     agent._handle_system_config({"ai_profile_version": 1})
-    agent._handle_system_config({"ai_profile_version": 2, "model": {"source": "BUILT_IN"}})
+    agent._handle_system_config({"ai_profile_version": 2, "model": _built_in_spec()})
     factory.assert_not_called()
     assert pipe._pending_detector is None and pipe.human_detector is old
     assert ai_profile.get_running_profile_version() == 2
     # BUILT_IN + chính sách lớp: đổi chính sách, không nạp lại model
-    agent._handle_system_config({"ai_profile_version": 3, "model": {"source": "BUILT_IN",
-                                                                    "class_policies": [{"class_name": "dog", "policy": "LOG_ONLY"}]}})
+    agent._handle_system_config({"ai_profile_version": 3, "model": _built_in_spec({"dog": "LOG_ONLY"})})
     factory.assert_not_called()
     assert old.class_policies == {"dog": "LOG_ONLY"}
 
@@ -562,6 +697,105 @@ def test_log_only_and_ignored_classes_do_not_alert(_motion_settings, caplog):
     assert _run_objects(pipe, []) == []   # IGNORE: detector không trả vật thể
 
 
+DOG = BoundingBox(300, 260, 380, 330, confidence=0.77)
+
+
+def test_alert_class_ignores_suspicious_motion_switch(_motion_settings, monkeypatch):
+    """ADMIN đã chọn ALERT cho dog: tắt SUSPICIOUS_MOTION_ENABLED vẫn cảnh báo (qua chờ xác nhận)."""
+    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", False)
+    pipe = _policy_pipeline()
+    early = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(0.0, 0.3, 0.6))
+    assert early == []                                       # chưa đủ min_duration + confirm
+    alerts = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(1.0, 1.4, 1.8))
+    assert len(alerts) == 1 and "Phát hiện dog" in alerts[0].details
+
+
+def test_alert_class_not_suppressed_by_person_next_to_it(_motion_settings):
+    pipe = _policy_pipeline()
+    person = BoundingBox(250, 150, 330, 400, confidence=0.9)     # đứng sát con chó, trong ROI
+    pipe.human_detector.detect_and_track = MagicMock(return_value=[(11, person)])
+    alerts = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)])
+    assert len(alerts) == 1 and "Phát hiện dog" in alerts[0].details
+
+
+def test_alert_class_cancelled_when_object_disappears_before_confirm(_motion_settings):
+    pipe = _policy_pipeline()
+    assert _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(0.0, 0.3, 0.6)) == []
+    assert _run_objects(pipe, [], steps=(1.4, 1.8, 2.2, 2.6)) == []
+
+
+# ----------------------------------------------------------------------
+# 5b. Pipeline tạo trong lúc đổi model, đường HTTP
+# ----------------------------------------------------------------------
+def test_pipeline_created_during_switch_gets_new_model(monkeypatch, tmp_path, _motion_settings):
+    from test_phase3_public_corridor_ai import _make_mocked_pipeline
+    onnx = tmp_path / "v3.onnx"
+    onnx.write_bytes(b"onnx-v3")
+    sha = _sha(onnx.read_bytes())
+    created = []
+
+    def _factory(path, pipe, policies):
+        det = _FakeDetector(path, policies=policies)
+        created.append((pipe, det))
+        return det
+
+    early = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    spec, err = model_switcher.parse_model_spec(_uploaded_spec(sha, {"dog": "ALERT"}))
+    assert err is None
+    commit = model_switcher.prepare(spec, [early], detector_factory=_factory, resolve_path=lambda s: str(onnx))
+    # Camera mới bật giữa prepare và commit: lúc tạo, model có hiệu lực vẫn là model cũ
+    late = _make_mocked_pipeline("CAM-LATE", is_public=False)
+    assert late._pending_detector is None
+    commit()
+    late_det = [d for p, d in created if p is late]
+    assert len(late_det) == 1 and late._pending_detector is late_det[0]
+    assert late_det[0].model_path == str(onnx) and late_det[0].class_policies == {"dog": "ALERT"}
+    assert early._pending_detector is not None and early._pending_detector.model_path == str(onnx)
+    # Camera bật sau commit: lấy thẳng model đang có hiệu lực
+    after = type("_LaterPipeline", (), {})()
+    assert model_switcher.active_detector_kwargs(after) == {"model_path": str(onnx), "class_policies": {"dog": "ALERT"}}
+    assert after._model_generation == late._model_generation == 1
+    assert len(created) == 2                                   # pipeline sau commit không bị nạp bù thêm
+
+
+def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
+    import asyncio
+    from fastapi import HTTPException
+    import src.main as main
+
+    onnx = tmp_path / "http.onnx"
+    onnx.write_bytes(b"onnx-http")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    monkeypatch.setattr(model_switcher, "_default_detector_factory",
+                        lambda path, pipe, policies: _FakeDetector(path, policies=policies))
+    pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    monkeypatch.setattr(main, "default_pipeline", pipe)
+    monkeypatch.setattr(main, "edge_agent", None)
+    ai_profile.set_profile_state(20, None)
+
+    res = asyncio.run(main.update_ai_runtime_config(main.AIRuntimeConfigRequest(
+        ai_profile_version=21, face_match_threshold=0.55, model=_uploaded_spec(sha, {"dog": "LOG_ONLY"}))))
+    assert res["success"] is True and res["ai_profile_version"] == 21
+    assert ai_profile.get_running_profile_version() == 21 and ai_profile.get_apply_error() is None
+    assert ai_profile.get_model_info()["sha256"] == sha
+    pipe._apply_pending_detector_swap()
+    assert pipe.human_detector.model_path == str(onnx)
+
+    # Khối model sai: 400, version không tăng, khoá khác không áp
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(main.update_ai_runtime_config(main.AIRuntimeConfigRequest(
+            ai_profile_version=22, face_match_threshold=0.6, model={**_uploaded_spec(sha), "sha256": None})))
+    assert exc.value.status_code == 400
+    assert ai_profile.get_running_profile_version() == 21 and settings.FACE_MATCH_THRESHOLD == 0.55
+    assert ai_profile.get_apply_error().startswith("model: ")
+
+    # Model dựng sẵn qua HTTP: áp được, không lỗi
+    res = asyncio.run(main.update_ai_runtime_config(main.AIRuntimeConfigRequest(
+        ai_profile_version=23, model=_built_in_spec())))
+    assert res["ai_profile_version"] == 23 and ai_profile.get_apply_error() is None
+
+
 # ----------------------------------------------------------------------
 # 6. Model thật (yolo26n.pt -> ONNX tạm)
 # ----------------------------------------------------------------------
@@ -586,6 +820,7 @@ def test_real_validate_child_reads_classes_and_imgsz(real_onnx):
     result = ma.validate_onnx_in_subprocess(real_onnx, timeout_s=180)
     assert result["class_names"][0] == "person" and len(result["class_names"]) == 80
     assert result["imgsz"] == [640, 640] and result["task"] == "detect" and result["has_person_class"] is True
+    assert ma._imgsz_int(result["imgsz"]) == 640                # reply VALIDATE_MODEL gửi số nguyên
     assert result["infer_ms"] > 0 and result["ultralytics_version"]
 
 
