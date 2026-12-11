@@ -316,6 +316,17 @@ public class InAppNotificationService {
         return notificationRepository.existsByReferenceIdAndType(referenceId, type);
     }
 
+    /** Chống gửi trùng theo lượt: đã có thông báo loại này cho đối tượng, tạo từ {@code since} trở đi. since null = mọi lúc. */
+    public boolean existsByReferenceIdAndTypeSince(UUID referenceId, NotificationType type, OffsetDateTime since) {
+        if (since == null) {
+            return existsByReferenceIdAndType(referenceId, type);
+        }
+        if (referenceId == null || type == null) {
+            return false;
+        }
+        return notificationRepository.existsByReferenceIdAndTypeAndCreatedAtGreaterThanEqual(referenceId, type, since);
+    }
+
     /**
      * Nhắc "sắp đến giờ truy cập" (type EXPIRING_SOON, nghĩa thực là "sắp BẮT ĐẦU"): đơn APPROVED có
      * {@code now < startTime ≤ now + L}, L = NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES. Người tạo đơn + mọi thành viên nhận

@@ -64,7 +64,7 @@ class IncidentOnSiteEscalationJobTest {
         when(incidents.findOverdueOnSiteIncidentIds(CUTOFF)).thenReturn(List.of(id));
         when(incidents.findForG2Update(id)).thenReturn(Optional.of(incident));
         when(users.findActiveUsersByRole(Role.FACILITY_MANAGER)).thenReturn(List.of(fm));
-        when(escalations.markOnSiteEscalatedOnce(id, NOW, 1)).thenReturn(1, 0);
+        when(escalations.markOnSiteEscalatedOnce(id, CUTOFF, NOW, 1)).thenReturn(1, 0);
 
         assertEquals(1, job.runOnce(NOW));
         assertEquals(0, job.runOnce(NOW));
@@ -103,7 +103,7 @@ class IncidentOnSiteEscalationJobTest {
         when(incidents.findForG2Update(id)).thenReturn(Optional.of(incident));
         when(users.findActiveUsersByRole(Role.FACILITY_MANAGER)).thenReturn(List.of());
         when(users.findActiveUsersByRole(Role.ADMIN)).thenReturn(List.of(admin));
-        when(escalations.markOnSiteNoFmNotifiedOnce(id, NOW)).thenReturn(1, 0);
+        when(escalations.markOnSiteNoFmNotifiedOnce(id, CUTOFF, NOW)).thenReturn(1, 0);
 
         assertEquals(0, job.runOnce(NOW));
         assertEquals(0, job.runOnce(NOW));

@@ -336,13 +336,17 @@ public class IncidentEscalationJob implements SchedulingConfigurer {
         return label != null ? label.getDescription() : eventType;
     }
 
-    /** G2: called while the on-site job holds the incident row. The deadline is measured by that job from claim. */
+    /**
+     * G2: called while the on-site job holds the incident row. The deadline is measured by that job from the current
+     * claim; FM (or ADMIN when no FM) is told once per claim round, so a release and a new claim can escalate again.
+     */
     boolean escalateOverdueArrival(SecurityIncident incident, OffsetDateTime now) {
         UUID id = incident.getId();
+        OffsetDateTime claimedAt = incident.getClaimedAt();
         List<User> fms = userRepository.findActiveUsersByRole(Role.FACILITY_MANAGER);
         if (fms.isEmpty()) {
             List<User> admins = userRepository.findActiveUsersByRole(Role.ADMIN);
-            if (!admins.isEmpty() && escalationRepository.markOnSiteNoFmNotifiedOnce(id, now) == 1) {
+            if (!admins.isEmpty() && escalationRepository.markOnSiteNoFmNotifiedOnce(id, claimedAt, now) == 1) {
                 inAppNotificationService.createForUsersInTransaction(admins, NotificationType.INCIDENT_ESCALATION_NO_FM,
                         "Không có Quản lý CSVC nhận leo thang sự cố",
                         "Bảo vệ chưa đến nơi xử lý sự cố " + id + " tại " + resolveLocationName(incident)
@@ -351,13 +355,13 @@ public class IncidentEscalationJob implements SchedulingConfigurer {
             }
             return false;
         }
-        if (escalationRepository.markOnSiteEscalatedOnce(id, now, fms.size()) != 1) {
+        if (escalationRepository.markOnSiteEscalatedOnce(id, claimedAt, now, fms.size()) != 1) {
             return false;
         }
 
         String areaName = resolveLocationName(incident);
         long elapsedMinutes = Duration.between(incident.getClaimedAt(), now).toMinutes();
-        if (!inAppNotificationService.existsByReferenceIdAndType(id, NotificationType.INCIDENT_ESCALATED)) {
+        if (!inAppNotificationService.existsByReferenceIdAndTypeSince(id, NotificationType.INCIDENT_ESCALATED, claimedAt)) {
             inAppNotificationService.createForUsersInTransaction(fms, NotificationType.INCIDENT_ESCALATED,
                     "Bảo vệ chưa đến nơi xử lý sự cố",
                     "Bảo vệ chưa được ghi nhận đến nơi xử lý sự cố \"" + eventTypeLabel(incident.getEventType())

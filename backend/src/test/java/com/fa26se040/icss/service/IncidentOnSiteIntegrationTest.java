@@ -106,6 +106,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     @Autowired private SystemConfigService systemConfigService;
     @Autowired private RecordingRetentionService recordingRetentionService;
     @Autowired private com.fa26se040.icss.repository.GuardShiftRepository guardShiftRepository;
+    @Autowired private com.fa26se040.icss.scheduler.IncidentOnSiteEscalationJob onSiteEscalationJob;
     @Autowired private SecurityIncidentRepository incidentRepository;
     @Autowired private CameraRepository cameraRepository;
     @Autowired private AreaRepository areaRepository;
@@ -576,14 +577,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 .containsEntry("on_site_manual_image_key", null).containsEntry("on_site_crosscheck", null);
         assertThat(jdbc.queryForObject(confirmAudit, Integer.class, id.toString(), imageKey)).isEqualTo(1);
 
-        // B đang trong ca (CHECKED_IN, giờ Việt Nam) để được nhận sự cố
-        java.time.LocalDateTime nowVn = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
-                .truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
-        guardShiftRepository.save(com.fa26se040.icss.entity.GuardShift.builder().guard(b)
-                .shiftDate(nowVn.minusHours(1).toLocalDate())
-                .shiftType(com.fa26se040.icss.enums.ShiftType.SHIFT_MORNING)
-                .startTime(nowVn.minusHours(1).toLocalTime()).endTime(nowVn.plusHours(2).toLocalTime())
-                .status(com.fa26se040.icss.enums.ShiftStatus.CHECKED_IN).build());
+        onDutyShift(b); // B đang trong ca để được nhận sự cố
         MvcResult claimed = mockMvc.perform(post("/api/incidents/" + id + "/claim")
                 .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(b))).andReturn();
         assertThat(claimed.getResponse().getStatus()).as(body(claimed)).isEqualTo(200);
@@ -591,6 +585,72 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(blocked.getResponse().getStatus()).as(body(blocked)).isEqualTo(409);
         assertThat(body(blocked)).contains("\"errorCode\":\"INCIDENT_ONSITE_REQUIRED\"");
         assertThat(dbStatus(id)).isEqualTo("CLAIMED");
+    }
+
+    // ------------------------------------------------------------------ E1: quá hạn đến nơi, mỗi lượt nhận một lần
+
+    @Test
+    @DisplayName("E1: A quá hạn đến nơi -> escalate FM; quét lại không escalate thêm; A release, B nhận, B quá hạn (tính từ lúc B nhận) -> escalate thêm lần nữa")
+    void overdueArrival_escalatesOncePerClaimRound() throws Exception {
+        int deadline = systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.ONSITE_ARRIVAL_DEADLINE_MINUTES);
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User a = guard("N");
+        User b = guard("O");
+        SecurityIncident incident = claimedG2(camera, a, true);
+        UUID id = incident.getId();
+        OffsetDateTime now = OffsetDateTime.now();
+        // lượt A: nhận từ 2 giờ trước, job chạy lúc (nhận + hạn + 1 phút)
+        OffsetDateTime aClaimedAt = now.minusHours(2);
+        jdbc.update("UPDATE security_incidents SET claimed_at = ? WHERE id = ?", aClaimedAt, id);
+        String escalatedCount = "SELECT count(*) FROM notifications WHERE reference_id = ? AND type = 'INCIDENT_ESCALATED'";
+
+        // chưa tới hạn của A -> không escalate
+        onSiteEscalationJob.runOnce(aClaimedAt.plusMinutes(deadline).minusSeconds(1));
+        assertThat(jdbc.queryForObject(escalatedCount, Integer.class, id)).isZero();
+
+        onSiteEscalationJob.runOnce(aClaimedAt.plusMinutes(deadline + 1L));
+        int afterA = jdbc.queryForObject(escalatedCount, Integer.class, id);
+        assertThat(afterA).isPositive();
+        OffsetDateTime firstEscalation = jdbc.queryForObject(
+                "SELECT fm_escalated_at FROM incident_escalations WHERE incident_id = ?", OffsetDateTime.class, id);
+        assertThat(firstEscalation).isNotNull();
+
+        // quét lại trong cùng lượt -> không escalate thêm
+        onSiteEscalationJob.runOnce(aClaimedAt.plusMinutes(deadline + 30L));
+        assertThat(jdbc.queryForObject(escalatedCount, Integer.class, id)).isEqualTo(afterA);
+
+        // A release, B nhận (B trong ca)
+        MvcResult released = mockMvc.perform(post("/api/incidents/" + id + "/release")
+                .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(a))).andReturn();
+        assertThat(released.getResponse().getStatus()).as(body(released)).isEqualTo(200);
+        onDutyShift(b);
+        MvcResult claimed = mockMvc.perform(post("/api/incidents/" + id + "/claim")
+                .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(b))).andReturn();
+        assertThat(claimed.getResponse().getStatus()).as(body(claimed)).isEqualTo(200);
+        OffsetDateTime bClaimedAt = jdbc.queryForObject("SELECT claimed_at FROM security_incidents WHERE id = ?",
+                OffsetDateTime.class, id);
+        assertThat(bClaimedAt).isAfter(firstEscalation);
+
+        // hạn của B tính từ lúc B nhận: trước hạn -> chưa escalate; qua hạn -> escalate thêm một lần
+        onSiteEscalationJob.runOnce(bClaimedAt.plusMinutes(deadline).minusSeconds(1));
+        assertThat(jdbc.queryForObject(escalatedCount, Integer.class, id)).isEqualTo(afterA);
+        onSiteEscalationJob.runOnce(bClaimedAt.plusMinutes(deadline + 1L));
+        assertThat(jdbc.queryForObject(escalatedCount, Integer.class, id)).isEqualTo(afterA * 2);
+        assertThat(jdbc.queryForObject("SELECT fm_escalated_at FROM incident_escalations WHERE incident_id = ?",
+                OffsetDateTime.class, id)).isAfterOrEqualTo(bClaimedAt);
+        onSiteEscalationJob.runOnce(bClaimedAt.plusMinutes(deadline + 30L));
+        assertThat(jdbc.queryForObject(escalatedCount, Integer.class, id)).isEqualTo(afterA * 2);
+    }
+
+    /** Ca CHECKED_IN đang diễn ra (giờ Việt Nam) để bảo vệ được nhận sự cố. */
+    private void onDutyShift(User guard) {
+        java.time.LocalDateTime nowVn = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                .truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        guardShiftRepository.save(com.fa26se040.icss.entity.GuardShift.builder().guard(guard)
+                .shiftDate(nowVn.minusHours(1).toLocalDate())
+                .shiftType(com.fa26se040.icss.enums.ShiftType.SHIFT_MORNING)
+                .startTime(nowVn.minusHours(1).toLocalTime()).endTime(nowVn.plusHours(2).toLocalTime())
+                .status(com.fa26se040.icss.enums.ShiftStatus.CHECKED_IN).build());
     }
 
     // ------------------------------------------------------------------ TC-G2-09

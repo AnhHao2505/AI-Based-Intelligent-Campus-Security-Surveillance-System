@@ -99,7 +99,7 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                 WHERE i.status = 'CLAIMED' AND i.requiresOnSite = true AND i.onSiteAt IS NULL
                     AND i.claimedAt <= :cutoff
                     AND NOT EXISTS (
-                        SELECT 1 FROM IncidentEscalation e WHERE e.incident.id = i.id AND e.fmEscalatedAt IS NOT NULL
+                        SELECT 1 FROM IncidentEscalation e WHERE e.incident.id = i.id AND e.fmEscalatedAt >= i.claimedAt
                     )
                 ORDER BY i.claimedAt, i.id
                 """)

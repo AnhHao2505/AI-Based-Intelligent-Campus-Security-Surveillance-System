@@ -23,22 +23,27 @@ public interface IncidentEscalationRepository extends JpaRepository<IncidentEsca
     int ensureForIncident(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now,
                           @Param("guardCount") int guardCount);
 
-    /** A claimed incident can already have a closed tracking row. Keep the one FM escalation for its lifetime. */
+    /**
+     * G2 (E1): báo FM một lần cho mỗi lượt nhận. Lượt hiện tại bắt đầu ở claimedAt: chưa báo trong lượt này khi
+     * fmEscalatedAt NULL hoặc trước claimedAt (lượt trước đã release). Conditional UPDATE: 1 dòng = người duy nhất báo.
+     */
     @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE IncidentEscalation e SET e.fmEscalatedAt = :now, e.fmRecipientCount = :recipientCount,
                 e.closedAt = :now, e.closeReason = com.fa26se040.icss.enums.EscalationCloseReason.ESCALATED
-            WHERE e.incident.id = :incidentId AND e.fmEscalatedAt IS NULL
+            WHERE e.incident.id = :incidentId AND (e.fmEscalatedAt IS NULL OR e.fmEscalatedAt < :claimedAt)
             """)
-    int markOnSiteEscalatedOnce(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now,
-                               @Param("recipientCount") int recipientCount);
+    int markOnSiteEscalatedOnce(@Param("incidentId") UUID incidentId, @Param("claimedAt") OffsetDateTime claimedAt,
+                               @Param("now") OffsetDateTime now, @Param("recipientCount") int recipientCount);
 
     @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE IncidentEscalation e SET e.adminNoFmNotifiedAt = :now
-            WHERE e.incident.id = :incidentId AND e.fmEscalatedAt IS NULL AND e.adminNoFmNotifiedAt IS NULL
+            WHERE e.incident.id = :incidentId AND (e.fmEscalatedAt IS NULL OR e.fmEscalatedAt < :claimedAt)
+                AND (e.adminNoFmNotifiedAt IS NULL OR e.adminNoFmNotifiedAt < :claimedAt)
             """)
-    int markOnSiteNoFmNotifiedOnce(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now);
+    int markOnSiteNoFmNotifiedOnce(@Param("incidentId") UUID incidentId, @Param("claimedAt") OffsetDateTime claimedAt,
+                                   @Param("now") OffsetDateTime now);
 
     /** Start tracking the new dispatch round without clearing a previous FM escalation or ADMIN notice. */
     @Modifying(flushAutomatically = true)
