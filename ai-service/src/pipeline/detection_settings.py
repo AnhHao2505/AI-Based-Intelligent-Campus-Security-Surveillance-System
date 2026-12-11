@@ -6,7 +6,8 @@ từ loại camera / cấp khu vực (truy vấn DB trong SharedFaceCache):
 - day_enabled / night_enabled: AI chạy trong khung ban ngày / ban đêm (ban đêm = AI_AFTER_HOUR_START..END).
 - unknown_alert_enabled / unauthorized_alert_enabled / intrusion_alert_enabled: loại cảnh báo được phát.
 - suspicious_motion_enabled: cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT).
-- liveness_mode: off | shadow | enforce (chống giả mạo khuôn mặt bằng ảnh in).
+- liveness_mode: off | enforce (chống giả mạo khuôn mặt bằng ảnh in). Không có chế độ chỉ ghi log theo camera;
+  FACE_LIVENESS_MODE=shadow trong .env chỉ để chỉnh ngưỡng bằng tools/eval_liveness.py.
 - area_public: camera thuộc khu công cộng. CHỈ dùng cho phân quyền (Backend không phản hồi thì cho qua, người đã
   nhận diện trong khu công cộng ban ngày là hợp lệ), không quyết định AI có chạy / có cảnh báo hay không.
 
@@ -102,7 +103,7 @@ def parse_detection_settings(raw: Any) -> Tuple[Optional[DetectionSettings], Lis
             errors.append(f"detection.area_public không hợp lệ: {val!r}")
     if "liveness_mode" in raw and raw["liveness_mode"] is not None:
         mode = str(raw["liveness_mode"]).strip().lower()
-        if mode in ("off", "shadow", "enforce"):
+        if mode in ("off", "enforce"):
             values["liveness_mode"] = normalize_liveness_mode(mode)
         else:
             errors.append(f"detection.liveness_mode không hợp lệ: {raw['liveness_mode']!r}")

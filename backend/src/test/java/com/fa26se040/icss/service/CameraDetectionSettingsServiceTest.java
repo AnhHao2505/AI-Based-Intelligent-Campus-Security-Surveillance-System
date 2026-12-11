@@ -82,7 +82,7 @@ class CameraDetectionSettingsServiceTest {
         assertFalse(pub.saved());
         assertFalse(pub.dayEnabled());
         assertTrue(pub.nightEnabled());
-        assertEquals(LivenessMode.SHADOW, pub.livenessMode());
+        assertEquals(LivenessMode.ENFORCE, pub.livenessMode());
         assertEquals("22:00", pub.nightStart());
 
         assertFalse(service.get(camera(CameraType.CORRIDOR, null).getId()).dayEnabled());

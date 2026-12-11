@@ -47,7 +47,6 @@ const ALERT_TOGGLES = [
 
 const LIVENESS_OPTIONS = [
 	{ value: "OFF", label: "Tắt" },
-	{ value: "SHADOW", label: "Chỉ ghi log" },
 	{ value: "ENFORCE", label: "Chặn" },
 ];
 
@@ -241,8 +240,8 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 				</div>
 				<p className="cdt-hint">
 					Chặn: khuôn mặt bị kết luận là ảnh in thì không được nhận danh tính (xử lý như
-					người lạ). Chỉ ghi log: đo và ghi lại, không chặn. Cần model MiniFASNet trên
-					thiết bị edge.
+					người lạ). Cần model MiniFASNet trên thiết bị edge; thiếu model thì chỉ còn lớp
+					kiểm tra màu da (bắt ảnh in đen trắng).
 				</p>
 			</section>
 

@@ -77,7 +77,7 @@ public class CameraDetectionSettingsService {
                 .unauthorizedAlertEnabled(true)
                 .intrusionAlertEnabled(true)
                 .suspiciousMotionEnabled(true)
-                .livenessMode(LivenessMode.SHADOW)
+                .livenessMode(LivenessMode.ENFORCE)
                 .build();
     }
 

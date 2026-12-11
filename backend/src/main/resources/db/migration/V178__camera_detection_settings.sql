@@ -5,7 +5,7 @@
 --   Nay mỗi camera có một dòng cài đặt, ADMIN sửa ở tab "Cài đặt phát hiện"; Backend gửi xuống edge trong payload
 --   retained campus/edge/config/cameras/{code} (mục "detection"). Loại camera / cấp khu vực chỉ còn dùng cho phân quyền.
 --   Dòng khởi tạo giữ NGUYÊN hành vi cũ: camera công cộng / hành lang chỉ chạy ban đêm, camera hạn chế chạy 24/7;
---   chuyển động lạ lấy theo giá trị khoá toàn hệ thống hiện tại; chống giả mạo SHADOW (mặc định cũ của edge).
+--   chuyển động lạ lấy theo giá trị khoá toàn hệ thống hiện tại; chống giả mạo ENFORCE (chặn ảnh in; không còn chế độ chỉ ghi log).
 --   Khoá AI_SUSPICIOUS_MOTION_ENABLED bị xoá (chỉ còn công tắc theo camera).
 -- ============================================================================
 CREATE TABLE camera_detection_settings (
@@ -16,10 +16,10 @@ CREATE TABLE camera_detection_settings (
     unauthorized_alert_enabled BOOLEAN     NOT NULL DEFAULT true,
     intrusion_alert_enabled    BOOLEAN     NOT NULL DEFAULT true,
     suspicious_motion_enabled  BOOLEAN     NOT NULL DEFAULT true,
-    liveness_mode              VARCHAR(10) NOT NULL DEFAULT 'SHADOW',
+    liveness_mode              VARCHAR(10) NOT NULL DEFAULT 'ENFORCE',
     updated_by                 UUID        NULL REFERENCES users (id) ON DELETE SET NULL,
     updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT chk_camera_detection_liveness_mode CHECK (liveness_mode IN ('OFF', 'SHADOW', 'ENFORCE')),
+    CONSTRAINT chk_camera_detection_liveness_mode CHECK (liveness_mode IN ('OFF', 'ENFORCE')),
     CONSTRAINT chk_camera_detection_any_period CHECK (day_enabled OR night_enabled)
 );
 
