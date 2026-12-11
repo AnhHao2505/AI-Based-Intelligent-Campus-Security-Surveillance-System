@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -329,6 +330,23 @@ def _docker_kill(docker_bin: str, container_name: str) -> None:
         logger.warning(f"⚠️ [ModelArtifacts] docker kill {container_name} lỗi: {err}")
 
 
+def _validate_sandbox_output(path: str, out_root: str, *, required: bool = True) -> bool:
+    """Chỉ đọc file thường trong thư mục kết quả đã xác định trước khi chạy container."""
+    name = os.path.basename(path)
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError as err:
+        if not required:
+            return False
+        raise ModelJobError(ERR_MODEL_CONVERT_FAILED, f"Container không tạo ra {name}") from err
+    except OSError as err:
+        raise ModelJobError(ERR_MODEL_CONVERT_FAILED, f"Không kiểm tra được đầu ra {name}") from err
+
+    if not stat.S_ISREG(mode) or os.path.commonpath((out_root, os.path.realpath(path))) != out_root:
+        raise ModelJobError(ERR_MODEL_CONVERT_FAILED, f"Đầu ra {name} không phải file thường trong thư mục kết quả")
+    return True
+
+
 def run_convert_container(pt_dir: str, out_dir: str, timeout_s: float, imgsz: int = 640,
                           image: Optional[str] = None, docker_bin: Optional[str] = None) -> Dict[str, Any]:
     """
@@ -340,6 +358,7 @@ def run_convert_container(pt_dir: str, out_dir: str, timeout_s: float, imgsz: in
         raise ModelJobError(ERR_MODEL_CONVERT_NO_DOCKER, "Edge không có Docker để chuyển .pt")
     image = image or str(settings.MODEL_CONVERT_IMAGE)
     container_name = f"icss-convert-{uuid.uuid4().hex[:12]}"
+    out_root = os.path.realpath(out_dir)
     cmd = build_convert_command(docker_bin, container_name, pt_dir, out_dir, image, imgsz)
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=float(timeout_s), env=safe_env())
@@ -352,11 +371,10 @@ def run_convert_container(pt_dir: str, out_dir: str, timeout_s: float, imgsz: in
         tail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-500:]
         raise ModelJobError(ERR_MODEL_CONVERT_FAILED, f"Container chuyển model thoát mã {proc.returncode}: {tail}")
     onnx_path = os.path.join(out_dir, "model.onnx")
-    if not os.path.isfile(onnx_path):
-        raise ModelJobError(ERR_MODEL_CONVERT_FAILED, "Container không tạo ra model.onnx")
+    _validate_sandbox_output(onnx_path, out_root)
     metadata: Dict[str, Any] = {}
     meta_path = os.path.join(out_dir, "metadata.json")
-    if os.path.isfile(meta_path):
+    if _validate_sandbox_output(meta_path, out_root, required=False):
         try:
             with open(meta_path, "r", encoding="utf-8") as fh:
                 loaded = json.load(fh)
@@ -385,6 +403,7 @@ def convert_pt_model(model_id: str, pt_sha256: Optional[str], timeout_s: float, 
         out_dir = os.path.join(work_dir, "out")
         os.makedirs(pt_dir)
         os.makedirs(out_dir)
+        out_root = os.path.realpath(out_dir)
         pt_path = os.path.join(pt_dir, "model.pt")
         # File .pt chỉ được ghi ra đĩa rồi mount chỉ đọc vào container, không mở bằng torch / ultralytics ở đây
         download_model_file(model_id, pt_path, pt_sha256, deadline=deadline)
@@ -399,6 +418,7 @@ def convert_pt_model(model_id: str, pt_sha256: Optional[str], timeout_s: float, 
         convert_ms = int((time.monotonic() - t0) * 1000)
 
         onnx_path = os.path.join(out_dir, "model.onnx")
+        _validate_sandbox_output(onnx_path, out_root)
         onnx_sha = sha256_file(onnx_path)
         size = os.path.getsize(onnx_path)
 
@@ -407,6 +427,7 @@ def convert_pt_model(model_id: str, pt_sha256: Optional[str], timeout_s: float, 
         if expected_object_key and object_key != expected_object_key:
             logger.warning(f"⚠️ [ModelArtifacts] Backend cấp khoá {object_key} khác output_object_key {expected_object_key}; "
                            "dùng khoá Backend cấp")
+        _validate_sandbox_output(onnx_path, out_root)
         put_file_to_signed_url(target["url"], onnx_path, remaining_model_time(deadline, "tải bản .onnx lên"))
         remaining_model_time(deadline, "tải xong bản .onnx")
 

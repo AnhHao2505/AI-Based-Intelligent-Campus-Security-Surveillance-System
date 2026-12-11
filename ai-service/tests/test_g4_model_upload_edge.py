@@ -397,6 +397,56 @@ def test_convert_model_success_puts_onnx_via_signed_url(monkeypatch):
     assert os.path.isfile(ma.cached_model_path(_sha(onnx_bytes)))
 
 
+
+def test_convert_model_rejects_symlink_outputs_before_reading_or_uploading(monkeypatch, tmp_path):
+    from pathlib import Path
+    import requests
+
+    content = b"source-fixture"
+    _serve(monkeypatch, content)
+    monkeypatch.setattr(ma, "find_docker", lambda: "/usr/bin/docker")
+    fixtures = {"model.onnx": b"plain output fixture", "metadata.json": b"{}"}
+    for name, data in fixtures.items():
+        (tmp_path / name).write_bytes(data)
+
+    observed = []
+    for unsafe_name in (*fixtures, "out"):
+        def run(cmd, **kwargs):
+            mount = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-v"][1]
+            out_dir = Path(mount.removesuffix(":/out"))
+            if unsafe_name == "out":
+                out_dir.rmdir()
+                out_dir.symlink_to(tmp_path, target_is_directory=True)
+            else:
+                for name, data in fixtures.items():
+                    path = out_dir / name
+                    if name == unsafe_name:
+                        target = out_dir / f"fixture-{name}"
+                        target.write_bytes(data)
+                        path.symlink_to(target)
+                    else:
+                        path.write_bytes(data)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        opened = MagicMock(wraps=open)
+        signed_url = MagicMock(return_value={
+            "url": "https://minio.local/mock",
+            "object_key": "converted/m/c-1.onnx",
+        })
+        put = MagicMock(return_value=SimpleNamespace(status_code=200))
+        monkeypatch.setattr(ma, "open", opened, raising=False)
+        monkeypatch.setattr(ma.subprocess, "run", run)
+        monkeypatch.setattr(ma, "fetch_converted_upload_url", signed_url)
+        monkeypatch.setattr(requests, "put", put)
+        agent, mqtt = _agent()
+        _rpc(agent, "CONVERT_MODEL", _convert_payload("m", _sha(content)))
+        reply = _reply(mqtt)
+        reads = [Path(call.args[0]).name for call in opened.call_args_list if call.args[1] in ("r", "rb")]
+        observed.append((reply["success"], reply.get("errorCode"), reads, signed_url.called, put.called))
+
+    assert observed == [(False, "ERR_MODEL_CONVERT", [], False, False)] * 3
+
+
 def test_convert_model_upload_url_refused_is_error(monkeypatch):
     pt = b"pickle"
     _serve(monkeypatch, pt)
