@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '../api/apiClient';
+import { apiDelete, apiFetch, apiGet, apiPost } from '../api/apiClient';
 
 /**
  * Service AI Profile có version (G4 P1) — /api/ai-profile.
@@ -36,7 +36,8 @@ export async function getAiProfileVersion(versionNo) {
 
 /**
  * Lưu thành version mới (ADMIN). Chỉ gửi các tham số muốn đổi; baseVersionNo là version người sửa đang xem.
- * @param {{baseVersionNo: number, params: Object, password: string, reason: string}} body
+ * G4 P2+P3: đổi model thì gửi thêm modelId + classPolicies [{class_name, action}].
+ * @param {{baseVersionNo: number, params: Object, password: string, reason: string, modelId?: string, classPolicies?: Array}} body
  * @returns {Promise<Object>} AiProfileVersionResponse của version vừa tạo
  */
 export async function createAiProfileVersion(body) {
@@ -69,6 +70,49 @@ export async function republishAiProfile() {
   return apiPost('/api/ai-profile/republish');
 }
 
+// ------------------------------------------------------------------ G4 P2+P3: model AI (chỉ ADMIN)
+
+/**
+ * Danh sách model AI (mới nhất trước), kèm trạng thái, số version dùng, kết quả kiểm tra gần nhất.
+ * @returns {Promise<Array<Object>>} AiModelDetailResponse[]
+ */
+export async function listAiModels() {
+  return apiGet('/api/ai-profile/models');
+}
+
+/**
+ * Tải model (.onnx / .pt) lên (multipart: file, name, note). Lỗi: VALIDATION_ERROR {file|name|note},
+ * AI_MODEL_DUPLICATE {existingModelId, existingModelName}, AI_MODEL_STORAGE_ERROR.
+ * @param {{file: File, name?: string, note?: string}} input
+ * @returns {Promise<{model: Object, rpcDispatched: boolean, targetEdgeId: string|null, _message?: string}>}
+ */
+export async function uploadAiModel({ file, name, note }) {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (name && name.trim()) formData.append('name', name.trim());
+  if (note && note.trim()) formData.append('note', note.trim());
+  return apiFetch('/api/ai-profile/models', { method: 'POST', body: formData });
+}
+
+/**
+ * Xoá model (không xoá được model dựng sẵn / đang được version dùng: AI_MODEL_IN_USE).
+ * @param {string} id
+ * @returns {Promise<Object>} AiModelDetailResponse sau khi xoá (RETIRED)
+ */
+export async function deleteAiModel(id) {
+  return apiDelete(`/api/ai-profile/models/${encodeURIComponent(id)}`);
+}
+
+/**
+ * Gửi lại lệnh chuyển đổi / kiểm tra model cho thiết bị biên. Lỗi: AI_MODEL_BUSY, AI_MODEL_NO_EDGE_ONLINE,
+ * AI_MODEL_ALREADY_CONVERTED {convertedModelId}, AI_MODEL_BUILT_IN, AI_MODEL_RETIRED.
+ * @param {string} id
+ * @returns {Promise<{model: Object, rpcDispatched: boolean, targetEdgeId: string|null}>}
+ */
+export async function revalidateAiModel(id) {
+  return apiPost(`/api/ai-profile/models/${encodeURIComponent(id)}/revalidate`);
+}
+
 export default {
   getActiveAiProfile,
   listAiProfileVersions,
@@ -77,4 +121,8 @@ export default {
   rollbackAiProfileVersion,
   getAiProfileRuntimeStatus,
   republishAiProfile,
+  listAiModels,
+  uploadAiModel,
+  deleteAiModel,
+  revalidateAiModel,
 };
