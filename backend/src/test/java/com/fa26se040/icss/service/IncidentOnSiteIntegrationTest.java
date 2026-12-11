@@ -105,6 +105,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     @Autowired private CameraAccessLogRepository accessLogRepository;
     @Autowired private SystemConfigService systemConfigService;
     @Autowired private RecordingRetentionService recordingRetentionService;
+    @Autowired private com.fa26se040.icss.repository.GuardShiftRepository guardShiftRepository;
     @Autowired private SecurityIncidentRepository incidentRepository;
     @Autowired private CameraRepository cameraRepository;
     @Autowired private AreaRepository areaRepository;
@@ -157,6 +158,21 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
             jdbc.update("DELETE FROM security_incidents WHERE camera_code = ?", camera.getCameraCode());
             jdbc.update("DELETE FROM camera_access_logs WHERE camera_code = ?", camera.getCameraCode());
             cameraRepository.deleteById(camera.getId());
+        }
+        // test release ghi audit thật (append-only): gỡ trigger tạm để dọn dòng của user test, như IncidentDispatchIntegrationTest
+        jdbc.execute("ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_append_only");
+        try {
+            for (User user : users) {
+                jdbc.update("DELETE FROM audit_logs WHERE changed_by = ? OR subject_user_id = ?", user.getId(), user.getId());
+                jdbc.update("DELETE FROM notifications WHERE recipient_id = ?", user.getId());
+                jdbc.update("DELETE FROM incident_dispatch_offers WHERE guard_id = ?", user.getId());
+                jdbc.update("DELETE FROM guard_shifts WHERE guard_id = ?", user.getId());
+            }
+            for (Area area : areas) {
+                jdbc.update("DELETE FROM audit_logs WHERE area_id = ?", area.getId());
+            }
+        } finally {
+            jdbc.execute("ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_append_only");
         }
         areas.forEach(area -> areaRepository.deleteById(area.getId()));
         users.forEach(user -> userRepository.deleteById(user.getId()));
@@ -521,6 +537,60 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         when(item.isDir()).thenReturn(false);
         when(item.lastModified()).thenReturn(java.time.ZonedDateTime.from(lastModified));
         return new io.minio.Result<>(item);
+    }
+
+    // ------------------------------------------------------------------ release (G2-B)
+
+    @Test
+    @DisplayName("Release: A đến nơi (thủ công), A trả lại -> xoá đủ 6 cột on_site_*, audit CONFIRM_ON_SITE cũ giữ nguyên; B nhận rồi kết luận -> 409 INCIDENT_ONSITE_REQUIRED")
+    void release_clearsOnSite_nextHolderMustArriveAgain() throws Exception {
+        org.mockito.Mockito.reset(auditService); // audit thật để kiểm bản ghi cũ còn nguyên
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User a = guard("L");
+        User b = guard("M");
+        SecurityIncident incident = claimedG2(camera, a, true);
+        UUID id = incident.getId();
+        accessLogRepository.save(CameraAccessLog.builder().cameraCode(camera.getCameraCode()).area(camera.getArea())
+                .userCode("UNKNOWN").fullName("Người lạ").accessResult(AccessResult.UNKNOWN_PERSON)
+                .loggedAt(OffsetDateTime.now().minusSeconds(5)).build());
+
+        MvcResult arrived = onSite(id, a, JPEG, "BACKLIGHT");
+        assertThat(arrived.getResponse().getStatus()).as(body(arrived)).isEqualTo(200);
+        Map<String, Object> before = jdbc.queryForMap("SELECT on_site_at, on_site_by, on_site_method, on_site_manual_reason, "
+                + "on_site_manual_image_key, on_site_crosscheck FROM security_incidents WHERE id = ?", id);
+        assertThat(before.values()).doesNotContainNull();
+        String imageKey = (String) before.get("on_site_manual_image_key");
+        String confirmAudit = "SELECT count(*) FROM audit_logs WHERE target_type = 'SECURITY_INCIDENT' "
+                + "AND action = 'CONFIRM_ON_SITE' AND target_id = ? AND new_value ->> 'onSiteManualImageKey' = ?";
+        assertThat(jdbc.queryForObject(confirmAudit, Integer.class, id.toString(), imageKey)).isEqualTo(1);
+
+        MvcResult released = mockMvc.perform(post("/api/incidents/" + id + "/release")
+                .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(a))).andReturn();
+        assertThat(released.getResponse().getStatus()).as(body(released)).isEqualTo(200);
+
+        Map<String, Object> after = jdbc.queryForMap("SELECT status, claimed_by, on_site_at, on_site_by, on_site_method, "
+                + "on_site_manual_reason, on_site_manual_image_key, on_site_crosscheck FROM security_incidents WHERE id = ?", id);
+        assertThat(after.get("status")).isEqualTo("NEW");
+        assertThat(after).containsEntry("on_site_at", null).containsEntry("on_site_by", null)
+                .containsEntry("on_site_method", null).containsEntry("on_site_manual_reason", null)
+                .containsEntry("on_site_manual_image_key", null).containsEntry("on_site_crosscheck", null);
+        assertThat(jdbc.queryForObject(confirmAudit, Integer.class, id.toString(), imageKey)).isEqualTo(1);
+
+        // B đang trong ca (CHECKED_IN, giờ Việt Nam) để được nhận sự cố
+        java.time.LocalDateTime nowVn = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                .truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        guardShiftRepository.save(com.fa26se040.icss.entity.GuardShift.builder().guard(b)
+                .shiftDate(nowVn.minusHours(1).toLocalDate())
+                .shiftType(com.fa26se040.icss.enums.ShiftType.SHIFT_MORNING)
+                .startTime(nowVn.minusHours(1).toLocalTime()).endTime(nowVn.plusHours(2).toLocalTime())
+                .status(com.fa26se040.icss.enums.ShiftStatus.CHECKED_IN).build());
+        MvcResult claimed = mockMvc.perform(post("/api/incidents/" + id + "/claim")
+                .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(b))).andReturn();
+        assertThat(claimed.getResponse().getStatus()).as(body(claimed)).isEqualTo(200);
+        MvcResult blocked = resolve(id, b, dismiss(FalseAlarmReason.LIGHTING));
+        assertThat(blocked.getResponse().getStatus()).as(body(blocked)).isEqualTo(409);
+        assertThat(body(blocked)).contains("\"errorCode\":\"INCIDENT_ONSITE_REQUIRED\"");
+        assertThat(dbStatus(id)).isEqualTo("CLAIMED");
     }
 
     // ------------------------------------------------------------------ TC-G2-09
