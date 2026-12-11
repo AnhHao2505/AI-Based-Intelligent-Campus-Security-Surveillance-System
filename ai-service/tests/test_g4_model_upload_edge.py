@@ -465,12 +465,16 @@ def test_switch_model_success_pipeline_uses_new_detector_and_heartbeat_reports_n
     assert ai_profile.get_running_profile_version() == 9 and ai_profile.get_apply_error() is None
     assert settings.FACE_MATCH_THRESHOLD == 0.58
     assert len(created) == 2 and all(d.detect_calls == 1 for d in created)    # chạy thử trước khi đổi
-    # Chưa thay ngay: chờ ranh giới frame
+    # Chưa thay ngay: chờ ranh giới frame; PA3: heartbeat vẫn báo model cũ tới khi mọi pipeline thay thật
     assert default_pipe.human_detector is old
+    status = mqtt.publish_json.call_args[0][1]
+    assert status["ai_profile_version"] == 9 and status["model"]["sha256"] != sha
     default_pipe._apply_pending_detector_swap()
     assert default_pipe.human_detector is created[0]
     assert created[0].reset_calls == 1 and created[0].class_policies == {"knife": "ALERT"}
-    status = mqtt.publish_json.call_args[0][1]
+    assert ai_profile.get_model_info()["sha256"] != sha        # worker chưa thay
+    worker.pipeline._apply_pending_detector_swap()
+    status = mqtt.publish_json.call_args[0][1]                 # heartbeat gửi ngay khi pipeline cuối thay xong
     assert status["model"]["sha256"] == sha and status["model"]["format"] == "onnx"
     assert status["ai_profile_version"] == 9
     # Pipeline tạo sau khi đổi dùng model mới
@@ -867,15 +871,121 @@ def test_switch_model_while_camera_sleeps_uses_new_model_on_wake(monkeypatch, tm
     agent, mqtt = _agent({}, pipe)
     agent._handle_system_config({"ai_profile_version": 40, "model": _uploaded_spec(sha)})
     status = mqtt.publish_json.call_args[0][1]
-    assert status["model"]["sha256"] == sha and status["ai_profile_version"] == 40   # báo ngay, camera vẫn ngủ
+    assert status["ai_profile_version"] == 40 and status["model"]["sha256"] != sha    # PA3: chưa thay thật
     assert len(created) == 1
 
-    pipe.process_frame(frame, current_time=_ts(14) + 1)                   # vẫn ngủ: nhận detector mới, không chạy YOLO
+    pipe.process_frame(frame, current_time=_ts(14) + 1)                   # vẫn ngủ: (a) thay ngay, không chạy YOLO
     assert pipe.human_detector is created[0] and created[0].reset_calls == 1 and created[0].track_calls == 0
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha     # heartbeat báo sha mới ngay khi thay
 
     pipe.apply_detection_settings(DetectionSettings(day_enabled=True, night_enabled=True, from_backend=True))
     pipe.process_frame(frame, current_time=_ts(14) + 2)                   # thức dậy
     assert created[0].track_calls == 1 and len(created) == 1               # chạy model mới, không nạp lại
+
+
+# ----------------------------------------------------------------------
+# 5a. PA3: thay model ở khung trống người
+# ----------------------------------------------------------------------
+PERSON = BoundingBox(250, 150, 330, 400, confidence=0.9)
+
+
+def _pa3_setup(monkeypatch, tmp_path, max_wait):
+    from test_phase3_public_corridor_ai import _ts
+    monkeypatch.setattr(settings, "AI_MODEL_SWAP_MAX_WAIT_SECONDS", max_wait)
+    onnx = tmp_path / "pa3.onnx"
+    onnx.write_bytes(b"onnx-pa3")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    created = []
+
+    def _factory(path, pipe, policies, imgsz=None):
+        det = _TrackingFakeDetector(path, policies=policies, imgsz=imgsz)
+        created.append(det)
+        return det
+
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
+    pipe = _policy_pipeline()
+    clock = [1000.0]
+    pipe._swap_now = lambda: clock[0]
+    agent, mqtt = _agent({}, pipe)
+    frame = np.full((480, 640, 3), 10, dtype=np.uint8)
+    t0 = _ts(14)
+    return pipe, agent, mqtt, created, sha, onnx, clock, frame, t0
+
+
+def test_pa3_swap_deferred_while_tracks_remain_then_applied_when_empty(monkeypatch, tmp_path, _motion_settings):
+    pipe, agent, mqtt, created, sha, onnx, clock, frame, t0 = _pa3_setup(monkeypatch, tmp_path, 120)
+    old = pipe.human_detector
+    old.detect_and_track = MagicMock(return_value=[(1, PERSON)])
+    pipe.process_frame(frame, current_time=t0)                              # khung YOLO: còn 1 người
+    agent._handle_system_config({"ai_profile_version": 60, "model": _uploaded_spec(sha)})
+    assert len(created) == 1
+    # Pipeline tạo trong lúc đang chờ: nhận model mới ngay (nghiệp vụ #7)
+    assert model_switcher.active_detector_kwargs()["model_path"] == str(onnx)
+
+    pipe.process_frame(frame, current_time=t0 + 0.3)                        # còn người -> hoãn
+    assert pipe.human_detector is old and pipe._pending_detector is created[0]
+    assert ai_profile.get_model_info()["sha256"] != sha                     # heartbeat vẫn báo sha cũ
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] != sha
+
+    # Người đi, còn vật thể LOG_ONLY / ALERT: vẫn hoãn
+    old.detect_and_track = MagicMock(return_value=[])
+    old.last_objects = [DetectedObject("dog", "LOG_ONLY", 4, DOG)]
+    pipe.process_frame(frame, current_time=t0 + 0.6)
+    pipe.process_frame(frame, current_time=t0 + 0.9)
+    assert pipe.human_detector is old
+
+    # Khung YOLO không còn track nào -> khung kế thay
+    old.last_objects = []
+    pipe.process_frame(frame, current_time=t0 + 1.2)                        # đo được 0 track
+    assert pipe.human_detector is old
+    pipe.process_frame(frame, current_time=t0 + 1.5)
+    assert pipe.human_detector is created[0] and created[0].reset_calls == 1 and created[0].track_calls == 1
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha     # heartbeat ngay khi thay thật
+
+
+def test_pa3_forced_swap_after_max_wait_logs_warning(monkeypatch, tmp_path, _motion_settings, caplog):
+    pipe, agent, mqtt, created, sha, onnx, clock, frame, t0 = _pa3_setup(monkeypatch, tmp_path, 5)
+    old = pipe.human_detector
+    old.detect_and_track = MagicMock(return_value=[(1, PERSON), (2, BoundingBox(400, 150, 460, 400, confidence=0.8))])
+    pipe.process_frame(frame, current_time=t0)
+    agent._handle_system_config({"ai_profile_version": 61, "model": _uploaded_spec(sha)})
+    clock[0] += 4.9
+    pipe.process_frame(frame, current_time=t0 + 4.9)
+    assert pipe.human_detector is old
+    clock[0] += 0.2                                                         # 5.1 s từ lúc nhận yêu cầu
+    with caplog.at_level("WARNING"):
+        pipe.process_frame(frame, current_time=t0 + 5.1)
+    assert pipe.human_detector is created[0]
+    warn = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "Ép thay model" in r.getMessage()]
+    assert len(warn) == 1 and "CAM-G4-CLS" in warn[0] and "còn 2 track" in warn[0]
+    assert ai_profile.get_model_info()["sha256"] == sha
+
+
+def test_pa3_zero_wait_swaps_immediately_even_with_people(monkeypatch, tmp_path, _motion_settings):
+    pipe, agent, mqtt, created, sha, onnx, clock, frame, t0 = _pa3_setup(monkeypatch, tmp_path, 0)
+    pipe.human_detector.detect_and_track = MagicMock(return_value=[(1, PERSON)])
+    pipe.process_frame(frame, current_time=t0)
+    agent._handle_system_config({"ai_profile_version": 62, "model": _uploaded_spec(sha)})
+    pipe.process_frame(frame, current_time=t0 + 0.3)
+    assert pipe.human_detector is created[0]
+
+
+def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):
+    import asyncio
+    import src.main as main
+    from fastapi import HTTPException
+    monkeypatch.setattr(settings, "AI_MODEL_SWAP_MAX_WAIT_SECONDS", 120.0)
+    agent, _ = _agent({}, _bare_pipeline(_FakeDetector("yolo26n.pt")))
+    agent._handle_system_config({"ai_profile_version": 70, "model_swap_max_wait_seconds": 0})
+    assert settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS == 0.0 and ai_profile.get_apply_error() is None
+    agent._handle_system_config({"ai_profile_version": 71, "model_swap_max_wait_seconds": -1})
+    assert ai_profile.get_apply_error().startswith("model_swap_max_wait_seconds:")
+    monkeypatch.setattr(main, "default_pipeline", _bare_pipeline(_FakeDetector("yolo26n.pt")))
+    monkeypatch.setattr(main, "edge_agent", None)
+    asyncio.run(main.update_ai_runtime_config(main.AIRuntimeConfigRequest(
+        ai_profile_version=72, model_swap_max_wait_seconds=45)))
+    assert settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS == 45.0
 
 
 # ----------------------------------------------------------------------
@@ -972,9 +1082,9 @@ def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
         ai_profile_version=21, face_match_threshold=0.55, model=_uploaded_spec(sha, {"dog": "LOG_ONLY"}))))
     assert res["success"] is True and res["ai_profile_version"] == 21
     assert ai_profile.get_running_profile_version() == 21 and ai_profile.get_apply_error() is None
-    assert ai_profile.get_model_info()["sha256"] == sha
     pipe._apply_pending_detector_swap()
     assert pipe.human_detector.model_path == str(onnx)
+    assert ai_profile.get_model_info()["sha256"] == sha
 
     # Khối model sai: 400, version không tăng, khoá khác không áp
     with pytest.raises(HTTPException) as exc:

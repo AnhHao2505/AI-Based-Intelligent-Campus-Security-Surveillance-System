@@ -565,6 +565,8 @@ class AIRuntimeConfigRequest(BaseModel):
     ai_profile_version: Optional[Any] = None
     # G4 P2+P3: khối model (Backend gửi trong mọi lần cấu hình); Any để khối sai đi tới validate_system_config như MQTT
     model: Optional[Any] = None
+    # G4 PA3: chờ khung trống người trước khi thay model (AI_MODEL_SWAP_MAX_WAIT_SECONDS)
+    model_swap_max_wait_seconds: Optional[float] = None
 
 @app.post("/api/v1/system-config/ai-runtime", dependencies=[Depends(require_service_key)])
 async def update_ai_runtime_config(req: AIRuntimeConfigRequest):

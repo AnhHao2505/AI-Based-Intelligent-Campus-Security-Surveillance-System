@@ -99,6 +99,10 @@ class VideoPipeline:
         # model_switcher: commit đổi model chạy xen giữa có thể giao detector mới ngay.
         self._detector_swap_lock = threading.Lock()
         self._pending_detector: Optional[Any] = None
+        # G4 PA3: lúc nhận yêu cầu thay (đồng hồ monotonic), hàm báo đã thay, số phát hiện khác IGNORE ở khung YOLO gần nhất
+        self._pending_requested_at: Optional[float] = None
+        self._pending_on_swapped: Optional[Any] = None
+        self._last_yolo_track_count: Optional[int] = None
         # G4 P3: pipeline tạo sau khi đã đổi model dùng model đang có hiệu lực (ONNX tải lên) + chính sách lớp
         from .model_switcher import active_detector_kwargs
         active_kwargs = active_detector_kwargs(self)
@@ -1076,18 +1080,58 @@ class VideoPipeline:
     # ------------------------------------------------------------------
     # G4 P3: đổi model giữa 2 frame + chính sách lớp khác person
     # ------------------------------------------------------------------
-    def request_detector_swap(self, detector: Any) -> None:
-        """Giao detector mới (đã nạp + chạy thử ở luồng nền). Thay thật ở đầu frame kế tiếp."""
+    def request_detector_swap(self, detector: Any, on_swapped: Optional[Any] = None) -> None:
+        """
+        Giao detector mới (đã nạp + chạy thử ở luồng nền). Thay thật ở đầu một frame khi _swap_ready (G4 PA3).
+        on_swapped: gọi sau khi thay thật (model_switcher ghi model vào heartbeat khi mọi pipeline đã thay).
+        """
         with self._detector_swap_lock:
+            if self._pending_detector is None or getattr(self, "_pending_requested_at", None) is None:
+                self._pending_requested_at = self._swap_now()   # yêu cầu chồng yêu cầu: giữ mốc chờ đầu tiên
             self._pending_detector = detector
+            self._pending_on_swapped = on_swapped
+
+    def _swap_now(self) -> float:
+        return time.monotonic()
+
+    def _swap_ready(self) -> bool:
+        """
+        G4 PA3: chỉ thay model khi (a) camera đang ngủ theo lịch (khung không chạy YOLO), hoặc (b) khung YOLO gần nhất
+        không còn phát hiện nào thuộc lớp khác IGNORE (person, LOG_ONLY, ALERT), hoặc (c) đã chờ đủ
+        AI_MODEL_SWAP_MAX_WAIT_SECONDS từ lúc nhận yêu cầu (ép thay, WARNING). Giá trị 0 = thay ngay.
+        """
+        max_wait = float(settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS)
+        if max_wait <= 0:
+            return True
+        # (a) camera đang ngủ: _apply_schedule đã đặt cờ ở frame trước, frame này cũng không chạy YOLO
+        if getattr(self, "_is_daytime_sleeping", False):
+            return True
+        # (b) không còn track nào cần giữ ID (chưa chạy YOLO lần nào = không có track)
+        remaining = getattr(self, "_last_yolo_track_count", None) or 0
+        if remaining == 0:
+            return True
+        # (c) quá thời gian chờ: ép thay
+        requested_at = getattr(self, "_pending_requested_at", None)
+        if requested_at is not None and (self._swap_now() - requested_at) >= max_wait:
+            logger.warning(
+                f"⚠️ [VideoPipeline:{self.camera_code}] Ép thay model YOLO sau {max_wait:g}s chờ khung trống người: "
+                f"còn {remaining} track (person / LOG_ONLY / ALERT) sẽ mất ID"
+            )
+            return True
+        return False
 
     def _apply_pending_detector_swap(self) -> None:
         if getattr(self, "_pending_detector", None) is None:
+            return
+        if not self._swap_ready():
             return
         with self._detector_swap_lock:
             new_detector, self._pending_detector = self._pending_detector, None
             if new_detector is None:
                 return
+            on_swapped, self._pending_on_swapped = getattr(self, "_pending_on_swapped", None), None
+            self._pending_requested_at = None
+            self._last_yolo_track_count = None
             old_detector = self.human_detector
             # Ngưỡng có thể đã đổi qua cấu hình runtime trong lúc nạp model mới
             old_conf = getattr(old_detector, "conf_threshold", None)
@@ -1105,6 +1149,11 @@ class VideoPipeline:
             f"🔁 [VideoPipeline:{self.camera_code}] Đã thay model YOLO ({getattr(new_detector, 'model_path', '?')}); "
             "ByteTrack tracker reset, track ID mới bắt đầu từ frame này"
         )
+        if on_swapped is not None:
+            try:
+                on_swapped()
+            except Exception as err:
+                logger.warning(f"⚠️ [VideoPipeline:{self.camera_code}] Lỗi báo đã thay model: {err}")
 
     def _handle_detected_objects(self, w: int, h: int) -> List[Tuple[str, BoundingBox]]:
         """
@@ -1501,6 +1550,9 @@ class VideoPipeline:
         )
         # G1 (TH4): xét huỷ / phát cảnh báo đang chờ xác nhận (người biến mất khỏi khung không làm huỷ)
         self._flush_suspicious_pending(current_time, detected_tracks, early_alerts)
+        # G4 PA3: số phát hiện khác IGNORE ở khung YOLO vừa chạy (điều kiện (b) để thay model ở khung trống người)
+        _objs = getattr(self.human_detector, "last_objects", None)
+        self._last_yolo_track_count = len(detected_tracks) + (len(_objs) if isinstance(_objs, list) else 0)
         # G4 P3: lớp khác person ở khung YOLO vừa chạy: LOG_ONLY -> log; ALERT trong ROI -> cảnh báo riêng từng lớp
         # (không theo công tắc chuyển động lạ của camera, không bị nén khi có người ở gần)
         self._update_object_alerts(self._handle_detected_objects(w, h), current_time, frame, early_alerts)

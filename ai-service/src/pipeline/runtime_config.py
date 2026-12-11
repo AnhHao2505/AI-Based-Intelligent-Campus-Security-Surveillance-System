@@ -87,6 +87,8 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "tailgating_reappear_radius_ratio": ("AI_TAILGATING_REAPPEAR_RADIUS_RATIO", None),
     "tailgating_cooldown_seconds": ("AI_TAILGATING_COOLDOWN_SECONDS", None),
     "tailgating_gap_tolerance_seconds": ("AI_TAILGATING_GAP_TOLERANCE_SECONDS", None),
+    # G4 PA3: chờ khung trống người trước khi thay model (VideoPipeline đọc thẳng settings mỗi frame); 0 = thay ngay
+    "model_swap_max_wait_seconds": ("AI_MODEL_SWAP_MAX_WAIT_SECONDS", None),
 }
 
 
@@ -115,6 +117,7 @@ _ZERO_ALLOWED_KEYS = frozenset({
     "incident_start_delay_seconds",
     "incident_no_detection_timeout_seconds",
     "identity_hold_seconds",
+    "model_swap_max_wait_seconds",
 })
 
 

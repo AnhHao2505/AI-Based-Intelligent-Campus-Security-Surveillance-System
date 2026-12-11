@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     MODEL_VALIDATE_TIMEOUT_SECONDS: float = Field(default=120.0, validation_alias="MODEL_VALIDATE_TIMEOUT_SECONDS")
     # Chặn file tải về quá lớn (MB) để không làm đầy đĩa edge
     MODEL_MAX_DOWNLOAD_MB: int = Field(default=500, validation_alias="MODEL_MAX_DOWNLOAD_MB")
+    # G4 PA3: chờ tối đa (giây) một khung không còn track (person / LOG_ONLY / ALERT) rồi mới thay model; quá thì ép thay.
+    # 0 = thay ngay ở frame kế. Backend gửi qua config/system (khoá model_swap_max_wait_seconds, AI_CONFIG)
+    AI_MODEL_SWAP_MAX_WAIT_SECONDS: float = Field(default=120.0, validation_alias="AI_MODEL_SWAP_MAX_WAIT_SECONDS")
     MODEL_SCRFD_PATH: str = Field(
         default=os.path.join(AI_SERVICE_DIR, "models", "scrfd_2.5g_bnkps.onnx"),
         validation_alias="MODEL_SCRFD_PATH"

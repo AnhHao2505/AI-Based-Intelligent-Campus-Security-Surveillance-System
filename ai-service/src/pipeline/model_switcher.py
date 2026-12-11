@@ -47,6 +47,43 @@ _active: Dict[str, Any] = {"source": SOURCE_BUILT_IN, "sha256": None, "path": No
 # detector mới; pipeline tạo trong lúc đổi model (chưa có trong danh sách prepare) được nạp bù ở commit.
 _generation = 0
 _registry: "weakref.WeakSet[Any]" = weakref.WeakSet()
+# G4 PA3: pipeline đã được giao model của lần commit gần nhất nhưng chưa thay thật (chờ khung trống người).
+# Heartbeat chỉ báo model mới khi tập này rỗng. "commit" giữ chỗ trong lúc commit còn đang giao detector.
+_waiting: Dict[str, Any] = {"generation": 0, "remaining": set(), "path": None}
+_report_listener: Optional[Callable[[], None]] = None
+
+
+def set_model_report_listener(listener: Optional[Callable[[], None]]) -> None:
+    """EdgeMqttAgent đăng ký: gửi heartbeat ngay khi model mới đã chạy thật trên mọi pipeline."""
+    global _report_listener
+    _report_listener = listener
+
+
+def _report_model(path: str) -> None:
+    try:
+        ai_profile.register_model(path)
+    except Exception as err:
+        logger.warning(f"⚠️ [ModelSwitcher] Không ghi được thông tin model cho heartbeat: {err}")
+        return
+    listener = _report_listener
+    if listener is not None:
+        try:
+            listener()
+        except Exception as err:
+            logger.warning(f"⚠️ [ModelSwitcher] Không gửi được heartbeat sau khi thay model: {err}")
+
+
+def _waiting_done(generation: int, token: Any) -> None:
+    """Một pipeline đã thay thật (hoặc commit giao xong): hết chờ thì ghi model vào heartbeat."""
+    with _state_lock:
+        if _waiting["generation"] != generation:
+            return   # đã có lần đổi model mới hơn
+        _waiting["remaining"].discard(token)
+        if _waiting["remaining"] or _waiting["path"] is None:
+            return
+        path, _waiting["path"] = _waiting["path"], None
+    logger.info(f"📡 [ModelSwitcher] Mọi pipeline đã chạy model mới, báo heartbeat: {path}")
+    _report_model(path)
 
 
 def _norm_policies(raw: Any, strict: bool = True) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
@@ -166,6 +203,8 @@ def reset_for_tests() -> None:
                         "imgsz": None})
         _generation = 0
         _registry.clear()
+        _waiting.update({"generation": 0, "remaining": set(), "path": None})
+    set_model_report_listener(None)
 
 
 def _default_detector_factory(model_path: str, pipeline: Any, class_policies: Dict[str, str],
@@ -195,7 +234,11 @@ def _warmup(detector: Any) -> None:
 def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
     """Giao detector cho pipeline. Chỉ VideoPipeline._apply_pending_detector_swap gán human_detector (một điểm thay)."""
     pipeline._model_generation = generation
-    pipeline.request_detector_swap(detector)
+    token = id(pipeline)
+    with _state_lock:
+        if _waiting["generation"] == generation:
+            _waiting["remaining"].add(token)
+    pipeline.request_detector_swap(detector, on_swapped=lambda: _waiting_done(generation, token))
 
 
 def _unique_pipelines(pipelines: Iterable[Any]) -> List[Any]:
@@ -297,10 +340,9 @@ def prepare(
             # Pipeline tạo sau prepare nhưng trước commit: đang giữ model cũ, không có trong danh sách đã nạp
             late = [p for p in _registry
                     if id(p) not in prepared_ids and getattr(p, "_model_generation", generation) < generation]
-        try:
-            ai_profile.register_model(path)
-        except Exception as err:
-            logger.warning(f"⚠️ [ModelSwitcher] Không ghi được thông tin model cho heartbeat: {err}")
+            # G4 PA3: heartbeat giữ model cũ tới khi mọi pipeline được giao đã thay thật (pipeline tự hoãn tới khung
+            # trống người). Không có pipeline nào -> báo ngay khi commit giao xong.
+            _waiting.update({"generation": generation, "remaining": {"commit"}, "path": path})
         for p, det in prepared:
             _hand_over(p, det, generation)
         late_errors: List[str] = []
@@ -319,8 +361,10 @@ def prepare(
             _hand_over(p, det, generation)
         logger.info(
             f"🔁 [ModelSwitcher] Đã đổi model YOLO sang [{label}] ({spec['source']}) cho {len(prepared) + len(late)} "
-            f"pipeline ({len(late)} pipeline tạo trong lúc đổi); tracker reset ở frame kế tiếp"
+            f"pipeline ({len(late)} pipeline tạo trong lúc đổi); mỗi pipeline thay ở khung trống người "
+            f"(chờ tối đa {settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS}s), tracker reset khi thay"
         )
+        _waiting_done(generation, "commit")
         # Version vẫn đổi (các pipeline khác đã chạy model mới); camera lỗi báo qua apply_error để Backend hiện "Lỗi áp dụng"
         return "; ".join(late_errors) or None
 

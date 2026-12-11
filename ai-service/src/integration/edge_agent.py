@@ -104,6 +104,9 @@ class EdgeMqttAgent:
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="edge-mqtt-rpc")
         # G4 P2: một job model một lúc (convert dùng tới 2 CPU / 4 GB RAM trong container)
         self._model_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="edge-model-job")
+        # G4 PA3: model mới chạy thật trên mọi camera (thay ở khung trống người) -> gửi heartbeat ngay
+        from ..pipeline import model_switcher
+        model_switcher.set_model_report_listener(self._publish_status_after_apply)
         # G4: executor có 4 luồng, hai bản cấu hình hệ thống tới sát nhau không được áp xen kẽ
         self._system_config_lock = threading.Lock()
         # M4: Luồng heartbeat định kỳ
