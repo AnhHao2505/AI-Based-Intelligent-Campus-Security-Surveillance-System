@@ -200,6 +200,8 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 String.class)).containsExactly("idx_security_incidents_onsite_arrival_due", "uq_incident_dispatch_offers_pending");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_constraint WHERE conname = 'uq_incident_dispatch_offers'",
                 Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE indexname = 'idx_audit_logs_onsite_image_key'",
+                Integer.class)).isEqualTo(1);
     }
 
     // ------------------------------------------------------------------ TC-G2-01..03
@@ -585,6 +587,34 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(blocked.getResponse().getStatus()).as(body(blocked)).isEqualTo(409);
         assertThat(body(blocked)).contains("\"errorCode\":\"INCIDENT_ONSITE_REQUIRED\"");
         assertThat(dbStatus(id)).isEqualTo("CLAIMED");
+    }
+
+    @Test
+    @DisplayName("Job dọn file mồ côi: ảnh xác nhận của lượt đã release (sự cố không còn key, audit CONFIRM_ON_SITE còn) không bị xoá; object không ai tham chiếu thì bị xoá")
+    void orphanSweep_keepsImageOfReleasedRound() throws Exception {
+        org.mockito.Mockito.reset(auditService); // audit thật: nguồn tham chiếu duy nhất còn lại sau release
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User a = guard("P");
+        SecurityIncident incident = claimedG2(camera, a, true);
+        MvcResult arrived = onSite(incident.getId(), a, JPEG, "TOO_FAR");
+        assertThat(arrived.getResponse().getStatus()).as(body(arrived)).isEqualTo(200);
+        String imageKey = jdbc.queryForObject("SELECT on_site_manual_image_key FROM security_incidents WHERE id = ?",
+                String.class, incident.getId());
+        MvcResult released = mockMvc.perform(post("/api/incidents/" + incident.getId() + "/release")
+                .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(a))).andReturn();
+        assertThat(released.getResponse().getStatus()).as(body(released)).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_incidents WHERE on_site_manual_image_key = ?",
+                Integer.class, imageKey)).isZero();
+
+        String orphanKey = "2026-12-12/" + camera.getCameraCode() + "/ORPHAN_" + suffix + ".jpg";
+        OffsetDateTime old = OffsetDateTime.now().minusDays(400);
+        List<io.minio.Result<io.minio.messages.Item>> objects = List.of(listed(imageKey, old), listed(orphanKey, old));
+        when(minioStorageService.listObjects(EVIDENCE_BUCKET, "", true)).thenReturn(objects);
+
+        recordingRetentionService.purge(OffsetDateTime.now());
+
+        verify(minioClient, org.mockito.Mockito.never()).removeObject(argThat(args -> imageKey.equals(args.object())));
+        verify(minioClient).removeObject(argThat(args -> orphanKey.equals(args.object())));
     }
 
     // ------------------------------------------------------------------ E1: quá hạn đến nơi, mỗi lượt nhận một lần

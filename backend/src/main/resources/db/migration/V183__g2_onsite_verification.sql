@@ -23,6 +23,8 @@
 --   6. (G2-B, gộp từ V186) trả lại sự cố (release): một lượt phân phối mới được mời lại cùng bảo vệ -> bỏ UNIQUE
 --      (incident_id, guard_id) của incident_dispatch_offers, thay bằng UNIQUE một phần chỉ cho lời mời còn chờ
 --      (response IS NULL): mỗi bảo vệ vẫn có tối đa một lời mời đang chờ cho mỗi sự cố. Audit SECURITY_INCIDENT / REVOKE.
+--   7. Index biểu thức trên audit_logs (CONFIRM_ON_SITE) theo new_value.onSiteManualImageKey: job dọn file mồ côi giữ ảnh
+--      xác nhận của lượt đã release (sự cố không còn key, audit vẫn còn).
 -- ============================================================================
 ALTER TABLE security_incidents
     ADD COLUMN IF NOT EXISTS requires_on_site         BOOLEAN      NOT NULL DEFAULT false,
@@ -90,3 +92,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_incident_dispatch_offers_pending
 INSERT INTO audit_event_types (target_type, action, module, description) VALUES
     ('SECURITY_INCIDENT', 'REVOKE', 'INCIDENT', 'Bảo vệ trả lại sự cố đang tiếp nhận')
 ON CONFLICT (target_type, action) DO NOTHING;
+
+-- 7. Job dọn file mồ côi tra ảnh xác nhận theo audit CONFIRM_ON_SITE
+CREATE INDEX IF NOT EXISTS idx_audit_logs_onsite_image_key
+    ON audit_logs ((new_value ->> 'onSiteManualImageKey'))
+    WHERE target_type = 'SECURITY_INCIDENT' AND action = 'CONFIRM_ON_SITE';

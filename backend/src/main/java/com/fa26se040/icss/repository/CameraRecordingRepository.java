@@ -84,8 +84,12 @@ public interface CameraRecordingRepository extends JpaRepository<CameraRecording
     /**
      * G2 (V183): ảnh xác nhận đến nơi (security_incidents.on_site_manual_image_key) và ảnh sự kiện gắn sự cố
      * (incident_related_events.snapshot_key) lưu đúng object key trong bucket bằng chứng -> so khớp tuyệt đối.
+     * Release xoá on_site_manual_image_key khỏi sự cố, nhưng audit CONFIRM_ON_SITE (nguồn của dashboard) vẫn giữ key trong
+     * new_value.onSiteManualImageKey -> ảnh xác nhận của lượt đã release vẫn được giữ.
      */
     @Query(value = "SELECT EXISTS (SELECT 1 FROM security_incidents WHERE on_site_manual_image_key = :key) "
-            + "OR EXISTS (SELECT 1 FROM incident_related_events WHERE snapshot_key = :key)", nativeQuery = true)
+            + "OR EXISTS (SELECT 1 FROM incident_related_events WHERE snapshot_key = :key) "
+            + "OR EXISTS (SELECT 1 FROM audit_logs WHERE target_type = 'SECURITY_INCIDENT' AND action = 'CONFIRM_ON_SITE' "
+            + "AND new_value ->> 'onSiteManualImageKey' = :key)", nativeQuery = true)
     boolean existsOnSiteImageReference(@Param("key") String key);
 }
