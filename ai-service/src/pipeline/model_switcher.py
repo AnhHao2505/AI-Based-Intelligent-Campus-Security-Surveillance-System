@@ -53,6 +53,15 @@ _waiting: Dict[str, Any] = {"generation": 0, "remaining": set(), "path": None, "
 _report_listener: Optional[Callable[[], None]] = None
 
 
+def owns_model_report() -> bool:
+    """
+    G4 PA3: đã có lần đổi model -> chỉ switcher ghi SHA vào heartbeat (khi mọi pipeline đã thay thật).
+    Pipeline tạo sau đó không được tự ghi lúc nạp detector (HumanDetector register_info), kẻo báo SHA mới sớm.
+    """
+    with _state_lock:
+        return _generation > 0
+
+
 def set_model_report_listener(listener: Optional[Callable[[], None]]) -> None:
     """EdgeMqttAgent đăng ký: gửi heartbeat ngay khi model mới đã chạy thật trên mọi pipeline."""
     global _report_listener

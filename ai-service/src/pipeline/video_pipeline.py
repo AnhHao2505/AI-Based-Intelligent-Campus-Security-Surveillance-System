@@ -111,6 +111,9 @@ class VideoPipeline:
         detector_kwargs = {"class_policies": active_kwargs["class_policies"]} if active_kwargs.get("class_policies") else {}
         if active_kwargs.get("imgsz"):
             detector_kwargs["imgsz"] = active_kwargs["imgsz"]   # G4 E1: model tải lên
+        from .model_switcher import owns_model_report
+        if owns_model_report():
+            detector_kwargs["register_info"] = False   # G4 PA3: chỉ switcher báo SHA cho heartbeat
         self.human_detector = HumanDetector(
             model_path=yolo_path,
             conf_threshold=detector_conf,

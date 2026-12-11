@@ -1054,6 +1054,39 @@ def test_pa3_default_pipeline_swaps_immediately_and_never_holds_heartbeat(monkey
     assert default_pipe.human_detector.model_path == str(onnx)
 
 
+def test_pa3_pipeline_created_after_commit_does_not_report_sha_while_others_wait(monkeypatch, tmp_path,
+                                                                                _motion_settings):
+    """A đang chờ khung trống; B khởi tạo sau commit (nhận model mới) nhưng không tự ghi SHA vào heartbeat."""
+    pipe_a, agent, mqtt, created, sha, onnx, clock, frame, t0 = _pa3_setup(monkeypatch, tmp_path, 120)
+    pipe_a.human_detector.detect_and_track = MagicMock(return_value=[(1, PERSON)])
+    pipe_a.process_frame(frame, current_time=t0)
+    agent._handle_system_config({"ai_profile_version": 95, "model": _uploaded_spec(sha)})
+    assert pipe_a._pending_detector is not None
+
+    import src.pipeline.video_pipeline as vp
+    from src.pipeline.video_pipeline import VideoPipeline
+    built = []
+
+    def _human_detector(*a, register_info=True, **kw):
+        # Như HumanDetector thật (human_detector.py): register_info=True -> ghi SHA của file vừa nạp vào heartbeat
+        built.append(dict(kw, register_info=register_info))
+        if register_info:
+            ai_profile.register_model(kw["model_path"])
+        return MagicMock()
+
+    monkeypatch.setattr(vp, "HumanDetector", _human_detector)
+    with patch("src.core.shared_face_cache.SharedFaceCache._refresh_cache_via_api", return_value=False):
+        pipe_b = VideoPipeline(camera_code="CAM-G4-B")
+    assert built[0]["model_path"] == str(onnx) and built[0]["register_info"] is False
+    agent.publish_status("ONLINE")
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] != sha     # A còn chờ -> vẫn SHA cũ
+    pipe_a.human_detector.detect_and_track = MagicMock(return_value=[])
+    pipe_a.process_frame(frame, current_time=t0 + 0.3)
+    pipe_a.process_frame(frame, current_time=t0 + 0.6)
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha     # A thay xong -> SHA mới
+    pipe_b.stop()
+
+
 def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):
     import asyncio
     import src.main as main
