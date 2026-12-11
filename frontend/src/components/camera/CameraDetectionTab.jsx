@@ -201,21 +201,30 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 			<section className="cdt-section">
 				<h4 className="cdt-section__title">Loại cảnh báo</h4>
 				<ul className="cdt-list">
-					{ALERT_TOGGLES.map((t) => (
-						<li key={t.key} className="cdt-row">
-							<span className="cdt-row__text">
-								<strong>{t.label}</strong>
-								<code>{t.code}</code>
-								<small>{t.hint}</small>
-							</span>
-							<Toggle
-								label={t.label}
-								checked={form[t.key]}
-								disabled={readOnly}
-								onChange={(v) => set(t.key, v)}
-							/>
-						</li>
-					))}
+					{ALERT_TOGGLES.map((t) => {
+						const needsNight = t.key === "intrusionAlertEnabled" && !form.nightEnabled;
+						return (
+							<li key={t.key} className={`cdt-row ${needsNight ? "cdt-row--muted" : ""}`}>
+								<span className="cdt-row__text">
+									<span className="cdt-row__title-line">
+										<strong>{t.label}</strong>
+										{needsNight && (
+											<span className="cdt-row__dep-badge">
+												Chỉ hiệu lực khi bật Ban đêm
+											</span>
+										)}
+									</span>
+									<small>{t.hint}</small>
+								</span>
+								<Toggle
+									label={t.label}
+									checked={form[t.key]}
+									disabled={readOnly}
+									onChange={(v) => set(t.key, v)}
+								/>
+							</li>
+						);
+					})}
 				</ul>
 			</section>
 
@@ -239,13 +248,12 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 					))}
 				</div>
 				<p className="cdt-hint">
-					Chặn: khuôn mặt bị kết luận là ảnh in thì không được nhận danh tính (xử lý như
-					người lạ). Cần model MiniFASNet trên thiết bị edge; thiếu model thì chỉ còn lớp
-					kiểm tra màu da (bắt ảnh in đen trắng).
+					Khi bật Chặn, trường hợp dùng ảnh in hoặc màn hình giả mạo khuôn mặt sẽ không
+					được nhận danh tính và bị cảnh báo như người lạ.
 				</p>
 			</section>
 
-			<div className="cdt-footer">
+			<div className={`cdt-footer ${dirty ? "cdt-footer--sticky" : ""}`}>
 				<span className="cdt-meta">
 					{server.saved && server.updatedAt
 						? `Sửa lần cuối ${new Date(server.updatedAt).toLocaleString("vi-VN")}${server.updatedByName ? ` bởi ${server.updatedByName}` : ""}`
@@ -255,7 +263,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 					<div className="form-actions">
 						<button
 							type="button"
-							className="cdt-btn-secondary"
+							className="btn-cancel-edit"
 							disabled={!dirty || saving}
 							onClick={() => setForm(pick(server))}
 						>

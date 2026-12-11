@@ -10,12 +10,14 @@ import {
 	CheckCircle2,
 	AlertCircle,
 	ShieldCheck,
+	ScanFace,
 } from "lucide-react";
 import { getLevelConfig } from "../../utils/areaHelpers";
 import { formatLocation } from "../../utils/formatLocation";
 import {
 	resolveCameraTypeConfig,
 } from "../../utils/campusCameraHelpers";
+import { fetchDetectionSettings } from "../../services/cameraService";
 
 export default function CameraGeneralTab({
 	camera,
@@ -33,9 +35,11 @@ export default function CameraGeneralTab({
 	onEditingChange = null,
 	onCancelEdit = null,
 	hasUpdatedPinInEdit = false,
+	onNavigateTab = null,
 }) {
 	const navigate = useNavigate();
 	const [internalIsEditing, setInternalIsEditing] = useState(false);
+	const [detectionSummary, setDetectionSummary] = useState(null);
 
 	const isEditing =
 		controlledIsEditing !== undefined ? controlledIsEditing : internalIsEditing;
@@ -52,6 +56,24 @@ export default function CameraGeneralTab({
 	// Tự động trở về Read Mode khi đổi sang camera khác
 	useEffect(() => {
 		setInternalIsEditing(false);
+	}, [camera?.id]);
+
+	useEffect(() => {
+		let cancelled = false;
+		if (!camera?.id) {
+			setDetectionSummary(null);
+			return undefined;
+		}
+		fetchDetectionSettings(camera.id)
+			.then((data) => {
+				if (!cancelled) setDetectionSummary(data || null);
+			})
+			.catch(() => {
+				if (!cancelled) setDetectionSummary(null);
+			});
+		return () => {
+			cancelled = true;
+		};
 	}, [camera?.id]);
 
 	const activeCameraType =
@@ -122,6 +144,51 @@ export default function CameraGeneralTab({
 		resolvedFloorLabel,
 	);
 
+	const detectionScheduleText = useMemo(() => {
+		if (!detectionSummary) return null;
+		const {
+			dayEnabled,
+			nightEnabled,
+			unknownAlertEnabled,
+			unauthorizedAlertEnabled,
+			intrusionAlertEnabled,
+			suspiciousMotionEnabled,
+		} = detectionSummary;
+		const period =
+			dayEnabled && nightEnabled
+				? "Ban ngày + Ban đêm"
+				: dayEnabled
+					? "Chỉ ban ngày"
+					: nightEnabled
+						? "Chỉ ban đêm"
+						: "Chưa bật khung giờ";
+		const enabledAlerts = [
+			unknownAlertEnabled,
+			unauthorizedAlertEnabled,
+			intrusionAlertEnabled,
+			suspiciousMotionEnabled,
+		].filter(Boolean).length;
+		return `${period} · ${enabledAlerts}/4 cảnh báo`;
+	}, [detectionSummary]);
+
+	const renderPinBadge = () => {
+		if (!onPickLocationOnMap && !mapPlacement) return null;
+		if (mapPlacement) {
+			return (
+				<span className="cam-general-read__pin-pill cam-general-read__pin-pill--ok">
+					<CheckCircle2 size={12} />
+					<span>Đã ghim 2D</span>
+				</span>
+			);
+		}
+		return (
+			<span className="cam-general-read__pin-pill cam-general-read__pin-pill--warn">
+				<AlertCircle size={12} />
+				<span>Chưa ghim 2D</span>
+			</span>
+		);
+	};
+
 	const handleStartEdit = () => {
 		setEditing(true);
 	};
@@ -176,7 +243,7 @@ export default function CameraGeneralTab({
 							onClick={handleStartEdit}
 						>
 							<Pencil size={13} />
-							<span>Chỉnh sửa</span>
+							<span>Đổi vị trí</span>
 						</button>
 					)}
 				</div>
@@ -192,14 +259,33 @@ export default function CameraGeneralTab({
 					</div>
 
 					<div className="cam-general-read__item">
-						<span className="cam-general-read__label">Chế độ AI</span>
+						<span className="cam-general-read__label">Phạm vi giám sát</span>
 						<div className="cam-general-read__value-row">
 							<span
 								className={`cam-type-badge cam-type-badge--${activeCameraType.toLowerCase()}`}
 							>
 								<ShieldCheck size={13} />
-								<span>{typeConfig.badgeLabel}</span>
+								<span>{typeConfig.label}</span>
 							</span>
+						</div>
+					</div>
+
+					<div className="cam-general-read__item">
+						<span className="cam-general-read__label">Trạng thái phát hiện AI</span>
+						<div className="cam-general-read__value-row cam-general-read__value-row--between">
+							<span className="cam-general-read__subtext">
+								{detectionScheduleText || "Đang đọc cấu hình..."}
+							</span>
+							{onNavigateTab && (
+								<button
+									type="button"
+									className="cam-general-read__link-btn"
+									onClick={() => onNavigateTab("detection")}
+								>
+									<ScanFace size={12} />
+									<span>Sửa ở Cài đặt phát hiện</span>
+								</button>
+							)}
 						</div>
 					</div>
 
@@ -213,6 +299,7 @@ export default function CameraGeneralTab({
 									<span className="cam-general-read__value-primary">
 										Hành lang chung
 									</span>
+									{renderPinBadge()}
 								</div>
 								{areaLocationSubtitle && (
 									<span className="cam-general-read__subtext">
@@ -233,6 +320,7 @@ export default function CameraGeneralTab({
 											{selectedLevelCfg.badgeLabel || selectedLevelCfg.name}
 										</span>
 									)}
+									{renderPinBadge()}
 								</div>
 								{areaLocationSubtitle && (
 									<span className="cam-general-read__subtext">
@@ -251,36 +339,14 @@ export default function CameraGeneralTab({
 								)}
 							</div>
 						) : (
-							<span className="cam-general-read__subtext">
-								Chưa gán khu vực
-							</span>
+							<div className="cam-general-read__area-main">
+								<span className="cam-general-read__subtext">
+									Chưa gán khu vực
+								</span>
+								{renderPinBadge()}
+							</div>
 						)}
 					</div>
-
-					{(onPickLocationOnMap || mapPlacement) && (
-						<div className="cam-general-read__item">
-							<span className="cam-general-read__label">
-								Vị trí trên bản đồ 2D
-							</span>
-							{mapPlacement ? (
-								<div className="cam-general-read__pin-status cam-general-read__pin-status--ok">
-									<CheckCircle2 size={14} />
-									<span>
-										Đã ghim vị trí (
-										{areaLocationSubtitle ||
-											mapPlacement.building ||
-											"Khuôn viên"}
-										)
-									</span>
-								</div>
-							) : (
-								<div className="cam-general-read__pin-status cam-general-read__pin-status--warn">
-									<AlertCircle size={14} />
-									<span>Chưa ghim trên bản đồ</span>
-								</div>
-							)}
-						</div>
-					)}
 				</div>
 			</div>
 		);
@@ -294,28 +360,8 @@ export default function CameraGeneralTab({
 		>
 			<div className="cam-general-edit__top">
 				<span className="cam-general-read__section-title">
-					Chỉnh sửa vị trí
+					Đổi vị trí camera
 				</span>
-			</div>
-
-			<div className="cam-edit-summary-grid">
-				<div className="cam-edit-summary-cell">
-					<span className="cam-edit-summary-cell__label">Mã camera</span>
-					<span className="cam-general-read__code-pill">
-						{camera?.cameraCode || "—"}
-					</span>
-				</div>
-				<div className="cam-edit-summary-cell">
-					<span className="cam-edit-summary-cell__label">Chế độ AI</span>
-					<div className="cam-general-read__value-row">
-						<span
-							className={`cam-type-badge cam-type-badge--${activeCameraType.toLowerCase()}`}
-						>
-							<ShieldCheck size={13} />
-							<span>{typeConfig.badgeLabel}</span>
-						</span>
-					</div>
-				</div>
 			</div>
 
 			<div className="form-grid">
@@ -365,10 +411,7 @@ export default function CameraGeneralTab({
 						)}
 
 						{!canChangeLocationScope && isAdmin && (
-							<div
-								className="cam-map-card__hint"
-								style={{ color: "#b45309" }}
-							>
+							<div className="cam-map-card__hint cam-map-card__hint--warn">
 								Mở camera trên <strong>Bản đồ 2D</strong> để đổi khu vực hoặc loại vị trí.
 							</div>
 						)}
@@ -384,23 +427,17 @@ export default function CameraGeneralTab({
 									<span>
 										{isPickingLocationOnMap
 											? "Đang chờ chọn trên bản đồ 2D..."
-											: "Đổi vị trí trên bản đồ"}
+											: "Chọn trên bản đồ 2D"}
 									</span>
 								</button>
 
 								{requiresNewPinOnMap ? (
-									<p
-										className="cam-map-card__empty"
-										style={{ color: "#b45309", fontWeight: 500, margin: 0 }}
-									>
+									<p className="cam-map-card__empty cam-map-card__hint--warn" style={{ margin: 0 }}>
 										Cần đặt ghim mới trên bản đồ 2D trước khi lưu.
 									</p>
 								) : hasLocationScopeChanged && hasUpdatedPinInEdit ? (
-									<div
-										className="cam-map-card__hint"
-										style={{ color: "#15803d", fontWeight: 500 }}
-									>
-										Đã cập nhật ghim mới — bấm <strong>Lưu thông tin</strong> để hoàn tất.
+									<div className="cam-map-card__hint cam-map-card__hint--ok">
+										Đã cập nhật ghim mới — bấm <strong>Lưu vị trí</strong> để hoàn tất.
 									</div>
 								) : !mapPlacement ? (
 									<p className="cam-map-card__empty" style={{ margin: 0 }}>
@@ -446,7 +483,7 @@ export default function CameraGeneralTab({
 						) : (
 							<Save size={16} />
 						)}
-						<span>Lưu thông tin</span>
+						<span>Lưu vị trí</span>
 					</button>
 				</div>
 			)}

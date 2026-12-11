@@ -452,4 +452,44 @@ void main() {
       expect(tappedStep!.toFloor, 4);
     },
   );
+
+  test(
+    'Thoát map (resetNavigationSession) hoặc chuyển sang sự cố mới (focusIncident) xóa lộ trình cũ',
+    () async {
+      final p = MapProvider(
+        ApiClient(),
+        routeSettingsService: _FixedRouteSettings(RouteEtaSettings.defaults),
+        campusRepository: _DiskCampusRepository(campus),
+      );
+      await p.loadCampusMap();
+      final o = campus.withoutAlpha().graph!.nodes.firstWhere(
+        (n) => n.isOutdoor,
+      );
+      p.updateGuardLocation(LatLng(o.latitude, o.longitude));
+      await p.calculateRouteTo(destPin);
+      expect(p.currentRoute, isNotNull);
+      expect(p.selectedArea, isNotNull);
+
+      // 1. Focus sang sự cố khác phải xóa tuyến cũ
+      final otherPin = _pin(
+        building: 'Tòa Epsilon',
+        floor: 'Tầng 2',
+        lat: o.latitude,
+        lon: o.longitude,
+      );
+      p.focusIncident(otherPin);
+      expect(p.currentRoute, isNull);
+      expect(p.incidentPin, isNotNull);
+
+      // 2. Tạo lại tuyến rồi thoát bản đồ (resetNavigationSession) phải xóa sạch state
+      await p.calculateRouteTo(destPin);
+      expect(p.currentRoute, isNotNull);
+      p.resetNavigationSession(notify: false);
+      expect(p.currentRoute, isNull);
+      expect(p.selectedArea, isNull);
+      expect(p.incidentPin, isNull);
+      expect(p.incidentAreaId, isNull);
+      p.dispose();
+    },
+  );
 }
