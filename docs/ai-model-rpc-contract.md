@@ -208,8 +208,8 @@ Không đạt: dòng `.pt` → `REJECTED`.
 ### 5.2. Edge làm
 
 1. `GET /api/internal/ai-models/{model_id}/download-url` → tải file, kiểm sha256.
-2. Nạp model, đọc task, tên lớp, kích thước ảnh vào; chạy thử 1 khung để đo thời gian.
-3. Trả lời. Edge chỉ báo số liệu; việc kết luận đạt hay không là của backend.
+2. Nạp model, đọc task, tên lớp và kích thước ảnh vào. Nếu `imgsz` không vuông, edge từ chối model và trả `ERR_MODEL_LOAD`.
+3. Nếu nạp thành công, edge chạy thử 1 khung để đo thời gian rồi gửi số liệu để backend kết luận đạt hay không.
 
 ### 5.3. Reply thành công — `data`
 
@@ -309,8 +309,12 @@ Link ký tạm PUT cho bản `.onnx`, hạn `AI_MODEL_CONVERT_TIMEOUT_SECONDS`. 
   "data": { "edge_id": "edge-01", "object_key": "converted/0b6f…/5f0c….onnx", "sha256": "4ad1…", "size_bytes": 10483712 } }
 ```
 
-Phản hồi: 200 `{ "data": { "accepted": true } }`. `accepted: false` nghĩa là kết quả đã được ghi trước đó (reply MQTT
-tới trước).
+Backend trả 200 `{ "data": { "accepted": true } }` khi endpoint giành được quyền ghi kết quả, kể cả khi kết quả làm model
+chuyển sang `REJECTED`. Khi reply MQTT hoặc job quá hạn xử lý cùng correlation ID, thứ tự quyết định phản hồi:
+
+- Nếu kết quả đã được ghi trước khi endpoint đọc model, endpoint trả 409 `AI_MODEL_RPC_MISMATCH`.
+- Nếu endpoint đọc thấy model đang `CONVERTING` với đúng `correlation_id`, nhưng luồng kia giành quyền ghi trước, endpoint
+  trả 200 `{ "data": { "accepted": false } }`.
 
 | Lỗi | Khi nào |
 |---|---|
@@ -326,7 +330,7 @@ Ngoại lệ duy nhất: `ERR_RPC_UNKNOWN_ACTION` không kèm `data.edge_id` b�
 |---|---|
 | `ERR_MODEL_DOWNLOAD` | Không lấy được link / không tải được file |
 | `ERR_MODEL_SHA_MISMATCH` | sha256 file tải về khác `payload.sha256` |
-| `ERR_MODEL_LOAD` | Không nạp được model |
+| `ERR_MODEL_LOAD` | Không nạp được model hoặc `imgsz` không vuông |
 | `ERR_MODEL_CONVERT` | Export ONNX lỗi |
 | `ERR_MODEL_UPLOAD` | Không lấy được link PUT / PUT lỗi |
 | `ERR_MODEL_TIMEOUT` | Edge tự dừng vì quá `timeout_s` |
@@ -416,7 +420,7 @@ an toàn:
 
 | Tình huống của camera | Edge làm |
 |---|---|
-| Khung hiện tại không còn phát hiện nào có hành động khác `IGNORE` (theo `class_policies` của version đang chạy) | Thay model ngay ở khung đó |
+| Khung YOLO gần nhất không có phát hiện nào có hành động khác `IGNORE` (theo `class_policies` của version đang chạy) | Thay model ngay |
 | Camera đang ngủ (không xử lý khung) | Thay ngay |
 | Chờ quá `model_swap_max_wait_seconds` mà vẫn chưa có khung như trên | Ép thay ngay |
 | `model_swap_max_wait_seconds = 0` | Thay ngay, không chờ |

@@ -12,12 +12,16 @@ import com.fa26se040.icss.exception.AiProfileException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -43,6 +47,20 @@ class AiModelRulesTest {
         p.put("class_name", cls);
         p.put("action", action);
         return p;
+    }
+
+    @Test
+    void rpcContractDocumentsEdgeAndCallbackBehavior() throws IOException {
+        String contract = Files.readString(Path.of("..", "docs", "ai-model-rpc-contract.md")).replaceAll("\\s+", " ");
+        assertAll(
+                () -> assertTrue(contract.contains("`imgsz` không vuông, edge từ chối model và trả `ERR_MODEL_LOAD`"),
+                        "§5.2 nêu mã lỗi edge trả khi imgsz không vuông"),
+                () -> assertTrue(contract.contains("trước khi endpoint đọc model, endpoint trả 409 `AI_MODEL_RPC_MISMATCH`"),
+                        "§6.3 nêu phản hồi khi kết quả đã được ghi trước lúc đọc model"),
+                () -> assertTrue(contract.contains("luồng kia giành quyền ghi trước, endpoint trả 200 `{ \"data\": { \"accepted\": false } }`"),
+                        "§6.3 nêu phản hồi khi endpoint đọc được lệnh nhưng thua quyền ghi"),
+                () -> assertTrue(contract.contains("| Khung YOLO gần nhất không có phát hiện"),
+                        "§8.1 nêu khung dùng để quyết định đổi model"));
     }
 
     @Test
