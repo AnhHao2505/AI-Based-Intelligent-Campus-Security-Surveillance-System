@@ -336,6 +336,55 @@ public class IncidentEscalationJob implements SchedulingConfigurer {
         return label != null ? label.getDescription() : eventType;
     }
 
+    /** G2: called while the on-site job holds the incident row. The deadline is measured by that job from claim. */
+    boolean escalateOverdueArrival(SecurityIncident incident, OffsetDateTime now) {
+        UUID id = incident.getId();
+        List<User> fms = userRepository.findActiveUsersByRole(Role.FACILITY_MANAGER);
+        if (fms.isEmpty()) {
+            List<User> admins = userRepository.findActiveUsersByRole(Role.ADMIN);
+            if (!admins.isEmpty() && escalationRepository.markOnSiteNoFmNotifiedOnce(id, now) == 1) {
+                inAppNotificationService.createForUsersInTransaction(admins, NotificationType.INCIDENT_ESCALATION_NO_FM,
+                        "Không có Quản lý CSVC nhận leo thang sự cố",
+                        "Bảo vệ chưa đến nơi xử lý sự cố " + id + " tại " + resolveLocationName(incident)
+                                + ". Hệ thống sẽ báo Quản lý CSVC khi có tài khoản đang hoạt động.",
+                        id, REF_TYPE_SECURITY_INCIDENT);
+            }
+            return false;
+        }
+        if (escalationRepository.markOnSiteEscalatedOnce(id, now, fms.size()) != 1) {
+            return false;
+        }
+
+        String areaName = resolveLocationName(incident);
+        long elapsedMinutes = Duration.between(incident.getClaimedAt(), now).toMinutes();
+        if (!inAppNotificationService.existsByReferenceIdAndType(id, NotificationType.INCIDENT_ESCALATED)) {
+            inAppNotificationService.createForUsersInTransaction(fms, NotificationType.INCIDENT_ESCALATED,
+                    "Bảo vệ chưa đến nơi xử lý sự cố",
+                    "Bảo vệ chưa được ghi nhận đến nơi xử lý sự cố \"" + eventTypeLabel(incident.getEventType())
+                            + "\" tại " + areaName + " (" + incident.getBuilding() + ") sau " + elapsedMinutes
+                            + " phút kể từ khi tiếp nhận. Vui lòng liên hệ trực tiếp bảo vệ.",
+                    id, REF_TYPE_SECURITY_INCIDENT);
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("incidentId", id);
+        payload.put("areaName", areaName);
+        payload.put("building", incident.getBuilding());
+        payload.put("eventType", incident.getEventType());
+        payload.put("createdAt", incident.getCreatedAt());
+        payload.put("claimedAt", incident.getClaimedAt());
+        payload.put("minutesElapsed", elapsedMinutes);
+        payload.put("reason", "ONSITE_ARRIVAL_OVERDUE");
+        IncidentDispatchService.runAfterCommit(() -> {
+            try {
+                messagingTemplate.convertAndSend(FM_TOPIC, payload);
+            } catch (Exception ex) {
+                log.warn("[INCIDENT-ESCALATION] incident={}: không gửi được thông báo đến nơi quá hạn", id, ex);
+            }
+        });
+        return true;
+    }
+
     /** IncidentStatus -> close_reason: CLAIMED / RESOLVED_VERIFIED -> RESOLVED / RESOLVED_DISMISSED -> DISMISSED. */
     static EscalationCloseReason closeReasonOf(IncidentStatus status) {
         return switch (status) {

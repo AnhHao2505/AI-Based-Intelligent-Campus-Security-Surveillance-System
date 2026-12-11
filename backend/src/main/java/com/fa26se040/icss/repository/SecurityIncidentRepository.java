@@ -90,6 +90,21 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                 }
         }
 
+        @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT i FROM SecurityIncident i WHERE i.id = :id")
+        Optional<SecurityIncident> findForG2Update(@Param("id") UUID id);
+
+        @Query("""
+                SELECT i.id FROM SecurityIncident i
+                WHERE i.status = 'CLAIMED' AND i.requiresOnSite = true AND i.onSiteAt IS NULL
+                    AND i.claimedAt <= :cutoff
+                    AND NOT EXISTS (
+                        SELECT 1 FROM IncidentEscalation e WHERE e.incident.id = i.id AND e.fmEscalatedAt IS NOT NULL
+                    )
+                ORDER BY i.claimedAt, i.id
+                """)
+        List<UUID> findOverdueOnSiteIncidentIds(@Param("cutoff") java.time.OffsetDateTime cutoff);
+
         Optional<SecurityIncident> findByEventId(String eventId);
 
         /** V129: sự cố mới nhất của một phiên AI trên camera (IDENTITY_UPDATE tìm lại sự cố người lạ đã tạo). */

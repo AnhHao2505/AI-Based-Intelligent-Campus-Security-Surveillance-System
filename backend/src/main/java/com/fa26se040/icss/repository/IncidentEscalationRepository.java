@@ -14,6 +14,42 @@ import java.util.UUID;
 
 public interface IncidentEscalationRepository extends JpaRepository<IncidentEscalation, UUID> {
 
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO incident_escalations (incident_id, guards_notified_at, guard_recipient_count, created_at)
+            VALUES (:incidentId, :now, :guardCount, :now)
+            ON CONFLICT (incident_id) DO NOTHING
+            """, nativeQuery = true)
+    int ensureForIncident(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now,
+                          @Param("guardCount") int guardCount);
+
+    /** A claimed incident can already have a closed tracking row. Keep the one FM escalation for its lifetime. */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            UPDATE IncidentEscalation e SET e.fmEscalatedAt = :now, e.fmRecipientCount = :recipientCount,
+                e.closedAt = :now, e.closeReason = com.fa26se040.icss.enums.EscalationCloseReason.ESCALATED
+            WHERE e.incident.id = :incidentId AND e.fmEscalatedAt IS NULL
+            """)
+    int markOnSiteEscalatedOnce(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now,
+                               @Param("recipientCount") int recipientCount);
+
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            UPDATE IncidentEscalation e SET e.adminNoFmNotifiedAt = :now
+            WHERE e.incident.id = :incidentId AND e.fmEscalatedAt IS NULL AND e.adminNoFmNotifiedAt IS NULL
+            """)
+    int markOnSiteNoFmNotifiedOnce(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now);
+
+    /** Start tracking the new dispatch round without clearing a previous FM escalation or ADMIN notice. */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            UPDATE IncidentEscalation e SET e.guardsNotifiedAt = :now, e.guardRecipientCount = :guardCount,
+                e.closedAt = NULL, e.closeReason = NULL
+            WHERE e.incident.id = :incidentId AND e.fmEscalatedAt IS NULL
+            """)
+    int reopenAfterRelease(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now,
+                           @Param("guardCount") int guardCount);
+
     /** Bản ghi còn mở, cũ nhất trước (dùng index idx_incident_escalations_open). */
     @Query("SELECT e.id FROM IncidentEscalation e WHERE e.closedAt IS NULL ORDER BY e.createdAt ASC")
     List<UUID> findOpenIds();

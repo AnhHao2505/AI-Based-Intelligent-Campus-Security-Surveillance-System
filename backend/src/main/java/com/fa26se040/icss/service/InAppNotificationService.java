@@ -110,6 +110,13 @@ public class InAppNotificationService {
         return saved;
     }
 
+    /** Use the caller's transaction when a notification must commit with its domain state. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Notification> createForUsersInTransaction(List<User> recipients, NotificationType type, String title,
+                                                          String message, UUID referenceId, String referenceType) {
+        return createForUsers(recipients, type, title, message, referenceId, referenceType);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<Notification> createForUsers(List<User> recipients, NotificationType type, String title, String message, UUID referenceId) {
         return createForUsers(recipients, type, title, message, referenceId, REF_TYPE_ACCESS_REQUEST);
