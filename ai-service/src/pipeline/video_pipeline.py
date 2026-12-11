@@ -2002,8 +2002,8 @@ class VideoPipeline:
             ux1, uy1, ux2, uy2 = job.crop_box
             if self.pose_checker.check_mask_in_upper_crop(frame[uy1:uy2, ux1:ux2]):
                 face_result.is_masked = True
-        if existing is not None:
-            existing.is_face_masked = face_result.is_masked
+        if job.existing is not None:
+            job.existing.is_face_masked = face_result.is_masked
         # 2. Lọc độ mờ (Laplacian variance)
         if self._is_face_blurry(face_crop):
             track_stats["drop_blurry"] += 1
