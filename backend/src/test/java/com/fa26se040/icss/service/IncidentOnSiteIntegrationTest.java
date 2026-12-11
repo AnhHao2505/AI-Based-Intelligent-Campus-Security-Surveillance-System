@@ -166,7 +166,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V183 (G2) đã áp: cột requires_on_site, 2 khoá cấu hình nhóm INCIDENT (13, 14), audit CONFIRM_ON_SITE, ON_SITE_ARRIVED_CAMERA, bảng incident_related_events")
+    @DisplayName("V183 (G2) đã áp: cột requires_on_site, 2 khoá cấu hình nhóm INCIDENT (13, 14), audit CONFIRM_ON_SITE, ON_SITE_ARRIVED_CAMERA, REVOKE, bảng incident_related_events, phần G2-B (index, UNIQUE lời mời đang chờ)")
     void migrationV183_applied() {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '183' "
                 + "AND script = 'V183__g2_onsite_verification.sql' AND success", Integer.class)).isEqualTo(1);
@@ -174,7 +174,15 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 + "WHERE config_group = 'INCIDENT' AND config_key LIKE 'ONSITE_%' ORDER BY display_order", String.class))
                 .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:13", "ONSITE_CROSSCHECK_SECONDS:14");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_types WHERE target_type = 'SECURITY_INCIDENT' "
-                + "AND action IN ('CONFIRM_ON_SITE', 'ON_SITE_ARRIVED_CAMERA')", Integer.class)).isEqualTo(2);
+                + "AND action IN ('CONFIRM_ON_SITE', 'ON_SITE_ARRIVED_CAMERA', 'REVOKE')", Integer.class)).isEqualTo(3);
+        // G2-B gộp vào V183: không còn V185 / V186; index job quá hạn, UNIQUE một phần cho lời mời đang chờ
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version IN ('184', '185', '186')",
+                Integer.class)).isZero();
+        assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE indexname IN "
+                + "('idx_security_incidents_onsite_arrival_due', 'uq_incident_dispatch_offers_pending') ORDER BY indexname",
+                String.class)).containsExactly("idx_security_incidents_onsite_arrival_due", "uq_incident_dispatch_offers_pending");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_constraint WHERE conname = 'uq_incident_dispatch_offers'",
+                Integer.class)).isZero();
     }
 
     // ------------------------------------------------------------------ TC-G2-01..03

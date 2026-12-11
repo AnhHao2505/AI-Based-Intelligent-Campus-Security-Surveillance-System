@@ -19,6 +19,10 @@
 --   4. incident_related_events (E3): cảnh báo người lạ mới ở khu đang có sự cố vật thể CLAIMED (trong thời hạn quyền
 --      INCIDENT_RESPONSE) được gắn vào sự cố đó thay vì tạo sự cố mới. event_id UNIQUE: MQTT gửi lại cùng tin chỉ có 1 dòng.
 --      snapshot_key: object key ảnh trong bucket bằng chứng (job dọn file mồ côi coi là có tham chiếu).
+--   5. (G2-B, gộp từ V185) index một phần cho job quá hạn đến nơi: sự cố CLAIMED, phải đến nơi, chưa có on_site_at.
+--   6. (G2-B, gộp từ V186) trả lại sự cố (release): một lượt phân phối mới được mời lại cùng bảo vệ -> bỏ UNIQUE
+--      (incident_id, guard_id) của incident_dispatch_offers, thay bằng UNIQUE một phần chỉ cho lời mời còn chờ
+--      (response IS NULL): mỗi bảo vệ vẫn có tối đa một lời mời đang chờ cho mỗi sự cố. Audit SECURITY_INCIDENT / REVOKE.
 -- ============================================================================
 ALTER TABLE security_incidents
     ADD COLUMN IF NOT EXISTS requires_on_site         BOOLEAN      NOT NULL DEFAULT false,
@@ -72,3 +76,17 @@ CREATE TABLE IF NOT EXISTS incident_related_events (
 
 CREATE INDEX IF NOT EXISTS idx_incident_related_events_incident
     ON incident_related_events (incident_id, occurred_at);
+
+-- 5. (G2-B) job quá hạn đến nơi
+CREATE INDEX IF NOT EXISTS idx_security_incidents_onsite_arrival_due
+    ON security_incidents (claimed_at, id)
+    WHERE status = 'CLAIMED' AND requires_on_site AND on_site_at IS NULL;
+
+-- 6. (G2-B) trả lại sự cố: lượt phân phối mới được mời lại cùng bảo vệ; mỗi bảo vệ tối đa một lời mời đang chờ / sự cố
+ALTER TABLE incident_dispatch_offers DROP CONSTRAINT IF EXISTS uq_incident_dispatch_offers;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_incident_dispatch_offers_pending
+    ON incident_dispatch_offers (incident_id, guard_id) WHERE response IS NULL;
+
+INSERT INTO audit_event_types (target_type, action, module, description) VALUES
+    ('SECURITY_INCIDENT', 'REVOKE', 'INCIDENT', 'Bảo vệ trả lại sự cố đang tiếp nhận')
+ON CONFLICT (target_type, action) DO NOTHING;
