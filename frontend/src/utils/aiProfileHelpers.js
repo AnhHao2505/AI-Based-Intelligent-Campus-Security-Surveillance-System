@@ -298,5 +298,5 @@ export function describeIncidentAiProfile(version) {
 
 /** Đường dẫn mở lịch sử version trong màn Cấu hình hệ thống (tab AI & Camera). */
 export function aiProfileVersionPath(versionNo) {
-  return `/admin/system-configurations?aiProfileVersion=${encodeURIComponent(versionNo)}`;
+  return `/admin/system-configurations?tab=ai-models&aiProfileVersion=${encodeURIComponent(versionNo)}`;
 }

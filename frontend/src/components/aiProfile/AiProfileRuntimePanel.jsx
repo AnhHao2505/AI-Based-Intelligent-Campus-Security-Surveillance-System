@@ -44,7 +44,8 @@ export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republi
 			render: (_value, cam) => (
 				<span className="aim-mono aim-status" title={cam.runningModelSha256 || undefined}>
 					{modelLabel(cam.runningModelName, cam.runningModelSha256)}
-					{activeModel?.sha256 && cam.runningModelSha256 && activeModel.sha256 !== cam.runningModelSha256 && (
+					{activeModel?.sha256 && cam.runningModelSha256 &&
+						activeModel.sha256.toLowerCase() !== cam.runningModelSha256.toLowerCase() && (
 						<Badge variant="warning">Khác model ACTIVE</Badge>
 					)}
 				</span>

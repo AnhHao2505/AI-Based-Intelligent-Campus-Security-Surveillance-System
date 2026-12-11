@@ -99,6 +99,18 @@ describe("Khối Model: danh sách", () => {
 		assert.match(out, /9b09cc8b/);
 	});
 
+	it("hiện người và thời điểm tải lên", () => {
+		const uploaded = model({
+			uploadedByName: "Nguyễn Văn An",
+			createdAt: new Date(2026, 11, 11, 1, 2, 3).toISOString(),
+		});
+		const out = html(panel.AiModelList, { models: [uploaded] });
+		assert.match(out, />Người tải lên</);
+		assert.match(out, />Thời điểm tải lên</);
+		assert.match(out, />Nguyễn Văn An</);
+		assert.match(out, /01:02:03 11\/12\/2026/);
+	});
+
 	it("REJECTED hiện lý do; .pt CONVERTED có liên kết tới bản .onnx; kết quả kiểm tra FAILED là cảnh báo vàng", () => {
 		const out = html(panel.AiModelList, { models: MODELS, onRevalidate: noop, onDelete: noop, onJump: noop });
 		assert.match(out, /Lý do: class_names không có person/);
@@ -284,6 +296,32 @@ describe("Chỗ khác", () => {
 		assert.match(out, /campus-onnx \(aaaaaaaa\)/);
 		// Chỉ hiện 8 ký tự; sha256 đầy đủ nằm ở title (hover)
 		assert.doesNotMatch(out, />[^<]*aaaaaaaabb[^<]*</);
+	});
+
+	it("so SHA với version ACTIVE không phân biệt chữ hoa thường", () => {
+		const out = html(runtimePanel.AiProfileRuntimePanel, {
+			activeModel: { sha256: "AABBCCDD11223344" },
+			runtime: {
+				activeVersionNo: 8,
+				cameras: [
+					{ cameraId: "c1", cameraCode: "CAM-SAME", runningModelSha256: "aabbccdd11223344" },
+					{ cameraId: "c2", cameraCode: "CAM-DIFFERENT", runningModelSha256: "aabbccdd11223345" },
+					{ cameraId: "c3", cameraCode: "CAM-UNKNOWN", runningModelSha256: null },
+				],
+			},
+		});
+		const rows = out.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g);
+		const cameraRow = (code) => rows.find((row) => row.includes(code));
+		assert.doesNotMatch(cameraRow("CAM-SAME"), /Khác model ACTIVE/);
+		assert.match(cameraRow("CAM-DIFFERENT"), /Khác model ACTIVE/);
+		assert.doesNotMatch(cameraRow("CAM-UNKNOWN"), /Khác model ACTIVE/);
+	});
+
+	it("AI Profile chỉ được gắn trong tab AI Models & Versions", () => {
+		const page = readFileSync(path.join(ROOT, "src/pages/system/SystemConfigPage.jsx"), "utf8");
+		assert.equal((page.match(/<AiProfileSection\b/g) || []).length, 1);
+		assert.match(page, /\{aiModelsOpen && \(\s*<AiProfileSection\b/);
+		assert.doesNotMatch(page, /AI_PROFILE_FILTERS|aiProfileParts/);
 	});
 
 	it("lịch sử version hiện model của từng version", () => {

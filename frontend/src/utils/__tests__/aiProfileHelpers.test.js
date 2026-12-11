@@ -202,6 +202,6 @@ describe("AI Profile: lịch sử, quyền, chi tiết sự cố", () => {
 		assert.deepEqual(describeIncidentAiProfile(null), { text: "Không rõ", versionNo: null });
 		assert.deepEqual(describeIncidentAiProfile(undefined), { text: "Không rõ", versionNo: null });
 		assert.deepEqual(describeIncidentAiProfile(7), { text: "v7", versionNo: 7 });
-		assert.equal(aiProfileVersionPath(7), "/admin/system-configurations?aiProfileVersion=7");
+		assert.equal(aiProfileVersionPath(7), "/admin/system-configurations?tab=ai-models&aiProfileVersion=7");
 	});
 });

@@ -103,6 +103,12 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 		},
 		{ key: "imgsz", title: "imgsz", render: (v) => (v ? `${v} px` : "—") },
 		{ key: "inferMs", title: "Thời gian 1 khung", render: (v) => formatInferMs(v) },
+		{ key: "uploadedByName", title: "Người tải lên", render: (value) => value || "—" },
+		{
+			key: "createdAt",
+			title: "Thời điểm tải lên",
+			render: (value) => (value ? formatDateTime(value, true) : "—"),
+		},
 		{
 			key: "versionCount",
 			title: "Version dùng",

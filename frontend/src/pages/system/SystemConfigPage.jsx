@@ -166,13 +166,6 @@ const CONFIG_SUBGROUPS = {
 	],
 };
 
-/** Bộ lọc mục con của AI Profile trong tab AI & Camera (phần hiển thị trong AiProfileSection). */
-const AI_PROFILE_FILTERS = [
-	{ id: "AIP_A", title: "Nhận diện danh tính", parts: ["params:A"] },
-	{ id: "AIP_B", title: "Phát hiện người", parts: ["params:B"] },
-	{ id: "AIP_RUNTIME", title: "Trạng thái áp dụng", parts: ["runtime"] },
-	{ id: "AIP_HISTORY", title: "Lịch sử version", parts: ["history"] },
-];
 const SUBGROUP_ALL = "ALL";
 
 /** EV-N8: một dòng kết quả "khu · tên: giờ cũ → mới / đã huỷ / đã tắt". */
@@ -244,8 +237,7 @@ export default function SystemConfigPage() {
 	const initialAiProfileVersion = Number.parseInt(searchParams.get("aiProfileVersion") ?? "", 10);
 	const canSeeAiModelsTab = canOpenAiModelsTab(user?.role, AI_MODELS_TAB);
 	const requestedTab = searchParams.get("tab");
-	const aiModelsOpen = canOpenAiModelsTab(user?.role, requestedTab) ||
-		(canSeeAiModelsTab && !requestedTab && !Number.isNaN(initialAiProfileVersion));
+	const aiModelsOpen = canOpenAiModelsTab(user?.role, requestedTab);
 	const changeAiModelsTab = (open) => {
 		const next = new URLSearchParams(searchParams);
 		if (open) next.set("tab", AI_MODELS_TAB);
@@ -257,11 +249,16 @@ export default function SystemConfigPage() {
 	};
 
 	useEffect(() => {
-		if (requestedTab !== AI_MODELS_TAB || canSeeAiModelsTab) return;
+		// Liên kết chi tiết version được tạo trước khi có tab riêng.
+		const openLinkedVersion = canSeeAiModelsTab && !requestedTab && !Number.isNaN(initialAiProfileVersion);
+		const clearDeniedTab = requestedTab === AI_MODELS_TAB && !canSeeAiModelsTab;
+		if (!openLinkedVersion && !clearDeniedTab) return;
+
 		const next = new URLSearchParams(searchParams);
-		next.delete("tab");
+		if (openLinkedVersion) next.set("tab", AI_MODELS_TAB);
+		else next.delete("tab");
 		setSearchParams(next, { replace: true });
-	}, [requestedTab, canSeeAiModelsTab, searchParams, setSearchParams]);
+	}, [requestedTab, canSeeAiModelsTab, initialAiProfileVersion, searchParams, setSearchParams]);
 	const reasonLimits = useReasonLimits();
 	const [configs, setConfigs] = useState([]);
 	const [editedValues, setEditedValues] = useState({});
@@ -274,7 +271,7 @@ export default function SystemConfigPage() {
 
 	// Tab state: active groupKey (no 'ALL' tab)
 	const [activeTab, setActiveTab] = useState("");
-	// Bộ lọc mục con trong tab đang mở (SUBGROUP_ALL, id AI_PROFILE_FILTERS, hoặc tiêu đề nhóm con)
+	// Bộ lọc theo nhóm con của cấu hình hệ thống trong tab đang mở
 	const [activeSubgroup, setActiveSubgroup] = useState(SUBGROUP_ALL);
 	const [searchQuery, setSearchQuery] = useState("");
 
@@ -540,22 +537,13 @@ export default function SystemConfigPage() {
 		return [...buckets, others].filter((bucket) => bucket.items.length > 0);
 	};
 
-	// Bộ lọc mục con của tab đang mở: các phần AI Profile (tab AI & Camera) + các nhóm con cấu hình hệ thống
-	const subgroupFilters = [
-		...(effectiveTab === "AI_CONFIG" && !canSeeAiModelsTab
-			? AI_PROFILE_FILTERS.map((f) => ({ ...f, group: "AI Profile", count: null }))
-			: []),
-		...splitIntoSubgroups(effectiveTab, groupedConfigs[effectiveTab] || [])
+	const subgroupFilters =
+		splitIntoSubgroups(effectiveTab, groupedConfigs[effectiveTab] || [])
 			.filter((sub) => sub.title)
-			.map((sub) => ({ id: sub.title, title: sub.title, count: sub.items.length })),
-	];
+			.map((sub) => ({ id: sub.title, title: sub.title, count: sub.items.length }));
 	const currentSubgroup = subgroupFilters.some((f) => f.id === activeSubgroup)
 		? activeSubgroup
 		: SUBGROUP_ALL;
-	const selectedAiProfileFilter = AI_PROFILE_FILTERS.find((f) => f.id === currentSubgroup);
-	// null = hiện đủ AI Profile; false = ẩn (đang lọc một nhóm cấu hình hệ thống); mảng = chỉ các phần đó
-	const aiProfileParts =
-		currentSubgroup === SUBGROUP_ALL ? null : selectedAiProfileFilter ? selectedAiProfileFilter.parts : false;
 
 	const getGroupTitle = (groupKey) => {
 		switch (groupKey) {
@@ -875,18 +863,6 @@ export default function SystemConfigPage() {
 												.
 											</span>
 										</div>
-									)}
-									{/* G4 P1: AI Profile có version (tham số nhận diện, trạng thái áp dụng, lịch sử) nằm trước các khoá vận hành */}
-									{!canSeeAiModelsTab && groupKey === "AI_CONFIG" && !normalizedSearch && aiProfileParts !== false && (
-										<AiProfileSection
-											parts={aiProfileParts}
-											role={user?.role}
-											initialVersionNo={
-												Number.isNaN(initialAiProfileVersion)
-													? null
-													: initialAiProfileVersion
-											}
-										/>
 									)}
 									{splitIntoSubgroups(groupKey, groupItems)
 										.filter((sub) => normalizedSearch || currentSubgroup === SUBGROUP_ALL || sub.title === currentSubgroup)
