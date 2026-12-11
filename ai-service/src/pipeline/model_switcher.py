@@ -202,7 +202,7 @@ def prepare(
     pipelines: Iterable[Any],
     detector_factory: Optional[Callable[[str, Any, Dict[str, str]], Any]] = None,
     resolve_path: Optional[Callable[[Dict[str, Any]], str]] = None,
-) -> Optional[Callable[[], None]]:
+) -> Optional[Callable[[], Optional[str]]]:
     """
     Chuẩn bị đổi model. Trả hàm commit (gọi khi cả bộ cấu hình đã áp xong) hoặc None nếu không có gì đổi.
     Lỗi -> ModelSwitchError, model đang chạy giữ nguyên.
@@ -222,7 +222,7 @@ def prepare(
         if policies == current["class_policies"]:
             return None
 
-        def _commit_policies() -> None:
+        def _commit_policies() -> Optional[str]:
             with _state_lock:
                 _active["class_policies"] = dict(policies)
                 registered = list(_registry)
@@ -231,6 +231,7 @@ def prepare(
                 if det is not None and hasattr(det, "set_class_policies"):
                     det.set_class_policies(policies)
             logger.info(f"✅ [ModelSwitcher] Đổi chính sách lớp (không nạp lại model): {policies}")
+            return None
 
         return _commit_policies
 
@@ -261,7 +262,7 @@ def prepare(
 
     label = spec.get("name") or (spec.get("sha256") or "")[:12] or spec["source"]
 
-    def _commit_model() -> None:
+    def _commit_model() -> Optional[str]:
         global _generation
         with _state_lock:
             _active.update({
@@ -283,20 +284,25 @@ def prepare(
             logger.warning(f"⚠️ [ModelSwitcher] Không ghi được thông tin model cho heartbeat: {err}")
         for p, det in prepared:
             _hand_over(p, det, generation)
+        late_errors: List[str] = []
         for p in late:
             try:
                 det = factory(path, p, policies)
                 _warmup(det)
             except Exception as err:
+                code = getattr(p, "camera_code", "?")
                 logger.error(
-                    f"❌ [ModelSwitcher] Pipeline {getattr(p, 'camera_code', '?')} tạo trong lúc đổi model: "
+                    f"❌ [ModelSwitcher] Pipeline {code} tạo trong lúc đổi model: "
                     f"không nạp được model mới ({type(err).__name__}: {err}), vẫn chạy model cũ"
                 )
+                late_errors.append(f"camera {code} không nạp được model mới ({type(err).__name__}: {err})")
                 continue
             _hand_over(p, det, generation)
         logger.info(
             f"🔁 [ModelSwitcher] Đã đổi model YOLO sang [{label}] ({spec['source']}) cho {len(prepared) + len(late)} "
             f"pipeline ({len(late)} pipeline tạo trong lúc đổi); tracker reset ở frame kế tiếp"
         )
+        # Version vẫn đổi (các pipeline khác đã chạy model mới); camera lỗi báo qua apply_error để Backend hiện "Lỗi áp dụng"
+        return "; ".join(late_errors) or None
 
     return _commit_model

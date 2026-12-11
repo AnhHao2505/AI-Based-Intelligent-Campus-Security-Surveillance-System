@@ -632,6 +632,24 @@ def test_human_detector_without_policies_keeps_person_only():
     assert det.last_objects == []
 
 
+def test_class_missing_from_policies_is_ignored():
+    """Chốt 11/12: lớp không có trong class_policies coi như IGNORE (không đưa vào YOLO, không log, không cảnh báo)."""
+    names = {0: "person", 1: "knife", 2: "dog", 3: "car"}
+    # YOLO vẫn trả hộp car (vd. model không lọc theo classes): edge vẫn bỏ qua
+    boxes = [_box([10, 10, 60, 160], 0, 1), _box([200, 200, 260, 240], 1, 2), _box([300, 300, 360, 340], 3, 3)]
+    det = _detector_with(names, boxes, {"knife": "ALERT"})
+    persons = det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert det.model.track.call_args.kwargs["classes"] == [0, 1]       # dog, car không có chính sách
+    assert det.policy_for_class_id(2) == "IGNORE" and det.policy_for_class_id(3) == "IGNORE"
+    assert [tid for tid, _ in persons] == [1]
+    assert [(o.class_name, o.policy) for o in det.last_objects] == [("knife", "ALERT")]
+    # Khối model của Backend chỉ có person: mọi lớp khác IGNORE
+    spec, err = model_switcher.parse_model_spec(_uploaded_spec("a" * 64))
+    assert err is None and spec["class_policies"] == {}
+    det.set_class_policies(spec["class_policies"])
+    assert det.track_classes == [0]
+
+
 def test_human_detector_rejects_model_without_person():
     with pytest.raises(ValueError):
         _detector_with({0: "car", 1: "dog"}, [], None)
@@ -756,6 +774,45 @@ def test_pipeline_created_during_switch_gets_new_model(monkeypatch, tmp_path, _m
     assert model_switcher.active_detector_kwargs(after) == {"model_path": str(onnx), "class_policies": {"dog": "ALERT"}}
     assert after._model_generation == late._model_generation == 1
     assert len(created) == 2                                   # pipeline sau commit không bị nạp bù thêm
+
+
+def test_late_pipeline_load_failure_sets_apply_error_but_keeps_new_version(monkeypatch, tmp_path):
+    """Chốt 11/12: camera tạo trong lúc đổi model mà không nạp được model mới -> apply_error để Backend hiện Lỗi áp dụng."""
+    onnx = tmp_path / "v4.onnx"
+    onnx.write_bytes(b"onnx-v4")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+
+    def _factory(path, pipe, policies):
+        if pipe.camera_code == "CAM-LATE":
+            raise RuntimeError("out of memory")
+        return _FakeDetector(path, policies=policies)
+
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
+    ai_profile.set_profile_state(30, None)
+    pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    agent, mqtt = _agent({}, pipe)
+    late = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    late.camera_code = "CAM-LATE"
+    original_prepare = agent._prepare_model_switch
+
+    def _prepare_then_camera_starts(spec):
+        commit = original_prepare(spec)
+        model_switcher.active_detector_kwargs(late)     # camera bật giữa prepare và commit
+        return commit
+
+    monkeypatch.setattr(agent, "_prepare_model_switch", _prepare_then_camera_starts)
+    agent._handle_system_config({"ai_profile_version": 31, "model": _uploaded_spec(sha)})
+
+    expected = "model: camera CAM-LATE không nạp được model mới (RuntimeError: out of memory)"
+    assert ai_profile.get_running_profile_version() == 31     # các camera khác đã chạy model mới
+    assert ai_profile.get_apply_error() == expected
+    assert mqtt.publish_json.call_args[0][1]["apply_error"] == expected
+    assert pipe._pending_detector is not None and pipe._pending_detector.model_path == str(onnx)
+    assert late._pending_detector is None                    # camera lỗi vẫn chạy model cũ
+    # Lần áp sau thành công thì xoá lỗi
+    agent._handle_system_config({"ai_profile_version": 32, "model": _uploaded_spec(sha)})
+    assert ai_profile.get_apply_error() is None
 
 
 def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):

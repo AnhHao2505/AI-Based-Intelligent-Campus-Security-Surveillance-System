@@ -375,7 +375,7 @@ _SYSTEM_CONFIG_APPLY_LOCK = threading.Lock()
 def apply_system_config_atomic(
     data: Dict[str, Any],
     apply_fn: Callable[[], None],
-    model_prepare: Optional[Callable[[Dict[str, Any]], Optional[Callable[[], None]]]] = None,
+    model_prepare: Optional[Callable[[Dict[str, Any]], Optional[Callable[[], Optional[str]]]]] = None,
 ) -> SystemConfigCheck:
     """
     Đường áp cấu hình dùng chung cho MQTT (EdgeMqttAgent) và HTTP (/api/v1/system-config/ai-runtime):
@@ -383,6 +383,8 @@ def apply_system_config_atomic(
     lỗi khi áp -> apply_error "apply: ..." rồi ném lại; xong -> running_profile_version = ai_profile_version, apply_error = None.
     G4 P3: có khoá "model" và model_prepare -> nạp model mới TRƯỚC khi áp khoá nào (chậm, có thể lỗi); lỗi -> không áp
     gì, giữ model + version cũ, apply_error "model: ..."; được -> áp các khoá rồi mới đổi model (hàm commit model_prepare trả).
+    Hàm commit trả câu lỗi (camera tạo trong lúc đổi model không nạp được model mới) -> version vẫn ghi, apply_error
+    "model: <câu lỗi>".
     Trả SystemConfigCheck để caller biết kết quả (check.ok).
     """
     with _SYSTEM_CONFIG_APPLY_LOCK:
@@ -390,7 +392,7 @@ def apply_system_config_atomic(
         if not check.ok:
             reject_system_config(check)
             return check
-        commit_model: Optional[Callable[[], None]] = None
+        commit_model: Optional[Callable[[], Optional[str]]] = None
         if check.model is not None and model_prepare is not None:
             try:
                 commit_model = model_prepare(check.model)
@@ -404,9 +406,11 @@ def apply_system_config_atomic(
         except Exception as e:
             ai_profile.set_apply_error(f"apply: {e}")
             raise
-        if commit_model is not None:
-            commit_model()
+        commit_error = commit_model() if commit_model is not None else None
         commit_system_config(check)
+        if commit_error:
+            ai_profile.set_apply_error(format_apply_error("model", str(commit_error)))
+            logger.warning(f"⚠️ [RuntimeConfig] Đã áp version {check.version} nhưng có camera chưa đổi model: {commit_error}")
         return check
 
 
