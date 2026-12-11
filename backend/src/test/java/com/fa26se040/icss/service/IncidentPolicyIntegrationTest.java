@@ -151,7 +151,10 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
                 "SUSPICIOUS_MOVING_OBJECT/PUBLIC/AFTER_HOURS=MEDIUM",
                 "SUSPICIOUS_MOVING_OBJECT/CONFIDENTIAL/IN_HOURS=HIGH",
                 "SUSPICIOUS_MOVING_OBJECT/CONFIDENTIAL/AFTER_HOURS=CRITICAL",
-                "SUSPICIOUS_MOVING_OBJECT/HIGHLY_CONFIDENTIAL/ANY=CRITICAL");
+                "SUSPICIOUS_MOVING_OBJECT/HIGHLY_CONFIDENTIAL/ANY=CRITICAL",
+                "FACE_SPOOF/PUBLIC/ANY=HIGH",
+                "FACE_SPOOF/CONFIDENTIAL/ANY=CRITICAL",
+                "FACE_SPOOF/HIGHLY_CONFIDENTIAL/ANY=CRITICAL");
         assertThat(rows).noneMatch(r -> r.startsWith("INTRUSION/") || r.startsWith("UNAUTHORIZED_ACCESS/")
                 || r.startsWith("ACCESS_OUT_OF_TIME/") || r.startsWith("MOVING_OBJECT/"));
     }
@@ -226,7 +229,7 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
     void severityRules_access() throws Exception {
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(admin)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(11));
+                .andExpect(jsonPath("$.data.length()").value(14));
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(fm)))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(guard)))

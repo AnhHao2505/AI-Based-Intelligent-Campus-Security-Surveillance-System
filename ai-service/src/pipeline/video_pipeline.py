@@ -1365,7 +1365,7 @@ class VideoPipeline:
             for p in active_persons_list
         )
         has_unverified_or_threat = any(
-            getattr(p, "security_display_state", "NEUTRAL") in ("UNKNOWN", "UNAUTHORIZED", "INTRUSION", "VERIFYING")
+            getattr(p, "security_display_state", "NEUTRAL") in ("UNKNOWN", "UNAUTHORIZED", "INTRUSION", "SPOOF", "VERIFYING")
             for p in active_persons_list
         )
         is_safe_authorized_state = has_authorized_person and not has_unverified_or_threat

@@ -3132,7 +3132,7 @@ export default function CampusMapView({
 								</div>
 
 								<div className="area-form-group">
-									<label className="area-form-label">Chế độ AI</label>
+									<label className="area-form-label">Cấu hình AI mặc định</label>
 									{(() => {
 										if (!createCamPinDraft) {
 											return (
@@ -3140,21 +3140,24 @@ export default function CampusMapView({
 													<div className="cam-ai-rules-card__row">
 														<span>Phòng hạn chế (Cấp 2 & 3)</span>
 														<span className="cam-ai-rules-card__tag cam-ai-rules-card__tag--247">
-															AI 24/7
+															Mặc định 24/7
 														</span>
 													</div>
 													<div className="cam-ai-rules-card__row">
 														<span>Phòng công cộng (Cấp 1)</span>
 														<span className="cam-ai-rules-card__tag">
-															AI giờ giới nghiêm
+															Mặc định ngoài giờ
 														</span>
 													</div>
 													<div className="cam-ai-rules-card__row">
 														<span>Hành lang chung</span>
 														<span className="cam-ai-rules-card__tag">
-															AI giờ giới nghiêm
+															Mặc định ngoài giờ
 														</span>
 													</div>
+													<p className="cam-ai-rules-card__hint" style={{ margin: "6px 0 0", fontSize: "11.5px", color: "var(--theme-text-muted)" }}>
+														Có thể tùy chỉnh chi tiết ở tab Cài đặt phát hiện sau khi tạo.
+													</p>
 												</div>
 											);
 										}
@@ -3179,11 +3182,11 @@ export default function CampusMapView({
 														<span>{activeOpt.label}</span>
 													</span>
 													<span className="cam-ai-mode-summary__badge">
-														{activeOpt.badgeLabel}
+														{activeOpt.aiModeLabel} (mặc định)
 													</span>
 												</div>
 												<div className="cam-ai-mode-summary__desc">
-													{activeOpt.description}
+													{activeOpt.description}. Có thể tùy chỉnh sau ở tab Cài đặt phát hiện.
 												</div>
 											</div>
 										);

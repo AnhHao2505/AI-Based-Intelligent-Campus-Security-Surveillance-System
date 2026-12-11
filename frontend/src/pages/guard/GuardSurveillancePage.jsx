@@ -128,6 +128,13 @@ const EVENT_SEVERITY_CONFIG = {
 		color: "#f97316",
 		icon: Box,
 	},
+	FACE_SPOOF: {
+		weight: 3,
+		label: "Giả mạo khuôn mặt",
+		badgeClass: "severity-critical",
+		color: "#e11d48",
+		icon: ShieldAlert,
+	},
 
 	// Tương thích ngược các mã sự cố cũ
 	AUTHORIZED_ACCESS: {
@@ -2881,6 +2888,8 @@ export function SecuritySurveillancePage() {
 										UNAUTHORIZED_PERSON:
 											"Phát hiện đối tượng không có quyền truy cập",
 										UNKNOWN_PERSON: "Phát hiện người chưa đăng ký",
+										FACE_SPOOF:
+											"Phát hiện hành vi dùng ảnh in hoặc màn hình giả mạo khuôn mặt",
 									};
 									const contentDisplay = isDuplicateCorridorLoc
 										? fallbackDescByType[

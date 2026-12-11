@@ -30,6 +30,7 @@ const EVENT_TYPE_LABELS = {
 	PERSON_INTRUSION: "Đột nhập sau giờ hoạt động",
 	UNAUTHORIZED_PERSON: "Không có quyền",
 	SUSPICIOUS_MOVING_OBJECT: "Vật thể chuyển động bất thường",
+	FACE_SPOOF: "Giả mạo khuôn mặt",
 	INTRUSION: "Đột nhập sau giờ hoạt động",
 	UNAUTHORIZED_ACCESS: "Không có quyền",
 	ACCESS_OUT_OF_TIME: "Không có quyền",

@@ -642,13 +642,25 @@ class FrameAnalysisEngine:
         location_display = re.sub(r"\s*\([^)]*(?:vùng|roi)[^)]*\)", "", raw_loc, flags=re.IGNORECASE).strip() or raw_loc
 
         reason_part = f"Lý do: {reason}\n" if reason else ""
-        if after_hours:
+        is_spoof = bool(getattr(person, "liveness_flagged", False))
+        spoof_code = getattr(person, "liveness_spoof_code", None)
+        if is_spoof:
+            self._set_security_display_state(person, "SPOOF", camera_code, "Giả mạo ảnh in")
+            evt_type = "FACE_SPOOF"
+            spoof_reason = reason or (
+                f"Giả mạo khuôn mặt ({spoof_code}) bằng ảnh in"
+                if spoof_code
+                else "Giả mạo khuôn mặt bằng ảnh in"
+            )
+            det_msg = f"[FACE_SPOOF] Lý do: {spoof_reason}\nVị trí: {location_display}"
+        elif after_hours:
             self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
             evt_type = "PERSON_INTRUSION"
+            det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
         else:
             self._set_security_display_state(person, "UNKNOWN", camera_code, state_reason)
             evt_type = "UNKNOWN_PERSON"
-        det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
+            det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
         people_in_zone = self._count_people_in_roi_with(person, current_time)
         if people_in_zone >= 2:
             det_msg += f"\nCùng lúc có {people_in_zone} người trong vùng"
@@ -1319,7 +1331,7 @@ class FrameAnalysisEngine:
                 if getattr(person, "security_display_state", "NEUTRAL") == "VERIFYING" and exit_code == "UNKNOWN" and (
                     duration >= ROI_MIN_DWELL_SECONDS or passed_through
                 ):
-                    should_alert = self._stranger_alert_allowed(is_public_area, after_hours)
+                    should_alert = bool(getattr(person, "liveness_flagged", False)) or self._stranger_alert_allowed(is_public_area, after_hours)
                     if should_alert:
                         self._emit_identityless_alert(
                             person, camera_code, area_name, exit_label, after_hours, current_time,
@@ -1333,7 +1345,7 @@ class FrameAnalysisEngine:
                 person.entry_logged_as_unknown = False
                 # Chống flapping mép ROI: Không reset cờ alert_unauthorized_sent ngay khi vừa rời ROI
                 # Cờ này được duy trì và chỉ reset khi hết cooldown thời gian hoặc track bị hủy.
-                if getattr(person, "security_display_state", "NEUTRAL") not in ("UNKNOWN", "INTRUSION", "UNAUTHORIZED"):
+                if getattr(person, "security_display_state", "NEUTRAL") not in ("UNKNOWN", "INTRUSION", "UNAUTHORIZED", "SPOOF"):
                     person.alert_unknown_sent = False
             elif not in_roi and prev_bc is not None and active_pixel_polys:
                 # G1 (TH8): frame trước và frame này chân đều NGOÀI ROI nhưng bước đi cắt ngang polygon -> người đã VÀO và
@@ -1361,7 +1373,7 @@ class FrameAnalysisEngine:
                     elif (
                         getattr(person, "security_display_state", "NEUTRAL") in ("NEUTRAL", "VERIFYING")
                         and not person.alert_unknown_sent
-                        and self._stranger_alert_allowed(is_public_area, after_hours)
+                        and (bool(getattr(person, "liveness_flagged", False)) or self._stranger_alert_allowed(is_public_area, after_hours))
                     ):
                         self._emit_identityless_alert(
                             person, camera_code, area_name, crossed_label or active_roi_label, after_hours, current_time,
@@ -1527,17 +1539,17 @@ class FrameAnalysisEngine:
                         # - Khu vực thông thường (is_public_area=False): Bất kỳ người lạ nào cũng bị cảnh báo UNKNOWN_PERSON (hoặc PERSON_INTRUSION ngoài giờ).
                         # - Ngoài giờ (after_hours=True): Mọi đối tượng lạ hoặc không được duyệt đều là PERSON_INTRUSION.
                         # - Khu vực công cộng (is_public_area=True) ban ngày: Cho phép người lạ tự do đi lại (0 cảnh báo UNKNOWN_PERSON).
-                        should_alert_stranger = self._stranger_alert_allowed(is_public_area, after_hours)
+                        is_spoof = bool(getattr(person, "liveness_flagged", False))
+                        should_alert_stranger = is_spoof or self._stranger_alert_allowed(is_public_area, after_hours)
                         if should_alert_stranger:
                             roi_start = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
                             elapsed_in_roi = current_time - roi_start
                             is_identity_resolved = person.face_detected and person.face_info and bool(getattr(person.face_info, "matched_code", None))
                             is_access_checked = person.face_detected and person.face_info and getattr(person.face_info, "access_checked", False)
 
-                            # Trong thời gian đệm (access_grace_period), nếu danh tính chưa xác thực (chưa có matched_code),
-                            # hệ thống PHẢI giữ trạng thái VERIFYING (Vàng) để cho Face Detector & ArcFace quét và so khớp khuôn mặt!
-                            # Tuyệt đối KHÔNG được bắn cảnh báo UNKNOWN_PERSON sớm khi người vừa bước chân chạm vào ROI!
-                            if not is_identity_resolved and elapsed_in_roi < self.access_grace_period:
+                            # Nếu đã bị đánh dấu giả mạo ảnh in (liveness_flagged), chốt ngay sự cố FACE_SPOOF
+                            # không chờ thêm grace/hold.
+                            if not is_spoof and not is_identity_resolved and elapsed_in_roi < self.access_grace_period:
                                 if not is_access_checked:
                                     self._set_security_display_state(person, "VERIFYING", camera_code, "Đang xác thực trong ROI")
                                     continue
@@ -1547,7 +1559,8 @@ class FrameAnalysisEngine:
                             # Không thấy mặt nào dùng được (quay lưng, che mặt) -> chốt UNKNOWN ngay khi hết grace.
                             # Rời ROI trong lúc giữ -> nhánh Early Exit phát UNKNOWN ngay (trạng thái vẫn là VERIFYING).
                             if (
-                                not is_identity_resolved
+                                not is_spoof
+                                and not is_identity_resolved
                                 and not is_access_checked
                                 and elapsed_in_roi < self.access_grace_period + self.identity_hold_seconds
                                 and self._has_usable_face_since(person, roi_start)
@@ -1559,7 +1572,8 @@ class FrameAnalysisEngine:
                             # hay ảnh in -> giữ ĐANG KIỂM TRA để người đó tiến lại gần; hết giờ -> chốt UNKNOWN như dưới.
                             pending_max = float(settings.FACE_LIVENESS_PENDING_MAX_SECONDS or 0.0)
                             if (
-                                not is_identity_resolved
+                                not is_spoof
+                                and not is_identity_resolved
                                 and getattr(person, "liveness_pending_since", None) is not None
                                 and elapsed_in_roi < self.access_grace_period + pending_max
                             ):
@@ -1567,14 +1581,24 @@ class FrameAnalysisEngine:
                                 continue
 
                             zone_key_label = person.entered_roi_label or matched_label or "Vùng giám sát"
-                            if self._apply_zone_unknown_cooldown_if_matched(person, camera_code, zone_key_label, after_hours, current_time):
+                            if not is_spoof and self._apply_zone_unknown_cooldown_if_matched(person, camera_code, zone_key_label, after_hours, current_time):
                                 continue
 
                             last_camera_ts = self.last_unknown_alert_time.get(camera_code)
-                            camera_interval_ok = (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
+                            camera_interval_ok = is_spoof or (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
                             if camera_interval_ok:
                                 is_identity_resolved = person.face_detected and person.face_info and bool(getattr(person.face_info, "matched_code", None))
-                                if after_hours:
+                                if is_spoof:
+                                    self._set_security_display_state(person, "SPOOF", camera_code, "Giả mạo ảnh in")
+                                    event_type = "FACE_SPOOF"
+                                    spoof_code = getattr(person, "liveness_spoof_code", None)
+                                    spoof_reason = (
+                                        f"Giả mạo khuôn mặt ({spoof_code}) bằng ảnh in"
+                                        if spoof_code
+                                        else "Giả mạo khuôn mặt bằng ảnh in"
+                                    )
+                                    detail_msg = f"[FACE_SPOOF] Lý do: {spoof_reason}\nVị trí: {location_display}"
+                                elif after_hours:
                                     self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
                                     event_type = "PERSON_INTRUSION"
                                     detail_msg = f"[PERSON_INTRUSION] Vị trí: {location_display}"
@@ -1602,7 +1626,9 @@ class FrameAnalysisEngine:
                                 self._record_zone_unknown_anchor(
                                     camera_code, zone_key_label, person.bbox, current_time, person.track_id, alert.roi_session_id
                                 )
-                                if after_hours:
+                                if is_spoof:
+                                    pass
+                                elif after_hours:
                                     person.alert_after_hours_sent = True
                                 else:
                                     self._set_security_display_state(person, "UNKNOWN", camera_code, "Người lạ trong vùng ROI")
@@ -1714,7 +1740,7 @@ class FrameAnalysisEngine:
                     p.is_currently_visible = False
                     # Fail-secure: người chưa xác thực biến mất NGAY TRONG ROI (đi thẳng qua cửa nằm trong ROI, điểm chân
                     # không bao giờ ra khỏi ROI nên nhánh Early Exit không chạy) -> chốt cảnh báo người lạ.
-                    if tid not in detected_tids_all and self._vanished_unverified_in_roi(p, visible_bboxes) and self._stranger_alert_allowed(is_public_area, after_hours):
+                    if tid not in detected_tids_all and self._vanished_unverified_in_roi(p, visible_bboxes) and (bool(getattr(p, "liveness_flagged", False)) or self._stranger_alert_allowed(is_public_area, after_hours)):
                         logger.info(
                             f"🫥 [FrameAnalysisEngine:{camera_code}] Track #{tid} biến mất trong ROI khi chưa xác thực "
                             f"({inactive_sec:.1f}s không thấy) -> chốt cảnh báo người lạ"

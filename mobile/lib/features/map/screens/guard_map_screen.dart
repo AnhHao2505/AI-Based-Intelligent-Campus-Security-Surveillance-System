@@ -125,6 +125,7 @@ class _GuardMapScreenState extends State<GuardMapScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _provider = context.read<MapProvider>();
+    _provider.resetNavigationSession(notify: false);
     _provider.addListener(_onProviderChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -162,6 +163,7 @@ class _GuardMapScreenState extends State<GuardMapScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _provider.removeListener(_onProviderChanged);
+    _provider.resetNavigationSession(notify: false);
     super.dispose();
   }
 

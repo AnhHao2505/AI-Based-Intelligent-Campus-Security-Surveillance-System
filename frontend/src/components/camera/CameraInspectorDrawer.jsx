@@ -41,6 +41,7 @@ import "../../styles/CameraDetailPage.css";
 const VALID_TABS = [
 	"general",
 	"stream",
+	"detection",
 	"surveillance",
 ];
 
@@ -614,21 +615,19 @@ export default function CameraInspectorDrawer({
 								<span>Stream</span>
 							</button>
 						)}
-						{isAdmin && (
-							<button
-								type="button"
-								role="tab"
-								aria-selected={activeTab === "detection"}
-								className={`cam-inspector-tab ${activeTab === "detection" ? "cam-inspector-tab--active" : ""}`}
-								onClick={() => {
-									setTestResult(null);
-									setActiveTab("detection");
-								}}
-							>
-								<ScanFace size={14} />
-								<span>Cài đặt phát hiện</span>
-							</button>
-						)}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeTab === "detection"}
+							className={`cam-inspector-tab ${activeTab === "detection" ? "cam-inspector-tab--active" : ""}`}
+							onClick={() => {
+								setTestResult(null);
+								setActiveTab("detection");
+							}}
+						>
+							<ScanFace size={14} />
+							<span>Cài đặt phát hiện</span>
+						</button>
 						<button
 							type="button"
 							role="tab"
@@ -665,10 +664,14 @@ export default function CameraInspectorDrawer({
 								hasUpdatedPinInEdit={hasUpdatedPinInEdit}
 								onEditScopeChange={onEditScopeChange}
 								onCancelEdit={onCancelGeneralEdit}
+								onNavigateTab={(tab) => {
+									setTestResult(null);
+									setActiveTab(tab);
+								}}
 							/>
 						)}
 
-						{activeTab === "detection" && isAdmin && (
+						{activeTab === "detection" && (
 							<CameraDetectionTab camera={camera} isAdmin={isAdmin} />
 						)}
 

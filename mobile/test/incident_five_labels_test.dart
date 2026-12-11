@@ -20,6 +20,9 @@ void main() {
       expect(_incident('UNKNOWN_PERSON').severityWeight, equals(1));
       expect(_incident('UNKNOWN_PERSON').eventTypeDisplay, equals('Đối tượng không xác định'));
 
+      expect(_incident('FACE_SPOOF').severityWeight, equals(3));
+      expect(_incident('FACE_SPOOF').eventTypeDisplay, equals('Giả mạo khuôn mặt'));
+
       expect(_incident('AUTHORIZED_PERSON').eventTypeDisplay, equals('Hợp lệ'));
     });
 
