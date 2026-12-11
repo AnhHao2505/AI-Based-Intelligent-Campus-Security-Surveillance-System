@@ -169,6 +169,13 @@ class CameraStreamWorker:
         self._stop_event = threading.Event()
         self._stop_lock = threading.Lock()
         self._stopped = False
+        # pipeline.stop() chỉ gọi 1 lần mỗi lần chạy, và không bao giờ gọi khi analysis thread còn trong process_frame:
+        # nếu thread còn sống sau timeout join thì stop() chỉ đặt cờ _pipeline_stop_requested, analysis thread tự gọi khi thoát.
+        self._pipeline_lock = threading.Lock()
+        self._pipeline_stop_requested = False
+        self._pipeline_stopped = False
+        self._analysis_done = threading.Event()
+        self._analysis_done.set()  # chưa có analysis thread nào chạy
         self.cap = None
         from ..utils.system_threads import enable_high_precision_timer
         enable_high_precision_timer()
@@ -250,13 +257,18 @@ class CameraStreamWorker:
         # Event mới cho lần chạy mới: thread cũ giữ event đã set nên vẫn thoát đúng.
         self._stop_event = threading.Event()
         self._stopped = False
+        with self._pipeline_lock:
+            self._pipeline_stop_requested = False
+            self._pipeline_stopped = False
+        analysis_done = threading.Event()
+        self._analysis_done = analysis_done
         stop_event = self._stop_event
         self.is_running = True
         if self.recorder:
             self.recorder.start()
         self.capture_thread = threading.Thread(target=self._capture_loop, args=(stop_event,), daemon=True)
         self.capture_thread.start()
-        self.analysis_thread = threading.Thread(target=self._analysis_loop, daemon=True)
+        self.analysis_thread = threading.Thread(target=self._analysis_loop, args=(stop_event, analysis_done), daemon=True)
         self.analysis_thread.start()
         logger.info(f"Đã khởi động Stream Worker (Threaded Grabber & Continuous Recorder) cho Camera [{self.camera_code}] từ: {mask_rtsp_url(self.rtsp_url)}")
 
@@ -311,12 +323,32 @@ class CameraStreamWorker:
             incident_recording_manager.stop_camera_recordings(self.camera_code)
         except Exception as ex:
             logger.warning(f"Lỗi khi dừng incident_recording_manager trong StreamWorker.stop: {ex}")
-        if hasattr(self, "pipeline") and self.pipeline is not None:
+        # Analysis thread còn sống (kẹt trong process_frame) -> KHÔNG dừng pipeline từ đây: pipeline.stop() huỷ
+        # executor mà process_frame đang dùng. Để analysis thread tự dừng pipeline khi thoát vòng lặp.
+        with self._pipeline_lock:
+            defer = not self._analysis_done.is_set()
+            if defer:
+                self._pipeline_stop_requested = True
+        if defer:
+            logger.warning(
+                f"Hoãn pipeline.stop() camera [{self.camera_code}]: analysis thread còn trong process_frame, "
+                f"sẽ tự dừng pipeline khi thoát."
+            )
+        else:
+            self._stop_pipeline_once()
+        logger.info(f"Đã dừng Stream Worker cho Camera [{self.camera_code}].")
+
+    def _stop_pipeline_once(self):
+        """Gọi pipeline.stop() đúng 1 lần mỗi lần chạy (từ stop() hoặc từ analysis thread khi thoát)."""
+        with self._pipeline_lock:
+            if self._pipeline_stopped:
+                return
+            self._pipeline_stopped = True
+        if getattr(self, "pipeline", None) is not None:
             try:
                 self.pipeline.stop()
             except Exception as ex:
                 logger.warning(f"Lỗi khi dừng pipeline trong CameraStreamWorker: {ex}")
-        logger.info(f"Đã dừng Stream Worker cho Camera [{self.camera_code}].")
 
     def _open_capture(self):
         cap = cv2.VideoCapture(self.rtsp_url, cv2.CAP_FFMPEG)
@@ -412,8 +444,12 @@ class CameraStreamWorker:
                 self.recorder.stop()
             logger.info(f"Đã đóng Capture Thread cho camera [{self.camera_code}].")
 
-    def _analysis_loop(self):
+    def _analysis_loop(self, stop_event: Optional[threading.Event] = None, analysis_done: Optional[threading.Event] = None):
         """Luồng phân tích AI: Luôn lấy frame mới nhất (Fresh Frame) để xử lý theo chu kỳ ANALYSIS_MAX_FPS (P0-03)"""
+        if stop_event is None:
+            stop_event = self._stop_event
+        if analysis_done is None:
+            analysis_done = threading.Event()
         logger.info(f"Khởi động Analysis Thread cho camera [{self.camera_code}] (target FPS: {self.analysis_max_fps})")
         fps_timer = time.time()
         frame_counter = 0
@@ -422,7 +458,7 @@ class CameraStreamWorker:
         last_analysis_time = 0.0
 
         try:
-            while self.is_running:
+            while self.is_running and not stop_event.is_set():
                 min_analysis_interval = (1.0 / self.analysis_max_fps) if (self.analysis_max_fps and self.analysis_max_fps > 0) else 0.0
                 if min_analysis_interval > 0:
                     now = time.time()
@@ -484,6 +520,13 @@ class CameraStreamWorker:
                 incident_recording_manager.stop_camera_recordings(self.camera_code)
             except Exception:
                 pass
+            # Báo "đã thoát process_frame" và nhận lại việc dừng pipeline nếu stop() đã hoãn (cùng lock -> không lọt khe).
+            # Thread cũ của lần chạy trước (đã bị start() thay) không được dừng pipeline của lần chạy mới.
+            with self._pipeline_lock:
+                analysis_done.set()
+                owns_pipeline_stop = self._pipeline_stop_requested and stop_event is self._stop_event
+            if owns_pipeline_stop:
+                self._stop_pipeline_once()
             logger.info(f"Đã đóng Analysis Thread cho camera [{self.camera_code}].")
 
     def get_current_raw_frame(self) -> Optional[Any]:

@@ -229,3 +229,112 @@ def test_restart_after_stuck_stop_does_not_revive_old_thread(make_worker):
         worker.stop()
     assert new_cap.release_count == 1
     assert new_cap.release_threads == [new_thread]
+
+
+def _make_frame_cap(log):
+    """Cap giả trả frame liên tục để analysis thread có frame mà xử lý."""
+    return FakeCap(log, read_delay=0.005)
+
+
+def test_stuck_process_frame_defers_pipeline_stop_to_analysis_thread(make_worker):
+    log = []
+    cap = _make_frame_cap(log)
+    worker = make_worker()
+
+    entered = threading.Event()
+    gate = threading.Event()
+    calls = []  # (sự kiện, tên thread, thời điểm)
+
+    def slow_process_frame(*a, **k):
+        entered.set()
+        gate.wait(timeout=10)
+        calls.append(("process_frame_end", threading.current_thread(), time.monotonic()))
+        return None, [], []
+
+    def record_pipeline_stop(*a, **k):
+        calls.append(("pipeline_stop", threading.current_thread(), time.monotonic()))
+
+    worker.pipeline.process_frame.side_effect = slow_process_frame
+    worker.pipeline.stop.side_effect = record_pipeline_stop
+
+    with patch.object(sw.cv2, "VideoCapture", side_effect=_capture_factory([cap])), \
+            patch.object(sw, "_THREAD_JOIN_TIMEOUT", 0.2):
+        worker.start()
+        analysis_thread = worker.analysis_thread
+        assert entered.wait(3.0), "analysis thread chưa vào process_frame"
+
+        t0 = time.monotonic()
+        worker.stop()
+        assert time.monotonic() - t0 < 2.0
+        assert analysis_thread.is_alive()
+        assert worker.pipeline.stop.call_count == 0, "stop() không được dừng pipeline khi process_frame còn đang chạy"
+
+        # stop() gọi lại cũng không được dừng pipeline
+        worker.stop()
+        assert worker.pipeline.stop.call_count == 0
+
+        gate.set()
+        analysis_thread.join(timeout=3.0)
+
+    assert not analysis_thread.is_alive()
+    assert worker.pipeline.stop.call_count == 1
+    kinds = [c[0] for c in calls]
+    assert kinds.index("pipeline_stop") > kinds.index("process_frame_end")
+    stop_call = next(c for c in calls if c[0] == "pipeline_stop")
+    assert stop_call[1] is analysis_thread
+    assert stop_call[1] is not threading.current_thread()
+
+
+def test_pipeline_stop_called_from_stop_when_analysis_thread_exited(make_worker):
+    log = []
+    cap = _make_frame_cap(log)
+    worker = make_worker()
+    with patch.object(sw.cv2, "VideoCapture", side_effect=_capture_factory([cap])):
+        worker.start()
+        analysis_thread = worker.analysis_thread
+        assert cap.in_read.wait(2.0)
+        worker.stop()
+        worker.stop()
+    assert not analysis_thread.is_alive()
+    assert worker.pipeline.stop.call_count == 1
+
+
+def test_stale_analysis_thread_does_not_stop_pipeline_of_new_run(make_worker):
+    log = []
+    cap1 = _make_frame_cap(log)
+    cap2 = _make_frame_cap(log)
+    worker = make_worker()
+
+    entered = threading.Event()
+    gate = threading.Event()
+    first = {"done": False}
+
+    def process_frame(*a, **k):
+        if not first["done"]:
+            first["done"] = True
+            entered.set()
+            gate.wait(timeout=10)
+        return None, [], []
+
+    worker.pipeline.process_frame.side_effect = process_frame
+
+    with patch.object(sw.cv2, "VideoCapture", side_effect=_capture_factory([cap1, cap2])), \
+            patch.object(sw, "_THREAD_JOIN_TIMEOUT", 0.2):
+        worker.start()
+        old_analysis = worker.analysis_thread
+        assert entered.wait(3.0)
+        worker.stop()
+        assert old_analysis.is_alive()
+
+        worker.start()
+        new_analysis = worker.analysis_thread
+        assert new_analysis is not old_analysis
+
+        gate.set()
+        old_analysis.join(timeout=3.0)
+        assert not old_analysis.is_alive(), "analysis thread cũ phải thoát dù worker đã chạy lại"
+        assert worker.pipeline.stop.call_count == 0, "thread cũ không được dừng pipeline của lần chạy mới"
+        assert new_analysis.is_alive()
+
+        worker.stop()
+    assert worker.pipeline.stop.call_count == 1
