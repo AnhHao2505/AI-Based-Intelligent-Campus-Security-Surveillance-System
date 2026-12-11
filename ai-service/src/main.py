@@ -400,6 +400,7 @@ async def startup_event():
             camera_code=default_cam_code,
             conf_threshold=settings.DEFAULT_DETECTION_CONFIDENCE
         )
+        default_pipeline._model_swap_immediate = True   # G4 PA3: chỉ phân tích ảnh lẻ (persist=False), thay model ngay
     except Exception as e:
         print(f"[!] Cảnh báo khi khởi tạo pipeline: {e}")
 

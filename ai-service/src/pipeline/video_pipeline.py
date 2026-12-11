@@ -1103,6 +1103,9 @@ class VideoPipeline:
         max_wait = float(settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS)
         if max_wait <= 0:
             return True
+        # Pipeline ảnh lẻ (default_pipeline, persist=False): không giữ track ID nào, thay ngay
+        if getattr(self, "_model_swap_immediate", False):
+            return True
         # (a) camera đang ngủ: _apply_schedule đã đặt cờ ở frame trước, frame này cũng không chạy YOLO
         if getattr(self, "_is_daytime_sleeping", False):
             return True

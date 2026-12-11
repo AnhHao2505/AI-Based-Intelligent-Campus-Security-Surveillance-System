@@ -474,6 +474,9 @@ class EdgeMqttAgent:
         pipelines: List[Any] = []
         default_pipe = self.default_pipeline_getter() if self.default_pipeline_getter else None
         if default_pipe is not None:
+            # G4 PA3: pipeline mặc định chỉ phân tích ảnh lẻ (persist=False, không giữ track ID): thay model ngay,
+            # không vào tập chờ khung trống người của heartbeat
+            default_pipe._model_swap_immediate = True
             pipelines.append(default_pipe)
         with self._lock:
             workers = list(self.active_workers.values())

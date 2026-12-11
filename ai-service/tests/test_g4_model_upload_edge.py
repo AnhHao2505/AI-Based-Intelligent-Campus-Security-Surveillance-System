@@ -868,7 +868,7 @@ def test_switch_model_while_camera_sleeps_uses_new_model_on_wake(monkeypatch, tm
     pipe.process_frame(frame, current_time=_ts(14))                       # ngủ ban ngày
     assert pipe._is_daytime_sleeping is True
 
-    agent, mqtt = _agent({}, pipe)
+    agent, mqtt = _agent({pipe.camera_code: SimpleNamespace(pipeline=pipe, is_running=True)})   # camera luồng
     agent._handle_system_config({"ai_profile_version": 40, "model": _uploaded_spec(sha)})
     status = mqtt.publish_json.call_args[0][1]
     assert status["ai_profile_version"] == 40 and status["model"]["sha256"] != sha    # PA3: chưa thay thật
@@ -907,7 +907,7 @@ def _pa3_setup(monkeypatch, tmp_path, max_wait):
     pipe = _policy_pipeline()
     clock = [1000.0]
     pipe._swap_now = lambda: clock[0]
-    agent, mqtt = _agent({}, pipe)
+    agent, mqtt = _agent({pipe.camera_code: SimpleNamespace(pipeline=pipe, is_running=True)})   # camera luồng
     frame = np.full((480, 640, 3), 10, dtype=np.uint8)
     t0 = _ts(14)
     return pipe, agent, mqtt, created, sha, onnx, clock, frame, t0
@@ -1026,6 +1026,32 @@ def test_pa3_camera_stopped_after_others_swapped_releases_heartbeat(monkeypatch,
     pipe_b.process_frame(frame, current_time=t0 + 0.9)
     pipe_b.process_frame(frame, current_time=t0 + 1.2)
     assert pipe_b.human_detector is created[1] and created[1].model_path == str(onnx)
+
+
+def test_pa3_default_pipeline_swaps_immediately_and_never_holds_heartbeat(monkeypatch, tmp_path):
+    """default_pipeline chỉ phân tích ảnh lẻ (persist=False): không vào tập chờ, thay ngay ở frame kế."""
+    monkeypatch.setattr(settings, "AI_MODEL_SWAP_MAX_WAIT_SECONDS", 120)
+    onnx = tmp_path / "default.onnx"
+    onnx.write_bytes(b"onnx-default")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    monkeypatch.setattr(model_switcher, "_default_detector_factory",
+                        lambda path, pipe, policies, imgsz=None: _FakeDetector(path, policies=policies, imgsz=imgsz))
+    default_pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    default_pipe._last_yolo_track_count = 3            # số đếm cũ (nếu có) không được giữ việc thay
+    cam = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    cam.camera_code = "CAM-G4-W"
+    cam._last_yolo_track_count = 2                       # camera luồng còn người -> chờ
+    agent, mqtt = _agent({"CAM-G4-W": SimpleNamespace(pipeline=cam, is_running=True)}, default_pipe)
+    agent._handle_system_config({"ai_profile_version": 90, "model": _uploaded_spec(sha)})
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] != sha   # chỉ chờ camera luồng
+    cam._last_yolo_track_count = 0
+    cam._apply_pending_detector_swap()
+    assert cam.human_detector.model_path == str(onnx)
+    # Pipeline mặc định chưa xử lý frame nào nhưng không giữ heartbeat
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha
+    default_pipe._apply_pending_detector_swap()          # frame ảnh lẻ kế tiếp: thay ngay dù số đếm cũ = 3
+    assert default_pipe.human_detector.model_path == str(onnx)
 
 
 def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):

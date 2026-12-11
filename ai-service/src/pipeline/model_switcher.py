@@ -269,6 +269,10 @@ def _warmup(detector: Any) -> None:
 def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
     """Giao detector cho pipeline. Chỉ VideoPipeline._apply_pending_detector_swap gán human_detector (một điểm thay)."""
     pipeline._model_generation = generation
+    if getattr(pipeline, "_model_swap_immediate", False):
+        # Pipeline ảnh lẻ (default_pipeline): không có track để giữ, thay ở frame kế, không giữ heartbeat ở sha cũ
+        pipeline.request_detector_swap(detector)
+        return
     token = id(pipeline)
     with _state_lock:
         if _waiting["generation"] == generation:
