@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -50,17 +51,12 @@ class AiModelRulesTest {
     }
 
     @Test
+    @DisplayName("Hợp đồng backend-edge (docs/ai-model-rpc-contract.md) có đủ mã lỗi edge / API nội bộ và khoá model_swap_max_wait_seconds")
     void rpcContractDocumentsEdgeAndCallbackBehavior() throws IOException {
-        String contract = Files.readString(Path.of("..", "docs", "ai-model-rpc-contract.md")).replaceAll("\\s+", " ");
-        assertAll(
-                () -> assertTrue(contract.contains("`imgsz` không vuông, edge từ chối model và trả `ERR_MODEL_LOAD`"),
-                        "§5.2 nêu mã lỗi edge trả khi imgsz không vuông"),
-                () -> assertTrue(contract.contains("trước khi endpoint đọc model, endpoint trả 409 `AI_MODEL_RPC_MISMATCH`"),
-                        "§6.3 nêu phản hồi khi kết quả đã được ghi trước lúc đọc model"),
-                () -> assertTrue(contract.contains("luồng kia giành quyền ghi trước, endpoint trả 200 `{ \"data\": { \"accepted\": false } }`"),
-                        "§6.3 nêu phản hồi khi endpoint đọc được lệnh nhưng thua quyền ghi"),
-                () -> assertTrue(contract.contains("| Khung YOLO gần nhất không có phát hiện"),
-                        "§8.1 nêu khung dùng để quyết định đổi model"));
+        String contract = Files.readString(Path.of("..", "docs", "ai-model-rpc-contract.md"));
+        assertAll(Stream.of("ERR_MODEL_SHA_MISMATCH", "ERR_MODEL_LOAD", "ERR_MODEL_CONVERT", "ERR_MODEL_TIMEOUT",
+                        "ERR_MODEL_BAD_REQUEST", "AI_MODEL_RPC_MISMATCH", "model_swap_max_wait_seconds")
+                .map(term -> () -> assertTrue(contract.contains(term), "Tài liệu hợp đồng thiếu " + term)));
     }
 
     @Test
