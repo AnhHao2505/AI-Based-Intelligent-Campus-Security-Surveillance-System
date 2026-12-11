@@ -44,6 +44,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -302,6 +303,34 @@ public class IncidentOnSiteService {
             case TOO_FAR -> "quá xa";
             case OTHER -> "lý do khác";
         };
+    }
+
+    // ------------------------------------------------------------------ E3: người lạ khi bảo vệ đang kiểm tra
+
+    public static final String POSSIBLE_GUARD_NOTE = "Có thể là bảo vệ đang kiểm tra";
+
+    /**
+     * E3: sự cố G2 đang CLAIMED ở khu mà {@code detectedAt} còn trong thời hạn quyền INCIDENT_RESPONSE của người giữ
+     * (claimedAt <= detectedAt < claimedAt + GUARD_INCIDENT_ACCESS_MINUTES, cùng cách tính với AccessDecisionService).
+     */
+    @Transactional(readOnly = true)
+    public Optional<SecurityIncident> findInspectingG2(UUID areaId, OffsetDateTime detectedAt) {
+        if (areaId == null || detectedAt == null) {
+            return Optional.empty();
+        }
+        int minutes = systemConfigService.getInt(ConfigKey.GUARD_INCIDENT_ACCESS_MINUTES);
+        return incidentRepository.findClaimedInAreaByEventType(areaId, G2_EVENT_TYPE).stream()
+                .filter(i -> !detectedAt.isBefore(i.getClaimedAt()) && detectedAt.isBefore(i.getClaimedAt().plusMinutes(minutes)))
+                .findFirst();
+    }
+
+    /** Ghi chú gắn cảnh báo người lạ vào sự cố G2 (đủ dữ liệu để tra lại: lúc, camera, mã sự kiện, ảnh). */
+    public static String strangerNote(String cameraCode, String locationName, OffsetDateTime detectedAt, String eventId,
+                                      String imageUrl) {
+        return "[Người lạ " + NOTE_TIME.format(detectedAt) + "] Camera " + cameraCode + " phát hiện người lạ tại "
+                + locationName + ". " + POSSIBLE_GUARD_NOTE + "."
+                + (eventId != null && !eventId.isBlank() ? " Mã sự kiện: " + eventId + "." : "")
+                + (imageUrl != null && !imageUrl.isBlank() ? " Ảnh: " + imageUrl : "");
     }
 
     /** Đẩy realtime như các cập nhật sự cố khác (/topic/incidents/updates), chỉ sau commit. */

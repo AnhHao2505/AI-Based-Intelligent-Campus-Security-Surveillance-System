@@ -317,6 +317,36 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(body(offlineResult)).contains("\"onSiteCrosscheck\":\"CAMERA_OFFLINE\"");
     }
 
+    // ------------------------------------------------------------------ TC-G2-08
+
+    @Test
+    @DisplayName("TC-G2-08: người lạ mới ở khu đang có sự cố vật thể CLAIMED, trong thời hạn INCIDENT_RESPONSE -> gắn vào sự cố đó (ghi chú, nhật ký, realtime), không tạo sự cố mới; quá thời hạn -> luồng cũ")
+    void strangerWhileInspecting_attachedToG2() throws Exception {
+        Camera camera = camera(AreaLevel.CONFIDENTIAL);
+        User guard = guard("I");
+        SecurityIncident g2 = claimedG2(camera, guard, false);
+
+        assertThat(incidentService.ingestIncident(event(camera, "STRANGER", "UNKNOWN_PERSON"))).isNull();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_incidents WHERE event_id = ?", Integer.class,
+                eventIdPrefix + "-STRANGER")).isZero();
+        String notes = jdbc.queryForObject("SELECT resolution_notes FROM security_incidents WHERE id = ?", String.class,
+                g2.getId());
+        assertThat(notes).contains("Phát hiện vật thể").contains("Có thể là bảo vệ đang kiểm tra")
+                .contains(camera.getCameraCode()).contains(eventIdPrefix + "-STRANGER");
+        assertThat(dbStatus(g2.getId())).isEqualTo("CLAIMED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM camera_access_logs WHERE camera_code = ? AND user_code = 'UNKNOWN'",
+                Integer.class, camera.getCameraCode())).isEqualTo(1);
+        verify(messagingTemplate).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
+                && g2.getId().equals(m.get("incidentId")) && Boolean.TRUE.equals(m.get("strangerAttached"))));
+
+        // quá thời hạn quyền INCIDENT_RESPONSE (nhận sự cố từ 3 giờ trước) -> tạo sự cố người lạ như cũ
+        jdbc.update("UPDATE security_incidents SET claimed_at = now() - interval '3 hours' WHERE id = ?", g2.getId());
+        assertThat(incidentService.ingestIncident(event(camera, "STRANGER-LATE", "UNKNOWN_PERSON"))).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_incidents WHERE event_id = ?", Integer.class,
+                eventIdPrefix + "-STRANGER-LATE")).isEqualTo(1);
+    }
+
     // ------------------------------------------------------------------ TC-G2-09
 
     @Test

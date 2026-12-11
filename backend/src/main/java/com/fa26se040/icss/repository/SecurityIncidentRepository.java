@@ -162,4 +162,19 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         + "updated_at = now() WHERE id = :id AND on_site_at IS NOT NULL AND on_site_crosscheck IS NULL",
                         nativeQuery = true)
         int setOnSiteCrosscheck(@Param("id") UUID id, @Param("crosscheck") String crosscheck);
+
+        /** G2 (E3): sự cố loại eventType đang CLAIMED ở khu, mới nhận trước. */
+        @Query("SELECT i FROM SecurityIncident i WHERE i.area.id = :areaId "
+                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType = :eventType "
+                        + "AND i.claimedAt IS NOT NULL ORDER BY i.claimedAt DESC")
+        List<SecurityIncident> findClaimedInAreaByEventType(
+                        @Param("areaId") UUID areaId,
+                        @Param("eventType") String eventType);
+
+        /** G2 (E3): nối một dòng ghi chú vào resolution_notes, tăng version như một lần lưu entity. */
+        @Modifying(flushAutomatically = true)
+        @Query(value = "UPDATE security_incidents SET resolution_notes = CASE WHEN resolution_notes IS NULL "
+                        + "OR resolution_notes = '' THEN :note ELSE resolution_notes || chr(10) || :note END, "
+                        + "version = version + 1, updated_at = now() WHERE id = :id", nativeQuery = true)
+        int appendResolutionNote(@Param("id") UUID id, @Param("note") String note);
 }

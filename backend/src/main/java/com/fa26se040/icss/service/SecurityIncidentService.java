@@ -93,6 +93,11 @@ public class SecurityIncidentService {
     @Autowired(required = false)
     private com.fa26se040.icss.config.WebSocketSessionRegistry webSocketSessionRegistry;
 
+    // G2 (E3): gắn cảnh báo người lạ vào sự cố vật thể đang xử lý. ObjectProvider để tránh vòng phụ thuộc; null (test
+    // dựng thủ công) -> luồng cũ.
+    @Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<IncidentOnSiteService> incidentOnSiteServiceProvider;
+
     @Autowired(required = false)
     private SystemConfigService systemConfigService;
 
@@ -325,6 +330,12 @@ public class SecurityIncidentService {
                         normalizedEventType, extractedSubjectCode, camCode, current.getId(), dedupMinutes);
                 return null;
             }
+        }
+
+        // G2 (E3): người lạ mới ở khu đang có sự cố vật thể CLAIMED, còn trong thời hạn INCIDENT_RESPONSE -> gắn vào
+        // sự cố đó kèm ghi chú, không tạo sự cố mới, không điều phối thêm
+        if (attachStrangerToInspectingG2(normalizedEventType, area, camCode, locationName, detectedAt, imageUrl, eventDto)) {
+            return null;
         }
 
         SecurityIncident incident = SecurityIncident.builder()
@@ -941,6 +952,65 @@ public class SecurityIncidentService {
         sendIncidentUpdateAfterCommit(payload);
         log.info("[IDENTITY_UPDATE] Cập nhật sự cố [{}] theo danh tính: {} không có quyền", saved.getId(), who);
         return mapToDetailResponse(saved, cam);
+    }
+
+    /**
+     * G2 (E3): cảnh báo người lạ (UNKNOWN_PERSON) ở khu có sự cố SUSPICIOUS_MOVING_OBJECT đang CLAIMED, lúc phát hiện còn
+     * trong thời hạn quyền INCIDENT_RESPONSE của người giữ -> nối ghi chú "Có thể là bảo vệ đang kiểm tra" (lúc, camera,
+     * mã sự kiện, ảnh) vào sự cố đó, ghi nhật ký ra vào như luồng thường, đẩy cập nhật realtime sau commit. Không tạo sự cố
+     * mới, không gửi cảnh báo / lời mời / bản ghi leo thang. Trả true khi đã gắn.
+     */
+    private boolean attachStrangerToInspectingG2(String normalizedEventType, Area area, String camCode, String locationName,
+                                                 OffsetDateTime detectedAt, String imageUrl, IncidentEventDto eventDto) {
+        if (!"UNKNOWN_PERSON".equals(normalizedEventType) || area == null || incidentOnSiteServiceProvider == null) {
+            return false;
+        }
+        IncidentOnSiteService onSite = incidentOnSiteServiceProvider.getIfAvailable();
+        if (onSite == null) {
+            return false;
+        }
+        Optional<SecurityIncident> inspecting = onSite.findInspectingG2(area.getId(), detectedAt);
+        if (inspecting.isEmpty()) {
+            return false;
+        }
+        SecurityIncident target = inspecting.get();
+        String note = IncidentOnSiteService.strangerNote(camCode, locationName, detectedAt, eventDto.getEventId(), imageUrl);
+        incidentRepository.appendResolutionNote(target.getId(), note);
+
+        if (cameraAccessLogService != null) {
+            try {
+                cameraAccessLogService.recordAccessLog(CheckCameraEntryResponse.builder()
+                        .cameraCode(camCode)
+                        .areaId(area.getId())
+                        .areaName(locationName)
+                        .userCode("UNKNOWN")
+                        .fullName("Người lạ / Chưa rõ mặt")
+                        .allowed(false)
+                        .source(AccessSource.NONE)
+                        .reason("Người lạ tại khu đang xử lý sự cố vật thể. " + IncidentOnSiteService.POSSIBLE_GUARD_NOTE)
+                        .build(), detectedAt);
+            } catch (Exception ex) {
+                rethrowIfTransactionRollbackOnly(ex);
+                log.warn("Không thể ghi nhật ký camera cho người lạ gắn vào sự cố [{}]: {}", target.getId(), ex.getMessage());
+            }
+        }
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("incidentId", target.getId());
+        payload.put("severity", severityName(target));
+        payload.put("dispatchStage", dispatchStageName(target));
+        payload.put("strangerAttached", true);
+        payload.put("strangerNote", IncidentOnSiteService.POSSIBLE_GUARD_NOTE);
+        payload.put("strangerDetectedAt", detectedAt.toString());
+        payload.put("strangerCameraCode", camCode);
+        payload.put("strangerEventId", eventDto.getEventId());
+        if (imageUrl != null) {
+            payload.put("strangerImageUrl", imageUrl);
+        }
+        sendIncidentUpdateAfterCommit(payload);
+        log.info("[G2] Gắn cảnh báo người lạ [{}] tại camera [{}] vào sự cố vật thể [{}] đang xử lý",
+                eventDto.getEventId(), camCode, target.getId());
+        return true;
     }
 
     private void mergeIntoOpenIncident(SecurityIncident primary, OffsetDateTime detectedAt, String imageUrl, String repeatEventId) {
