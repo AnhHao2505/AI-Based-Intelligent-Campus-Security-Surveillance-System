@@ -78,6 +78,15 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "recording_segment_seconds": ("RECORDING_SEGMENT_SECONDS", None),
     # G4 / G1-a: thời gian giữ dấu đỏ "Đi qua nhanh" trên AI View; visualizer đọc thẳng settings mỗi frame
     "unknown_marker_seconds": ("UNKNOWN_MARKER_SECONDS", None),
+    # V180: nghi ngờ người nấp sau người có quyền; TailgatingDetector đọc thẳng settings mỗi frame
+    "tailgating_occlusion_ratio": ("AI_TAILGATING_OCCLUSION_RATIO", None),
+    "tailgating_min_duration_seconds": ("AI_TAILGATING_MIN_DURATION_SECONDS", None),
+    "tailgating_min_frames": ("AI_TAILGATING_MIN_FRAMES", None),
+    "tailgating_edge_margin_ratio": ("AI_TAILGATING_EDGE_MARGIN_RATIO", None),
+    "tailgating_reappear_seconds": ("AI_TAILGATING_REAPPEAR_SECONDS", None),
+    "tailgating_reappear_radius_ratio": ("AI_TAILGATING_REAPPEAR_RADIUS_RATIO", None),
+    "tailgating_cooldown_seconds": ("AI_TAILGATING_COOLDOWN_SECONDS", None),
+    "tailgating_gap_tolerance_seconds": ("AI_TAILGATING_GAP_TOLERANCE_SECONDS", None),
 }
 
 

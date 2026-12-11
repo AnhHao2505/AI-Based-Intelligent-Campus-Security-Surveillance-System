@@ -53,6 +53,10 @@ public class CameraDetectionSettings {
     @Column(name = "suspicious_motion_enabled", nullable = false)
     private boolean suspiciousMotionEnabled;
 
+    /** V180: nghi ngờ người nấp sau người có quyền. Mặc định tắt. */
+    @Column(name = "tailgating_alert_enabled", nullable = false)
+    private boolean tailgatingAlertEnabled;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "liveness_mode", nullable = false, length = 10)
     private LivenessMode livenessMode;

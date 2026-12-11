@@ -72,6 +72,10 @@ const CONFIG_SUBGROUPS = {
 			],
 		},
 		{
+			title: "Nghi ngờ người nấp",
+			prefixes: ["AI_TAILGATING_", "SUSPICION_"],
+		},
+		{
 			title: "Ghi hình & Luồng xem",
 			prefixes: [
 				"RECORDING_RETENTION_",

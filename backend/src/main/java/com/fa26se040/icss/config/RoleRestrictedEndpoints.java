@@ -91,7 +91,10 @@ public final class RoleRestrictedEndpoints {
             // AiProfileController (G4 P1): FM gửi body sai vẫn ra 403, không lộ câu validate / mật khẩu
             rule(HttpMethod.POST, "/api/ai-profile/versions", ADMIN),
             rule(HttpMethod.POST, "/api/ai-profile/versions/{versionNo}/rollback", ADMIN),
-            rule(HttpMethod.POST, "/api/ai-profile/republish", ADMIN)
+            rule(HttpMethod.POST, "/api/ai-profile/republish", ADMIN),
+            // SuspicionController (V180): FM chỉ xem
+            rule(HttpMethod.POST, "/api/suspicions/{id}/escalate", ADMIN, GUARD),
+            rule(HttpMethod.POST, "/api/suspicions/{id}/dismiss", ADMIN, GUARD)
     );
 
     private static Rule rule(HttpMethod method, String pattern, String... roles) {

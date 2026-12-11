@@ -18,6 +18,7 @@ import DashboardPage from "./pages/DashboardPage";
 import UnauthorizedPage from "./pages/UnauthorizedPage";
 import AreaListPage from "./pages/areas/AreaListPage";
 import GuardSurveillancePage from "./pages/guard/GuardSurveillancePage";
+import SuspicionHistoryPage from "./pages/suspicions/SuspicionHistoryPage";
 import AccessRequestPage from "./pages/accessRequest/AccessRequestPage";
 import ApprovalPage from "./pages/approvals/ApprovalPage";
 import GuestVisitPage from "./pages/guestVisit/GuestVisitPage";
@@ -350,6 +351,17 @@ function App() {
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.GUARD]}>
 										<GuardSurveillancePage />
+									</ProtectedRoute>
+								}
+							/>
+
+							<Route
+								path="/suspicions"
+								element={
+									<ProtectedRoute
+										allowedRoles={[ROLES.GUARD, ROLES.ADMIN, ROLES.FACILITY_MANAGER]}
+									>
+										<SuspicionHistoryPage />
 									</ProtectedRoute>
 								}
 							/>

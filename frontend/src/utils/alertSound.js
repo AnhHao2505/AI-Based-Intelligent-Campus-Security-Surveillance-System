@@ -156,6 +156,74 @@ async function ensureRunning(ctx) {
 	return ctx.state === "running";
 }
 
+// Âm báo "nghi ngờ" (V180): hai nốt sine ngắn đi lên, nhỏ hơn và khác hẳn còi răng cưa của sự cố.
+function synthesizeChime(ctx) {
+	const t0 = ctx.currentTime;
+	[520, 780].forEach((frequency, i) => {
+		const start = t0 + i * 0.18;
+		const osc = ctx.createOscillator();
+		const gain = ctx.createGain();
+		osc.type = "sine";
+		osc.frequency.setValueAtTime(frequency, start);
+		gain.gain.setValueAtTime(0.2, start);
+		gain.gain.linearRampToValueAtTime(0.01, start + 0.15);
+		osc.connect(gain);
+		gain.connect(ctx.destination);
+		osc.onended = () => {
+			osc.disconnect();
+			gain.disconnect();
+		};
+		osc.start(start);
+		osc.stop(start + 0.15);
+	});
+}
+
+const SUSPICION_STORAGE_KEY = "icss.soc.suspicionSound.v1";
+const SUSPICION_LOCK_NAME = "icss-soc-suspicion-sound";
+
+/**
+ * Kêu một lần cho một nghi ngờ mới, kể cả khi mở nhiều tab. Lưu riêng với âm sự cố để chuông nghi ngờ
+ * không làm còi sự cố bị bỏ qua vì khoảng nghỉ chung.
+ */
+export async function playSuspicionAlert(suspicionId) {
+	if (!suspicionId) return false;
+	const ctx = getAudioContext();
+	if (!ctx || !(await ensureRunning(ctx))) return false;
+
+	const claimAndPlay = () => {
+		let state = emptySoundState();
+		try {
+			const raw = window.localStorage.getItem(SUSPICION_STORAGE_KEY);
+			if (raw) state = JSON.parse(raw);
+		} catch {
+			// Không đọc được thì coi như chưa kêu
+		}
+		const decision = decideAlertSound(state, { keys: [suspicionId] }, Date.now());
+		try {
+			window.localStorage.setItem(SUSPICION_STORAGE_KEY, JSON.stringify(decision.state));
+		} catch {
+			// Không ghi được thì tab khác có thể kêu thêm một lần
+		}
+		if (!decision.play) return false;
+		try {
+			synthesizeChime(ctx);
+			return true;
+		} catch (e) {
+			console.warn("Không phát được âm báo nghi ngờ:", e);
+			return false;
+		}
+	};
+
+	if (typeof navigator !== "undefined" && navigator.locks?.request) {
+		try {
+			return await navigator.locks.request(SUSPICION_LOCK_NAME, claimAndPlay);
+		} catch {
+			return claimAndPlay();
+		}
+	}
+	return claimAndPlay();
+}
+
 /**
  * Kêu một lần cho một sự cố mới.
  * @param {{ keys: Array<string|number|null|undefined>, group?: string }} alert

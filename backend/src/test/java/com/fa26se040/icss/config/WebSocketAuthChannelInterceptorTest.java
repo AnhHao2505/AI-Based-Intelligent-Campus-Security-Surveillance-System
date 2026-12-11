@@ -209,6 +209,26 @@ class WebSocketAuthChannelInterceptorTest {
     }
 
     @Test
+    @DisplayName("V180: /topic/suspicions chỉ ADMIN và GUARD; FACILITY_MANAGER và NORMAL_USER -> lỗi, kể cả qua wildcard")
+    void subscribe_Suspicions_AdminAndGuardOnly() {
+        Principal guard = connectAs(guardA);
+        Principal admin = connectAs(user("admin@fpt.edu.vn", Role.ADMIN));
+        for (Principal allowed : new Principal[]{guard, admin}) {
+            assertDoesNotThrow(() -> interceptor.preSend(
+                    stomp(StompCommand.SUBSCRIBE, allowed, "/topic/suspicions", null), channel));
+        }
+
+        Principal fm = connectAs(facilityManager);
+        Principal normal = connectAs(normalUser);
+        for (String destination : new String[]{"/topic/suspicions", "/topic/*", "/topic/**", "/topic/suspic*"}) {
+            assertThrows(MessagingException.class, () -> interceptor.preSend(
+                    stomp(StompCommand.SUBSCRIBE, fm, destination, null), channel), destination);
+        }
+        assertThrows(MessagingException.class, () -> interceptor.preSend(
+                stomp(StompCommand.SUBSCRIBE, normal, "/topic/suspicions", null), channel));
+    }
+
+    @Test
     @DisplayName("SUBSCRIBE destination ngoài /topic/** -> lỗi")
     void subscribe_NonTopicDestination_Rejected() {
         Principal principal = connectAs(facilityManager);

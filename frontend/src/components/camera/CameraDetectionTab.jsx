@@ -15,6 +15,7 @@ const FIELDS = [
 	"unauthorizedAlertEnabled",
 	"intrusionAlertEnabled",
 	"suspiciousMotionEnabled",
+	"tailgatingAlertEnabled",
 	"livenessMode",
 ];
 
@@ -42,6 +43,12 @@ const ALERT_TOGGLES = [
 		label: "Chuyển động lạ",
 		code: "SUSPICIOUS_MOVING_OBJECT",
 		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang, vật thể lạ).",
+	},
+	{
+		key: "tailgatingAlertEnabled",
+		label: "Nghi ngờ người nấp",
+		code: "TAILGATING_SUSPECTED",
+		hint: "Chỉ bật ở camera mà mọi người đi qua đều phải nhận diện mặt.",
 	},
 ];
 

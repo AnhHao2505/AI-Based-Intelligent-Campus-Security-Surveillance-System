@@ -240,7 +240,7 @@ class MotionResult:
 class SecurityAlertEvent:
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     camera_code: str = ""
-    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE
+    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE, TAILGATING_SUSPECTED
     track_id: int = -1
     duration_seconds: float = 0.0
     confidence: float = 1.0
@@ -261,6 +261,17 @@ class SecurityAlertEvent:
     verification_status: Optional[str] = None
     # G4: phiên bản AI profile đang chạy tại thời điểm tạo cảnh báo (None nếu backend chưa gửi ai_profile_version)
     ai_profile_version: Optional[int] = field(default_factory=get_running_profile_version)
+    # Chỉ dùng cho event_type = TAILGATING_SUSPECTED (core/tailgating_detector.py). image_url là ảnh toàn cảnh.
+    trigger: Optional[str] = None  # OCCLUSION | SUDDEN_APPEARANCE
+    track_ids: Optional[List[int]] = None
+    front_identity_code: Optional[str] = None
+    occlusion_ratio: Optional[float] = None
+    appear_point: Optional[Dict[str, float]] = None
+    crop_image_url: Optional[str] = None
+    # Ngoài giờ theo engine lúc phát hiện: Backend dùng để chọn loại sự cố khi nâng cấp nghi ngờ
+    after_hours: Optional[bool] = None
+    # Ảnh cắt chờ upload; không gửi qua MQTT
+    crop_frame: Optional[Any] = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         data = {
@@ -284,6 +295,13 @@ class SecurityAlertEvent:
             "frame_captured_at",
             "mqtt_published_at",
             "verification_status",
+            "trigger",
+            "track_ids",
+            "front_identity_code",
+            "occlusion_ratio",
+            "appear_point",
+            "crop_image_url",
+            "after_hours",
         ):
             value = getattr(self, key)
             if value is not None:

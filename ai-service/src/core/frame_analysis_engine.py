@@ -109,6 +109,8 @@ class FrameAnalysisEngine:
         self.user_last_unauthorized_alert_time: Dict[str, float] = {}  # matched_code -> timestamp
         self._zone_unknown_alert_anchors: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}  # (camera_code, zone_label) -> anchors
         self._last_parse_warning_time: Dict[str, float] = {}  # error_key -> timestamp
+        # Giá trị after_hours của frame vừa xử lý (chọn PERSON_INTRUSION); pipeline gắn vào TAILGATING_SUSPECTED
+        self.last_after_hours = False
         self._missing_source_warn_times: Dict[str, float] = {}
         # G1 (TH8): track_id có mặt ở frame trước (vị trí chân frame trước chỉ dùng khi cùng track_id ở 2 frame liên tiếp)
         self._prev_frame_track_ids: Set[int] = set()
@@ -1162,6 +1164,7 @@ class FrameAnalysisEngine:
             current_time = time.time()
 
         after_hours = self.is_after_hours(current_time)
+        self.last_after_hours = after_hours
 
         generated_alerts: List[SecurityAlertEvent] = []
         roi_access_events: List[Dict[str, Any]] = []

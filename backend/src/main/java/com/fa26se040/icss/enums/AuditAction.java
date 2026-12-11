@@ -60,5 +60,8 @@ public enum AuditAction {
     // V172 (G4 P1): AI Profile
     ACTIVATE,
     ROLLBACK,
-    APPLY_FAILED
+    APPLY_FAILED,
+    // V180: nghi ngờ người nấp: nâng thành sự cố / bỏ qua
+    ESCALATE,
+    DISMISS
 }

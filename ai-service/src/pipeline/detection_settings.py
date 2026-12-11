@@ -6,6 +6,7 @@ từ loại camera / cấp khu vực (truy vấn DB trong SharedFaceCache):
 - day_enabled / night_enabled: AI chạy trong khung ban ngày / ban đêm (ban đêm = AI_AFTER_HOUR_START..END).
 - unknown_alert_enabled / unauthorized_alert_enabled / intrusion_alert_enabled: loại cảnh báo được phát.
 - suspicious_motion_enabled: cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT).
+- tailgating_alert_enabled: nghi ngờ người nấp sau người có quyền (TAILGATING_SUSPECTED, V180). Mặc định tắt.
 - liveness_mode: off | enforce (chống giả mạo khuôn mặt bằng ảnh in). Không còn chế độ chỉ ghi log;
   dùng tools/eval_liveness.py để chỉnh ngưỡng trong .env.
 - area_public: camera thuộc khu công cộng. CHỈ dùng cho phân quyền (Backend không phản hồi thì cho qua, người đã
@@ -28,6 +29,7 @@ _BOOL_KEYS: Tuple[str, ...] = (
     "unauthorized_alert_enabled",
     "intrusion_alert_enabled",
     "suspicious_motion_enabled",
+    "tailgating_alert_enabled",
 )
 
 
@@ -55,6 +57,8 @@ class DetectionSettings:
     unauthorized_alert_enabled: bool = True
     intrusion_alert_enabled: bool = True
     suspicious_motion_enabled: bool = True
+    # V180: nghi ngờ người nấp sau người có quyền. Mặc định tắt: chỉ bật ở camera mà ai đi qua cũng phải nhận diện mặt
+    tailgating_alert_enabled: bool = False
     # None: dùng FACE_LIVENESS_MODE của edge (.env)
     liveness_mode: Optional[str] = None
     # None: không rõ -> FaceMatcher dùng danh sách camera công cộng đọc từ DB (cách cũ)
