@@ -624,19 +624,22 @@ class EdgeMqttAgent:
         if not corr_id:
             return
 
-        # G4 P2: lệnh gửi riêng cho một edge -> edge khác im lặng (không trả lời, để reply của đúng edge tới Backend)
-        target_edge = req.get("target_edge_id")
+        # Model RPC yêu cầu đích trong payload; RPC cũ vẫn nhận đích cấp ngoài nếu có.
+        is_model_rpc = action in self.MODEL_RPC_ACTIONS
+        target_edge = None if is_model_rpc else req.get("target_edge_id")
         if target_edge is None and isinstance(payload, dict):
             target_edge = payload.get("target_edge_id")
+        if is_model_rpc and target_edge in (None, ""):
+            return
         my_edge_id = settings.MQTT_CLIENT_ID
         if target_edge not in (None, "") and str(target_edge) != str(my_edge_id):
             logger.debug(f"[EdgeAgent] Bỏ qua RPC {action} ({corr_id}) gửi cho edge {target_edge}")
             return
 
         reply_topic = f"campus/edge/rpc/reply/{corr_id}"
-        t0 = time.time()
+        t0 = time.monotonic() if is_model_rpc else time.time()
 
-        if action in self.MODEL_RPC_ACTIONS:
+        if is_model_rpc:
             self._model_executor.submit(self._run_model_rpc, corr_id, action, payload, reply_topic, t0)
             return
 
@@ -672,13 +675,7 @@ class EdgeMqttAgent:
                 reply = self._rpc_convert_model(corr_id, payload, t0)
         except Exception as e:
             logger.error(f"❌ [EdgeAgent] RPC {action} ({corr_id}) lỗi: {e}", exc_info=True)
-            reply = {
-                "correlationId": corr_id,
-                "success": False,
-                "errorCode": "ERR_EDGE_INTERNAL",
-                "errorMessage": str(e),
-                "latencyMs": int((time.time() - t0) * 1000),
-            }
+            reply = self._model_rpc_error(corr_id, "ERR_EDGE_INTERNAL", str(e), t0)
         self.mqtt.publish_json(reply_topic, reply, qos=1, retain=False)
 
     @staticmethod
@@ -688,7 +685,7 @@ class EdgeMqttAgent:
             "success": False,
             "errorCode": code,
             "errorMessage": message,
-            "latencyMs": int((time.time() - t0) * 1000),
+            "latencyMs": int((time.monotonic() - t0) * 1000),
             "data": {"edge_id": settings.MQTT_CLIENT_ID},
         }
 
@@ -697,7 +694,7 @@ class EdgeMqttAgent:
         return {
             "correlationId": corr_id,
             "success": True,
-            "latencyMs": int((time.time() - t0) * 1000),
+            "latencyMs": int((time.monotonic() - t0) * 1000),
             "data": {"edge_id": settings.MQTT_CLIENT_ID, **data},
         }
 
@@ -709,11 +706,6 @@ class EdgeMqttAgent:
         except (TypeError, ValueError):
             val = float(default)
         return val if val > 0 else float(default)
-
-    @staticmethod
-    def _time_left(timeout_s: float, t0: float) -> float:
-        """timeout_s của lệnh tính từ lúc edge nhận lệnh (t0), kể cả lúc chờ trong hàng đợi job model."""
-        return max(0.001, float(timeout_s) - (time.time() - t0))
 
     def _rpc_validate_model(self, corr_id: str, payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
         """
@@ -728,7 +720,8 @@ class EdgeMqttAgent:
         if not model_id:
             return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, "Thiếu model_id", t0)
         try:
-            data = ma.validate_uploaded_model(model_id, sha256, self._time_left(timeout_s, t0), payload.get("format"))
+            remaining = ma.remaining_model_time(t0 + timeout_s, "bắt đầu kiểm tra model")
+            data = ma.validate_uploaded_model(model_id, sha256, remaining, payload.get("format"))
         except ma.ModelJobError as err:
             logger.warning(f"⚠️ [EdgeAgent] VALIDATE_MODEL {model_id} thất bại: {err.code} {err.message}")
             return self._model_rpc_error(corr_id, err.code, err.message, t0)
@@ -760,7 +753,8 @@ class EdgeMqttAgent:
         if pt_sha256 is not None and not ma.is_sha256_hex(pt_sha256):
             return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, f"sha256 không hợp lệ: {pt_sha256!r}", t0)
         try:
-            data = ma.convert_pt_model(model_id, pt_sha256, self._time_left(timeout_s, t0), imgsz, corr_id, output_key)
+            remaining = ma.remaining_model_time(t0 + timeout_s, "bắt đầu chuyển model")
+            data = ma.convert_pt_model(model_id, pt_sha256, remaining, imgsz, corr_id, output_key)
         except ma.ModelJobError as err:
             logger.warning(f"⚠️ [EdgeAgent] CONVERT_MODEL {model_id} thất bại: {err.code} {err.message}")
             return self._model_rpc_error(corr_id, err.code, err.message, t0)

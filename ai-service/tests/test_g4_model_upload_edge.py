@@ -72,7 +72,7 @@ def _serve(monkeypatch, content: bytes, status: int = 200):
     """Backend trả link mới mỗi lần; link tải trả content. Ghi số lần hỏi link."""
     calls = {"url": 0, "get_headers": []}
 
-    def _fetch(model_id):
+    def _fetch(model_id, *, deadline=None):
         calls["url"] += 1
         return f"https://minio.local/ai-models/{model_id}?sig={calls['url']}"
 
@@ -149,6 +149,26 @@ def test_validate_model_ok_downloads_fresh_link_checks_sha_and_runs_child(monkey
     assert "INTERNAL_SERVICE_KEY" not in seen_cmd["env"] and "MINIO_SECRET_KEY" not in seen_cmd["env"]
 
 
+
+def test_validate_model_rejects_non_square_imgsz_and_keeps_square(monkeypatch):
+    content = b"fake-onnx-graph"
+    _serve(monkeypatch, content)
+    payload = _validate_payload("m-imgsz", _sha(content))
+    for imgsz, expected in (([320, 640], None), ([320, 320], 320)):
+        child = _child_ok({**VALID_CHILD, "imgsz": imgsz})
+        monkeypatch.setattr(ma.subprocess, "run", lambda *args, **kwargs: child)
+        agent, mqtt = _agent()
+        _rpc(agent, "VALIDATE_MODEL", payload)
+        reply = _reply(mqtt)
+        if expected is None:
+            assert reply["success"] is False
+            assert reply["errorCode"] == "ERR_MODEL_LOAD"
+            assert reply["errorMessage"] == "non-square imgsz is not supported"
+        else:
+            assert reply["success"] is True
+            assert reply["data"]["imgsz"] == expected
+
+
 def test_validate_model_child_error_and_timeout(monkeypatch):
     content = b"broken"
     _serve(monkeypatch, content)
@@ -209,6 +229,77 @@ def _convert_payload(model_id, sha, corr="c-1"):
             "output_object_key": f"converted/{model_id}/{corr}.onnx"}
 
 
+
+def test_model_rpc_timeout_skips_expired_jobs_and_caps_http_phases(monkeypatch):
+    from src.integration import edge_agent
+    import requests
+
+    content = b"model-fixture"
+    clock = [100.0]
+    fake_time = SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0])
+    monkeypatch.setattr(edge_agent, "time", fake_time)
+    monkeypatch.setattr(ma, "time", fake_time)
+    monkeypatch.setattr(ma, "find_docker", lambda: "/usr/bin/docker")
+    seen = []
+
+    def signed_url(method, url, **kwargs):
+        seen.append(("sign-" + method, kwargs["timeout"]))
+        clock[0] += 1
+        return SimpleNamespace(status_code=200, json=lambda: {"data": {
+            "url": "https://minio.local/mock",
+            "object_key": "converted/m/c-1.onnx",
+        }})
+
+    def get(url, *, stream, timeout):
+        seen.append(("download", timeout))
+        return _FakeResp(content)
+
+    def put(url, *, data, timeout):
+        seen.append(("upload", timeout))
+        return SimpleNamespace(status_code=200)
+
+    def run(cmd, **kwargs):
+        if cmd[1] == "run":
+            mount = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-v"][1]
+            with open(os.path.join(mount.removesuffix(":/out"), "model.onnx"), "wb") as output:
+                output.write(b"converted-model-fixture")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return _child_ok(VALID_CHILD)
+
+    monkeypatch.setattr("src.utils.http_client.get_http_session", lambda: SimpleNamespace(request=signed_url))
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests, "put", put)
+    monkeypatch.setattr(ma.subprocess, "run", run)
+    cases = (
+        ("VALIDATE_MODEL", _validate_payload("m", _sha(content))),
+        ("CONVERT_MODEL", _convert_payload("m", _sha(content))),
+    )
+    expired = []
+    for action, payload in cases:
+        agent, mqtt = _agent()
+        agent._run_model_rpc("c-1", action, {**payload, "timeout_s": 1}, "campus/edge/rpc/reply/c-1", 98)
+        reply = _reply(mqtt)
+        expired.append((reply["success"], reply.get("errorCode")))
+
+    assert (expired, seen) == ([(False, "ERR_MODEL_TIMEOUT")] * 2, [])
+
+    for action, payload in cases:
+        agent, mqtt = _agent()
+        _rpc(agent, action, {**payload, "timeout_s": 4})
+        assert _reply(mqtt)["success"] is True
+    assert seen == [
+        ("sign-GET", 4.0), ("download", (3.0, 3.0)),
+        ("sign-GET", 4.0), ("download", (3.0, 3.0)),
+        ("sign-POST", 3.0), ("upload", (2.0, 2.0)),
+    ]
+
+    seen.clear()
+    agent, mqtt = _agent()
+    _rpc(agent, "VALIDATE_MODEL", dict(cases[0][1]))
+    assert _reply(mqtt)["success"] is True
+    assert seen == [("sign-GET", 10.0), ("download", (10.0, 60.0))]
+
+
 def test_convert_model_without_docker(monkeypatch):
     monkeypatch.setattr(ma.shutil, "which", lambda name: None)
     agent, mqtt = _agent()
@@ -265,7 +356,7 @@ def test_convert_model_success_puts_onnx_via_signed_url(monkeypatch):
             json.dump({"class_names": ["person", "knife"], "torch_version": "2.15.0"}, fh)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    def _upload_url(model_id, corr):
+    def _upload_url(model_id, corr, *, deadline=None):
         seen["upload_url_args"] = (model_id, corr)
         return {"model_id": model_id, "object_key": f"converted/{model_id}/{corr}.onnx", "format": "onnx",
                 "url": "https://minio.local/put?sig=1", "expires_in_seconds": 300}
@@ -306,6 +397,56 @@ def test_convert_model_success_puts_onnx_via_signed_url(monkeypatch):
     assert os.path.isfile(ma.cached_model_path(_sha(onnx_bytes)))
 
 
+
+def test_convert_model_rejects_symlink_outputs_before_reading_or_uploading(monkeypatch, tmp_path):
+    from pathlib import Path
+    import requests
+
+    content = b"source-fixture"
+    _serve(monkeypatch, content)
+    monkeypatch.setattr(ma, "find_docker", lambda: "/usr/bin/docker")
+    fixtures = {"model.onnx": b"plain output fixture", "metadata.json": b"{}"}
+    for name, data in fixtures.items():
+        (tmp_path / name).write_bytes(data)
+
+    observed = []
+    for unsafe_name in (*fixtures, "out"):
+        def run(cmd, **kwargs):
+            mount = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-v"][1]
+            out_dir = Path(mount.removesuffix(":/out"))
+            if unsafe_name == "out":
+                out_dir.rmdir()
+                out_dir.symlink_to(tmp_path, target_is_directory=True)
+            else:
+                for name, data in fixtures.items():
+                    path = out_dir / name
+                    if name == unsafe_name:
+                        target = out_dir / f"fixture-{name}"
+                        target.write_bytes(data)
+                        path.symlink_to(target)
+                    else:
+                        path.write_bytes(data)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        opened = MagicMock(wraps=open)
+        signed_url = MagicMock(return_value={
+            "url": "https://minio.local/mock",
+            "object_key": "converted/m/c-1.onnx",
+        })
+        put = MagicMock(return_value=SimpleNamespace(status_code=200))
+        monkeypatch.setattr(ma, "open", opened, raising=False)
+        monkeypatch.setattr(ma.subprocess, "run", run)
+        monkeypatch.setattr(ma, "fetch_converted_upload_url", signed_url)
+        monkeypatch.setattr(requests, "put", put)
+        agent, mqtt = _agent()
+        _rpc(agent, "CONVERT_MODEL", _convert_payload("m", _sha(content)))
+        reply = _reply(mqtt)
+        reads = [Path(call.args[0]).name for call in opened.call_args_list if call.args[1] in ("r", "rb")]
+        observed.append((reply["success"], reply.get("errorCode"), reads, signed_url.called, put.called))
+
+    assert observed == [(False, "ERR_MODEL_CONVERT", [], False, False)] * 3
+
+
 def test_convert_model_upload_url_refused_is_error(monkeypatch):
     pt = b"pickle"
     _serve(monkeypatch, pt)
@@ -316,7 +457,7 @@ def test_convert_model_upload_url_refused_is_error(monkeypatch):
         open(os.path.join(out_dir, "model.onnx"), "wb").write(b"onnx")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    def _refuse(model_id, corr):
+    def _refuse(model_id, corr, *, deadline=None):
         raise ma.ModelJobError(ma.ERR_MODEL_UPLOAD, "Backend trả HTTP 409 khi lấy link tải lên bản .onnx")
 
     monkeypatch.setattr(ma.subprocess, "run", _run)
@@ -369,6 +510,32 @@ def test_rpc_for_other_edge_is_ignored(monkeypatch):
     agent._model_executor.shutdown(wait=True)
     run_job.assert_not_called()
     mqtt.publish_json.assert_not_called()
+
+
+
+def test_model_rpc_requires_payload_target_and_reports_internal_error(monkeypatch):
+    agent, mqtt = _agent()
+    submit = MagicMock()
+    monkeypatch.setattr(agent._model_executor, "submit", submit)
+    for action in ("VALIDATE_MODEL", "CONVERT_MODEL"):
+        for target in ({}, {"target_edge_id": None}, {"target_edge_id": ""}):
+            agent._handle_rpc_request({
+                "correlationId": "c-no-target",
+                "action": action,
+                "target_edge_id": settings.MQTT_CLIENT_ID,
+                "payload": {"model_id": "m", **target},
+            })
+    mqtt.publish_json.assert_not_called()
+
+    fail = MagicMock(side_effect=RuntimeError("unexpected model worker error"))
+    monkeypatch.setattr(agent, "_rpc_validate_model", fail)
+    agent._run_model_rpc("c-error", "VALIDATE_MODEL", {}, "campus/edge/rpc/reply/c-error", 0)
+    reply = _reply(mqtt)
+    assert (submit.call_count, reply["success"], reply["errorCode"], reply.get("data")) == (
+        0, False, "ERR_EDGE_INTERNAL", {"edge_id": settings.MQTT_CLIENT_ID},
+    )
+    assert reply["correlationId"] == "c-error"
+    assert reply["errorMessage"] == "unexpected model worker error"
 
 
 # ----------------------------------------------------------------------
