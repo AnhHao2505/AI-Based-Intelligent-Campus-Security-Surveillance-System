@@ -1114,6 +1114,9 @@ class VideoPipeline:
         # Pipeline ảnh lẻ (default_pipeline, persist=False): không giữ track ID nào, thay ngay
         if getattr(self, "_model_swap_immediate", False):
             return True
+        # G4 H3: worker mất kết nối lúc đang chờ (model_switcher đánh dấu): thay ở frame đầu tiên khi có frame lại
+        if getattr(self, "_model_swap_on_next_frame", False):
+            return True
         # (a) camera đang ngủ: _apply_schedule đã đặt cờ ở frame trước, frame này cũng không chạy YOLO
         if getattr(self, "_is_daytime_sleeping", False):
             return True
@@ -1143,6 +1146,7 @@ class VideoPipeline:
             on_swapped, self._pending_on_swapped = getattr(self, "_pending_on_swapped", None), None
             self._pending_requested_at = None
             self._last_yolo_track_count = None
+            self._model_swap_on_next_frame = False
             old_detector = self.human_detector
             # Ngưỡng có thể đã đổi qua cấu hình runtime trong lúc nạp model mới
             old_conf = getattr(old_detector, "conf_threshold", None)

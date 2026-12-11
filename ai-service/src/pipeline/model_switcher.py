@@ -115,6 +115,47 @@ def _load_error_resolved(token: int) -> None:
         logger.info(f"✅ [ModelSwitcher] Camera từng nạp lỗi đã chạy model mới; apply_error -> {text!r}")
 
 
+# G4 H3: EdgeMqttAgent cho biết pipeline có thuộc worker đang mất kết nối không (heartbeat báo connected=false)
+_offline_checker: Optional[Callable[[Any], bool]] = None
+
+
+def set_pipeline_offline_checker(checker: Optional[Callable[[Any], bool]]) -> None:
+    global _offline_checker
+    _offline_checker = checker
+
+
+def _prune_offline() -> None:
+    """
+    Bỏ pipeline của worker mất kết nối khỏi tập chờ (giống pipeline đã dừng): không có frame thì không bao giờ gặp khung
+    trống người. Đánh dấu để nó thay model ngay ở frame đầu tiên khi có frame lại. Kiểm ngoài _state_lock (checker lấy
+    lock của EdgeMqttAgent).
+    """
+    checker = _offline_checker
+    if checker is None:
+        return
+    with _state_lock:
+        generation = _waiting["generation"]
+        candidates = [(t, ref) for t, ref in _waiting["pipelines"].items() if t in _waiting["remaining"]]
+    offline = []
+    for token, ref in candidates:
+        p = ref()
+        try:
+            if p is not None and checker(p):
+                offline.append((token, p))
+        except Exception as err:
+            logger.debug(f"[ModelSwitcher] Không kiểm được kết nối pipeline: {err}")
+    if not offline:
+        return
+    with _state_lock:
+        if _waiting["generation"] != generation:
+            return
+        for token, p in offline:
+            _waiting["remaining"].discard(token)
+            p._model_swap_on_next_frame = True
+            logger.info(f"ℹ️ [ModelSwitcher] Camera {getattr(p, 'camera_code', '?')} mất kết nối: không chờ thay model, "
+                        f"thay ở frame đầu tiên khi có frame lại")
+
+
 def _pipeline_stopped(pipeline: Any) -> bool:
     """Pipeline đã bị thu hồi hoặc đã stop(): VideoPipeline.stop() đặt io_executor = None (__init__ luôn tạo)."""
     return pipeline is None or getattr(pipeline, "io_executor", True) is None
@@ -140,6 +181,10 @@ def _waiting_done(generation: int, token: Any) -> None:
         if _waiting["generation"] != generation:
             return   # đã có lần đổi model mới hơn
         _waiting["remaining"].discard(token)
+    _prune_offline()   # H3
+    with _state_lock:
+        if _waiting["generation"] != generation:
+            return
         ready = _take_ready_path_locked()
     if ready is None:
         return
@@ -152,6 +197,7 @@ def refresh_model_report() -> None:
     Gọi khi dựng heartbeat: pipeline cuối cùng đang chờ có thể đã dừng sau lần thay gần nhất (không còn sự kiện
     thay nào gọi _waiting_done). Chỉ ghi model vào ai_profile, không gửi heartbeat (heartbeat đang được dựng).
     """
+    _prune_offline()   # H3: camera mất kết nối cũng không giữ heartbeat ở SHA cũ
     with _state_lock:
         ready = _take_ready_path_locked()
     if ready is None:
@@ -285,6 +331,7 @@ def reset_for_tests() -> None:
         _load_errors.clear()
     _reported_error["text"] = None
     set_model_report_listener(None)
+    set_pipeline_offline_checker(None)
 
 
 def _default_detector_factory(model_path: str, pipeline: Any, class_policies: Dict[str, str],

@@ -1375,6 +1375,31 @@ def test_h2_switcher_reports_backend_sha_without_hashing(monkeypatch, tmp_path):
     assert ai_profile.get_model_info()["sha256"] == sha and ai_profile.get_apply_error() is None
 
 
+def test_h3_disconnected_worker_does_not_hold_heartbeat_and_swaps_on_first_frame(monkeypatch, tmp_path,
+                                                                                   _motion_settings):
+    import time as _time
+    pipe_a, pipe_b, old_a, old_b, agent, mqtt, created, sha, onnx, frame, t0 = _two_cameras(monkeypatch, tmp_path)
+    worker_b = agent.active_workers["CAM-G4-B"]
+    worker_b.is_stream_connected, worker_b.last_frame_ts = False, _time.time() - 60   # B mất RTSP
+    agent.publish_status("ONLINE")
+    status = mqtt.publish_json.call_args[0][1]
+    assert {c["camera_code"]: c["connected"] for c in status["cameras"]}["CAM-G4-B"] is False
+    assert status["model"]["sha256"] != sha                                 # A còn người -> vẫn chờ A
+    pipe_a.process_frame(frame, current_time=t0 + 0.3)
+    assert pipe_a.human_detector is old_a
+    old_a.detect_and_track = MagicMock(return_value=[])
+    pipe_a.process_frame(frame, current_time=t0 + 0.6)
+    pipe_a.process_frame(frame, current_time=t0 + 0.9)                      # A thay
+    assert pipe_a.human_detector is not old_a
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha     # B mất kết nối không giữ SHA cũ
+    assert pipe_b.human_detector is old_b
+    # B có frame lại, vẫn còn người trong khung: thay ở frame đầu tiên
+    worker_b.is_stream_connected, worker_b.last_frame_ts = True, _time.time()
+    pipe_b.process_frame(frame, current_time=t0 + 1.2)
+    assert pipe_b.human_detector is created[1] and created[1].model_path == str(onnx)
+    assert created[1].track_calls == 1
+
+
 def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):
     import asyncio
     import src.main as main

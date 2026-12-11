@@ -107,6 +107,8 @@ class EdgeMqttAgent:
         # G4 PA3: model mới chạy thật trên mọi camera (thay ở khung trống người) -> gửi heartbeat ngay
         from ..pipeline import model_switcher
         model_switcher.set_model_report_listener(self._publish_status_after_apply)
+        # G4 H3: worker mất kết nối (heartbeat báo connected=false) không giữ heartbeat ở SHA cũ
+        model_switcher.set_pipeline_offline_checker(self._pipeline_offline)
         # G4: executor có 4 luồng, hai bản cấu hình hệ thống tới sát nhau không được áp xen kẽ
         self._system_config_lock = threading.Lock()
         # M4: Luồng heartbeat định kỳ
@@ -147,6 +149,16 @@ class EdgeMqttAgent:
         if isinstance(stream_flag, bool) and isinstance(last_ts, (int, float)):
             return bool(is_running and stream_flag and last_ts > 0.0 and (now_ts - float(last_ts)) <= 15.0)
         return is_running
+
+    def _pipeline_offline(self, pipeline: Any) -> bool:
+        """G4 H3: pipeline thuộc worker đang mất kết nối (cùng tiêu chí connected của heartbeat)."""
+        now_ts = time.time()
+        with self._lock:
+            workers = list(self.active_workers.values())
+        for worker in workers:
+            if getattr(worker, "pipeline", None) is pipeline:
+                return not self._is_worker_connected(worker, now_ts)
+        return False
 
     def collect_edge_status(self, status: str = "ONLINE") -> Dict[str, Any]:
         """Thu thập trạng thái sức khỏe và danh sách camera của thiết bị biên."""
