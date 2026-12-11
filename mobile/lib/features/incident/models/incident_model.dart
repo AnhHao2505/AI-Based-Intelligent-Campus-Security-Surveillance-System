@@ -1,3 +1,5 @@
+import 'incident_on_site.dart';
+
 class IncidentModel {
   final String id;
   final String? eventId;
@@ -31,6 +33,15 @@ class IncidentModel {
   final String? severity;
   /// Giai đoạn phân phối: STEP1 (đang mời bảo vệ được chọn) / BROADCAST. Null = BROADCAST.
   final String? dispatchStage;
+  final bool requiresOnSite;
+  final DateTime? onSiteAt;
+  final String? onSiteByName;
+  final String? onSiteMethod;
+  final String? onSiteManualReason;
+  final String? onSiteManualImageKey;
+  final String? onSiteCrosscheck;
+  final String? falseAlarmReason;
+  final List<IncidentRelatedEvent> relatedEvents;
 
   IncidentModel({
     required this.id,
@@ -63,6 +74,15 @@ class IncidentModel {
     this.radioChannel,
     this.severity,
     this.dispatchStage,
+    this.requiresOnSite = false,
+    this.onSiteAt,
+    this.onSiteByName,
+    this.onSiteMethod,
+    this.onSiteManualReason,
+    this.onSiteManualImageKey,
+    this.onSiteCrosscheck,
+    this.falseAlarmReason,
+    this.relatedEvents = const [],
   });
 
   /// Mức của severity server: CRITICAL 3, HIGH 2, MEDIUM 1; null nếu không có hoặc không nhận ra.
@@ -176,6 +196,14 @@ class IncidentModel {
     }
   }
 
+  bool get isSuspiciousMovingObject => eventType == 'SUSPICIOUS_MOVING_OBJECT';
+  bool get needsOnSite => isSuspiciousMovingObject && requiresOnSite && onSiteAt == null;
+
+  bool isHeldBy(String? guardId) =>
+      isClaimed && guardId != null && claimedById == guardId;
+
+  bool canConfirmOnSite(String? guardId) => needsOnSite && isHeldBy(guardId);
+
   bool get isNew => status == 'NEW';
   bool get isClaimed => status == 'CLAIMED';
   bool get isResolved => status.startsWith('RESOLVED');
@@ -229,6 +257,7 @@ class IncidentModel {
       return int.tryParse(v.toString());
     }
 
+    final events = json['relatedEvents'];
     return IncidentModel(
       id: (json['id'] ?? json['incidentId'] ?? '').toString(),
       eventId: json['eventId']?.toString() ?? json['event_id']?.toString(),
@@ -260,6 +289,17 @@ class IncidentModel {
       radioChannel: json['radioChannel']?.toString(),
       severity: json['severity']?.toString(),
       dispatchStage: json['dispatchStage']?.toString(),
+      requiresOnSite: json['requiresOnSite'] == true,
+      onSiteAt: parseDate(json['onSiteAt']),
+      onSiteByName: json['onSiteByName']?.toString(),
+      onSiteMethod: json['onSiteMethod']?.toString(),
+      onSiteManualReason: json['onSiteManualReason']?.toString(),
+      onSiteManualImageKey: json['onSiteManualImageKey']?.toString(),
+      onSiteCrosscheck: json['onSiteCrosscheck']?.toString(),
+      falseAlarmReason: json['falseAlarmReason']?.toString(),
+      relatedEvents: events is List
+          ? List.unmodifiable(events.whereType<Map<String, dynamic>>().map(IncidentRelatedEvent.fromJson))
+          : const [],
     );
   }
 
@@ -295,6 +335,15 @@ class IncidentModel {
       'radioChannel': radioChannel,
       'severity': severity,
       'dispatchStage': dispatchStage,
+      'requiresOnSite': requiresOnSite,
+      'onSiteAt': onSiteAt?.toIso8601String(),
+      'onSiteByName': onSiteByName,
+      'onSiteMethod': onSiteMethod,
+      'onSiteManualReason': onSiteManualReason,
+      'onSiteManualImageKey': onSiteManualImageKey,
+      'onSiteCrosscheck': onSiteCrosscheck,
+      'falseAlarmReason': falseAlarmReason,
+      'relatedEvents': relatedEvents.map((event) => event.toJson()).toList(),
     };
   }
 
@@ -361,6 +410,15 @@ class IncidentModel {
       radioChannel: radioChannel ?? this.radioChannel,
       severity: severity ?? this.severity,
       dispatchStage: dispatchStage ?? this.dispatchStage,
+      requiresOnSite: requiresOnSite,
+      onSiteAt: onSiteAt,
+      onSiteByName: onSiteByName,
+      onSiteMethod: onSiteMethod,
+      onSiteManualReason: onSiteManualReason,
+      onSiteManualImageKey: onSiteManualImageKey,
+      onSiteCrosscheck: onSiteCrosscheck,
+      falseAlarmReason: falseAlarmReason,
+      relatedEvents: relatedEvents,
     );
   }
 }
