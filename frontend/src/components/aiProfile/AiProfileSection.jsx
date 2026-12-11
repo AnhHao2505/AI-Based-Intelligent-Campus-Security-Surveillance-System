@@ -29,6 +29,7 @@ import {
 	canSeeModelBlock,
 	setClassAction,
 	shouldPollModels,
+	startModelPolling,
 	toClassPoliciesPayload,
 } from "../../utils/aiModelHelpers";
 import AiModelPanel, { AiModelSelect } from "./AiModelPanel";
@@ -45,7 +46,6 @@ const HISTORY_PAGE_SIZE = 10;
 
 const EMPTY_DIALOG = { reason: "", password: "", errors: {}, submitting: false };
 /** Chu kỳ tự làm mới danh sách model khi còn model đang chờ edge (CONVERTING / VALIDATING / kiểm tra lại). */
-const MODEL_REFRESH_MS = 5000;
 
 /**
  * Các khối AI Profile có version ở đầu tab "AI & Camera": banner lỗi áp dụng, tham số nhận diện, trạng thái áp dụng,
@@ -54,8 +54,9 @@ const MODEL_REFRESH_MS = 5000;
  * @param {number|null} initialVersionNo mở sẵn chi tiết version này (từ liên kết ở chi tiết sự cố)
  * @param {number|null} maxUploadMb AI_MODEL_MAX_UPLOAD_MB lấy từ danh sách cấu hình hệ thống (G4 P2+P3)
  */
-export default function AiProfileSection({ role, initialVersionNo = null, parts = null, maxUploadMb = null }) {
+export default function AiProfileSection({ role, initialVersionNo = null, parts = null, modelsTab = false, maxUploadMb = null, modelPollLimit = 0 }) {
 	const canManage = canManageAiProfile(role);
+	const canLoadModels = canManage && modelsTab;
 
 	const [active, setActive] = useState(null);
 	const [loading, setLoading] = useState(true);
@@ -81,6 +82,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	// G4 P2+P3: model AI (chỉ ADMIN), model chọn cho version mới, bước ghép tham số khi đổi model
 	const [models, setModels] = useState([]);
 	const [modelsLoading, setModelsLoading] = useState(false);
+	const [pollGeneration, setPollGeneration] = useState(0);
 	const [selectedModelId, setSelectedModelId] = useState(null);
 	const [modelError, setModelError] = useState(null);
 	const [switchOpen, setSwitchOpen] = useState(false);
@@ -108,19 +110,21 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		return data;
 	}, []);
 
-	const loadModels = useCallback(async ({ silent = false } = {}) => {
-		if (!canManage) return;
+	const loadModels = useCallback(async ({ silent = false, signal } = {}) => {
+		if (!canLoadModels || signal?.aborted) return;
 		if (!silent) setModelsLoading(true);
 		try {
-			const data = await listAiModels();
+			const data = await listAiModels({ signal });
+			if (signal?.aborted) return;
 			setModels(Array.isArray(data) ? data : []);
 		} catch (err) {
+			if (signal?.aborted) return;
 			console.error("Lỗi khi tải danh sách model AI:", err);
 			if (!silent) toast.error(err?.message || "Không tải được danh sách model.");
 		} finally {
-			if (!silent) setModelsLoading(false);
+			if (!silent && !signal?.aborted) setModelsLoading(false);
 		}
-	}, [canManage]);
+	}, [canLoadModels]);
 
 	const loadHistory = useCallback(async (pageIndex = 0) => {
 		setHistoryLoading(true);
@@ -183,19 +187,19 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 
 	// Danh sách model: tải một lần khi mở tab (chỉ ADMIN); lỗi không chặn các khối khác.
 	useEffect(() => {
-		loadModels();
+		const controller = new AbortController();
+		loadModels({ signal: controller.signal });
+		return () => controller.abort();
 	}, [loadModels]);
 
 	// Còn model CONVERTING / VALIDATING / đang kiểm tra lại → làm mới mỗi 5 s; hết thì dừng. Rời tab (unmount) thì dừng.
-	const pollModels = canManage && shouldPollModels(models);
+	const pollModels = canLoadModels && shouldPollModels(models);
 	useEffect(() => {
-		if (!pollModels) return undefined;
-		const timer = setInterval(() => {
-			if (typeof document !== "undefined" && document.hidden) return;
-			loadModels({ silent: true });
-		}, MODEL_REFRESH_MS);
-		return () => clearInterval(timer);
-	}, [pollModels, loadModels]);
+		if (!pollModels || !modelPollLimit) return undefined;
+		const controller = new AbortController();
+		startModelPolling((signal) => loadModels({ silent: true, signal }), modelPollLimit, controller.signal);
+		return () => controller.abort();
+	}, [pollModels, loadModels, modelPollLimit, pollGeneration]);
 
 	// Đếm giây "Đang chờ v7 (12 s)" mượt hơn chu kỳ 5 s, chỉ chạy khi còn camera PENDING.
 	const hasPending = (runtime?.cameras || []).some((c) => c.status === APPLY_STATUS.PENDING);
@@ -252,12 +256,14 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		setModelError(null);
 		setSwitchState(null);
 		setFormAlert(null);
+		const target = models.find((model) => model.id === modelId && model.id !== activeModel?.id);
+		if (target) openSwitchStep(target, true);
 	};
 
 	/** Mở bước ghép tham số: nhóm B mặc định "Giữ giá trị cũ" (trừ ô đã sửa trên form), nhóm C theo lớp của model mới. */
-	const openSwitchStep = () => {
+	const openSwitchStep = (target = newModel, reset = false) => {
 		setSwitchState((prev) => {
-			if (prev && prev.modelId === newModel.id) return { ...prev, errors: {} };
+			if (!reset && prev && prev.modelId === target.id) return { ...prev, errors: {} };
 			const keepB = {};
 			params
 				.filter((p) => p.groupCode === "B" && p.editable !== false)
@@ -265,9 +271,9 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 					keepB[p.key] = !isParamModified(p, edited[p.key]);
 				});
 			return {
-				modelId: newModel.id,
+				modelId: target.id,
 				keepB,
-				draft: buildClassPolicyDraft(active?.classPolicies, newModel.classNames),
+				draft: buildClassPolicyDraft(active?.classPolicies, target.classNames, activeModel?.classNames),
 				errors: {},
 			};
 		});
@@ -453,7 +459,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 					<h3 className="aip-block__title">Tham số nhận diện (có version)</h3>
 				</div>
 				<AiProfileActiveCard active={active} />
-				{canManage && (
+				{canLoadModels && (
 					<AiModelSelect
 						models={models}
 						activeModel={activeModel}
@@ -478,17 +484,21 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			</div>
 			)}
 
-			{canSeeModelBlock(role, parts) && (
+			{canLoadModels && canSeeModelBlock(role, parts) && (
 				<AiModelPanel
 					models={models}
 					loading={modelsLoading}
 					maxUploadMb={maxUploadMb}
-					onReload={() => loadModels({ silent: true })}
+					onReload={async () => {
+						await loadModels({ silent: true });
+						setPollGeneration((generation) => generation + 1);
+					}}
 				/>
 			)}
 
 			{showPart("runtime") && (
 			<AiProfileRuntimePanel
+				activeModel={activeModel}
 				runtime={runtime}
 				canManage={canManage}
 				republishing={republishing}

@@ -180,6 +180,7 @@ export function AiModelUploadDialog({
 	errors = {},
 	duplicate = null,
 	submitting = false,
+	progress = null,
 	onChangeFile,
 	onChangeName,
 	onChangeNote,
@@ -267,6 +268,12 @@ export function AiModelUploadDialog({
 					{errors.note && <p className="aip-field__error">{errors.note}</p>}
 				</div>
 
+				{submitting && (
+					<label className="aim-upload-progress">
+						{progress === 100 ? "Đang chờ máy chủ xử lý…" : `Đang tải lên${progress === null ? "…" : ` ${progress}%`}`}
+						<progress max="100" value={progress ?? undefined} />
+					</label>
+				)}
 				{errors.general && (
 					<div className="syscfg-alert syscfg-alert--error" role="alert" data-testid="aim-upload-error">
 						<AlertCircle size={18} className="syscfg-alert__icon" />
@@ -366,14 +373,20 @@ export default function AiModelPanel({ models, loading = false, maxUploadMb = nu
 	};
 
 	const handleUpload = async () => {
+		if (upload.submitting) return;
 		const clientErrors = validateUploadInput({ file: upload.file, maxMb: maxUploadMb });
 		if (Object.keys(clientErrors).length > 0) {
 			setUpload((prev) => ({ ...prev, errors: clientErrors, duplicate: null }));
 			return;
 		}
-		setUpload((prev) => ({ ...prev, submitting: true, errors: {}, duplicate: null }));
+		setUpload((prev) => ({ ...prev, submitting: true, progress: null, errors: {}, duplicate: null }));
 		try {
-			const result = await uploadAiModel({ file: upload.file, name: upload.name, note: upload.note });
+			const result = await uploadAiModel({
+				file: upload.file,
+				name: upload.name,
+				note: upload.note,
+				onProgress: (progress) => setUpload((prev) => ({ ...prev, progress })),
+			});
 			setUpload(EMPTY_UPLOAD);
 			if (result?.rpcDispatched === false) toast.warning(result?._message || "Đã tải model lên, chưa có thiết bị biên trực tuyến để kiểm tra.");
 			else toast.success(result?._message || "Đã tải model lên.");
@@ -428,10 +441,11 @@ export default function AiModelPanel({ models, loading = false, maxUploadMb = nu
 				<Button variant="primary" size="sm" icon={<Upload size={14} />} onClick={() => setUpload({ ...EMPTY_UPLOAD, open: true })}>
 					Tải model lên
 				</Button>
+				<Button variant="outline" size="sm" onClick={onReload}>Làm mới</Button>
 			</div>
 			{busyCount > 0 && (
 				<p className="aim-muted" data-testid="aim-polling-note">
-					{busyCount} model đang chờ thiết bị biên xử lý; danh sách tự làm mới mỗi 5 giây.
+					{busyCount} model đang chờ thiết bị biên xử lý; danh sách tự làm mới trong thời gian theo dõi.
 				</p>
 			)}
 			<AiModelList
@@ -453,6 +467,7 @@ export default function AiModelPanel({ models, loading = false, maxUploadMb = nu
 				errors={upload.errors}
 				duplicate={upload.duplicate}
 				submitting={upload.submitting}
+				progress={upload.progress}
 				onChangeFile={(file) => setUpload((prev) => ({ ...prev, file, errors: { ...prev.errors, file: null, general: null }, duplicate: null }))}
 				onChangeName={(name) => setUpload((prev) => ({ ...prev, name, errors: { ...prev.errors, name: null } }))}
 				onChangeNote={(note) => setUpload((prev) => ({ ...prev, note, errors: { ...prev.errors, note: null } }))}

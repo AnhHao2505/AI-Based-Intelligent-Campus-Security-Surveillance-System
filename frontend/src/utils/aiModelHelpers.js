@@ -31,6 +31,38 @@ export const AI_MODEL_ERROR = {
 };
 
 /** Khoá cấu hình hệ thống giới hạn dung lượng file model (V178). */
+export const AI_MODELS_TAB = "ai-models";
+export const MODEL_REFRESH_MS = 5000;
+
+export function canOpenAiModelsTab(role, tab) {
+	return tab === AI_MODELS_TAB && canManageAiProfile(role);
+}
+
+/** Hai pha xử lý .pt, cộng một nhịp để đọc kết quả hết hạn từ backend. */
+export function modelPollLimitFromConfigs(configs) {
+	const timeout = Number(configs.find((config) => config.configKey === "AI_MODEL_CONVERT_TIMEOUT_SECONDS")?.configValue);
+	return timeout > 0 && Number.isFinite(timeout) ? Math.ceil(2 * timeout * 1000 / MODEL_REFRESH_MS) + 1 : 0;
+}
+
+/** Làm mới tuần tự, tối đa theo ngân sách của một lượt theo dõi. */
+export function startModelPolling(load, limit, signal) {
+	let remaining = limit;
+	let timer;
+	const schedule = () => {
+		if (signal.aborted || remaining <= 0) return;
+		timer = setTimeout(async () => {
+			if (signal.aborted) return;
+			if (typeof document === "undefined" || !document.hidden) {
+				remaining -= 1;
+				await load(signal);
+			}
+			schedule();
+		}, MODEL_REFRESH_MS);
+	};
+	signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+	schedule();
+}
+
 export const MAX_UPLOAD_CONFIG_KEY = "AI_MODEL_MAX_UPLOAD_MB";
 
 /** Lớp bắt buộc của model (BR-AIM-07) và hành động cố định của nó. */
@@ -307,9 +339,9 @@ export function classActionLabel(action) {
  * @param {Array<{class_name: string, action: string}>} oldPolicies class_policies của version ACTIVE
  * @param {string[]} newClassNames class_names của model mới
  */
-export function buildClassPolicyDraft(oldPolicies, newClassNames) {
+export function buildClassPolicyDraft(oldPolicies, newClassNames, oldClassNames = []) {
 	const names = Array.isArray(newClassNames) ? newClassNames.filter((n) => typeof n === "string" && n) : [];
-	const previous = new Map();
+	const previous = new Map(oldClassNames.map((name) => [name, DEFAULT_NEW_CLASS_ACTION]));
 	(oldPolicies || []).forEach((p) => {
 		const name = policyClassName(p);
 		if (name) previous.set(name, p.action);

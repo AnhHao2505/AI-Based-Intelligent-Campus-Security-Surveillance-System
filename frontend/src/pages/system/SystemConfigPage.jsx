@@ -39,7 +39,7 @@ import "../../styles/SystemConfigPage.css";
 import { useReasonLimits } from "../../hooks/useReasonLimits";
 import { useAuth } from "../../context/AuthContext";
 import AiProfileSection from "../../components/aiProfile/AiProfileSection";
-import { maxUploadMbFromConfigs, visibleAiProfileFilters } from "../../utils/aiModelHelpers";
+import { AI_MODELS_TAB, canOpenAiModelsTab, maxUploadMbFromConfigs, modelPollLimitFromConfigs } from "../../utils/aiModelHelpers";
 
 /** Thứ tự ưu tiên các tab cấu hình (V165). */
 const CONFIG_GROUP_ORDER = [
@@ -170,8 +170,6 @@ const CONFIG_SUBGROUPS = {
 const AI_PROFILE_FILTERS = [
 	{ id: "AIP_A", title: "Nhận diện danh tính", parts: ["params:A"] },
 	{ id: "AIP_B", title: "Phát hiện người", parts: ["params:B"] },
-	// G4 P2+P3: khối Model chỉ ADMIN (AiProfileSection tự ẩn với vai trò khác)
-	{ id: "AIP_MODELS", title: "Model", parts: ["models"], adminOnly: true },
 	{ id: "AIP_RUNTIME", title: "Trạng thái áp dụng", parts: ["runtime"] },
 	{ id: "AIP_HISTORY", title: "Lịch sử version", parts: ["history"] },
 ];
@@ -241,9 +239,29 @@ function matchesConfigSearch(cfg, normalizedQuery) {
 export default function SystemConfigPage() {
 	const navigate = useNavigate();
 	const { user } = useAuth();
-	const [searchParams] = useSearchParams();
+	const [searchParams, setSearchParams] = useSearchParams();
 	// ?aiProfileVersion=N (liên kết từ chi tiết sự cố): mở sẵn chi tiết version AI Profile đó
 	const initialAiProfileVersion = Number.parseInt(searchParams.get("aiProfileVersion") ?? "", 10);
+	const canSeeAiModelsTab = canOpenAiModelsTab(user?.role, AI_MODELS_TAB);
+	const requestedTab = searchParams.get("tab");
+	const aiModelsOpen = canOpenAiModelsTab(user?.role, requestedTab) ||
+		(canSeeAiModelsTab && !requestedTab && !Number.isNaN(initialAiProfileVersion));
+	const changeAiModelsTab = (open) => {
+		const next = new URLSearchParams(searchParams);
+		if (open) next.set("tab", AI_MODELS_TAB);
+		else {
+			next.delete("tab");
+			next.delete("aiProfileVersion");
+		}
+		setSearchParams(next);
+	};
+
+	useEffect(() => {
+		if (requestedTab !== AI_MODELS_TAB || canSeeAiModelsTab) return;
+		const next = new URLSearchParams(searchParams);
+		next.delete("tab");
+		setSearchParams(next, { replace: true });
+	}, [requestedTab, canSeeAiModelsTab, searchParams, setSearchParams]);
 	const reasonLimits = useReasonLimits();
 	const [configs, setConfigs] = useState([]);
 	const [editedValues, setEditedValues] = useState({});
@@ -524,8 +542,8 @@ export default function SystemConfigPage() {
 
 	// Bộ lọc mục con của tab đang mở: các phần AI Profile (tab AI & Camera) + các nhóm con cấu hình hệ thống
 	const subgroupFilters = [
-		...(effectiveTab === "AI_CONFIG"
-			? visibleAiProfileFilters(AI_PROFILE_FILTERS, user?.role).map((f) => ({ ...f, group: "AI Profile", count: null }))
+		...(effectiveTab === "AI_CONFIG" && !canSeeAiModelsTab
+			? AI_PROFILE_FILTERS.map((f) => ({ ...f, group: "AI Profile", count: null }))
 			: []),
 		...splitIntoSubgroups(effectiveTab, groupedConfigs[effectiveTab] || [])
 			.filter((sub) => sub.title)
@@ -705,12 +723,12 @@ export default function SystemConfigPage() {
 					message={loadError}
 					onRetry={fetchConfigs}
 				/>
-			) : configs.length === 0 ? (
+			) : configs.length === 0 && !canSeeAiModelsTab ? (
 				<EmptyState title="Chưa có tham số cấu hình nào" />
 			) : (
 				<>
 					{/* Search Bar */}
-					<div className="syscfg-search-bar">
+					<div className={aiModelsOpen ? "syscfg-search-bar syscfg-search-bar--hidden" : "syscfg-search-bar"}>
 						<div className="syscfg-search-input-wrap">
 							<Search size={16} className="syscfg-search-icon" aria-hidden="true" />
 							<input
@@ -748,8 +766,9 @@ export default function SystemConfigPage() {
 								<button
 									key={groupKey}
 									type="button"
-									className={`syscfg-tab-btn ${effectiveTab === groupKey ? "syscfg-tab-btn--active" : ""} ${isEmptyMatch ? "syscfg-tab-btn--empty" : ""}`}
+									className={`syscfg-tab-btn ${!aiModelsOpen && effectiveTab === groupKey ? "syscfg-tab-btn--active" : ""} ${isEmptyMatch ? "syscfg-tab-btn--empty" : ""}`}
 									onClick={() => {
+										if (aiModelsOpen) changeAiModelsTab(false);
 										setActiveTab(groupKey);
 										setActiveSubgroup(SUBGROUP_ALL);
 									}}
@@ -760,10 +779,31 @@ export default function SystemConfigPage() {
 								</button>
 							);
 						})}
+						{canSeeAiModelsTab && (
+							<button
+								type="button"
+								className={`syscfg-tab-btn ${aiModelsOpen ? "syscfg-tab-btn--active" : ""}`}
+								aria-pressed={aiModelsOpen}
+								onClick={() => changeAiModelsTab(true)}
+							>
+								{getGroupIcon("AI_CONFIG")}
+								<span>AI Models &amp; Versions</span>
+							</button>
+						)}
 					</div>
 
+					{aiModelsOpen && (
+						<AiProfileSection
+							role={user?.role}
+							modelsTab
+							maxUploadMb={maxUploadMbFromConfigs(configs)}
+							modelPollLimit={modelPollLimitFromConfigs(configs)}
+							initialVersionNo={Number.isNaN(initialAiProfileVersion) ? null : initialAiProfileVersion}
+						/>
+					)}
+
 					{/* Lọc nhanh theo mục con của tab đang mở (ẩn khi đang tìm kiếm: kết quả tìm luôn hiện đủ) */}
-					{!normalizedSearch && subgroupFilters.length > 1 && (
+					{!aiModelsOpen && !normalizedSearch && subgroupFilters.length > 1 && (
 						<div
 							className="syscfg-subnav"
 							role="toolbar"
@@ -791,7 +831,7 @@ export default function SystemConfigPage() {
 						</div>
 					)}
 
-					{normalizedSearch && totalMatches === 0 ? (
+					{aiModelsOpen ? null : normalizedSearch && totalMatches === 0 ? (
 						<EmptyState
 							icon={Search}
 							title="Không tìm thấy tham số phù hợp"
@@ -837,11 +877,10 @@ export default function SystemConfigPage() {
 										</div>
 									)}
 									{/* G4 P1: AI Profile có version (tham số nhận diện, trạng thái áp dụng, lịch sử) nằm trước các khoá vận hành */}
-									{groupKey === "AI_CONFIG" && !normalizedSearch && aiProfileParts !== false && (
+									{!canSeeAiModelsTab && groupKey === "AI_CONFIG" && !normalizedSearch && aiProfileParts !== false && (
 										<AiProfileSection
 											parts={aiProfileParts}
 											role={user?.role}
-											maxUploadMb={maxUploadMbFromConfigs(configs)}
 											initialVersionNo={
 												Number.isNaN(initialAiProfileVersion)
 													? null

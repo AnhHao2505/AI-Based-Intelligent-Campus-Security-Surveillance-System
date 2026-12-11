@@ -124,7 +124,7 @@ describe("Khối Model: danh sách", () => {
 	it("khối Model có nút Tải model lên và ghi chú tự làm mới khi còn model đang chờ edge", () => {
 		const out = html(panel.default, { models: MODELS, maxUploadMb: 200, onReload: noop });
 		assert.match(out, /Tải model lên/);
-		assert.match(out, /2 model đang chờ thiết bị biên xử lý; danh sách tự làm mới mỗi 5 giây/);
+		assert.match(out, /2 model đang chờ thiết bị biên xử lý; danh sách tự làm mới trong thời gian theo dõi/);
 		const idle = html(panel.default, { models: [MODELS[0]], onReload: noop });
 		assert.doesNotMatch(idle, /tự làm mới/);
 	});

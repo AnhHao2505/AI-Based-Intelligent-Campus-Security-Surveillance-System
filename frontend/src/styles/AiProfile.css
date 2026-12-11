@@ -344,3 +344,14 @@
   color: var(--theme-text-primary);
   font-size: 0.875rem;
 }
+
+.aim-upload-progress {
+	display: grid;
+	gap: 0.25rem;
+	color: var(--theme-text-secondary);
+}
+
+.aim-upload-progress progress {
+	width: 100%;
+	accent-color: var(--theme-primary);
+}

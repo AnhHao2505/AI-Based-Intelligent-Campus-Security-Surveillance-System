@@ -76,8 +76,8 @@ export async function republishAiProfile() {
  * Danh sách model AI (mới nhất trước), kèm trạng thái, số version dùng, kết quả kiểm tra gần nhất.
  * @returns {Promise<Array<Object>>} AiModelDetailResponse[]
  */
-export async function listAiModels() {
-  return apiGet('/api/ai-profile/models');
+export async function listAiModels({ signal } = {}) {
+  return apiGet('/api/ai-profile/models', { signal });
 }
 
 /**
@@ -86,12 +86,28 @@ export async function listAiModels() {
  * @param {{file: File, name?: string, note?: string}} input
  * @returns {Promise<{model: Object, rpcDispatched: boolean, targetEdgeId: string|null, _message?: string}>}
  */
-export async function uploadAiModel({ file, name, note }) {
+export async function uploadAiModel({ file, name, note, onProgress }) {
   const formData = new FormData();
   formData.append('file', file);
   if (name && name.trim()) formData.append('name', name.trim());
   if (note && note.trim()) formData.append('note', note.trim());
-  return apiFetch('/api/ai-profile/models', { method: 'POST', body: formData });
+  // apiClient gắn Bearer và xử lý phản hồi; XHR cung cấp tiến trình gửi multipart.
+  const transport = (url, { method, headers, body }) => new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open(method, url);
+    Object.entries(headers).forEach(([key, value]) => request.setRequestHeader(key, value));
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(Math.round(100 * event.loaded / event.total));
+    };
+    request.onload = () => resolve({
+      status: request.status,
+      ok: request.status >= 200 && request.status < 300,
+      json: async () => JSON.parse(request.responseText),
+    });
+    request.onerror = request.onabort = request.ontimeout = () => reject(new Error('Không gửi được file model.'));
+    request.send(body);
+  });
+  return apiFetch('/api/ai-profile/models', { method: 'POST', body: formData, transport });
 }
 
 /**

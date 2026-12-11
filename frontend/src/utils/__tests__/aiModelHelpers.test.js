@@ -336,3 +336,33 @@ describe("Phân quyền khối Model", () => {
 		assert.deepEqual(visibleAiProfileFilters(FILTERS, "ADMIN").map((f) => f.id), ["AIP_A", "AIP_MODELS", "AIP_RUNTIME"]);
 	});
 });
+
+it("chỉ ADMIN được mở tab model từ URL", async () => {
+	const { canOpenAiModelsTab } = await import("../aiModelHelpers.js");
+	assert.equal(canOpenAiModelsTab("ADMIN", "ai-models"), true);
+	for (const role of ["FACILITY_MANAGER", "GUARD", "NORMAL_USER"]) {
+		assert.equal(canOpenAiModelsTab(role, "ai-models"), false);
+	}
+	assert.equal(canOpenAiModelsTab("ADMIN", null), false);
+});
+
+it("polling dừng khi rời tab và khi chạm giới hạn", async (t) => {
+	const { MODEL_REFRESH_MS, modelPollLimitFromConfigs, startModelPolling } = await import("../aiModelHelpers.js");
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const limit = modelPollLimitFromConfigs([{ configKey: "AI_MODEL_CONVERT_TIMEOUT_SECONDS", configValue: "60" }]);
+	assert.equal(limit, 25);
+	const controller = new AbortController();
+	let calls = 0;
+	startModelPolling(() => { calls += 1; }, limit, controller.signal);
+	t.mock.timers.tick(MODEL_REFRESH_MS);
+	await Promise.resolve();
+	controller.abort();
+	t.mock.timers.tick(MODEL_REFRESH_MS * limit);
+	assert.equal(calls, 1);
+
+	startModelPolling(() => { calls += 1; }, 1, new AbortController().signal);
+	t.mock.timers.tick(MODEL_REFRESH_MS);
+	await Promise.resolve();
+	t.mock.timers.tick(MODEL_REFRESH_MS);
+	assert.equal(calls, 2);
+});

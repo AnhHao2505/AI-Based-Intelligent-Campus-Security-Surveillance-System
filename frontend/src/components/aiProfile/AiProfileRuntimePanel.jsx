@@ -24,7 +24,7 @@ export function AiProfileRuntimeBanner({ runtime, onJump }) {
 }
 
 /** Bảng trạng thái áp dụng version ACTIVE trên từng camera (dữ liệu GET /runtime-status, tự làm mới ở component cha). */
-export function AiProfileRuntimePanel({ runtime, canManage, republishing = false, now, onRepublish }) {
+export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republishing = false, now, onRepublish }) {
 	const ctx = {
 		activeVersionNo: runtime?.activeVersionNo,
 		activatedAt: runtime?.activatedAt,
@@ -42,8 +42,11 @@ export function AiProfileRuntimePanel({ runtime, canManage, republishing = false
 			key: "runningModelName",
 			title: "Model đang chạy",
 			render: (_value, cam) => (
-				<span className="aim-mono" title={cam.runningModelSha256 || undefined}>
+				<span className="aim-mono aim-status" title={cam.runningModelSha256 || undefined}>
 					{modelLabel(cam.runningModelName, cam.runningModelSha256)}
+					{activeModel?.sha256 && cam.runningModelSha256 && activeModel.sha256 !== cam.runningModelSha256 && (
+						<Badge variant="warning">Khác model ACTIVE</Badge>
+					)}
 				</span>
 			),
 		},
