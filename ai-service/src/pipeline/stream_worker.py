@@ -9,6 +9,13 @@ import logging
 import threading
 from typing import Optional, Dict, Any, List, Iterable
 
+# Thời gian chờ tối đa mỗi thread khi stop(). Hết hạn mà thread còn kẹt trong code C thì KHÔNG release từ thread khác.
+_THREAD_JOIN_TIMEOUT = 2.0
+# Nhịp chờ khi đọc frame lỗi và độ trễ trước khi tạo lại VideoCapture (đều chờ được ngắt bằng stop_event).
+_READ_FAIL_BACKOFF = 0.3
+_RECONNECT_DELAY = 3.0
+
+
 def select_stream_path(camera_code: str, available_paths: Optional[Iterable[str]] = None) -> str:
     """
     Chọn luồng MediaMTX tối ưu cho AI & Recording:
@@ -157,6 +164,12 @@ class CameraStreamWorker:
         self._active_clients_count: int = 0
         self._clients_lock = threading.Lock()
         self.new_frame_event = threading.Event()
+        # Dừng an toàn: mỗi lần start() có một stop_event riêng để thread cũ (đang kẹt trong cap.read())
+        # không bị "sống lại" khi worker được start lại. Chỉ capture thread được phép release VideoCapture.
+        self._stop_event = threading.Event()
+        self._stop_lock = threading.Lock()
+        self._stopped = False
+        self.cap = None
         from ..utils.system_threads import enable_high_precision_timer
         enable_high_precision_timer()
 
@@ -220,33 +233,77 @@ class CameraStreamWorker:
 
     def start(self):
         """Bắt đầu worker đọc luồng, ghi hình và phân tích AI trên các luồng độc lập"""
+        with self._stop_lock:
+            self._start_locked()
+
+    def _start_locked(self):
         if self.is_running:
             logger.info(f"Worker camera [{self.camera_code}] đang chạy rồi.")
             return
 
+        old = self.capture_thread
+        if old is not None and old.is_alive():
+            logger.warning(
+                f"Capture thread cũ của camera [{self.camera_code}] chưa thoát (kẹt trong cap.read()); "
+                f"thread cũ sẽ tự release và thoát, thread mới dùng VideoCapture riêng."
+            )
+        # Event mới cho lần chạy mới: thread cũ giữ event đã set nên vẫn thoát đúng.
+        self._stop_event = threading.Event()
+        self._stopped = False
+        stop_event = self._stop_event
         self.is_running = True
         if self.recorder:
             self.recorder.start()
-        self.capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self.capture_thread = threading.Thread(target=self._capture_loop, args=(stop_event,), daemon=True)
         self.capture_thread.start()
         self.analysis_thread = threading.Thread(target=self._analysis_loop, daemon=True)
         self.analysis_thread.start()
         logger.info(f"Đã khởi động Stream Worker (Threaded Grabber & Continuous Recorder) cho Camera [{self.camera_code}] từ: {mask_rtsp_url(self.rtsp_url)}")
 
     def stop(self):
-        """Dừng worker và hoàn tất ghi file video"""
+        """
+        Dừng worker và hoàn tất ghi file video.
+
+        An toàn khi gọi nhiều lần / đồng thời (idempotent, có lock). KHÔNG release VideoCapture ở đây:
+        cap.release() từ thread khác trong lúc capture thread đang ở giữa cap.read() (code C của OpenCV/FFmpeg)
+        gây segfault. Capture thread tự release khi thoát vòng lặp; nếu nó còn kẹt trong read() sau khi hết
+        timeout join thì chỉ log cảnh báo và để nó tự release khi read() trả về.
+        """
+        with self._stop_lock:
+            self._stop_locked()
+
+    def _stop_locked(self):
+        if self._stopped:
+            return
+        self._stopped = True
         self.is_running = False
-        if hasattr(self, "cap") and self.cap is not None:
-            try:
-                self.cap.release()
-            except Exception:
-                pass
-        if self.capture_thread and self.capture_thread.is_alive():
-            self.capture_thread.join(timeout=2.0)
+        self._stop_event.set()
+        self.new_frame_event.set()
+
+        capture_thread = self.capture_thread
+        if capture_thread and capture_thread.is_alive() and capture_thread is not threading.current_thread():
+            capture_thread.join(timeout=_THREAD_JOIN_TIMEOUT)
+            if capture_thread.is_alive():
+                logger.warning(
+                    f"Capture thread camera [{self.camera_code}] chưa thoát sau {_THREAD_JOIN_TIMEOUT}s "
+                    f"(đang kẹt trong cap.read()/open). Không release VideoCapture từ thread khác; "
+                    f"thread sẽ tự release khi read() trả về."
+                )
+            else:
+                self.capture_thread = None
+        else:
             self.capture_thread = None
-        if self.analysis_thread and self.analysis_thread.is_alive():
-            self.analysis_thread.join(timeout=2.0)
+
+        analysis_thread = self.analysis_thread
+        if analysis_thread and analysis_thread.is_alive() and analysis_thread is not threading.current_thread():
+            analysis_thread.join(timeout=_THREAD_JOIN_TIMEOUT)
+            if analysis_thread.is_alive():
+                logger.warning(f"Analysis thread camera [{self.camera_code}] chưa thoát sau {_THREAD_JOIN_TIMEOUT}s.")
+            else:
+                self.analysis_thread = None
+        else:
             self.analysis_thread = None
+
         if self.recorder:
             self.recorder.stop()
         # Chốt phiên ghi hình sự cố nếu đang ghi dở khi camera dừng
@@ -261,32 +318,50 @@ class CameraStreamWorker:
                 logger.warning(f"Lỗi khi dừng pipeline trong CameraStreamWorker: {ex}")
         logger.info(f"Đã dừng Stream Worker cho Camera [{self.camera_code}].")
 
-    def _capture_loop(self):
-        """Luồng chuyên biệt kéo frame RTSP liên tục và ghi hình vào đĩa (zero lag)"""
+    def _open_capture(self):
+        cap = cv2.VideoCapture(self.rtsp_url, cv2.CAP_FFMPEG)
+        cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
+        cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        return cap
+
+    def _capture_loop(self, stop_event: Optional[threading.Event] = None):
+        """
+        Luồng chuyên biệt kéo frame RTSP liên tục và ghi hình vào đĩa (zero lag).
+        Thread này là chủ sở hữu duy nhất của VideoCapture: chỉ nó được tạo và release cap.
+        """
+        if stop_event is None:
+            stop_event = self._stop_event
+
+        def keep_running() -> bool:
+            return self.is_running and not stop_event.is_set()
+
         logger.info(f"Khởi động Capture Thread cho camera [{self.camera_code}]: {mask_rtsp_url(self.rtsp_url)}")
         os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = get_ffmpeg_capture_options(timeout_us=5000000)
         cap = None
         fail_count = 0
 
         try:
-            cap = cv2.VideoCapture(self.rtsp_url, cv2.CAP_FFMPEG)
-            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
-            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            self.cap = cap
+            if keep_running():
+                cap = self._open_capture()
+                self.cap = cap
 
-            while self.is_running:
+            while cap is not None and keep_running():
                 try:
                     ret, frame = cap.read()
                 except Exception as ex_read:
                     logger.warning(f"Lỗi đọc frame camera [{self.camera_code}]: {ex_read}")
                     ret, frame = False, None
 
+                if not keep_running():
+                    break
+
                 if not ret or frame is None:
                     fail_count += 1
                     if fail_count >= 3:
                         self.is_stream_connected = False
-                    time.sleep(0.3)
+                    if stop_event.wait(_READ_FAIL_BACKOFF):
+                        break
                     if fail_count >= 10:
                         self.is_stream_connected = False
                         self.processed_fps = 0.0
@@ -294,17 +369,17 @@ class CameraStreamWorker:
                             f"⚠️ [StreamWorker] Camera [{self.camera_code}] chưa có luồng từ MediaMTX ({mask_rtsp_url(self.rtsp_url)}). "
                             f"Kiểm tra xem camera/điện thoại phát RTSP đã bật và đúng địa chỉ IP chưa. Đang thử kết nối lại sau 3s..."
                         )
+                        # Reconnect: chính thread này release cap cũ (không còn ai đang read) rồi tạo cap mới.
                         try:
                             cap.release()
                         except Exception:
                             pass
-                        time.sleep(3.0)
-                        if not self.is_running:
+                        cap = None
+                        if self.cap is not None:
+                            self.cap = None
+                        if stop_event.wait(_RECONNECT_DELAY) or not keep_running():
                             break
-                        cap = cv2.VideoCapture(self.rtsp_url, cv2.CAP_FFMPEG)
-                        cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
-                        cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
-                        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                        cap = self._open_capture()
                         self.cap = cap
                         fail_count = 0
                     continue
@@ -330,8 +405,10 @@ class CameraStreamWorker:
                     cap.release()
                 except Exception:
                     pass
-            self.cap = None
-            if self.recorder:
+            if self.cap is cap:
+                self.cap = None
+            # Thread cũ (đã bị thay bằng lần start() mới) không được đụng vào recorder của lần chạy mới.
+            if self.recorder and stop_event is self._stop_event:
                 self.recorder.stop()
             logger.info(f"Đã đóng Capture Thread cho camera [{self.camera_code}].")
 
