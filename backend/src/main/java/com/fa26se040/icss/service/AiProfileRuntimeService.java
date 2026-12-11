@@ -19,6 +19,7 @@ import com.fa26se040.icss.enums.NotificationType;
 import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.repository.AiModelRepository;
+import com.fa26se040.icss.repository.AiProfileVersionRepository;
 import com.fa26se040.icss.repository.CameraAiRuntimeStatusRepository;
 import com.fa26se040.icss.repository.CameraRepository;
 import com.fa26se040.icss.repository.EdgeDeviceStatusRepository;
@@ -39,6 +40,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -67,6 +69,7 @@ public class AiProfileRuntimeService {
     private final CameraRepository cameraRepository;
     private final EdgeDeviceStatusRepository edgeDeviceStatusRepository;
     private final AiModelRepository aiModelRepository;
+    private final AiProfileVersionRepository aiProfileVersionRepository;
     private final AiProfileService aiProfileService;
     private final SystemConfigService systemConfigService;
     private final AuditService auditService;
@@ -195,7 +198,7 @@ public class AiProfileRuntimeService {
     public AiProfileRuntimeStatusResponse getRuntimeStatus() {
         OffsetDateTime now = OffsetDateTime.now();
         AiProfileVersion active = aiProfileService.getActive();
-        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS);
+        int timeout = applyTimeoutSeconds(active);
         List<Evaluation> evaluations = evaluateAll(active, now, timeout);
         Map<AiProfileApplyStatus, Long> summary = new EnumMap<>(AiProfileApplyStatus.class);
         for (AiProfileApplyStatus s : AiProfileApplyStatus.values()) {
@@ -233,6 +236,39 @@ public class AiProfileRuntimeService {
             result.add(evaluate(camera, runtime, edge, active.getVersionNo(), expectedSha, since, now, timeoutSeconds));
         }
         return result;
+    }
+
+    /**
+     * Thời hạn PENDING của version ACTIVE (giây): AI_PROFILE_APPLY_TIMEOUT_SECONDS; version có model (sha256) khác version
+     * trước nó (based_on_version_no, gồm cả rollback) cộng thêm AI_MODEL_SWAP_MAX_WAIT_SECONDS vì edge chỉ thay model ở
+     * khung không còn phát hiện. Version chỉ đổi tham số giữ nguyên thời hạn cũ.
+     */
+    public int applyTimeoutSeconds(AiProfileVersion active) {
+        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS);
+        if (modelSwapped(active)) {
+            timeout += systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS);
+        }
+        return timeout;
+    }
+
+    private boolean modelSwapped(AiProfileVersion active) {
+        if (active == null || active.getBasedOnVersionNo() == null) {
+            return false;
+        }
+        return aiProfileVersionRepository.findByVersionNo(active.getBasedOnVersionNo())
+                .map(previous -> modelDiffers(previous.getModel(), active.getModel()))
+                .orElse(false);
+    }
+
+    /** Khác model: so sha256 khi cả hai có; model dựng sẵn chưa có sha256 thì so id. */
+    static boolean modelDiffers(AiModel previous, AiModel current) {
+        if (previous == null || current == null) {
+            return false;
+        }
+        if (previous.getSha256() != null && current.getSha256() != null) {
+            return !previous.getSha256().equalsIgnoreCase(current.getSha256());
+        }
+        return !Objects.equals(previous.getId(), current.getId());
     }
 
     /** Mốc bắt đầu thời gian chờ: lúc kích hoạt version, hoặc lúc ADMIN gửi lại cấu hình nếu muộn hơn. */
@@ -320,7 +356,7 @@ public class AiProfileRuntimeService {
             return 0;
         }
         AiProfileVersion active = activeOpt.get();
-        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS);
+        int timeout = applyTimeoutSeconds(active);
         List<Evaluation> newlyFailed = new ArrayList<>();
         for (Evaluation e : evaluateAll(active, now, timeout)) {
             if (e.status() == AiProfileApplyStatus.FAILED && e.runtime() != null

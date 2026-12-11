@@ -282,7 +282,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150 + G4 P1 + G1 + V178: getAiRuntimeConfigMap gửi 25 khoá (15 khoá cấu hình + 10 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1 + G1 + V178 + V180 + V182: getAiRuntimeConfigMap gửi 27 khoá (17 khoá cấu hình + 10 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
@@ -290,7 +290,7 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(26, map.size());
+        assertEquals(27, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
@@ -326,6 +326,8 @@ class SystemConfigServiceTest {
         assertEquals(0.5, map.get("tailgating_reappear_radius_ratio"));
         assertEquals(30, map.get("tailgating_cooldown_seconds"));
         assertEquals(0.5, map.get("tailgating_gap_tolerance_seconds"));
+        // V182 (G4 P2+P3): thời gian tối đa edge chờ khung không còn phát hiện trước khi thay model
+        assertEquals(120, map.get("model_swap_max_wait_seconds"));
     }
 
     @Test

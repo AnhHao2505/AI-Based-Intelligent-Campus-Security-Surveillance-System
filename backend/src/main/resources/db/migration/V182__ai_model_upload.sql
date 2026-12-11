@@ -1,8 +1,11 @@
 -- ============================================================================
 -- V182 (G4 P2+P3): ADMIN tải model YOLO (.onnx / .pt) lên và đổi model qua AI Profile version
---   1. Hai tham số mới (nhóm AI_CONFIG, chỉ Backend đọc mỗi request / mỗi lượt job, không gửi xuống AI):
+--   1. Ba tham số mới (nhóm AI_CONFIG):
 --      AI_MODEL_MAX_UPLOAD_MB            dung lượng tối đa một file model (10-500 MB; giới hạn cứng multipart 500MB)
 --      AI_MODEL_CONVERT_TIMEOUT_SECONDS  thời gian chờ edge chuyển .pt -> .onnx / kiểm tra model, quá thì REJECTED
+--      (hai khoá trên chỉ Backend đọc, không gửi xuống AI)
+--      AI_MODEL_SWAP_MAX_WAIT_SECONDS    gửi xuống edge (model_swap_max_wait_seconds): thời gian tối đa chờ khung không còn
+--                                        phát hiện để thay model; Backend cộng vào thời hạn PENDING khi version đổi model
 --   2. ai_models thêm cột:
 --      note, validated_by_edge_id, infer_ms (ms chạy 1 khung lúc kiểm tra), source_model_id (bản .onnx chuyển từ .pt nào),
 --      updated_at; rpc_correlation_id / rpc_edge_id / rpc_sent_at: lệnh RPC đang chờ edge trả lời (NULL = không chờ).
@@ -50,6 +53,18 @@ INSERT INTO system_configurations (
     'Thời gian chờ thiết bị biên chuyển đổi và kiểm tra model AI',
     true,
     'Sau khi tải model lên, thiết bị biên phải chuyển .pt sang .onnx hoặc kiểm tra model trong số giây này. Quá thời gian mà chưa có kết quả thì model bị từ chối với lý do "Edge không phản hồi"; ADMIN có thể bấm kiểm tra lại. Tăng: đủ thời gian cho model lớn hoặc thiết bị biên chậm. Giảm: biết sớm khi thiết bị biên bị treo. Khuyến nghị 300 giây.'
+), (
+    'AI_MODEL_SWAP_MAX_WAIT_SECONDS',
+    '120',
+    'INTEGER',
+    0,
+    1800,
+    'giây',
+    'AI_CONFIG',
+    31,
+    'Maximum seconds the edge waits for a frame with no tracked objects before switching to a new detection model; 0 switches immediately',
+    true,
+    'Maximum seconds the edge waits for a frame with no tracked objects before switching to a new detection model; 0 switches immediately. The apply status of a version that changes the model stays PENDING for AI_PROFILE_APPLY_TIMEOUT_SECONDS plus this value. Recommended: 120 seconds.'
 )
 ON CONFLICT (config_key) DO NOTHING;
 

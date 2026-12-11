@@ -15,6 +15,7 @@ import com.fa26se040.icss.repository.UserRepository;
 import com.fa26se040.icss.security.InternalServiceKeyFilter;
 import com.fa26se040.icss.security.JwtTokenProvider;
 import com.fa26se040.icss.service.AiModelService;
+import com.fa26se040.icss.service.AiProfileRuntimeService;
 import com.fa26se040.icss.service.AiProfileService;
 import com.fa26se040.icss.service.EdgeMqttControlService;
 import com.fa26se040.icss.service.EdgeStatusService;
@@ -116,6 +117,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     @Autowired private AiModelRepository aiModelRepository;
     @Autowired private AiModelService aiModelService;
     @Autowired private AiProfileService aiProfileService;
+    @Autowired private AiProfileRuntimeService aiProfileRuntimeService;
     @Autowired private SystemConfigService systemConfigService;
     @Autowired private PlatformTransactionManager transactionManager;
 
@@ -935,6 +937,56 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals("VALIDATED", afterTimeout.getStatus());
         assertEquals(AiModelService.CHECK_FAILED, afterTimeout.getLastCheckStatus());
         assertTrue(afterTimeout.getLastCheckMessage().contains("không phản hồi"), afterTimeout.getLastCheckMessage());
+    }
+
+    // ------------------------------------------------------------------ thời hạn PENDING khi đổi model
+
+    @Test
+    @DisplayName("Thời hạn PENDING: version đổi model (kể cả rollback) = AI_PROFILE_APPLY_TIMEOUT_SECONDS + AI_MODEL_SWAP_MAX_WAIT_SECONDS; version chỉ đổi tham số giữ nguyên; khoá = 0 -> không cộng")
+    void applyTimeout_addsSwapWaitOnlyWhenModelChanges() throws Exception {
+        int applyTimeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS);
+        int swapWait = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS);
+        assertTrue(swapWait > 0, "Kiểm thử cần AI_MODEL_SWAP_MAX_WAIT_SECONDS > 0 (mặc định 120)");
+        int versionBeforeSwap = aiProfileService.getActive().getVersionNo();
+
+        // 1. Version đổi model
+        UUID id = uploadValidated(List.of("person"), 640);
+        activateModel(id);
+        assertEquals(applyTimeout + swapWait, aiProfileRuntimeService.applyTimeoutSeconds(aiProfileService.getActive()));
+        assertEquals(applyTimeout + swapWait, aiProfileRuntimeService.getRuntimeStatus().applyTimeoutSeconds());
+
+        // 2. Version chỉ đổi tham số (cùng model) -> giữ nguyên thời hạn cũ
+        AiProfileVersion current = aiProfileService.getActive();
+        int marker = ((Number) current.getParams().get("unknown_marker_seconds")).intValue() == 3 ? 4 : 3;
+        Map<String, Object> paramsOnly = new LinkedHashMap<>();
+        paramsOnly.put("baseVersionNo", current.getVersionNo());
+        paramsOnly.put("password", PASSWORD);
+        paramsOnly.put("reason", "Kiểm thử version chỉ đổi tham số");
+        paramsOnly.put("params", Map.of("unknown_marker_seconds", marker));
+        MvcResult paramsVersion = call(post(BASE + "/versions"), admin, paramsOnly);
+        assertEquals(201, paramsVersion.getResponse().getStatus(), body(paramsVersion));
+        assertEquals(id, aiProfileService.getActive().getModel().getId());
+        assertEquals(applyTimeout, aiProfileRuntimeService.applyTimeoutSeconds(aiProfileService.getActive()));
+        assertEquals(applyTimeout, aiProfileRuntimeService.getRuntimeStatus().applyTimeoutSeconds());
+
+        // 3. Rollback về version dùng model khác -> cũng là đổi model
+        MvcResult rolled = rollback(versionBeforeSwap);
+        assertEquals(201, rolled.getResponse().getStatus(), body(rolled));
+        assertFalse(id.equals(aiProfileService.getActive().getModel().getId()));
+        assertEquals(applyTimeout + swapWait, aiProfileRuntimeService.applyTimeoutSeconds(aiProfileService.getActive()));
+
+        // 4. AI_MODEL_SWAP_MAX_WAIT_SECONDS = 0 -> version đổi model không được cộng thêm
+        String original = systemConfigService.getString(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS);
+        try {
+            systemConfigService.update(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS.getKey(), "0",
+                    "Kiểm thử thay model ngay", admin.getEmail());
+            assertEquals(applyTimeout, aiProfileRuntimeService.applyTimeoutSeconds(aiProfileService.getActive()));
+            assertEquals(applyTimeout, aiProfileRuntimeService.getRuntimeStatus().applyTimeoutSeconds());
+        } finally {
+            systemConfigService.update(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS.getKey(), original,
+                    "Kiểm thử: trả thời gian chờ thay model", admin.getEmail());
+        }
+        assertEquals(applyTimeout + swapWait, aiProfileRuntimeService.applyTimeoutSeconds(aiProfileService.getActive()));
     }
 
     // ------------------------------------------------------------------ race xoá model vs tạo version

@@ -190,4 +190,26 @@ class AiModelRulesTest {
         assertEquals(AiProfileApplyStatus.APPLIED,
                 AiProfileRuntimeService.evaluate(camera, otherSha, edge, 7, null, now.minusSeconds(60), now, 30).status());
     }
+
+    @Test
+    @DisplayName("Đổi model cho thời hạn PENDING: so sha256 khi cả hai có, model dựng sẵn chưa có sha256 thì so id")
+    void modelDiffers() {
+        AiModel a = model(List.of("person"));
+        a.setId(UUID.randomUUID());
+        a.setSha256("aa");
+        AiModel sameSha = model(List.of("person"));
+        sameSha.setId(UUID.randomUUID());
+        sameSha.setSha256("AA");
+        AiModel other = model(List.of("person"));
+        other.setId(UUID.randomUUID());
+        other.setSha256("bb");
+        AiModel builtIn = model(List.of("person"));
+        builtIn.setId(UUID.randomUUID());
+        builtIn.setSha256(null);
+        assertFalse(AiProfileRuntimeService.modelDiffers(a, sameSha));
+        assertTrue(AiProfileRuntimeService.modelDiffers(a, other));
+        assertTrue(AiProfileRuntimeService.modelDiffers(builtIn, a));
+        assertFalse(AiProfileRuntimeService.modelDiffers(builtIn, builtIn));
+        assertFalse(AiProfileRuntimeService.modelDiffers(null, a));
+    }
 }

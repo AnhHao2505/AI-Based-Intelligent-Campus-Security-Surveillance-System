@@ -264,8 +264,11 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         List<String> tailgatingKeys = sent.keySet().stream()
                 .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
         assertEquals(8, tailgatingKeys.size(), sent.toString());
-        // G4 P2+P3: thêm khối model (id, sha256, format, imgsz, class_policies) của version ACTIVE
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7 + tailgatingKeys.size() + 1, sent.size(), sent.toString());
+        // G4 P2+P3: thêm khối model (id, sha256, format, imgsz, class_policies) của version ACTIVE và
+        // model_swap_max_wait_seconds (V182)
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
+        assertEquals(systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS),
+                sent.get("model_swap_max_wait_seconds"));
         @SuppressWarnings("unchecked")
         Map<String, Object> sentModel = (Map<String, Object>) sent.get("model");
         assertNotNull(sentModel, sent.toString());
