@@ -39,6 +39,7 @@ import "../../styles/SystemConfigPage.css";
 import { useReasonLimits } from "../../hooks/useReasonLimits";
 import { useAuth } from "../../context/AuthContext";
 import AiProfileSection from "../../components/aiProfile/AiProfileSection";
+import { maxUploadMbFromConfigs, visibleAiProfileFilters } from "../../utils/aiModelHelpers";
 
 /** Thứ tự ưu tiên các tab cấu hình (V165). */
 const CONFIG_GROUP_ORDER = [
@@ -166,6 +167,8 @@ const CONFIG_SUBGROUPS = {
 const AI_PROFILE_FILTERS = [
 	{ id: "AIP_A", title: "Nhận diện danh tính", parts: ["params:A"] },
 	{ id: "AIP_B", title: "Phát hiện người", parts: ["params:B"] },
+	// G4 P2+P3: khối Model chỉ ADMIN (AiProfileSection tự ẩn với vai trò khác)
+	{ id: "AIP_MODELS", title: "Model", parts: ["models"], adminOnly: true },
 	{ id: "AIP_RUNTIME", title: "Trạng thái áp dụng", parts: ["runtime"] },
 	{ id: "AIP_HISTORY", title: "Lịch sử version", parts: ["history"] },
 ];
@@ -519,7 +522,7 @@ export default function SystemConfigPage() {
 	// Bộ lọc mục con của tab đang mở: các phần AI Profile (tab AI & Camera) + các nhóm con cấu hình hệ thống
 	const subgroupFilters = [
 		...(effectiveTab === "AI_CONFIG"
-			? AI_PROFILE_FILTERS.map((f) => ({ ...f, group: "AI Profile", count: null }))
+			? visibleAiProfileFilters(AI_PROFILE_FILTERS, user?.role).map((f) => ({ ...f, group: "AI Profile", count: null }))
 			: []),
 		...splitIntoSubgroups(effectiveTab, groupedConfigs[effectiveTab] || [])
 			.filter((sub) => sub.title)
@@ -835,6 +838,7 @@ export default function SystemConfigPage() {
 										<AiProfileSection
 											parts={aiProfileParts}
 											role={user?.role}
+											maxUploadMb={maxUploadMbFromConfigs(configs)}
 											initialVersionNo={
 												Number.isNaN(initialAiProfileVersion)
 													? null
