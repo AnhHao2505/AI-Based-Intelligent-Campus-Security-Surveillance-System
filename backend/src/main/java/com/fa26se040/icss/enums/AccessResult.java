@@ -17,6 +17,8 @@ public enum AccessResult {
     UNKNOWN_PERSON("Đối tượng không xác định", "#8b5cf6"),
     PERSON_INTRUSION("Đột nhập sau giờ hoạt động", "#ef4444"),
     SUSPICIOUS_MOVING_OBJECT("Vật thể chuyển động bất thường", "#f97316"),
+    ANIMAL_INTRUSION("Động vật xâm nhập khu vực", "#f59e0b"),
+    DISGUISED_PERSON("Người hoá trang / che mặt", "#ec4899"),
     FACE_SPOOF("Giả mạo khuôn mặt", "#e11d48"),
 
     // Tương thích dữ liệu cũ trong CSDL (Legacy Compatibility): chỉ để đọc dòng chưa migrate (V95 đã đổi tên),
@@ -29,7 +31,8 @@ public enum AccessResult {
 
     /** Các nhãn chuẩn, theo thứ tự hiển thị trên Dashboard / báo cáo. */
     public static final List<AccessResult> CANONICAL = List.of(
-            AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, UNKNOWN_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF);
+            AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, UNKNOWN_PERSON, PERSON_INTRUSION,
+            SUSPICIOUS_MOVING_OBJECT, ANIMAL_INTRUSION, DISGUISED_PERSON, FACE_SPOOF);
 
     private final String description;
     private final String colorCode;

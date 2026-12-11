@@ -206,6 +206,8 @@ public class SecurityReportPdfService {
                         case "UNKNOWN_PERSON" -> "Đối tượng không có khuôn mặt trong cơ sở dữ liệu hệ thống";
                         case "PERSON_INTRUSION", "INTRUSION" -> "Xuất hiện trong vùng giám sát ngoài giờ hoạt động";
                         case "SUSPICIOUS_MOVING_OBJECT" -> "Vật thể chuyển động bất thường trong vùng ROI không gắn với người";
+                        case "ANIMAL_INTRUSION" -> "Phát hiện động vật đi vào vùng giám sát";
+                        case "DISGUISED_PERSON" -> "Phát hiện người nghi vấn hoá trang / che mặt không nhận diện được khuôn mặt";
                         case "FACE_SPOOF" -> "Phát hiện hành vi dùng ảnh in hoặc màn hình giả mạo khuôn mặt";
                         default -> "Quy định an ninh nội bộ";
                     };
