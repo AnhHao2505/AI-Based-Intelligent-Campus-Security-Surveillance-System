@@ -1032,12 +1032,24 @@ def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):
     import asyncio
     import src.main as main
     from fastapi import HTTPException
-    monkeypatch.setattr(settings, "AI_MODEL_SWAP_MAX_WAIT_SECONDS", 120.0)
+    monkeypatch.setattr(settings, "AI_MODEL_SWAP_MAX_WAIT_SECONDS", 120)
+    monkeypatch.setattr(settings, "FACE_MATCH_THRESHOLD", settings.FACE_MATCH_THRESHOLD)
     agent, _ = _agent({}, _bare_pipeline(_FakeDetector("yolo26n.pt")))
     agent._handle_system_config({"ai_profile_version": 70, "model_swap_max_wait_seconds": 0})
     assert settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS == 0.0 and ai_profile.get_apply_error() is None
     agent._handle_system_config({"ai_profile_version": 71, "model_swap_max_wait_seconds": -1})
     assert ai_profile.get_apply_error().startswith("model_swap_max_wait_seconds:")
+    # Chỉ nhận số nguyên trong [0, 1800]; sai thì từ chối cả bộ (khoá khác trong bộ cũng không áp)
+    old_thr = settings.FACE_MATCH_THRESHOLD
+    for bad in (1801, 2.5, "abc", True):
+        agent._handle_system_config({"ai_profile_version": 73, "face_match_threshold": 0.61,
+                                     "model_swap_max_wait_seconds": bad})
+        assert ai_profile.get_apply_error().startswith("model_swap_max_wait_seconds:"), bad
+        assert settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS == 0 and settings.FACE_MATCH_THRESHOLD == old_thr
+        assert ai_profile.get_running_profile_version() == 70
+    agent._handle_system_config({"ai_profile_version": 74, "model_swap_max_wait_seconds": "1800"})
+    assert ai_profile.get_apply_error() is None and settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS == 1800
+    assert isinstance(settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS, int)
     monkeypatch.setattr(main, "default_pipeline", _bare_pipeline(_FakeDetector("yolo26n.pt")))
     monkeypatch.setattr(main, "edge_agent", None)
     asyncio.run(main.update_ai_runtime_config(main.AIRuntimeConfigRequest(

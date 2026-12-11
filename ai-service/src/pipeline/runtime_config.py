@@ -117,8 +117,9 @@ _ZERO_ALLOWED_KEYS = frozenset({
     "incident_start_delay_seconds",
     "incident_no_detection_timeout_seconds",
     "identity_hold_seconds",
-    "model_swap_max_wait_seconds",
 })
+# G4 PA3: số nguyên giây chờ khung trống người trước khi thay model (0 = thay ngay), khớp min/max bên Backend
+MODEL_SWAP_MAX_WAIT_RANGE = (0, 1800)
 
 
 def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
@@ -136,6 +137,13 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
             val = float(raw)
         except (TypeError, ValueError):
             errors.append((key, f"{key} không hợp lệ: {raw}"))
+            continue
+        if key == "model_swap_max_wait_seconds":
+            lo, hi = MODEL_SWAP_MAX_WAIT_RANGE
+            if not math.isfinite(val) or val != int(val) or val < lo or val > hi:
+                errors.append((key, f"{key}={raw} phải là số nguyên trong [{lo}, {hi}]"))
+                continue
+            values[key] = int(val)
             continue
         # Khoá được phép bằng 0: độ trễ sự cố (ghi hình ngay / ngắt ngay) và khoá AI Profile mà Backend cho min = 0
         # (ai_profile_param_specs V170 / V175): identity_hold_seconds 0 = chốt ngay.
