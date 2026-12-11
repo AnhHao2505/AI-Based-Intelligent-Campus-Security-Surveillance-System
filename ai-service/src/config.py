@@ -58,8 +58,6 @@ class Settings(BaseSettings):
     MINIO_BUCKET_EVIDENCE: str = "security-evidence"
     MINIO_BUCKET_RECORDINGS: str = "camera-recordings"
     MINIO_BUCKET_SNAPSHOTS: str = "camera-snapshots"
-    # G4 P2: bucket chứa file model (.pt người dùng tải lên, .onnx sau khi chuyển)
-    MINIO_BUCKET_AI_MODELS: str = Field(default="ai-models", validation_alias="MINIO_BUCKET_AI_MODELS")
     MINIO_SECURE: bool = Field(default=False, validation_alias="MINIO_SECURE")
     MINIO_ENABLED: bool = Field(default=True, validation_alias="MINIO_ENABLED")
     

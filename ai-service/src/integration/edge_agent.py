@@ -698,31 +698,47 @@ class EdgeMqttAgent:
             val = float(default)
         return val if val > 0 else float(default)
 
+    @staticmethod
+    def _time_left(timeout_s: float, t0: float) -> float:
+        """timeout_s của lệnh tính từ lúc edge nhận lệnh (t0), kể cả lúc chờ trong hàng đợi job model."""
+        return max(0.001, float(timeout_s) - (time.time() - t0))
+
     def _rpc_validate_model(self, corr_id: str, payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
-        """G4 P2: tải ONNX qua link mới, kiểm sha256, chạy thử trong tiến trình con."""
+        """
+        G4 P2: payload {target_edge_id, model_id, sha256, object_key, format, required_task, required_class, timeout_s}.
+        Tải ONNX qua link mới, kiểm sha256, chạy thử trong tiến trình con. Kiểm lại model đang chạy cũng trả như thường.
+        Reply data: {edge_id, task, class_names, imgsz (số nguyên), infer_ms, ultralytics_version, sha256}.
+        """
         from . import model_artifacts as ma
-        model_id = str(payload.get("model_id") or payload.get("id") or "").strip()
+        model_id = str(payload.get("model_id") or "").strip()
         sha256 = str(payload.get("sha256") or "").strip().lower()
         timeout_s = self._payload_timeout(payload, getattr(settings, "MODEL_VALIDATE_TIMEOUT_SECONDS", 120.0))
         if not model_id:
             return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, "Thiếu model_id", t0)
         try:
-            data = ma.validate_uploaded_model(model_id, sha256, timeout_s)
+            data = ma.validate_uploaded_model(model_id, sha256, self._time_left(timeout_s, t0), payload.get("format"))
         except ma.ModelJobError as err:
             logger.warning(f"⚠️ [EdgeAgent] VALIDATE_MODEL {model_id} thất bại: {err.code} {err.message}")
             return self._model_rpc_error(corr_id, err.code, err.message, t0)
-        logger.info(f"✅ [EdgeAgent] VALIDATE_MODEL {model_id} OK ({len(data.get('class_names') or [])} lớp)")
+        required_class = payload.get("required_class")
+        if required_class and required_class not in data["class_names"]:
+            # Backend tự quyết REJECTED (BR-AIM-07); edge chỉ ghi log
+            logger.info(f"ℹ️ [EdgeAgent] VALIDATE_MODEL {model_id}: model không có lớp {required_class!r}")
+        logger.info(f"✅ [EdgeAgent] VALIDATE_MODEL {model_id} xong ({len(data['class_names'])} lớp, imgsz {data['imgsz']})")
         return self._model_rpc_ok(corr_id, data, t0)
 
     def _rpc_convert_model(self, corr_id: str, payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
-        """G4 P2: .pt -> .onnx trong Docker sandbox, upload .onnx lên bucket ai-models, rồi kiểm như VALIDATE_MODEL."""
+        """
+        G4 P2: payload {target_edge_id, model_id, sha256 (.pt), source_object_key, source_format, output_object_key,
+        timeout_s}. .pt -> .onnx trong Docker sandbox, PUT .onnx lên link Backend cấp (converted-upload-url).
+        Reply data: {edge_id, object_key, sha256, size_bytes} (sha256 / size của file .onnx).
+        """
         from . import model_artifacts as ma
-        model_id = str(payload.get("model_id") or payload.get("id") or "").strip()
+        model_id = str(payload.get("model_id") or "").strip()
         pt_sha256 = str(payload.get("sha256") or "").strip().lower() or None
+        # Hạn do ADMIN cấu hình (AI_MODEL_CONVERT_TIMEOUT_SECONDS) đi trong payload; env chỉ là dự phòng
         timeout_s = self._payload_timeout(payload, getattr(settings, "MODEL_CONVERT_TIMEOUT_SECONDS", 600.0))
-        validate_timeout_s = getattr(settings, "MODEL_VALIDATE_TIMEOUT_SECONDS", 120.0)
-        bucket = str(payload.get("bucket") or getattr(settings, "MINIO_BUCKET_AI_MODELS", "ai-models"))
-        object_key = str(payload.get("onnx_object_key") or f"{model_id}/model.onnx")
+        output_key = str(payload.get("output_object_key") or "").strip() or None
         try:
             imgsz = int(payload.get("imgsz") or 640)
         except (TypeError, ValueError):
@@ -732,13 +748,11 @@ class EdgeMqttAgent:
         if pt_sha256 is not None and not ma.is_sha256_hex(pt_sha256):
             return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, f"sha256 không hợp lệ: {pt_sha256!r}", t0)
         try:
-            data = ma.convert_pt_model(
-                model_id, pt_sha256, timeout_s, imgsz, self.storage, bucket, object_key, validate_timeout_s
-            )
+            data = ma.convert_pt_model(model_id, pt_sha256, self._time_left(timeout_s, t0), imgsz, corr_id, output_key)
         except ma.ModelJobError as err:
             logger.warning(f"⚠️ [EdgeAgent] CONVERT_MODEL {model_id} thất bại: {err.code} {err.message}")
             return self._model_rpc_error(corr_id, err.code, err.message, t0)
-        logger.info(f"✅ [EdgeAgent] CONVERT_MODEL {model_id} OK -> {bucket}/{object_key}")
+        logger.info(f"✅ [EdgeAgent] CONVERT_MODEL {model_id} OK -> {data['object_key']}")
         return self._model_rpc_ok(corr_id, data, t0)
 
     def _rpc_test_connection(self, corr_id: str, camera_code: Optional[str], payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
