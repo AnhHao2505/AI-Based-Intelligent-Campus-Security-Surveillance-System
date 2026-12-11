@@ -396,7 +396,11 @@ public class AiProfileService {
         return out;
     }
 
-    /** ADMIN khôi phục tham số của một version cũ: tạo version mới chép params / class_policies của version đó. */
+    /**
+     * ADMIN khôi phục tham số của một version cũ: tạo version mới chép params / class_policies / model của version đó.
+     * Model của version đích đã REJECTED / RETIRED -> 400 AI_MODEL_NOT_USABLE, data {modelId}; khoá dòng model bằng UPDATE
+     * có điều kiện nên kết quả kiểm tra đồng thời của edge không chen vào giữa.
+     */
     @Transactional
     public AiProfileVersionResponse rollback(int targetVersionNo, AiProfileRollbackRequest request, String actorEmail) {
         User actor = verifyPassword(actorEmail, request.password());
@@ -404,6 +408,12 @@ public class AiProfileService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy AI Profile version " + targetVersionNo));
         AiProfileVersion active = requireActiveMatches(request.baseVersionNo());
         Map<String, AiProfileParamSpec> specs = specsByKey();
+        AiModel targetModel = target.getModel();
+        if (aiModelRepository != null && targetModel != null && aiModelRepository.lockForRollback(targetModel.getId()) != 1) {
+            String status = aiModelRepository.findStatusById(targetModel.getId()).orElse("không còn");
+            throw modelNotUsable("Version " + targetVersionNo + " dùng model " + targetModel.getName() + " đang ở trạng thái "
+                    + status + " (bị từ chối hoặc đã xoá) nên không khôi phục được; tạo version mới với model khác");
+        }
 
         return activate(active, target.getModel(), new LinkedHashMap<>(target.getParams()),
                 copyPolicies(target.getClassPolicies()), request.reason().trim(), targetVersionNo, actor,

@@ -850,6 +850,57 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertTrue(m.getRejectReason().contains("file hỏng"), m.getRejectReason());
     }
 
+    // ------------------------------------------------------------------ rollback về model REJECTED / RETIRED
+
+    private MvcResult rollback(int targetVersionNo) throws Exception {
+        Map<String, Object> rb = new LinkedHashMap<>();
+        rb.put("baseVersionNo", aiProfileService.getActive().getVersionNo());
+        rb.put("password", PASSWORD);
+        rb.put("reason", "Kiểm thử khôi phục version có model không dùng được");
+        return call(post(BASE + "/versions/" + targetVersionNo + "/rollback"), admin, rb);
+    }
+
+    @Test
+    @DisplayName("Rollback về version có model REJECTED hoặc RETIRED -> 400 AI_MODEL_NOT_USABLE kèm data.modelId, version ACTIVE giữ nguyên")
+    void rollbackToUnusableModel_blocked() throws Exception {
+        UUID builtInId = builtIn().getId();
+
+        // REJECTED: model của version cũ kiểm lại (khi không còn ACTIVE) bị từ chối
+        UUID rejected = uploadValidated(List.of("person"), 640);
+        int rejectedVersion = activateModel(rejected);
+        activateModel(builtInId);
+        assertEquals(200, call(post(BASE + "/models/" + rejected + "/revalidate"), admin, null).getResponse().getStatus());
+        assertTrue(reply(rejected, false, Map.of("edge_id", EDGE_A), "ERR_MODEL_LOAD", "file hỏng khi kiểm lại"));
+        assertEquals("REJECTED", model(rejected).getStatus());
+        int activeNo = aiProfileService.getActive().getVersionNo();
+        MvcResult r = rollback(rejectedVersion);
+        assertEquals(400, r.getResponse().getStatus(), body(r));
+        assertEquals("AI_MODEL_NOT_USABLE", json(r).path("errorCode").asText());
+        assertTrue(json(r).path("data").path("modelId").asText().contains("REJECTED"), body(r));
+        assertEquals(activeNo, aiProfileService.getActive().getVersionNo());
+        assertEquals(builtInId, aiProfileService.getActive().getModel().getId());
+
+        // RETIRED: qua API không xoá được model còn version trỏ tới, nên dựng trạng thái bằng jdbc để kiểm nhánh chặn
+        UUID retired = uploadValidated(List.of("person"), 640);
+        int retiredVersion = activateModel(retired);
+        activateModel(builtInId);
+        jdbc.update("UPDATE ai_models SET status = 'RETIRED' WHERE id = ?", retired);
+        activeNo = aiProfileService.getActive().getVersionNo();
+        MvcResult r2 = rollback(retiredVersion);
+        assertEquals(400, r2.getResponse().getStatus(), body(r2));
+        assertEquals("AI_MODEL_NOT_USABLE", json(r2).path("errorCode").asText());
+        assertTrue(json(r2).path("data").path("modelId").asText().contains("RETIRED"), body(r2));
+        assertEquals(activeNo, aiProfileService.getActive().getVersionNo());
+
+        // Model còn VALIDATED: khôi phục được
+        UUID usable = uploadValidated(List.of("person"), 640);
+        int usableVersion = activateModel(usable);
+        activateModel(builtInId);
+        MvcResult ok = rollback(usableVersion);
+        assertEquals(201, ok.getResponse().getStatus(), body(ok));
+        assertEquals(usable, aiProfileService.getActive().getModel().getId());
+    }
+
     // ------------------------------------------------------------------ race xoá model vs tạo version
 
     @Test

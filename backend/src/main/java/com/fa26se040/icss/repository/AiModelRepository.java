@@ -58,4 +58,17 @@ public interface AiModelRepository extends JpaRepository<AiModel, UUID> {
     @Query(value = "UPDATE ai_models SET updated_at = now() "
             + "WHERE id = :id AND status IN ('VALIDATED', 'BUILT_IN')", nativeQuery = true)
     int lockUsableForVersion(@Param("id") UUID id);
+
+    /**
+     * Khôi phục (rollback) version cũ: khoá dòng model của version đích bằng UPDATE có điều kiện, chặn model REJECTED /
+     * RETIRED. 0 dòng = không khôi phục được. Kết quả kiểm tra của edge tới cùng lúc (claimRpcResult) chờ khoá này.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(value = "UPDATE ai_models SET updated_at = now() "
+            + "WHERE id = :id AND status NOT IN ('REJECTED', 'RETIRED')", nativeQuery = true)
+    int lockForRollback(@Param("id") UUID id);
+
+    /** Trạng thái đọc thẳng DB (không qua persistence context), dùng cho câu lỗi sau khi khoá thất bại. */
+    @Query(value = "SELECT status FROM ai_models WHERE id = :id", nativeQuery = true)
+    Optional<String> findStatusById(@Param("id") UUID id);
 }
