@@ -45,6 +45,7 @@ import {
 	SECURITY_STATS_RANGES,
 	getAllActiveCameras,
 	getAllDecommissionedCameras,
+	getIncidentOnSiteStats,
 	getSecurityStats,
 } from "../services/dashboardService";
 import {
@@ -67,7 +68,8 @@ import {
 	vnDateTimeParts,
 } from "../utils/dashboardHelpers";
 import { TARGET_TYPE_LABELS, getActionLabel, renderSystemActor } from "../utils/auditLabels";
-import { EmptyState, ErrorState, LoadingState, PageHeader, StatusTabs } from "../components/ui";
+import { FALSE_ALARM_REASONS } from "../utils/incidentOnSite";
+import { Button, EmptyState, ErrorState, Input, LoadingState, PageHeader, StatusTabs, Table } from "../components/ui";
 import "../components/common/InfoHint.css";
 import "../styles/DashboardPage.css";
 
@@ -98,6 +100,7 @@ const ACCESS_RESULT_FILL = {
 const ACCESS_RESULT_CODES = CANONICAL_ACCESS_RESULTS;
 const byAccessResultOrder = (item) => ACCESS_RESULT_CODES.indexOf(item?.dataKey);
 const numberFormat = new Intl.NumberFormat("vi-VN");
+const percentFormat = new Intl.NumberFormat("vi-VN", { style: "percent", maximumFractionDigits: 1 });
 const totalOf = (page) => (typeof page?.totalElements === "number" ? page.totalElements : null);
 
 function KpiRing({ percent, color }) {
@@ -143,6 +146,118 @@ function DashboardPanel({ icon: Icon, title, subtitle, action, className, childr
 			</header>
 			{children}
 		</section>
+	);
+}
+
+const MANUAL_CONFIRMATION_COLUMNS = [
+	{ key: "guardCode", title: "Mã bảo vệ", isCode: true },
+	{ key: "guardName", title: "Họ và tên" },
+	{ key: "count", title: "Số lần", align: "right", render: numberFormat.format },
+];
+
+function IncidentOnSiteStatsPanel() {
+	const [range, setRange] = useState(() => {
+		const today = vnDateTimeParts().date;
+		return { from: addDaysToIsoDate(today, -6), to: today };
+	});
+	const [draft, setDraft] = useState(range);
+	const rangeError = draft.from && draft.to && draft.from > draft.to
+		? "Ngày kết thúc phải từ ngày bắt đầu trở đi."
+		: "";
+	const statsQuery = useQuery({
+		queryKey: ["dashboard", "incident-onsite-stats", range.from, range.to],
+		queryFn: ({ signal }) => getIncidentOnSiteStats(range.from, range.to, { signal }),
+	});
+	const stats = statsQuery.data;
+	const reasons = stats?.falseAlarmsByReason ?? [];
+
+	return (
+		<DashboardPanel
+			icon={ShieldCheck}
+			title="Xác minh sự cố tại chỗ"
+			action={
+				<form
+					className="dash-onsite-filter"
+					aria-label="Lọc thống kê xác minh tại chỗ"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (!rangeError && draft.from && draft.to) setRange(draft);
+					}}
+				>
+					<Input
+						type="date"
+						label="Từ ngày"
+						value={draft.from}
+						onChange={(event) => setDraft({ ...draft, from: event.target.value })}
+						required
+					/>
+					<Input
+						type="date"
+						label="Đến ngày"
+						value={draft.to}
+						onChange={(event) => setDraft({ ...draft, to: event.target.value })}
+						required
+					/>
+					<Button type="submit" disabled={!draft.from || !draft.to || Boolean(rangeError)}>Áp dụng</Button>
+					{rangeError && <p className="dash-onsite-filter__error" role="alert">{rangeError}</p>}
+				</form>
+			}
+		>
+			{statsQuery.isPending ? (
+				<LoadingState text="Đang tải thống kê xác minh tại chỗ…" size="sm" />
+			) : statsQuery.isError ? (
+				<ErrorState
+					title="Không tải được thống kê xác minh tại chỗ"
+					message={statsQuery.error?.message}
+					onRetry={() => statsQuery.refetch()}
+					retrying={statsQuery.isFetching}
+					size="sm"
+				/>
+			) : (
+				<div className="dashboard-grid-equal dash-onsite-content">
+					<div>
+						<h3 className="dash-subblock-title">Tỉ lệ báo nhầm theo lý do</h3>
+						<p className="dash-onsite-summary">
+							{percentFormat.format(stats?.falseAlarmRate ?? 0)} báo nhầm
+							{" · "}{numberFormat.format(stats?.falseAlarms ?? 0)}/{numberFormat.format(stats?.resolvedIncidents ?? 0)} sự cố vật thể đã kết luận
+						</p>
+						{reasons.length === 0 ? (
+							<p className="dash-card__subtitle">Không có báo nhầm trong khoảng ngày này.</p>
+						) : (
+							<ul className="area-type-bars" aria-label="Tỉ lệ từng lý do trên tổng số sự cố vật thể đã kết luận">
+								{reasons.map(({ reason, count, rateOfResolved }) => (
+									<li key={reason ?? ""}>
+										<div className="area-type-bar__meta">
+											<span className="area-type-bar__name">
+												{FALSE_ALARM_REASONS.find(({ value }) => value === reason)?.label ?? reason ?? "Chưa ghi nhận lý do"}
+											</span>
+											<span className="area-type-bar__value">
+												{percentFormat.format(rateOfResolved)} ({numberFormat.format(count)})
+											</span>
+										</div>
+										<div className="area-type-bar__track" aria-hidden="true">
+											<div
+												className="area-type-bar__fill area-type-bar__fill--incident"
+												style={{ width: `${rateOfResolved * 100}%` }}
+											/>
+										</div>
+									</li>
+								))}
+							</ul>
+						)}
+					</div>
+					<div>
+						<h3 className="dash-subblock-title">Xác nhận đến nơi thủ công theo bảo vệ</h3>
+						<Table
+							columns={MANUAL_CONFIRMATION_COLUMNS}
+							data={stats?.manualConfirmationsByGuard ?? []}
+							rowKey="guardId"
+							emptyText="Không có lượt xác nhận thủ công trong khoảng ngày này."
+						/>
+					</div>
+				</div>
+			)}
+		</DashboardPanel>
 	);
 }
 
@@ -1056,6 +1171,8 @@ export default function DashboardPage() {
 						/>
 					</div>
 				)}
+
+				{role === ROLES.FACILITY_MANAGER && <IncidentOnSiteStatsPanel />}
 
 				{/* Tầng 3: Camera khu vực + (ADMIN: Nhật ký & Vận hành). FM không có tầng này */}
 				{canCountCameras && (

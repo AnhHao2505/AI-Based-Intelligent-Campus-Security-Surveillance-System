@@ -1,4 +1,5 @@
 import { apiGet } from '../api/apiClient';
+import { addDaysToIsoDate } from '../utils/dashboardHelpers';
 
 /** Khoảng thống kê backend chấp nhận (enum SecurityStatsRange); ngày tính theo giờ Việt Nam, luôn gồm hôm nay. */
 export const SECURITY_STATS_RANGES = ['TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS'];
@@ -11,6 +12,15 @@ export const DEFAULT_SECURITY_STATS_RANGE = 'LAST_7_DAYS';
  */
 export async function getSecurityStats(range = DEFAULT_SECURITY_STATS_RANGE) {
   return apiGet(`/api/dashboard/security-stats?range=${encodeURIComponent(range)}`);
+}
+
+/** Ngày lọc tính theo giờ Việt Nam. API loại trừ mốc kết thúc. */
+export function getIncidentOnSiteStats(fromDate, toDate, options) {
+  const query = new URLSearchParams({
+    from: `${fromDate}T00:00:00+07:00`,
+    to: `${addDaysToIsoDate(toDate, 1)}T00:00:00+07:00`,
+  });
+  return apiGet(`/api/dashboard/incident-onsite-stats?${query}`, options);
 }
 
 const CAMERA_PAGE_SIZE = 100;
