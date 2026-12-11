@@ -23,7 +23,7 @@ public class AiProfileException extends RuntimeException {
     /** Chưa có version ACTIVE (DB thiếu seed V171). */
     public static final String NO_ACTIVE = "AI_PROFILE_NO_ACTIVE";
 
-    // ---- V178 (G4 P2+P3): model AI tải lên
+    // ---- V182 (G4 P2+P3): model AI tải lên
     /** 409: đã có model còn dùng cùng sha256 (BR-AIM-02); data = { existingModelId, existingModelName }. */
     public static final String MODEL_DUPLICATE = "AI_MODEL_DUPLICATE";
     /** 409: model đang được version AI Profile trỏ tới, không xoá (BR-AIM-06). */

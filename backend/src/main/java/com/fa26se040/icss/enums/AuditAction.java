@@ -64,7 +64,7 @@ public enum AuditAction {
     // V180: nghi ngờ người nấp: nâng thành sự cố / bỏ qua
     ESCALATE,
     DISMISS,
-    // V178 (G4 P2+P3): model AI (REJECT / DELETE dùng lại hằng có sẵn)
+    // V182 (G4 P2+P3): model AI (REJECT / DELETE dùng lại hằng có sẵn)
     UPLOAD,
     VALIDATE
 }

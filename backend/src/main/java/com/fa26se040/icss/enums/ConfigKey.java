@@ -141,7 +141,7 @@ public enum ConfigKey {
     AI_TAILGATING_GAP_TOLERANCE_SECONDS("AI_TAILGATING_GAP_TOLERANCE_SECONDS", "0.5"),
     SUSPICION_TTL_MINUTES("SUSPICION_TTL_MINUTES", "10"),
     SUSPICION_DEDUP_SECONDS("SUSPICION_DEDUP_SECONDS", "30"),
-    // V178 (G4 P2+P3): dung lượng tối đa file model tải lên (MB, đọc mỗi request) và thời gian chờ edge chuyển đổi / kiểm tra
+    // V182 (G4 P2+P3): dung lượng tối đa file model tải lên (MB, đọc mỗi request) và thời gian chờ edge chuyển đổi / kiểm tra
     AI_MODEL_MAX_UPLOAD_MB("AI_MODEL_MAX_UPLOAD_MB", "200"),
     AI_MODEL_CONVERT_TIMEOUT_SECONDS("AI_MODEL_CONVERT_TIMEOUT_SECONDS", "300");
 

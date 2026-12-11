@@ -17,7 +17,7 @@ public interface AiModelRepository extends JpaRepository<AiModel, UUID> {
 
     List<AiModel> findAllByOrderByCreatedAtDesc();
 
-    /** V178 (BR-AIM-02): model còn dùng (khác RETIRED) cùng sha256. */
+    /** V182 (BR-AIM-02): model còn dùng (khác RETIRED) cùng sha256. */
     Optional<AiModel> findFirstBySha256AndStatusNot(String sha256, String status);
 
     Optional<AiModel> findByRpcCorrelationId(String rpcCorrelationId);

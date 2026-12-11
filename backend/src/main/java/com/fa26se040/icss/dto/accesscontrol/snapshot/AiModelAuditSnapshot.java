@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * V178 (G4 P2+P3): audit AI_MODEL (UPLOAD / VALIDATE / REJECT / DELETE) — trạng thái model trước / sau thao tác.
+ * V182 (G4 P2+P3): audit AI_MODEL (UPLOAD / VALIDATE / REJECT / DELETE) — trạng thái model trước / sau thao tác.
  * lastCheck*: kết quả lần kiểm gần nhất (kiểm lại model version ACTIVE đang dùng chỉ đổi hai trường này).
  */
 public record AiModelAuditSnapshot(

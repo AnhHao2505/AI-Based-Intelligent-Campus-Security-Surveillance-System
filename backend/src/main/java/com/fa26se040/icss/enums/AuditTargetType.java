@@ -42,6 +42,6 @@ public enum AuditTargetType {
     AI_PROFILE,
     // V180: nghi ngờ người nấp sau người có quyền (nâng thành sự cố, bỏ qua)
     SURVEILLANCE_SUSPICION,
-    // V178 (G4 P2+P3): model AI tải lên (tải lên, kiểm tra đạt / bị từ chối, xoá)
+    // V182 (G4 P2+P3): model AI tải lên (tải lên, kiểm tra đạt / bị từ chối, xoá)
     AI_MODEL
 }

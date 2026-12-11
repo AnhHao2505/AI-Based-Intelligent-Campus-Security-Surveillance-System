@@ -30,10 +30,10 @@ public interface AiProfileVersionRepository extends JpaRepository<AiProfileVersi
     @Query("SELECT COALESCE(MAX(v.versionNo), 0) FROM AiProfileVersion v")
     int findMaxVersionNo();
 
-    /** V178 (BR-AIM-06): số version (mọi trạng thái) trỏ tới model. */
+    /** V182 (BR-AIM-06): số version (mọi trạng thái) trỏ tới model. */
     long countByModel_Id(UUID modelId);
 
-    /** V178: [model_id, số version] cho danh sách model. */
+    /** V182: [model_id, số version] cho danh sách model. */
     @Query("SELECT v.model.id, COUNT(v) FROM AiProfileVersion v GROUP BY v.model.id")
     List<Object[]> countVersionsByModel();
 

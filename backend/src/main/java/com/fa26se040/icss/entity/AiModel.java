@@ -22,7 +22,7 @@ import java.util.UUID;
 
 /**
  * V169 (G4 P1): model AI (file pt / onnx) dùng trong AI Profile. P1 chỉ có model dựng sẵn yolo26n.
- * V178 (G4 P2+P3): ADMIN tải .onnx / .pt lên; trạng thái theo {@link com.fa26se040.icss.enums.AiModelStatus}. imgsz / task
+ * V182 (G4 P2+P3): ADMIN tải .onnx / .pt lên; trạng thái theo {@link com.fa26se040.icss.enums.AiModelStatus}. imgsz / task
  * NULL cho tới khi edge kiểm tra xong. rpc_*: lệnh RPC đang chờ edge trả lời (NULL = không chờ). last_check_*: kết quả lần
  * chuyển đổi / kiểm tra gần nhất (kiểm lại model version ACTIVE đang dùng chỉ ghi các cột này, không đổi status).
  */
@@ -82,26 +82,26 @@ public class AiModel {
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
-    /** V178: ghi chú của ADMIN lúc tải lên. */
+    /** V182: ghi chú của ADMIN lúc tải lên. */
     @Column(name = "note", length = 500)
     private String note;
 
-    /** V178: edge đã kiểm tra model (kết quả VALIDATED / REJECTED gần nhất). */
+    /** V182: edge đã kiểm tra model (kết quả VALIDATED / REJECTED gần nhất). */
     @Column(name = "validated_by_edge_id", length = 100)
     private String validatedByEdgeId;
 
-    /** V178: thời gian chạy 1 khung (ms) edge đo lúc kiểm tra. */
+    /** V182: thời gian chạy 1 khung (ms) edge đo lúc kiểm tra. */
     @Column(name = "infer_ms")
     private Double inferMs;
 
-    /** V178: bản .onnx này chuyển từ model .pt nào (NULL nếu tải .onnx trực tiếp). */
+    /** V182: bản .onnx này chuyển từ model .pt nào (NULL nếu tải .onnx trực tiếp). */
     @Column(name = "source_model_id")
     private UUID sourceModelId;
 
     @Column(name = "updated_at")
     private OffsetDateTime updatedAt;
 
-    /** V178: correlationId của lệnh RPC convert / validate đang chờ; reply khác id này bị bỏ qua. */
+    /** V182: correlationId của lệnh RPC convert / validate đang chờ; reply khác id này bị bỏ qua. */
     @Column(name = "rpc_correlation_id", length = 64)
     private String rpcCorrelationId;
 
@@ -111,7 +111,7 @@ public class AiModel {
     @Column(name = "rpc_sent_at")
     private OffsetDateTime rpcSentAt;
 
-    /** V178: PASSED | FAILED - kết quả lần chuyển đổi / kiểm tra gần nhất (NULL = chưa kiểm lần nào). */
+    /** V182: PASSED | FAILED - kết quả lần chuyển đổi / kiểm tra gần nhất (NULL = chưa kiểm lần nào). */
     @Column(name = "last_check_status", length = 20)
     private String lastCheckStatus;
 

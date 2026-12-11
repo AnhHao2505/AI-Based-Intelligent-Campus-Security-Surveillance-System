@@ -1,7 +1,7 @@
 package com.fa26se040.icss.enums;
 
 /**
- * V169 / V178 (G4): trạng thái model AI (cột ai_models.status, lưu dạng chuỗi).
+ * V169 / V182 (G4): trạng thái model AI (cột ai_models.status, lưu dạng chuỗi).
  * <ul>
  *   <li>BUILT_IN: model dựng sẵn trên edge (yolo26n), không xoá.</li>
  *   <li>UPLOADED: file đã lưu MinIO, chưa được kiểm tra (chưa có edge trực tuyến lúc tải lên).</li>

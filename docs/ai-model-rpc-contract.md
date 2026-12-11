@@ -2,7 +2,7 @@
 
 Backend là chuẩn: edge (ai-service) và FE làm theo tài liệu này. Nguồn trong code:
 `AiModelService`, `InternalAiModelController`, `AiProfileService.modelPayloadOf`, `EdgeMqttControlService`,
-migration `V178__ai_model_upload.sql`.
+migration `V182__ai_model_upload.sql`.
 
 ## 1. Tổng quan luồng
 
