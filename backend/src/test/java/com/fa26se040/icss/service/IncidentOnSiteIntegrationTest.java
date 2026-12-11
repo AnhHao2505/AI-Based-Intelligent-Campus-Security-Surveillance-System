@@ -88,6 +88,9 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     /** Không gọi MinIO thật: ảnh xác nhận "lưu" vào bucket bằng chứng giả lập. */
     @MockBean
     private MinioStorageService minioStorageService;
+    /** Job dọn file mồ côi xoá object qua MinioClient trực tiếp. */
+    @MockBean
+    private io.minio.MinioClient minioClient;
 
     @Autowired private SecurityIncidentService incidentService;
     @Autowired private com.fa26se040.icss.consumer.SecurityIncidentMqttConsumer mqttConsumer;
@@ -95,6 +98,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     @Autowired private IncidentOnSiteService onSiteService;
     @Autowired private CameraAccessLogRepository accessLogRepository;
     @Autowired private SystemConfigService systemConfigService;
+    @Autowired private RecordingRetentionService recordingRetentionService;
     @Autowired private SecurityIncidentRepository incidentRepository;
     @Autowired private CameraRepository cameraRepository;
     @Autowired private AreaRepository areaRepository;
@@ -395,6 +399,43 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(incidentService.ingestIncident(event(camera, "STRANGER-LATE", "UNKNOWN_PERSON"))).isNotNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM security_incidents WHERE event_id = ?", Integer.class,
                 eventIdPrefix + "-STRANGER-LATE")).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ job dọn file mồ côi
+
+    @Test
+    @DisplayName("Job dọn file mồ côi: ảnh xác nhận đến nơi (on_site_manual_image_key) và ảnh sự kiện gắn sự cố (snapshot_key) không bị xoá; object không ai tham chiếu thì bị xoá")
+    void orphanSweep_keepsOnSiteImages() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User guard = guard("J");
+        SecurityIncident incident = claimedG2(camera, guard, true);
+        MvcResult ok = onSite(incident.getId(), guard, JPEG, "BACKLIGHT");
+        assertThat(ok.getResponse().getStatus()).as(body(ok)).isEqualTo(200);
+        String onSiteKey = jdbc.queryForObject("SELECT on_site_manual_image_key FROM security_incidents WHERE id = ?",
+                String.class, incident.getId());
+        String snapshotKey = "2026-12-11/" + camera.getCameraCode() + "/UNKNOWN_PERSON_Track1_" + suffix + ".jpg";
+        String orphanKey = "2026-12-11/" + camera.getCameraCode() + "/ORPHAN_" + suffix + ".jpg";
+        jdbc.update("INSERT INTO incident_related_events (incident_id, event_id, camera_id, occurred_at, snapshot_key, event_type) "
+                + "VALUES (?, ?, ?, now(), ?, 'UNKNOWN_PERSON')", incident.getId(), eventIdPrefix + "-SNAP", camera.getId(), snapshotKey);
+
+        OffsetDateTime old = OffsetDateTime.now().minusDays(400);
+        List<io.minio.Result<io.minio.messages.Item>> objects =
+                List.of(listed(onSiteKey, old), listed(snapshotKey, old), listed(orphanKey, old));
+        when(minioStorageService.listObjects(EVIDENCE_BUCKET, "", true)).thenReturn(objects);
+
+        recordingRetentionService.purge(OffsetDateTime.now());
+
+        verify(minioClient, org.mockito.Mockito.never()).removeObject(argThat(args -> onSiteKey.equals(args.object())));
+        verify(minioClient, org.mockito.Mockito.never()).removeObject(argThat(args -> snapshotKey.equals(args.object())));
+        verify(minioClient).removeObject(argThat(args -> orphanKey.equals(args.object())));
+    }
+
+    private static io.minio.Result<io.minio.messages.Item> listed(String key, OffsetDateTime lastModified) {
+        io.minio.messages.Item item = org.mockito.Mockito.mock(io.minio.messages.Item.class);
+        when(item.objectName()).thenReturn(key);
+        when(item.isDir()).thenReturn(false);
+        when(item.lastModified()).thenReturn(java.time.ZonedDateTime.from(lastModified));
+        return new io.minio.Result<>(item);
     }
 
     // ------------------------------------------------------------------ TC-G2-09

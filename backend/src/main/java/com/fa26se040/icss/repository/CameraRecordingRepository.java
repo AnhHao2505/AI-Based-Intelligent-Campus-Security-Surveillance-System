@@ -80,4 +80,12 @@ public interface CameraRecordingRepository extends JpaRepository<CameraRecording
             where i.imageUrl like concat('%', :key, '%') or i.evidenceImageUrl like concat('%', :key, '%')
             """)
     boolean existsIncidentImageReference(@Param("key") String key);
+
+    /**
+     * G2 (V183): ảnh xác nhận đến nơi (security_incidents.on_site_manual_image_key) và ảnh sự kiện gắn sự cố
+     * (incident_related_events.snapshot_key) lưu đúng object key trong bucket bằng chứng -> so khớp tuyệt đối.
+     */
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM security_incidents WHERE on_site_manual_image_key = :key) "
+            + "OR EXISTS (SELECT 1 FROM incident_related_events WHERE snapshot_key = :key)", nativeQuery = true)
+    boolean existsOnSiteImageReference(@Param("key") String key);
 }
