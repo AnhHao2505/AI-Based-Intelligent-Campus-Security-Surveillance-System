@@ -134,7 +134,7 @@ Edge nên tự bỏ việc khi quá `timeout_s`.
 | Trường | Kiểu | Bắt buộc | Ghi chú |
 |---|---|---|---|
 | `edge_id` | string | có | |
-| `object_key` | string | có | Phải bắt đầu bằng `converted/<model_id>/` và kết thúc `.onnx` |
+| `object_key` | string | có | Phải khớp chính xác `output_object_key` dành cho `correlationId` này |
 | `sha256` | string (64 hex) | có | sha256 của file `.onnx` đã PUT |
 | `size_bytes` | integer | không | Có thì phải khớp kích thước trên MinIO |
 
@@ -152,7 +152,8 @@ Edge nên tự bỏ việc khi quá `timeout_s`.
 }
 ```
 
-Backend kiểm `object_key`, định dạng sha256, file có trên MinIO, `size_bytes`, và sha256 không trùng model khác. Đạt:
+Backend kiểm `object_key`, định dạng sha256, file có trên MinIO và sha256 không trùng model khác. Kích thước thật trên
+MinIO phải nằm trong giới hạn `AI_MODEL_MAX_UPLOAD_MB` và phải khớp `size_bytes` nếu edge có gửi trường đó. Đạt:
 - dòng `.pt` → `CONVERTED`;
 - tạo dòng `.onnx` (`source_model_id` = dòng `.pt`) rồi gửi `VALIDATE_MODEL` cho dòng mới, ưu tiên cùng edge.
 

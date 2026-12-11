@@ -441,7 +441,7 @@ public class AiModelService {
             keepStatus = true;
         }
         if (AiModelStatus.CONVERTING.is(status)) {
-            onConverted(fresh, success, errorCode, errorMessage, data, edgeId, before);
+            onConverted(fresh, correlationId, success, errorCode, errorMessage, data, edgeId, before);
         } else {
             onValidated(fresh, success, errorCode, errorMessage, data, edgeId, before, keepStatus);
         }
@@ -557,21 +557,21 @@ public class AiModelService {
         return problems;
     }
 
-    private void onConverted(AiModel source, boolean success, String errorCode, String errorMessage, Map<String, Object> data,
-                             String edgeId, AiModelAuditSnapshot before) {
+    private void onConverted(AiModel source, String correlationId, boolean success, String errorCode, String errorMessage,
+                             Map<String, Object> data, String edgeId, AiModelAuditSnapshot before) {
         if (!success) {
             rejectSource(source, "Edge " + edgeId + " không chuyển được .pt sang .onnx: " + errorText(errorCode, errorMessage),
                     edgeId, before);
             return;
         }
-        String objectKey = text(data.get("object_key"));
+        String objectKey = convertedObjectKey(source.getId(), correlationId);
+        if (!objectKey.equals(data.get("object_key"))) {
+            rejectSource(source, "Edge báo vị trí file .onnx không hợp lệ: " + data.get("object_key"), edgeId, before);
+            return;
+        }
         String sha = text(data.get("sha256"));
         sha = sha != null ? sha.toLowerCase(Locale.ROOT) : null;
         Long reportedSize = longOf(data.get("size_bytes"));
-        if (objectKey == null || !objectKey.startsWith(CONVERTED_PREFIX + source.getId() + "/") || !objectKey.endsWith(".onnx")) {
-            rejectSource(source, "Edge báo vị trí file .onnx không hợp lệ: " + objectKey, edgeId, before);
-            return;
-        }
         if (sha == null || !SHA256_HEX.matcher(sha).matches()) {
             rejectSource(source, "Edge báo sha256 của file .onnx không hợp lệ", edgeId, before);
             return;
@@ -587,8 +587,15 @@ public class AiModelService {
             rejectSource(source, "Không thấy file .onnx edge đã tải lên (" + objectKey + ")", edgeId, before);
             return;
         }
-        if (reportedSize != null && !reportedSize.equals(storedSize.get())) {
-            rejectSource(source, "Kích thước file .onnx trên kho lưu trữ (" + storedSize.get() + " byte) khác edge báo ("
+        long size = storedSize.get();
+        int maxMb = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_MAX_UPLOAD_MB);
+        if (size > maxMb * 1024L * 1024L) {
+            rejectSource(source, "File .onnx sau chuyển đổi vượt quá dung lượng tối đa " + maxMb + " MB", edgeId, before);
+            afterCommit(() -> storage.removeQuietly(objectKey));
+            return;
+        }
+        if (reportedSize != null && reportedSize != size) {
+            rejectSource(source, "Kích thước file .onnx trên kho lưu trữ (" + size + " byte) khác edge báo ("
                     + reportedSize + " byte)", edgeId, before);
             storage.removeQuietly(objectKey);
             return;
@@ -597,8 +604,7 @@ public class AiModelService {
         if (duplicate.isPresent()) {
             rejectSource(source, "Bản .onnx sau chuyển đổi trùng model " + duplicate.get().getName() + " ("
                     + duplicate.get().getId() + ")", edgeId, before);
-            String key = objectKey;
-            afterCommit(() -> storage.removeQuietly(key));
+            afterCommit(() -> storage.removeQuietly(objectKey));
             return;
         }
 
@@ -607,7 +613,7 @@ public class AiModelService {
                 .format(FORMAT_ONNX)
                 .sha256(sha)
                 .fileObjectKey(objectKey)
-                .sizeBytes(storedSize.get())
+                .sizeBytes(size)
                 .classNames(new ArrayList<>())
                 .status(AiModelStatus.UPLOADED.name())
                 .note(source.getNote())

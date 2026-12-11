@@ -75,6 +75,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
@@ -420,8 +421,9 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals(outputKey, json(upUrl).path("data").path("object_key").asText());
         assertEquals(SIGNED_URL, json(upUrl).path("data").path("url").asText());
 
+        long maxBytes = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_MAX_UPLOAD_MB) * 1024L * 1024L;
         StatObjectResponse stat = mock(StatObjectResponse.class);
-        when(stat.size()).thenReturn(4096L);
+        when(stat.size()).thenReturn(maxBytes);
         when(minioClient.statObject(any(StatObjectArgs.class))).thenReturn(stat);
         String onnxSha = HexFormat.of().formatHex(randomBytes(32));
         clearInvocations(edgeMqttControlService);
@@ -429,7 +431,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         converted.put("edge_id", EDGE_A);
         converted.put("object_key", outputKey);
         converted.put("sha256", onnxSha);
-        converted.put("size_bytes", 4096);
+        converted.put("size_bytes", maxBytes);
         assertTrue(reply(ptId, true, converted, null, null));
 
         AiModel pt = model(ptId);
@@ -441,7 +443,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertEquals("onnx", onnx.getFormat());
         assertEquals(onnxSha, onnx.getSha256());
         assertEquals(outputKey, onnx.getFileObjectKey());
-        assertEquals(4096L, onnx.getSizeBytes());
+        assertEquals(maxBytes, onnx.getSizeBytes());
         assertEquals("VALIDATING", onnx.getStatus());
         assertEquals(EDGE_A, onnx.getRpcEdgeId());
         Map<String, Object> validatePayload = captureRpc(AiModelService.ACTION_VALIDATE, ArgumentCaptor.forClass(String.class));
@@ -508,6 +510,49 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         assertTrue(pt.getRejectReason().contains("Không thấy file .onnx"), pt.getRejectReason());
         assertEquals(AiModelService.CHECK_FAILED, pt.getLastCheckStatus());
         assertEquals(1, audit("REJECT", ptId));
+    }
+
+    @Test
+    void convertedObjectAboveUploadLimit_isRejectedUsingStoredSize() throws Exception {
+        UUID ptId = uploadOk("oversize.pt", randomBytes(700));
+        String key = "converted/" + ptId + "/" + model(ptId).getRpcCorrelationId() + ".onnx";
+        int maxMb = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_MAX_UPLOAD_MB);
+        StatObjectResponse stat = mock(StatObjectResponse.class);
+        when(stat.size()).thenReturn(maxMb * 1024L * 1024L + 1);
+        when(minioClient.statObject(any(StatObjectArgs.class))).thenReturn(stat);
+
+        assertTrue(reply(ptId, true, Map.of("edge_id", EDGE_A, "object_key", key,
+                "sha256", sha256(randomBytes(32))), null, null));
+
+        assertConversionRejected(ptId, maxMb + " MB");
+        verify(minioClient).statObject(argThat(args -> key.equals(args.object())));
+        verify(minioClient).removeObject(argThat(args -> key.equals(args.object())));
+    }
+
+    @Test
+    void convertedObjectFromAnotherCorrelation_isRejectedBeforeStat() throws Exception {
+        UUID ptId = uploadOk("wrong-key.pt", randomBytes(700));
+        String oldKey = "converted/" + ptId + "/" + UUID.randomUUID() + ".onnx";
+        StatObjectResponse stat = mock(StatObjectResponse.class);
+        when(stat.size()).thenReturn(4096L);
+        when(minioClient.statObject(any(StatObjectArgs.class))).thenReturn(stat);
+
+        assertTrue(reply(ptId, true, Map.of("edge_id", EDGE_A, "object_key", oldKey,
+                "sha256", sha256(randomBytes(32)), "size_bytes", 4096), null, null));
+
+        assertConversionRejected(ptId, "vị trí file .onnx không hợp lệ");
+        verify(minioClient, never()).statObject(any(StatObjectArgs.class));
+        verify(minioClient, never()).removeObject(any(RemoveObjectArgs.class));
+    }
+
+    private void assertConversionRejected(UUID ptId, String reason) {
+        var child = aiModelRepository.findFirstBySourceModelIdAndStatusNot(ptId, "RETIRED");
+        child.ifPresent(model -> createdModels.add(model.getId()));
+        AiModel pt = model(ptId);
+        assertEquals("REJECTED", pt.getStatus());
+        assertTrue(pt.getRejectReason().contains(reason), pt.getRejectReason());
+        assertEquals(AiModelService.CHECK_FAILED, pt.getLastCheckStatus());
+        assertTrue(child.isEmpty());
     }
 
     // ------------------------------------------------------------------ TC-AIM-03
