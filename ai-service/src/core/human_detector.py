@@ -120,10 +120,13 @@ class HumanDetector:
         analysis_fps: Optional[float] = None,
         class_policies: Optional[Dict[str, str]] = None,
         register_info: bool = True,
+        imgsz: Optional[int] = None,
     ):
         """
         class_policies (G4 P3): {tên lớp: IGNORE | LOG_ONLY | ALERT} cho lớp khác person; lớp không có trong dict = IGNORE.
         register_info=False: không ghi model này vào heartbeat lúc nạp (dùng khi chuẩn bị đổi model, ghi sau khi đổi xong).
+        imgsz (G4 E1): kích thước ảnh vào của model tải lên (khối model của Backend), truyền cho track / predict.
+        None (model dựng sẵn): để ultralytics dùng mặc định như cũ.
         """
         self.model_path = model_path
         self.conf_threshold = conf_threshold
@@ -169,6 +172,8 @@ class HumanDetector:
         else:
             logger.info("ℹ️ [HumanDetector] Chế độ suy luận FP32 chuẩn cho YOLO (AI_HALF=False).")
         self._precision_kwargs = self._build_precision_kwargs(self.half)
+        self.imgsz: Optional[int] = int(imgsz) if imgsz else None
+        self._imgsz_kwargs: Dict[str, Any] = {"imgsz": self.imgsz} if self.imgsz else {}
 
         if eff_model_path != model_path:
             try:
@@ -262,6 +267,7 @@ class HumanDetector:
             conf=self.conf_threshold,
             device=self.device,
             **self._precision_kwargs,
+            **getattr(self, "_imgsz_kwargs", {}),
             verbose=False
         )
 
@@ -334,6 +340,7 @@ class HumanDetector:
             tracker=self.tracker_config,
             device=self.device,
             **self._precision_kwargs,
+            **getattr(self, "_imgsz_kwargs", {}),
             verbose=False
         )
         if hasattr(self.model, "predictor") and self.model.predictor is not None:

@@ -105,6 +105,8 @@ class VideoPipeline:
         if model_yolo_path is None and active_kwargs.get("model_path"):
             yolo_path = active_kwargs["model_path"]
         detector_kwargs = {"class_policies": active_kwargs["class_policies"]} if active_kwargs.get("class_policies") else {}
+        if active_kwargs.get("imgsz"):
+            detector_kwargs["imgsz"] = active_kwargs["imgsz"]   # G4 E1: model tải lên
         self.human_detector = HumanDetector(
             model_path=yolo_path,
             conf_threshold=detector_conf,

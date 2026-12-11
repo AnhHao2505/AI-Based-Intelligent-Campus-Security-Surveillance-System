@@ -375,8 +375,9 @@ def test_rpc_for_other_edge_is_ignored(monkeypatch):
 # 4. Đổi model qua config/system
 # ----------------------------------------------------------------------
 class _FakeDetector:
-    def __init__(self, path, conf=0.35, policies=None):
+    def __init__(self, path, conf=0.35, policies=None, imgsz=None):
         self.model_path = path
+        self.imgsz = imgsz
         self.conf_threshold = conf
         self.device = "cpu"
         self.analysis_fps = 10.0
@@ -447,8 +448,8 @@ def test_switch_model_success_pipeline_uses_new_detector_and_heartbeat_reports_n
     monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
     created = []
 
-    def _factory(path, pipe, policies):
-        det = _FakeDetector(path, conf=pipe.human_detector.conf_threshold, policies=policies)
+    def _factory(path, pipe, policies, imgsz=None):
+        det = _FakeDetector(path, conf=pipe.human_detector.conf_threshold, policies=policies, imgsz=imgsz)
         created.append(det)
         return det
 
@@ -473,7 +474,8 @@ def test_switch_model_success_pipeline_uses_new_detector_and_heartbeat_reports_n
     assert status["model"]["sha256"] == sha and status["model"]["format"] == "onnx"
     assert status["ai_profile_version"] == 9
     # Pipeline tạo sau khi đổi dùng model mới
-    assert model_switcher.active_detector_kwargs() == {"model_path": str(onnx), "class_policies": {"knife": "ALERT"}}
+    assert model_switcher.active_detector_kwargs() == {"model_path": str(onnx), "class_policies": {"knife": "ALERT"},
+                                                       "imgsz": 640}
 
     # Gửi lại cùng sha (retained khi kết nối lại): không nạp lại
     agent._handle_system_config({"ai_profile_version": 9, "model": _uploaded_spec(sha, {"knife": "ALERT"})})
@@ -485,7 +487,7 @@ def test_switch_model_load_failure_keeps_old_model_version_and_other_keys(monkey
     onnx.write_bytes(b"bad")
     monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
 
-    def _factory(path, pipe, policies):
+    def _factory(path, pipe, policies, imgsz=None):
         raise RuntimeError("ONNXRuntimeError: invalid graph")
 
     monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
@@ -639,6 +641,50 @@ def test_human_detector_without_policies_keeps_person_only():
     det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
     assert det.model.track.call_args.kwargs["classes"] == [0]
     assert det.last_objects == []
+
+
+def test_e1_uploaded_model_imgsz_used_for_track_predict_and_warmup(monkeypatch, tmp_path):
+    """E1: model tải lên dùng model.imgsz cho track / predict / chạy thử; model dựng sẵn giữ như cũ."""
+    onnx = tmp_path / "small.onnx"
+    onnx.write_bytes(b"onnx-320")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    seen = []
+
+    class _SizedDetector(_FakeDetector):
+        def detect(self, frame):
+            seen.append(frame.shape[:2])
+            return []
+
+    monkeypatch.setattr(model_switcher, "_default_detector_factory",
+                        lambda path, pipe, policies, imgsz=None: _SizedDetector(path, policies=policies, imgsz=imgsz))
+    pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    agent, _ = _agent({}, pipe)
+    agent._handle_system_config({"ai_profile_version": 50, "model": {**_uploaded_spec(sha), "imgsz": 320}})
+    assert ai_profile.get_apply_error() is None
+    assert pipe._pending_detector.imgsz == 320 and seen == [(320, 320)]          # chạy thử 320x320
+    assert model_switcher.active_detector_kwargs()["imgsz"] == 320               # pipeline tạo sau cũng dùng 320
+    # Model dựng sẵn: không truyền imgsz (kể cả khối model có imgsz 640)
+    built = []
+    monkeypatch.setattr(model_switcher, "_default_detector_factory",
+                        lambda path, pipe, policies, **kw: built.append(kw) or _FakeDetector(path, policies=policies))
+    agent._handle_system_config({"ai_profile_version": 51, "model": _built_in_spec()})
+    assert built == [{}] and "imgsz" not in model_switcher.active_detector_kwargs()
+    # Khối model tải lên có imgsz sai -> từ chối cả bộ
+    agent._handle_system_config({"ai_profile_version": 52, "model": {**_uploaded_spec(sha), "imgsz": "640"}})
+    assert ai_profile.get_apply_error().startswith("model: imgsz không hợp lệ")
+
+
+def test_e1_human_detector_passes_imgsz_only_when_set():
+    det = _detector_with({0: "person"}, [_box([10, 10, 60, 160], 0, 1)], None)
+    det.model.return_value = [SimpleNamespace(boxes=[])]
+    det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
+    det.detect(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert "imgsz" not in det.model.track.call_args.kwargs and "imgsz" not in det.model.call_args.kwargs
+    det.imgsz, det._imgsz_kwargs = 320, {"imgsz": 320}
+    det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
+    det.detect(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert det.model.track.call_args.kwargs["imgsz"] == 320 and det.model.call_args.kwargs["imgsz"] == 320
 
 
 def test_class_missing_from_policies_is_ignored():
@@ -806,8 +852,8 @@ def test_switch_model_while_camera_sleeps_uses_new_model_on_wake(monkeypatch, tm
     monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
     created = []
 
-    def _factory(path, pipe, policies):
-        det = _TrackingFakeDetector(path, policies=policies)
+    def _factory(path, pipe, policies, imgsz=None):
+        det = _TrackingFakeDetector(path, policies=policies, imgsz=imgsz)
         created.append(det)
         return det
 
@@ -842,8 +888,8 @@ def test_pipeline_created_during_switch_gets_new_model(monkeypatch, tmp_path, _m
     sha = _sha(onnx.read_bytes())
     created = []
 
-    def _factory(path, pipe, policies):
-        det = _FakeDetector(path, policies=policies)
+    def _factory(path, pipe, policies, imgsz=None):
+        det = _FakeDetector(path, policies=policies, imgsz=imgsz)
         created.append((pipe, det))
         return det
 
@@ -861,7 +907,8 @@ def test_pipeline_created_during_switch_gets_new_model(monkeypatch, tmp_path, _m
     assert early._pending_detector is not None and early._pending_detector.model_path == str(onnx)
     # Camera bật sau commit: lấy thẳng model đang có hiệu lực
     after = type("_LaterPipeline", (), {})()
-    assert model_switcher.active_detector_kwargs(after) == {"model_path": str(onnx), "class_policies": {"dog": "ALERT"}}
+    assert model_switcher.active_detector_kwargs(after) == {"model_path": str(onnx), "class_policies": {"dog": "ALERT"},
+                                                            "imgsz": 640}
     assert after._model_generation == late._model_generation == 1
     assert len(created) == 2                                   # pipeline sau commit không bị nạp bù thêm
 
@@ -873,10 +920,10 @@ def test_late_pipeline_load_failure_sets_apply_error_but_keeps_new_version(monke
     sha = _sha(onnx.read_bytes())
     monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
 
-    def _factory(path, pipe, policies):
+    def _factory(path, pipe, policies, imgsz=None):
         if pipe.camera_code == "CAM-LATE":
             raise RuntimeError("out of memory")
-        return _FakeDetector(path, policies=policies)
+        return _FakeDetector(path, policies=policies, imgsz=imgsz)
 
     monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
     ai_profile.set_profile_state(30, None)
@@ -915,7 +962,7 @@ def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
     sha = _sha(onnx.read_bytes())
     monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
     monkeypatch.setattr(model_switcher, "_default_detector_factory",
-                        lambda path, pipe, policies: _FakeDetector(path, policies=policies))
+                        lambda path, pipe, policies, imgsz=None: _FakeDetector(path, policies=policies, imgsz=imgsz))
     pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
     monkeypatch.setattr(main, "default_pipeline", pipe)
     monkeypatch.setattr(main, "edge_agent", None)
@@ -983,6 +1030,7 @@ def test_real_switch_to_onnx_detector(real_onnx, monkeypatch):
     pipe._apply_pending_detector_swap()
     det = pipe.human_detector
     assert isinstance(det, HumanDetector) and det.model_path == real_onnx and det.device == "cpu"
+    assert det.imgsz == 640                                  # E1: imgsz của khối model
     assert det.track_classes == [0, 2]                      # person + car (COCO id 2)
     det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
     assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha

@@ -41,7 +41,8 @@ PERSON_ACTION = "EVALUATE_ACCESS"
 
 # Model đang chạy (mọi pipeline mới tạo cũng đọc từ đây)
 _state_lock = threading.Lock()
-_active: Dict[str, Any] = {"source": SOURCE_BUILT_IN, "sha256": None, "path": None, "id": None, "class_policies": {}}
+_active: Dict[str, Any] = {"source": SOURCE_BUILT_IN, "sha256": None, "path": None, "id": None, "class_policies": {},
+                           "imgsz": None}
 # Mỗi lần commit đổi model tăng 1. Pipeline ghi thế hệ model nó đang giữ (_model_generation) khi tạo / khi được giao
 # detector mới; pipeline tạo trong lúc đổi model (chưa có trong danh sách prepare) được nạp bù ở commit.
 _generation = 0
@@ -128,8 +129,12 @@ def parse_model_spec(raw: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]
     if fmt != "onnx":
         # .pt người dùng tải lên không bao giờ được nạp trong tiến trình ai-service, phải chuyển sang ONNX trước
         return None, f"chỉ chạy được model ONNX, nhận format {fmt!r}"
+    # G4 E1: imgsz của version (theo model) dùng cho track / predict / chạy thử; thiếu -> mặc định của ultralytics
+    imgsz = raw.get("imgsz")
+    if imgsz is not None and (isinstance(imgsz, bool) or not isinstance(imgsz, int) or imgsz <= 0):
+        return None, f"imgsz không hợp lệ: {imgsz!r}"
     return {"source": SOURCE_UPLOADED, "class_policies": policies, "name": raw.get("name"),
-            "id": str(model_id), "sha256": sha.lower(), "format": "onnx"}, None
+            "id": str(model_id), "sha256": sha.lower(), "format": "onnx", "imgsz": imgsz}, None
 
 
 def active_model() -> Dict[str, Any]:
@@ -148,18 +153,23 @@ def active_detector_kwargs(pipeline: Any = None) -> Dict[str, Any]:
         if pipeline is not None:
             _registry.add(pipeline)
             pipeline._model_generation = _generation
-        return {"model_path": path, "class_policies": dict(_active["class_policies"])}
+        kwargs = {"model_path": path, "class_policies": dict(_active["class_policies"])}
+        if _active["source"] == SOURCE_UPLOADED and _active.get("imgsz"):
+            kwargs["imgsz"] = _active["imgsz"]
+        return kwargs
 
 
 def reset_for_tests() -> None:
     global _generation
     with _state_lock:
-        _active.update({"source": SOURCE_BUILT_IN, "sha256": None, "path": None, "id": None, "class_policies": {}})
+        _active.update({"source": SOURCE_BUILT_IN, "sha256": None, "path": None, "id": None, "class_policies": {},
+                        "imgsz": None})
         _generation = 0
         _registry.clear()
 
 
-def _default_detector_factory(model_path: str, pipeline: Any, class_policies: Dict[str, str]) -> Any:
+def _default_detector_factory(model_path: str, pipeline: Any, class_policies: Dict[str, str],
+                              imgsz: Optional[int] = None) -> Any:
     from ..core.human_detector import HumanDetector
 
     old = getattr(pipeline, "human_detector", None)
@@ -170,6 +180,7 @@ def _default_detector_factory(model_path: str, pipeline: Any, class_policies: Di
         analysis_fps=getattr(old, "analysis_fps", None) or getattr(pipeline, "analysis_max_fps", None),
         class_policies=class_policies,
         register_info=False,
+        imgsz=imgsz,
     )
 
 
@@ -177,7 +188,8 @@ def _warmup(detector: Any) -> None:
     """Chạy thử 1 khung (không đụng tracker): ONNX nạp session lười, lỗi graph lộ ra ở đây chứ không phải ở frame thật."""
     detect = getattr(detector, "detect", None)
     if callable(detect):
-        detect(np.zeros((640, 640, 3), dtype=np.uint8))
+        size = int(getattr(detector, "imgsz", None) or 640)   # G4 E1: chạy thử đúng kích thước ảnh vào của model
+        detect(np.zeros((size, size, 3), dtype=np.uint8))
 
 
 def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
@@ -213,7 +225,7 @@ def prepare(
     same_model = (
         (spec["source"] == SOURCE_BUILT_IN and current["source"] == SOURCE_BUILT_IN)
         or (spec["source"] == SOURCE_UPLOADED and current["source"] == SOURCE_UPLOADED
-            and current["sha256"] == spec.get("sha256"))
+            and current["sha256"] == spec.get("sha256") and current.get("imgsz") == spec.get("imgsz"))
     )
 
     if same_model:
@@ -248,10 +260,17 @@ def prepare(
         path = settings.MODEL_YOLO_PATH
 
     factory = detector_factory or _default_detector_factory
+    # G4 E1: model tải lên dùng imgsz của khối model; model dựng sẵn giữ như cũ (không truyền imgsz)
+    imgsz = spec.get("imgsz") if spec["source"] == SOURCE_UPLOADED else None
+
+    def _build(pipeline: Any) -> Any:
+        if imgsz:
+            return factory(path, pipeline, policies, imgsz=imgsz)
+        return factory(path, pipeline, policies)
     prepared: List[Tuple[Any, Any]] = []
     try:
         for p in targets:
-            det = factory(path, p, policies)
+            det = _build(p)
             _warmup(det)
             prepared.append((p, det))
     except ModelSwitchError:
@@ -270,6 +289,7 @@ def prepare(
                 "path": path if spec["source"] == SOURCE_UPLOADED else None,
                 "id": spec.get("id"),
                 "class_policies": dict(policies),
+                "imgsz": imgsz,
             })
             _generation += 1
             generation = _generation
@@ -286,7 +306,7 @@ def prepare(
         late_errors: List[str] = []
         for p in late:
             try:
-                det = factory(path, p, policies)
+                det = _build(p)
                 _warmup(det)
             except Exception as err:
                 code = getattr(p, "camera_code", "?")
