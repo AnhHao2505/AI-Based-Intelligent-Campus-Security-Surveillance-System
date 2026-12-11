@@ -176,8 +176,14 @@ class EdgeMqttAgent:
             "version": "1.0.0",
             "ai_profile_version": ai_profile.get_running_profile_version(),
             "apply_error": ai_profile.get_apply_error(),
-            "model": ai_profile.get_model_info(),
+            "model": self._model_info_for_heartbeat(),
         }
+
+    def _model_info_for_heartbeat(self) -> Dict[str, Any]:
+        """G4 PA3: camera còn chờ thay model có thể đã dừng -> không giữ heartbeat ở sha cũ."""
+        from ..pipeline import model_switcher
+        model_switcher.refresh_model_report()
+        return ai_profile.get_model_info()
 
     def publish_status(self, status: str = "ONLINE"):
         payload = self.collect_edge_status(status=status)

@@ -971,6 +971,63 @@ def test_pa3_zero_wait_swaps_immediately_even_with_people(monkeypatch, tmp_path,
     assert pipe.human_detector is created[0]
 
 
+def _two_cameras(monkeypatch, tmp_path):
+    """Camera A (default pipeline) và camera B (worker) trên cùng edge, cả hai đang có người."""
+    pipe_a, agent, mqtt, created, sha, onnx, clock, frame, t0 = _pa3_setup(monkeypatch, tmp_path, 120)
+    pipe_b = _policy_pipeline()
+    pipe_b.camera_code = "CAM-G4-B"
+    pipe_b._swap_now = lambda: clock[0]
+    agent.active_workers["CAM-G4-B"] = SimpleNamespace(pipeline=pipe_b, is_running=True)
+    for p in (pipe_a, pipe_b):
+        p.human_detector.detect_and_track = MagicMock(return_value=[(1, PERSON)])
+        p.process_frame(frame, current_time=t0)
+    old_a, old_b = pipe_a.human_detector, pipe_b.human_detector
+    agent._handle_system_config({"ai_profile_version": 80, "model": _uploaded_spec(sha)})
+    assert len(created) == 2 and pipe_a._pending_detector is not None and pipe_b._pending_detector is not None
+    return pipe_a, pipe_b, old_a, old_b, agent, mqtt, created, sha, onnx, frame, t0
+
+
+def test_pa3_stopped_camera_does_not_hold_heartbeat_on_old_sha(monkeypatch, tmp_path, _motion_settings):
+    pipe_a, pipe_b, old_a, old_b, agent, mqtt, created, sha, onnx, frame, t0 = _two_cameras(monkeypatch, tmp_path)
+    pipe_b.stop()                                                           # B dừng trong lúc chờ
+    assert pipe_b.io_executor is None
+    pipe_a.process_frame(frame, current_time=t0 + 0.3)                      # A còn người -> vẫn chờ
+    assert pipe_a.human_detector is old_a
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] != sha
+    old_a.detect_and_track = MagicMock(return_value=[])
+    pipe_a.process_frame(frame, current_time=t0 + 0.6)                      # đo được 0 track
+    pipe_a.process_frame(frame, current_time=t0 + 0.9)                      # A thay
+    assert pipe_a.human_detector is not old_a
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha     # không còn chờ B
+
+    # Camera B chạy lại: worker dựng pipeline mới -> nhận model mới ngay khi tạo (nghiệp vụ #7)
+    import src.pipeline.video_pipeline as vp
+    from src.pipeline.video_pipeline import VideoPipeline
+    built = []
+    monkeypatch.setattr(vp, "HumanDetector", lambda *a, **kw: built.append((a, kw)) or MagicMock())
+    with patch("src.core.shared_face_cache.SharedFaceCache._refresh_cache_via_api", return_value=False):
+        restarted = VideoPipeline(camera_code="CAM-G4-B")
+    assert built[0][1]["model_path"] == str(onnx) and built[0][1]["imgsz"] == 640
+    restarted.stop()
+
+
+def test_pa3_camera_stopped_after_others_swapped_releases_heartbeat(monkeypatch, tmp_path, _motion_settings):
+    pipe_a, pipe_b, old_a, old_b, agent, mqtt, created, sha, onnx, frame, t0 = _two_cameras(monkeypatch, tmp_path)
+    old_a.detect_and_track = MagicMock(return_value=[])
+    pipe_a.process_frame(frame, current_time=t0 + 0.3)
+    pipe_a.process_frame(frame, current_time=t0 + 0.6)                      # A thay, B còn người
+    assert pipe_a.human_detector is not old_a and pipe_b.human_detector is old_b
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] != sha
+    pipe_b.stop()                                                           # B dừng sau đó: không còn sự kiện thay
+    agent.publish_status("ONLINE")                                          # heartbeat định kỳ kế tiếp
+    assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha
+    # B được chạy lại trên cùng pipeline: detector mới vẫn chờ, thay ở khung trống người
+    old_b.detect_and_track = MagicMock(return_value=[])
+    pipe_b.process_frame(frame, current_time=t0 + 0.9)
+    pipe_b.process_frame(frame, current_time=t0 + 1.2)
+    assert pipe_b.human_detector is created[1] and created[1].model_path == str(onnx)
+
+
 def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):
     import asyncio
     import src.main as main

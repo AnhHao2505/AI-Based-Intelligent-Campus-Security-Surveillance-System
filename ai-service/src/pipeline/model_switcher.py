@@ -49,7 +49,7 @@ _generation = 0
 _registry: "weakref.WeakSet[Any]" = weakref.WeakSet()
 # G4 PA3: pipeline đã được giao model của lần commit gần nhất nhưng chưa thay thật (chờ khung trống người).
 # Heartbeat chỉ báo model mới khi tập này rỗng. "commit" giữ chỗ trong lúc commit còn đang giao detector.
-_waiting: Dict[str, Any] = {"generation": 0, "remaining": set(), "path": None}
+_waiting: Dict[str, Any] = {"generation": 0, "remaining": set(), "path": None, "pipelines": {}}
 _report_listener: Optional[Callable[[], None]] = None
 
 
@@ -73,17 +73,52 @@ def _report_model(path: str) -> None:
             logger.warning(f"⚠️ [ModelSwitcher] Không gửi được heartbeat sau khi thay model: {err}")
 
 
+def _pipeline_stopped(pipeline: Any) -> bool:
+    """Pipeline đã bị thu hồi hoặc đã stop(): VideoPipeline.stop() đặt io_executor = None (__init__ luôn tạo)."""
+    return pipeline is None or getattr(pipeline, "io_executor", True) is None
+
+
+def _take_ready_path_locked() -> Optional[str]:
+    """Bỏ pipeline đã dừng khỏi danh sách chờ (không bao giờ thay nữa); hết chờ thì trả path để báo heartbeat."""
+    for token, ref in list(_waiting["pipelines"].items()):
+        if token in _waiting["remaining"] and _pipeline_stopped(ref()):
+            _waiting["remaining"].discard(token)
+            logger.info(f"ℹ️ [ModelSwitcher] Pipeline {getattr(ref(), 'camera_code', '?')} đã dừng: "
+                        f"không chờ thay model ở camera này")
+    if _waiting["remaining"] or _waiting["path"] is None:
+        return None
+    path, _waiting["path"] = _waiting["path"], None
+    _waiting["pipelines"] = {}
+    return path
+
+
 def _waiting_done(generation: int, token: Any) -> None:
     """Một pipeline đã thay thật (hoặc commit giao xong): hết chờ thì ghi model vào heartbeat."""
     with _state_lock:
         if _waiting["generation"] != generation:
             return   # đã có lần đổi model mới hơn
         _waiting["remaining"].discard(token)
-        if _waiting["remaining"] or _waiting["path"] is None:
-            return
-        path, _waiting["path"] = _waiting["path"], None
-    logger.info(f"📡 [ModelSwitcher] Mọi pipeline đã chạy model mới, báo heartbeat: {path}")
+        path = _take_ready_path_locked()
+    if path is None:
+        return
+    logger.info(f"📡 [ModelSwitcher] Mọi pipeline đang chạy đã dùng model mới, báo heartbeat: {path}")
     _report_model(path)
+
+
+def refresh_model_report() -> None:
+    """
+    Gọi khi dựng heartbeat: pipeline cuối cùng đang chờ có thể đã dừng sau lần thay gần nhất (không còn sự kiện
+    thay nào gọi _waiting_done). Chỉ ghi model vào ai_profile, không gửi heartbeat (heartbeat đang được dựng).
+    """
+    with _state_lock:
+        path = _take_ready_path_locked()
+    if path is None:
+        return
+    logger.info(f"📡 [ModelSwitcher] Các pipeline còn chờ đã dừng, báo heartbeat model mới: {path}")
+    try:
+        ai_profile.register_model(path)
+    except Exception as err:
+        logger.warning(f"⚠️ [ModelSwitcher] Không ghi được thông tin model cho heartbeat: {err}")
 
 
 def _norm_policies(raw: Any, strict: bool = True) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
@@ -203,7 +238,7 @@ def reset_for_tests() -> None:
                         "imgsz": None})
         _generation = 0
         _registry.clear()
-        _waiting.update({"generation": 0, "remaining": set(), "path": None})
+        _waiting.update({"generation": 0, "remaining": set(), "path": None, "pipelines": {}})
     set_model_report_listener(None)
 
 
@@ -238,6 +273,7 @@ def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
     with _state_lock:
         if _waiting["generation"] == generation:
             _waiting["remaining"].add(token)
+            _waiting["pipelines"][token] = weakref.ref(pipeline)
     pipeline.request_detector_swap(detector, on_swapped=lambda: _waiting_done(generation, token))
 
 
@@ -342,7 +378,7 @@ def prepare(
                     if id(p) not in prepared_ids and getattr(p, "_model_generation", generation) < generation]
             # G4 PA3: heartbeat giữ model cũ tới khi mọi pipeline được giao đã thay thật (pipeline tự hoãn tới khung
             # trống người). Không có pipeline nào -> báo ngay khi commit giao xong.
-            _waiting.update({"generation": generation, "remaining": {"commit"}, "path": path})
+            _waiting.update({"generation": generation, "remaining": {"commit"}, "path": path, "pipelines": {}})
         for p, det in prepared:
             _hand_over(p, det, generation)
         late_errors: List[str] = []
