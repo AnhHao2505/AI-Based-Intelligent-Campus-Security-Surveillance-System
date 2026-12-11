@@ -199,7 +199,7 @@ public class IncidentOnSiteService {
         log.info("[G2] Sự cố [{}]: bảo vệ [{}] xác nhận đến nơi thủ công, đối chiếu {}", incidentId, guard.getUserCode(),
                 crosscheck != null ? crosscheck : "chờ hết cửa sổ");
         return new IncidentOnSiteResponse(incidentId, saved.getOnSiteAt(), saved.getOnSiteMethod(),
-                saved.getOnSiteManualReason(), saved.getOnSiteCrosscheck(), true);
+                saved.getOnSiteManualReason(), saved.getOnSiteManualImageKey(), saved.getOnSiteCrosscheck(), true);
     }
 
     /**

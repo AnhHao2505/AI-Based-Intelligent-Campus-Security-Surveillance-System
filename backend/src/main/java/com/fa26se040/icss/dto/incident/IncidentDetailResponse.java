@@ -72,6 +72,8 @@ public class IncidentDetailResponse {
     private String onSiteByName;
     private OnSiteMethod onSiteMethod;
     private OnSiteManualReason onSiteManualReason;
+    // G2: object key ảnh xác nhận thủ công trong bucket bằng chứng (không phải link); xem qua /api/media/security-evidence/{key}
+    private String onSiteManualImageKey;
     private OnSiteCrosscheck onSiteCrosscheck;
     private FalseAlarmReason falseAlarmReason;
     // G2 (E3): sự kiện camera gắn vào sự cố (incident_related_events), cũ trước; rỗng với sự cố không phải vật thể

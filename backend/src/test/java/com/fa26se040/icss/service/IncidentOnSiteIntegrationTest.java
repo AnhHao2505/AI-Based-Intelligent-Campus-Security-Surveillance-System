@@ -70,6 +70,7 @@ import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -355,7 +356,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         MvcResult ok = onSite(seen.getId(), guard, JPEG, "FACE_COVERED");
         assertThat(ok.getResponse().getStatus()).as(body(ok)).isEqualTo(200);
         assertThat(body(ok)).contains("\"onSiteMethod\":\"MANUAL\"").contains("\"onSiteCrosscheck\":\"PERSON_SEEN\"")
-                .doesNotContain("http://").doesNotContain("ONSITE_MANUAL_Track");
+                .doesNotContain("http://");
         Map<String, Object> row = jdbc.queryForMap("SELECT on_site_at, on_site_by, on_site_method, on_site_manual_reason, "
                 + "on_site_manual_image_key, on_site_crosscheck, resolution_notes FROM security_incidents WHERE id = ?", seen.getId());
         assertThat(row.get("on_site_by")).isEqualTo(guard.getId());
@@ -540,6 +541,41 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         when(item.isDir()).thenReturn(false);
         when(item.lastModified()).thenReturn(java.time.ZonedDateTime.from(lastModified));
         return new io.minio.Result<>(item);
+    }
+
+    // ------------------------------------------------------------------ key ảnh xác nhận trong DTO
+
+    @Test
+    @DisplayName("onSiteManualImageKey: POST /on-site và chi tiết sự cố trả object key (không phải link) cho bảo vệ đang giữ và ADMIN; gọi /api/media/security-evidence/{key} không đăng nhập -> 401")
+    void onSiteImageKey_returnedToHolderAndAdmin_mediaRequiresLogin() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User holder = guard("Q");
+        SecurityIncident incident = claimedG2(camera, holder, true);
+        MvcResult confirmed = onSite(incident.getId(), holder, JPEG, "FACE_COVERED");
+        assertThat(confirmed.getResponse().getStatus()).as(body(confirmed)).isEqualTo(200);
+        String imageKey = jdbc.queryForObject("SELECT on_site_manual_image_key FROM security_incidents WHERE id = ?",
+                String.class, incident.getId());
+        assertThat(imageKey).startsWith("2026-12-11/" + camera.getCameraCode() + "/ONSITE_MANUAL").doesNotContain("://");
+        assertThat(objectMapper.readTree(body(confirmed)).path("data").path("onSiteManualImageKey").asText())
+                .isEqualTo(imageKey);
+
+        User admin = userRepository.findByEmail("admin@fpt.edu.vn").orElseThrow();
+        for (User viewer : List.of(holder, admin)) {
+            MvcResult list = mockMvc.perform(get("/api/incidents").param("building", "TOA_BETA")
+                    .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(viewer))).andReturn();
+            assertThat(list.getResponse().getStatus()).as(viewer.getEmail() + " " + body(list)).isEqualTo(200);
+            com.fasterxml.jackson.databind.JsonNode row = null;
+            for (com.fasterxml.jackson.databind.JsonNode node : objectMapper.readTree(body(list)).path("data")) {
+                if (incident.getId().toString().equals(node.path("id").asText())) {
+                    row = node;
+                }
+            }
+            assertThat(row).as(viewer.getEmail()).isNotNull();
+            assertThat(row.path("onSiteManualImageKey").asText()).as(viewer.getEmail()).isEqualTo(imageKey);
+        }
+
+        MvcResult anonymous = mockMvc.perform(get("/api/media/" + EVIDENCE_BUCKET + "/" + imageKey)).andReturn();
+        assertThat(anonymous.getResponse().getStatus()).isEqualTo(401);
     }
 
     // ------------------------------------------------------------------ release (G2-B)

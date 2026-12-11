@@ -1688,6 +1688,7 @@ public class SecurityIncidentService {
                 .onSiteByName(i.getOnSiteBy() != null ? i.getOnSiteBy().getFullName() : null)
                 .onSiteMethod(i.getOnSiteMethod())
                 .onSiteManualReason(i.getOnSiteManualReason())
+                .onSiteManualImageKey(i.getOnSiteManualImageKey())
                 .onSiteCrosscheck(i.getOnSiteCrosscheck())
                 .falseAlarmReason(i.getFalseAlarmReason())
                 .relatedEvents(relatedEventsOf(i))
