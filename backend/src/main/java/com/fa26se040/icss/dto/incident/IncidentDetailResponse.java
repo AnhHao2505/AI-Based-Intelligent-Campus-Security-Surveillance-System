@@ -1,5 +1,9 @@
 package com.fa26se040.icss.dto.incident;
 
+import com.fa26se040.icss.enums.FalseAlarmReason;
+import com.fa26se040.icss.enums.OnSiteCrosscheck;
+import com.fa26se040.icss.enums.OnSiteManualReason;
+import com.fa26se040.icss.enums.OnSiteMethod;
 import com.fa26se040.icss.enums.CameraType;
 import com.fa26se040.icss.enums.IncidentDispatchStage;
 import com.fa26se040.icss.enums.IncidentOutcome;
@@ -62,4 +66,12 @@ public class IncidentDetailResponse {
     private OffsetDateTime mqttPublishedAt;
     private OffsetDateTime mqttReceivedAt;
     private OffsetDateTime wsPushedAt;
+    // G2: xác minh tại chỗ (sự cố SUSPICIOUS_MOVING_OBJECT). Ảnh xác nhận thủ công không trả link
+    private boolean requiresOnSite;
+    private OffsetDateTime onSiteAt;
+    private String onSiteByName;
+    private OnSiteMethod onSiteMethod;
+    private OnSiteManualReason onSiteManualReason;
+    private OnSiteCrosscheck onSiteCrosscheck;
+    private FalseAlarmReason falseAlarmReason;
 }

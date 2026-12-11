@@ -131,6 +131,17 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
+    /** G2: xác minh tại chỗ sự cố vật thể. data chỉ có với VALIDATION_ERROR ({ <trường>: <câu lỗi> }). */
+    @ExceptionHandler(IncidentOnSiteException.class)
+    public ResponseEntity<ApiResponse<Object>> handleIncidentOnSite(IncidentOnSiteException ex) {
+        ApiResponse<Object> body = ex.getData() != null
+                ? ApiResponse.error(ex.getStatus().value(), ex.getErrorCode(), ex.getMessage(), ex.getData())
+                : ApiResponse.error(ex.getStatus().value(), ex.getErrorCode(), ex.getMessage());
+        return ResponseEntity.status(ex.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
+    }
+
     @ExceptionHandler(DuplicateResourceException.class)
     public ResponseEntity<ApiResponse<Object>> handleDuplicateResource(DuplicateResourceException ex) {
         // B1: trùng theo từng trường (tạo tài khoản: userCode / email) -> data = map trường → câu, như VALIDATION_ERROR;

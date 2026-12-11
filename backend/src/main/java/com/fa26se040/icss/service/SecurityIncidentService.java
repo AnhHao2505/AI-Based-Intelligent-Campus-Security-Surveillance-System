@@ -344,6 +344,8 @@ public class SecurityIncidentService {
                 .aiProfileVersion(eventDto.getAiProfileVersion())
                 .build();
         incident.setSeverity(resolveSeverity(normalizedEventType, effectiveAreaLevel, locationName, detectedAt));
+        // G2: sự cố vật thể ở khu HIGHLY_CONFIDENTIAL bắt buộc bảo vệ đến tận nơi trước khi kết luận
+        incident.setRequiresOnSite(IncidentOnSiteService.requiresOnSite(normalizedEventType, effectiveAreaLevel));
         // V93 (BR-DSP-02) + V156: luôn lưu mã và họ tên người bị nhận diện để phục vụ điều phối, gộp sự cố và tìm kiếm.
         incident.setSubjectUserCode(extractedSubjectCode);
         incident.setSubjectFullName(extractedSubjectFullName);
@@ -1360,6 +1362,8 @@ public class SecurityIncidentService {
                     incompatibleResolutionMessage(request.getOutcome(), request.getResolutionCategory())
             );
         }
+        // G2: chưa đến nơi ở khu Bảo mật cao -> 409; bác bỏ FALSE_ALARM sự cố vật thể thiếu lý do -> VALIDATION_ERROR
+        IncidentOnSiteService.ensureResolvable(incident, request);
 
         SecurityIncidentAuditSnapshot oldSnap = SecurityIncidentAuditSnapshot.from(incident);
 
@@ -1372,6 +1376,7 @@ public class SecurityIncidentService {
         incident.setResolutionCategory(request.getResolutionCategory());
         incident.setResolutionNotes(request.getResolutionNotes());
         incident.setEvidenceImageUrl(request.getEvidenceImageUrl());
+        IncidentOnSiteService.applyFalseAlarmReason(incident, request);
         incident.setResolvedBy(guard);
         incident.setResolvedAt(OffsetDateTime.now());
 
@@ -1521,6 +1526,13 @@ public class SecurityIncidentService {
                 .aiProfileVersion(i.getAiProfileVersion())
                 .subjectUserCode(displaySubjectCode(i.getSubjectUserCode()))
                 .subjectFullName(i.getSubjectFullName())
+                .requiresOnSite(i.isRequiresOnSite())
+                .onSiteAt(i.getOnSiteAt())
+                .onSiteByName(i.getOnSiteBy() != null ? i.getOnSiteBy().getFullName() : null)
+                .onSiteMethod(i.getOnSiteMethod())
+                .onSiteManualReason(i.getOnSiteManualReason())
+                .onSiteCrosscheck(i.getOnSiteCrosscheck())
+                .falseAlarmReason(i.getFalseAlarmReason())
                 .build();
     }
 
