@@ -1,7 +1,9 @@
 package com.fa26se040.icss.repository;
 
 import com.fa26se040.icss.entity.AiModel;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,6 +16,10 @@ import java.util.UUID;
 
 @Repository
 public interface AiModelRepository extends JpaRepository<AiModel, UUID> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT m FROM AiModel m WHERE m.id = :id")
+    Optional<AiModel> findByIdForUpdate(@Param("id") UUID id);
 
     List<AiModel> findAllByOrderByCreatedAtDesc();
 

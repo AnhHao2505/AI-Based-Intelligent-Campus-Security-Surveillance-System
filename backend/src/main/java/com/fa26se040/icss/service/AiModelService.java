@@ -279,7 +279,9 @@ public class AiModelService {
      */
     @Transactional
     public AiModelActionResponse revalidate(UUID id) {
-        AiModel model = find(id);
+        // Rollback cũng khoá dòng model đích. Đọc version ACTIVE sau khi lấy được khoá.
+        AiModel model = modelRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy model AI " + id));
         if (AiModelStatus.BUILT_IN.is(model.getStatus())) {
             throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.MODEL_BUILT_IN,
                     "Model dựng sẵn " + model.getName() + " không cần kiểm tra lại");

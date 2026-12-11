@@ -1,7 +1,9 @@
 package com.fa26se040.icss.aiprofile;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.dto.aiprofile.AiModelActionResponse;
 import com.fa26se040.icss.dto.aiprofile.AiProfileCreateVersionRequest;
+import com.fa26se040.icss.dto.aiprofile.AiProfileRollbackRequest;
 import com.fa26se040.icss.dto.edge.EdgeRpcReplyDto;
 import com.fa26se040.icss.entity.AiModel;
 import com.fa26se040.icss.entity.AiProfileVersion;
@@ -28,6 +30,7 @@ import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,6 +55,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -59,6 +63,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -946,6 +951,50 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         MvcResult ok = rollback(usableVersion);
         assertEquals(201, ok.getResponse().getStatus(), body(ok));
         assertEquals(usable, aiProfileService.getActive().getModel().getId());
+    }
+
+    @Test
+    @DisplayName("Revalidate chờ rollback commit rồi giữ VALIDATED cho model vừa trở thành ACTIVE")
+    void revalidateWaitsForRollbackBeforeDecidingStatus() throws Exception {
+        UUID id = uploadValidated(List.of("person"), 640);
+        int targetVersion = activateModel(id);
+        int baseVersion = activateModel(builtIn().getId());
+
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        CountDownLatch rollbackReady = new CountDownLatch(1);
+        CountDownLatch commitRollback = new CountDownLatch(1);
+        CompletableFuture<Integer> revalidatePid = new CompletableFuture<>();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> rollback = pool.submit(() -> tx.executeWithoutResult(status -> {
+                aiProfileService.rollback(targetVersion, new AiProfileRollbackRequest(baseVersion, PASSWORD,
+                        "Kiểm thử race rollback và kiểm lại model"), admin.getEmail());
+                rollbackReady.countDown();
+                await(commitRollback);
+            }));
+            await(rollbackReady);
+
+            Future<AiModelActionResponse> revalidate = pool.submit(() -> tx.execute(status -> {
+                revalidatePid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                return aiModelService.revalidate(id);
+            }));
+            int pid = revalidatePid.get(10, TimeUnit.SECONDS);
+            // Mở barrier commit khi PostgreSQL xác nhận revalidate đã chạm khoá dòng model.
+            Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> Boolean.TRUE.equals(jdbc.queryForObject(
+                    "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, pid)));
+            commitRollback.countDown();
+
+            rollback.get(20, TimeUnit.SECONDS);
+            AiModelActionResponse response = revalidate.get(20, TimeUnit.SECONDS);
+            assertEquals(id, aiProfileService.getActive().getModel().getId());
+            assertTrue(response.rpcDispatched());
+            assertEquals("VALIDATED", response.model().status());
+            assertEquals("VALIDATED", model(id).getStatus());
+            assertNotNull(model(id).getRpcCorrelationId());
+        } finally {
+            commitRollback.countDown();
+            pool.shutdownNow();
+        }
     }
 
     @Test
