@@ -185,9 +185,19 @@ class FrameVisualizer:
                     state = "UNKNOWN"
 
             id_prefix = f"ID:{p.track_id}"
+            obj_type = getattr(p, "object_type", "person")
             if state == "NEUTRAL":
                 box_color = (180, 180, 180)  # Xám trung tính (ngoài ROI, chưa vào)
-                label = f"{id_prefix} | {matched_name}" if matched_name else id_prefix
+                if obj_type == "animal":
+                    label = f"{id_prefix} | ANIMAL"
+                else:
+                    label = f"{id_prefix} | {matched_name}" if matched_name else id_prefix
+            elif state == "ANIMAL":
+                box_color = (0, 140, 255)  # Cam đậm: Động vật xâm nhập ROI
+                label = f"{id_prefix} | ANIMAL | ANIMAL_INTRUSION"
+            elif state == "DISGUISED":
+                box_color = (180, 0, 255)  # Tím đỏ: Nghi vấn người hoá trang / che mặt
+                label = f"{id_prefix} | DISGUISED_PERSON"
             elif state == "VERIFYING":
                 box_color = (0, 165, 255)  # Vàng cam (vừa chạm ROI, đang quét mặt đệm 1.5s)
                 if is_identified:
