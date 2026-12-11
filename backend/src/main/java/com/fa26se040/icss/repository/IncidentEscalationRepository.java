@@ -40,6 +40,16 @@ public interface IncidentEscalationRepository extends JpaRepository<IncidentEsca
             """)
     int markOnSiteNoFmNotifiedOnce(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now);
 
+    /** Start tracking the new dispatch round without clearing a previous FM escalation or ADMIN notice. */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            UPDATE IncidentEscalation e SET e.guardsNotifiedAt = :now, e.guardRecipientCount = :guardCount,
+                e.closedAt = NULL, e.closeReason = NULL
+            WHERE e.incident.id = :incidentId AND e.fmEscalatedAt IS NULL
+            """)
+    int reopenAfterRelease(@Param("incidentId") UUID incidentId, @Param("now") OffsetDateTime now,
+                           @Param("guardCount") int guardCount);
+
     /** Bản ghi còn mở, cũ nhất trước (dùng index idx_incident_escalations_open). */
     @Query("SELECT e.id FROM IncidentEscalation e WHERE e.closedAt IS NULL ORDER BY e.createdAt ASC")
     List<UUID> findOpenIds();

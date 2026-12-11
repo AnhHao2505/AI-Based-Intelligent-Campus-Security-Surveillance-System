@@ -1410,6 +1410,77 @@ public class SecurityIncidentService {
         return mapToDetailResponse(saved);
     }
 
+    /** Dispatch a new round for the same incident, without replaying ingest or its recording side effects. */
+    IncidentDetailResponse redispatchReleasedIncident(SecurityIncident incident, SecurityIncidentAuditSnapshot before,
+                                                       User guard, OffsetDateTime now) {
+        UUID id = incident.getId();
+        if (incidentDispatchService != null) {
+            incidentDispatchService.cancelPendingOffersForClosedIncident(id, now);
+        }
+        boolean dispatchEnabled = incidentDispatchService != null && incidentDispatchService.isEnabled();
+        List<IncidentDispatchOffer> offers = dispatchEnabled ? newOffersAfterRelease(incident, now) : List.of();
+        boolean broadcast = offers.isEmpty();
+        incident.setDispatchStage(broadcast ? IncidentDispatchStage.BROADCAST : IncidentDispatchStage.STEP1);
+        incident.setBroadcastAt(broadcast ? now : null);
+        SecurityIncident saved = incidentRepository.saveAndFlush(incident);
+
+        Camera camera = findCameraByCode(saved.getCameraCode());
+        IncidentDetailResponse response = mapToDetailResponse(saved, camera);
+        GuardRecipients recipients = broadcast ? resolveGuardRecipients(saved, now) : null;
+        int guardCount = broadcast ? countReachableOnDutyGuards(recipients) : offers.size();
+        incidentEscalationRepository.ensureForIncident(id, now, guardCount);
+        incidentEscalationRepository.reopenAfterRelease(id, now, guardCount);
+
+        recordIncidentAudit(AuditAction.REVOKE, saved, before, SecurityIncidentAuditSnapshot.from(saved),
+                "Trả lại sự cố đang tiếp nhận", guard);
+
+        Map<String, Object> update = new HashMap<>();
+        update.put("incidentId", id);
+        update.put("status", IncidentStatus.NEW.name());
+        update.put("claimedById", null);
+        update.put("claimedByName", null);
+        update.put("claimedByCode", null);
+        update.put("claimedAt", null);
+        update.put("onSiteAt", null);
+        update.put("onSiteById", null);
+        update.put("onSiteByName", null);
+        update.put("requiresOnSite", saved.isRequiresOnSite());
+        update.put("onSiteMethod", null);
+        update.put("onSiteManualReason", null);
+        update.put("onSiteCrosscheck", null);
+        update.put("severity", severityName(saved));
+        update.put("dispatchStage", dispatchStageName(saved));
+        runAfterCommitLogged(id, () -> messagingTemplate.convertAndSend("/topic/incidents/updates", update));
+        if (broadcast) {
+            String location = saved.getArea() != null ? saved.getArea().getName() : (camera != null ? camera.getName() : null);
+            runAfterCommitLogged(id, () -> sendIngestAlerts(saved, response, recipients, location, saved.getBuilding()));
+        } else {
+            response.setWsPushedAt(OffsetDateTime.now(ZoneOffset.UTC));
+            incidentDispatchService.sendOffersAfterCommit(offers, response);
+        }
+        if (dispatchEnabled) {
+            incidentDispatchService.sendCriticalNoticeIfConfigured(saved);
+        }
+        return response;
+    }
+
+    private List<IncidentDispatchOffer> newOffersAfterRelease(SecurityIncident incident, OffsetDateTime now) {
+        IncidentDispatchPolicy policy;
+        List<User> invited;
+        try {
+            policy = incidentDispatchService.policyFor(incident.getSeverity()).orElse(null);
+            if (policy == null || policy.getStep1Size() == null || policy.getStep1Size() <= 0) {
+                return List.of();
+            }
+            invited = incidentDispatchService.selectStep1Guards(incident, policy, now);
+        } catch (Exception ex) {
+            rethrowIfTransactionRollbackOnly(ex);
+            log.error("[DISPATCH] incident={}: lỗi chọn bảo vệ sau khi trả lại, phát cảnh báo toàn bộ", incident.getId(), ex);
+            return List.of();
+        }
+        return invited.isEmpty() ? List.of() : incidentDispatchService.createOffers(incident, invited, policy, now);
+    }
+
     private void recordIncidentAudit(AuditAction action, SecurityIncident incident,
                                      SecurityIncidentAuditSnapshot oldSnap, SecurityIncidentAuditSnapshot newSnap,
                                      String reason, User actor) {
