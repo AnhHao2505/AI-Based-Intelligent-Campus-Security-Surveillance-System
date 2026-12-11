@@ -147,6 +147,18 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         users.clear();
     }
 
+    @Test
+    @DisplayName("V183 (G2) đã áp: cột requires_on_site, 2 khoá cấu hình nhóm INCIDENT (13, 14), audit CONFIRM_ON_SITE")
+    void migrationV183_applied() {
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '183' "
+                + "AND script = 'V183__g2_onsite_verification.sql' AND success", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT config_key || ':' || display_order FROM system_configurations "
+                + "WHERE config_group = 'INCIDENT' AND config_key LIKE 'ONSITE_%' ORDER BY display_order", String.class))
+                .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:13", "ONSITE_CROSSCHECK_SECONDS:14");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_types WHERE target_type = 'SECURITY_INCIDENT' "
+                + "AND action = 'CONFIRM_ON_SITE'", Integer.class)).isEqualTo(1);
+    }
+
     // ------------------------------------------------------------------ TC-G2-01..03
 
     @Test

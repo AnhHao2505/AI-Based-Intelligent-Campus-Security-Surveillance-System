@@ -1,5 +1,5 @@
 -- ============================================================================
--- V184 (G2): xác minh tại chỗ cho sự cố vật thể chuyển động bất thường (SUSPICIOUS_MOVING_OBJECT)
+-- V183 (G2): xác minh tại chỗ cho sự cố vật thể chuyển động bất thường (SUSPICIOUS_MOVING_OBJECT)
 --   Chỉ sự cố SUSPICIOUS_MOVING_OBJECT (gồm lớp vật thể đặt "Cảnh báo" trong AI Profile) đi theo luồng này;
 --   sự cố người giữ nguyên luồng cũ. Khu PUBLIC / CONFIDENTIAL xử lý từ xa; khu HIGHLY_CONFIDENTIAL bắt buộc
 --   bảo vệ đến tận nơi (requires_on_site = true) trước khi kết luận.
