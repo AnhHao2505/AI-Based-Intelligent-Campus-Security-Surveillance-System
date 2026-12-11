@@ -149,6 +149,26 @@ def test_validate_model_ok_downloads_fresh_link_checks_sha_and_runs_child(monkey
     assert "INTERNAL_SERVICE_KEY" not in seen_cmd["env"] and "MINIO_SECRET_KEY" not in seen_cmd["env"]
 
 
+
+def test_validate_model_rejects_non_square_imgsz_and_keeps_square(monkeypatch):
+    content = b"fake-onnx-graph"
+    _serve(monkeypatch, content)
+    payload = _validate_payload("m-imgsz", _sha(content))
+    for imgsz, expected in (([320, 640], None), ([320, 320], 320)):
+        child = _child_ok({**VALID_CHILD, "imgsz": imgsz})
+        monkeypatch.setattr(ma.subprocess, "run", lambda *args, **kwargs: child)
+        agent, mqtt = _agent()
+        _rpc(agent, "VALIDATE_MODEL", payload)
+        reply = _reply(mqtt)
+        if expected is None:
+            assert reply["success"] is False
+            assert reply["errorCode"] == "ERR_MODEL_LOAD"
+            assert reply["errorMessage"] == "non-square imgsz is not supported"
+        else:
+            assert reply["success"] is True
+            assert reply["data"]["imgsz"] == expected
+
+
 def test_validate_model_child_error_and_timeout(monkeypatch):
     content = b"broken"
     _serve(monkeypatch, content)

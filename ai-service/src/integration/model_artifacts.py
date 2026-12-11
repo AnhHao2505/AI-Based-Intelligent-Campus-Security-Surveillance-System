@@ -406,8 +406,10 @@ def convert_pt_model(model_id: str, pt_sha256: Optional[str], timeout_s: float, 
 
 
 def _imgsz_int(raw: Any) -> Optional[int]:
-    """imgsz của child là [h, w] (hoặc số): Backend nhận một số nguyên dương, lấy cạnh lớn nhất."""
+    """Chuẩn hoá imgsz vuông của child thành một số nguyên dương."""
     values = raw if isinstance(raw, (list, tuple)) else [raw]
+    if isinstance(raw, (list, tuple)) and len(raw) != 2:
+        return None
     out: List[int] = []
     for v in values:
         try:
@@ -417,7 +419,9 @@ def _imgsz_int(raw: Any) -> Optional[int]:
         if iv <= 0:
             return None
         out.append(iv)
-    return max(out) if out else None
+    if len(out) == 2 and out[0] != out[1]:
+        raise ModelJobError(ERR_MODEL_INVALID, "non-square imgsz is not supported")
+    return out[0]
 
 
 def validate_uploaded_model(model_id: str, sha256: str, timeout_s: Optional[float] = None,
