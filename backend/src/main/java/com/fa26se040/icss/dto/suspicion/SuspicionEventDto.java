@@ -58,4 +58,8 @@ public class SuspicionEventDto {
 
     @JsonProperty("detected_at")
     private String detectedAt;
+
+    /** Ngoài giờ theo AI lúc phát hiện; null (tin không có khoá này) coi như trong giờ. */
+    @JsonProperty("after_hours")
+    private Boolean afterHours;
 }

@@ -221,12 +221,13 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
     // ---- Migration ----
 
     @Test
-    @DisplayName("V180: 9 khoá cấu hình có min/max, mặc định trùng ConfigKey; công tắc theo camera mặc định tắt")
+    @DisplayName("V180: 10 khoá cấu hình có min/max, mặc định trùng ConfigKey; công tắc theo camera mặc định tắt")
     void migration() {
         for (ConfigKey key : List.of(ConfigKey.AI_TAILGATING_OCCLUSION_RATIO, ConfigKey.AI_TAILGATING_MIN_DURATION_SECONDS,
                 ConfigKey.AI_TAILGATING_MIN_FRAMES, ConfigKey.AI_TAILGATING_EDGE_MARGIN_RATIO,
                 ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS, ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO,
-                ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS, ConfigKey.SUSPICION_TTL_MINUTES, ConfigKey.SUSPICION_DEDUP_SECONDS)) {
+                ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS, ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS,
+                ConfigKey.SUSPICION_TTL_MINUTES, ConfigKey.SUSPICION_DEDUP_SECONDS)) {
             Map<String, Object> row = jdbc.queryForMap("SELECT config_value, min_value, max_value, config_group, editable "
                     + "FROM system_configurations WHERE config_key = ?", key.getKey());
             assertThat(row.get("config_value")).as(key.getKey()).isEqualTo(key.getDefaultValue());
@@ -352,13 +353,52 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("after_hours=false (ban ngày) -> nâng thành UNKNOWN_PERSON")
+    void escalateDaytime() throws Exception {
+        assertThat(escalatedEventType(false)).isEqualTo("UNKNOWN_PERSON");
+    }
+
+    @Test
+    @DisplayName("after_hours=true (ban đêm) -> nâng thành PERSON_INTRUSION")
+    void escalateAtNight() throws Exception {
+        assertThat(escalatedEventType(true)).isEqualTo("PERSON_INTRUSION");
+    }
+
+    @Test
+    @DisplayName("Tin không có after_hours vẫn ingest được, nâng thành UNKNOWN_PERSON")
+    void escalateWithoutAfterHoursKey() throws Exception {
+        assertThat(escalatedEventType(null)).isEqualTo("UNKNOWN_PERSON");
+    }
+
+    /** Gửi tin với after_hours cho trước (null = không có khoá), nâng cấp, trả event_type của sự cố tạo ra. */
+    private String escalatedEventType(Boolean afterHours) throws Exception {
+        Camera camera = restrictedCamera();
+        Map<String, Object> payload = event("EV-" + suffix + "-AH", camera, OffsetDateTime.now());
+        if (afterHours != null) {
+            payload.put("after_hours", afterHours);
+        }
+        receive(payload);
+        UUID id = (UUID) rows(camera).get(0).get("id");
+        assertThat(jdbc.queryForObject("SELECT evidence -> 'events' -> 0 ->> 'after_hours' FROM surveillance_suspicions "
+                + "WHERE id = ?", String.class, id)).isEqualTo(afterHours == null ? null : afterHours.toString());
+
+        mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(user(Role.GUARD))))
+                .andExpect(status().isOk());
+
+        return jdbc.queryForObject("SELECT event_type FROM security_incidents WHERE camera_code = ?", String.class,
+                camera.getCameraCode());
+    }
+
+    @Test
     @DisplayName("Camera khu công cộng: module sự cố không tạo sự cố -> 409, nghi ngờ vẫn PENDING")
     void escalateInPublicArea() throws Exception {
         Camera camera = camera(AreaLevel.PUBLIC, 1);
         UUID id = pending(camera);
 
         mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(user(Role.GUARD))))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("Camera đang ngừng hoặc thuộc khu công cộng, không tạo được sự cố"));
 
         assertThat(rows(camera).get(0).get("status")).isEqualTo("PENDING");
         assertThat(incidentCount(camera)).isZero();

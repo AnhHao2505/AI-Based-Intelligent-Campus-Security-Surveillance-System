@@ -290,7 +290,7 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(25, map.size());
+        assertEquals(26, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
@@ -325,6 +325,7 @@ class SystemConfigServiceTest {
         assertEquals(2.0, map.get("tailgating_reappear_seconds"));
         assertEquals(0.5, map.get("tailgating_reappear_radius_ratio"));
         assertEquals(30, map.get("tailgating_cooldown_seconds"));
+        assertEquals(0.5, map.get("tailgating_gap_tolerance_seconds"));
     }
 
     @Test

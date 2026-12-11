@@ -129,7 +129,8 @@ public class SystemConfigService {
             ConfigKey.AI_TAILGATING_EDGE_MARGIN_RATIO.getKey(),
             ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS.getKey(),
             ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO.getKey(),
-            ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS.getKey());
+            ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS.getKey(),
+            ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS.getKey());
 
     private final SystemConfigurationRepository systemConfigurationRepository;
     private final SystemConfigurationChangeLogRepository changeLogRepository;
@@ -534,6 +535,7 @@ public class SystemConfigService {
         map.put("tailgating_reappear_seconds", getDouble(ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS));
         map.put("tailgating_reappear_radius_ratio", getDouble(ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO));
         map.put("tailgating_cooldown_seconds", getInt(ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS));
+        map.put("tailgating_gap_tolerance_seconds", getDouble(ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS));
         return map;
     }
 

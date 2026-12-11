@@ -52,8 +52,6 @@ import java.util.UUID;
 public class SuspicionService {
 
     public static final String TOPIC_SUSPICIONS = "/topic/suspicions";
-    /** Loại sự cố tạo ra khi nâng cấp (Lucas chốt). */
-    static final String ESCALATED_EVENT_TYPE = "UNKNOWN_PERSON";
     private static final String ESCALATED_EVENT_ID_PREFIX = "suspicion-";
     /** Chặn evidence phình mãi khi một camera gửi liên tục trong cửa sổ gộp. */
     private static final int MAX_EVENTS_PER_SUSPICION = 50;
@@ -154,15 +152,14 @@ public class SuspicionService {
                 // Cố định theo nghi ngờ: gọi lại không sinh sự cố thứ hai
                 .eventId(ESCALATED_EVENT_ID_PREFIX + suspicion.getId())
                 .cameraCode(suspicion.getCamera().getCameraCode())
-                .eventType(ESCALATED_EVENT_TYPE)
+                .eventType(escalatedEventType(suspicion))
                 .imageUrl(suspicion.getSnapshotPath())
                 .detectedAt(suspicion.getDetectedAt().toString())
                 // Không đặt trong ngoặc đơn: module sự cố đọc "(...)" là mã người và ẩn "(UUID)" khi hiển thị
                 .details("Nâng cấp từ nghi ngờ người nấp sau người có quyền. Mã nghi ngờ: " + suspicion.getId())
                 .build());
         if (incident == null) {
-            throw new ConcurrentReviewException("Hệ thống không tạo sự cố cho camera này (khu vực công cộng hoặc camera "
-                    + "đã ngừng hoạt động). Nghi ngờ vẫn đang chờ xử lý, bạn có thể bỏ qua.");
+            throw new ConcurrentReviewException("Camera đang ngừng hoặc thuộc khu công cộng, không tạo được sự cố");
         }
 
         suspicion.setStatus(SuspicionStatus.ESCALATED);
@@ -205,6 +202,19 @@ public class SuspicionService {
             pushAfterCommit(toResponse(suspicion));
         }
         return expired.size();
+    }
+
+    /**
+     * Loại sự cố khi nâng cấp: ngoài giờ -> PERSON_INTRUSION, còn lại -> UNKNOWN_PERSON. Lấy after_hours của sự kiện
+     * đầu tiên (cùng mốc với detected_at); bản ghi không có khoá này coi như trong giờ.
+     */
+    private static String escalatedEventType(SurveillanceSuspicion suspicion) {
+        boolean afterHours = suspicion.getEvidence() != null
+                && suspicion.getEvidence().get("events") instanceof List<?> events
+                && !events.isEmpty()
+                && events.get(0) instanceof Map<?, ?> first
+                && Boolean.TRUE.equals(first.get("after_hours"));
+        return afterHours ? "PERSON_INTRUSION" : "UNKNOWN_PERSON";
     }
 
     private SurveillanceSuspicion lockPending(UUID id) {
@@ -279,6 +289,7 @@ public class SuspicionService {
         putIfPresent(map, "appear_point", event.getAppearPoint());
         putIfPresent(map, "duration_seconds", event.getDurationSeconds());
         putIfPresent(map, "confidence", event.getConfidence());
+        putIfPresent(map, "after_hours", event.getAfterHours());
         putIfPresent(map, "snapshot_path", cleanPath(event.getImageUrl()));
         putIfPresent(map, "crop_path", cleanPath(event.getCropImageUrl()));
         return map;

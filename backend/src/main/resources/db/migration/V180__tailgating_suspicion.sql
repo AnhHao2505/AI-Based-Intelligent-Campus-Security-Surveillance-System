@@ -55,10 +55,13 @@ INSERT INTO system_configurations (
     ('AI_TAILGATING_COOLDOWN_SECONDS', '30', 'INTEGER', 1, 3600, 'giây', 'AI_CONFIG', 25,
      'Nghi ngờ người nấp: giãn cách giữa hai lần báo', true,
      'Khoảng cách tối thiểu giữa hai nghi ngờ của cùng một camera.'),
-    ('SUSPICION_TTL_MINUTES', '10', 'INTEGER', 1, 1440, 'phút', 'AI_CONFIG', 26,
+    ('AI_TAILGATING_GAP_TOLERANCE_SECONDS', '0.5', 'DECIMAL', 0.0, 5.0, 'giây', 'AI_CONFIG', 26,
+     'Nghi ngờ người nấp: khoảng gián đoạn cho phép', true,
+     'Trong lúc đang đếm, nếu camera mất dấu người trong thời gian không quá số giây này thì đếm tiếp, lâu hơn thì đếm lại từ đầu. 0 = phải thấy liên tục.'),
+    ('SUSPICION_TTL_MINUTES', '10', 'INTEGER', 1, 1440, 'phút', 'AI_CONFIG', 27,
      'Thời hạn xử lý một nghi ngờ', true,
      'Nghi ngờ chưa được nâng thành sự cố hoặc bỏ qua sau số phút này sẽ tự chuyển sang Hết hạn. Chỉ áp dụng cho nghi ngờ tạo sau khi lưu.'),
-    ('SUSPICION_DEDUP_SECONDS', '30', 'INTEGER', 0, 3600, 'giây', 'AI_CONFIG', 27,
+    ('SUSPICION_DEDUP_SECONDS', '30', 'INTEGER', 0, 3600, 'giây', 'AI_CONFIG', 28,
      'Thời gian gộp nghi ngờ cùng camera', true,
      'Nghi ngờ mới của cùng camera trong số giây này được gộp vào nghi ngờ đang chờ xử lý. 0 = không gộp.')
 ON CONFLICT (config_key) DO NOTHING;
