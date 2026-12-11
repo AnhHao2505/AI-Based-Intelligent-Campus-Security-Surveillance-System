@@ -51,6 +51,10 @@ _registry: "weakref.WeakSet[Any]" = weakref.WeakSet()
 # Heartbeat chỉ báo model mới khi tập này rỗng. "commit" giữ chỗ trong lúc commit còn đang giao detector.
 _waiting: Dict[str, Any] = {"generation": 0, "remaining": set(), "path": None, "pipelines": {}}
 _report_listener: Optional[Callable[[], None]] = None
+# G4 H1: camera nạp model hiện hành lỗi -> lỗi giữ trong apply_error tới khi CHÍNH camera đó thay detector thật.
+# token -> (weakref pipeline, thông điệp). _reported_error = apply_error switcher đã trả cho lần áp gần nhất.
+_load_errors: Dict[int, Tuple[Any, str]] = {}
+_reported_error: Dict[str, Optional[str]] = {"text": None}
 
 
 def owns_model_report() -> bool:
@@ -80,6 +84,35 @@ def _report_model(path: str) -> None:
             listener()
         except Exception as err:
             logger.warning(f"⚠️ [ModelSwitcher] Không gửi được heartbeat sau khi thay model: {err}")
+
+
+def _record_load_error(pipeline: Any, message: str) -> None:
+    with _state_lock:
+        _load_errors[id(pipeline)] = (weakref.ref(pipeline), message)
+
+
+def _load_error_text() -> Optional[str]:
+    """Lỗi nạp model của các camera còn sống (chưa thay được model hiện hành), nối bằng '; '. None = không có."""
+    with _state_lock:
+        for token, (ref, _) in list(_load_errors.items()):
+            if ref() is None:
+                del _load_errors[token]
+        messages = [msg for _, msg in _load_errors.values()]
+    text = "; ".join(messages) or None
+    _reported_error["text"] = f"model: {text}" if text else None   # như runtime_config.format_apply_error("model", ...)
+    return text
+
+
+def _load_error_resolved(token: int) -> None:
+    """Detector của camera từng nạp lỗi đã thay thật: bỏ lỗi của nó; apply_error do switcher đặt thì tính lại."""
+    with _state_lock:
+        if _load_errors.pop(token, None) is None:
+            return
+    previous = _reported_error["text"]
+    text = _load_error_text()
+    if previous is not None and ai_profile.get_apply_error() == previous:
+        ai_profile.set_apply_error(_reported_error["text"])
+        logger.info(f"✅ [ModelSwitcher] Camera từng nạp lỗi đã chạy model mới; apply_error -> {text!r}")
 
 
 def _pipeline_stopped(pipeline: Any) -> bool:
@@ -248,6 +281,8 @@ def reset_for_tests() -> None:
         _generation = 0
         _registry.clear()
         _waiting.update({"generation": 0, "remaining": set(), "path": None, "pipelines": {}})
+        _load_errors.clear()
+    _reported_error["text"] = None
     set_model_report_listener(None)
 
 
@@ -287,7 +322,12 @@ def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
         if _waiting["generation"] == generation:
             _waiting["remaining"].add(token)
             _waiting["pipelines"][token] = weakref.ref(pipeline)
-    pipeline.request_detector_swap(detector, on_swapped=lambda: _waiting_done(generation, token))
+
+    def _on_swapped() -> None:
+        _load_error_resolved(token)          # H1: xoá lỗi của camera này trước khi báo heartbeat
+        _waiting_done(generation, token)
+
+    pipeline.request_detector_swap(detector, on_swapped=_on_swapped)
 
 
 def _unique_pipelines(pipelines: Iterable[Any]) -> List[Any]:
@@ -322,8 +362,9 @@ def _reload_stale(
             logger.error(f"❌ [ModelSwitcher] Pipeline {code}: nạp lại model hiện hành vẫn lỗi "
                          f"({type(err).__name__}: {err}), vẫn chạy model cũ")
             errors.append(f"camera {code} không nạp được model mới ({type(err).__name__}: {err})")
+            _record_load_error(p, errors[-1])
             continue
-        retried.append((p, det))
+        retried.append((p, det))   # lỗi cũ của camera này giữ nguyên tới khi nó thay detector thật
     return retried, errors
 
 
@@ -368,11 +409,20 @@ def prepare(
                     if det is not None and hasattr(det, "set_class_policies"):
                         det.set_class_policies(policies)
             logger.info(f"✅ [ModelSwitcher] Đổi chính sách lớp (không nạp lại model): {policies}")
+            if retried:
+                # H1: camera nạp lại thành công quay lại tập chờ; heartbeat báo lại SHA + apply_error mới khi nó thay
+                with _state_lock:
+                    if _waiting["generation"] != current_generation or _waiting["path"] is None:
+                        _waiting.update({"generation": current_generation, "remaining": {"commit"},
+                                         "path": current["path"] or settings.MODEL_YOLO_PATH, "pipelines": {}})
+                    else:
+                        _waiting["remaining"].add("commit")
             for p, det in retried:
                 _hand_over(p, det, current_generation)
             if retried:
                 logger.info(f"🔁 [ModelSwitcher] Đã nạp lại model hiện hành cho {len(retried)} pipeline lỗi lần trước")
-            return "; ".join(retry_errors) or None
+                _waiting_done(current_generation, "commit")
+            return _load_error_text()
 
         return _commit_policies
 
@@ -430,6 +480,7 @@ def prepare(
             # G4 PA3: heartbeat giữ model cũ tới khi mọi pipeline được giao đã thay thật (pipeline tự hoãn tới khung
             # trống người). Không có pipeline nào -> báo ngay khi commit giao xong.
             _waiting.update({"generation": generation, "remaining": {"commit"}, "path": path, "pipelines": {}})
+            _load_errors.clear()   # model khác: lỗi nạp của model trước không còn ý nghĩa
         for p, det in prepared:
             _hand_over(p, det, generation)
         late_errors: List[str] = []
@@ -444,6 +495,7 @@ def prepare(
                     f"không nạp được model mới ({type(err).__name__}: {err}), vẫn chạy model cũ"
                 )
                 late_errors.append(f"camera {code} không nạp được model mới ({type(err).__name__}: {err})")
+                _record_load_error(p, late_errors[-1])
                 continue
             _hand_over(p, det, generation)
         logger.info(
@@ -453,6 +505,6 @@ def prepare(
         )
         _waiting_done(generation, "commit")
         # Version vẫn đổi (các pipeline khác đã chạy model mới); camera lỗi báo qua apply_error để Backend hiện "Lỗi áp dụng"
-        return "; ".join(late_errors) or None
+        return _load_error_text()   # = late_errors (đã xoá lỗi của model trước ở trên)
 
     return _commit_model

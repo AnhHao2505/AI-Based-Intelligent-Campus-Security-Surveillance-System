@@ -1429,12 +1429,26 @@ def test_reapply_same_model_retries_failed_camera_and_clears_error_only_when_it_
     monkeypatch.setattr(agent, "_prepare_model_switch", original_prepare)
 
     broken.clear()                                            # camera hết lỗi
+    late._last_yolo_track_count = 2                           # camera còn người -> chờ khung trống
+    published = mqtt.publish_json.call_count
     agent._handle_system_config({"ai_profile_version": 42, "model": _uploaded_spec(sha)})
-    assert ai_profile.get_apply_error() is None
     assert late._pending_detector is not None and late._pending_detector.model_path == str(onnx)
     assert late._model_generation == pipe._model_generation
-    # Mọi pipeline đã chạy model hiện hành: lần áp sau không nạp lại gì
+    # H1: nạp được nhưng chưa thay thật -> lỗi giữ nguyên, camera quay lại tập chờ
+    assert ai_profile.get_running_profile_version() == 42
+    assert ai_profile.get_apply_error().startswith("model: camera CAM-LATE")
+    assert mqtt.publish_json.call_args[0][1]["apply_error"].startswith("model: camera CAM-LATE")
     late._apply_pending_detector_swap()
+    assert late.human_detector.model_path != str(onnx)       # còn người: chưa thay
+    assert ai_profile.get_apply_error().startswith("model: camera CAM-LATE")
+    late._last_yolo_track_count = 0
+    late._apply_pending_detector_swap()                       # thay thật -> xoá lỗi, heartbeat ngay
+    assert late.human_detector.model_path == str(onnx)
+    assert ai_profile.get_apply_error() is None
+    status = mqtt.publish_json.call_args[0][1]
+    assert mqtt.publish_json.call_count > published + 1
+    assert status["apply_error"] is None and status["model"]["sha256"] == sha
+    # Mọi pipeline đã chạy model hiện hành: lần áp sau không nạp lại gì
     calls = []
     monkeypatch.setattr(model_switcher, "_default_detector_factory", lambda *a, **kw: calls.append(a))
     agent._handle_system_config({"ai_profile_version": 43, "model": _uploaded_spec(sha)})
