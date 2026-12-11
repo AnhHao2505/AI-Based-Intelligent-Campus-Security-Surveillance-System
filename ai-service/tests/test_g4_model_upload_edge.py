@@ -1294,6 +1294,87 @@ def test_pa3_new_model_reusing_track_id_does_not_read_old_person_records(monkeyp
     assert newest and all(p.track_id > new_tid for p in newest)
 
 
+def _slow_hash(monkeypatch, slow_path):
+    """ai_profile._sha256_of chặn ở slow_path tới khi release được set (mô phỏng băm file lớn)."""
+    import threading
+    started, release = threading.Event(), threading.Event()
+    real = ai_profile._sha256_of
+
+    def _sha256_of(path):
+        if str(path) == str(slow_path):
+            started.set()
+            assert release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(ai_profile, "_sha256_of", _sha256_of)
+    return started, release
+
+
+def test_h2_slow_older_generation_hash_does_not_override_newer_sha(monkeypatch, tmp_path):
+    import threading
+    path_a, path_b = tmp_path / "a.onnx", tmp_path / "b.onnx"
+    path_a.write_bytes(b"model-a")
+    path_b.write_bytes(b"model-b")
+    sha_b = _sha(path_b.read_bytes())
+    started, release = _slow_hash(monkeypatch, path_a)
+    t = threading.Thread(target=ai_profile.register_model, args=(str(path_a),), kwargs={"generation": 1})
+    t.start()
+    assert started.wait(5)                                   # lượt A đang băm
+    ai_profile.register_model(str(path_b), generation=2, sha256=sha_b.upper())   # lượt B ghi xong trước
+    release.set()
+    t.join(5)
+    assert ai_profile.get_model_info()["sha256"] == sha_b    # A xong muộn không ghi đè
+
+
+def test_h2_generation_zero_constructor_finishing_late_does_not_override_switch(monkeypatch, tmp_path):
+    """Detector dựng lúc khởi động (thế hệ 0) băm model dựng sẵn chậm; trong lúc đó đổi model xong -> giữ SHA mới."""
+    import threading
+    import src.pipeline.video_pipeline as vp
+    from src.pipeline.video_pipeline import VideoPipeline
+    built_in = tmp_path / "yolo26n.pt"
+    built_in.write_bytes(b"built-in-pt")
+    # VideoPipeline lúc khởi động truyền thế hệ 0 cho HumanDetector
+    seen = []
+    monkeypatch.setattr(vp, "HumanDetector", lambda *a, **kw: seen.append(kw) or MagicMock())
+    with patch("src.core.shared_face_cache.SharedFaceCache._refresh_cache_via_api", return_value=False):
+        boot = VideoPipeline(camera_code="CAM-BOOT")
+    boot.stop()
+    assert seen[0]["model_generation"] == 0 and "register_info" not in seen[0]
+
+    det = HumanDetector.__new__(HumanDetector)                # constructor thật tới bước _register_model_info
+    det.model_path, det.model, det._model_generation = str(built_in), MagicMock(), 0
+    started, release = _slow_hash(monkeypatch, built_in)
+    t = threading.Thread(target=det._register_model_info)
+    t.start()
+    assert started.wait(5)
+
+    onnx = tmp_path / "new.onnx"
+    onnx.write_bytes(b"onnx-new")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    monkeypatch.setattr(model_switcher, "_default_detector_factory",
+                        lambda path, pipe, policies, imgsz=None: _FakeDetector(path, policies=policies, imgsz=imgsz))
+    agent, mqtt = _agent({}, _bare_pipeline(_FakeDetector("yolo26n.pt")))
+    agent._handle_system_config({"ai_profile_version": 99, "model": _uploaded_spec(sha)})
+    assert ai_profile.get_model_info()["sha256"] == sha       # SHA của khối model Backend, không cần băm file
+    release.set()
+    t.join(5)
+    assert ai_profile.get_model_info()["sha256"] == sha       # constructor thế hệ 0 xong muộn: bỏ qua
+
+
+def test_h2_switcher_reports_backend_sha_without_hashing(monkeypatch, tmp_path):
+    onnx = tmp_path / "nohash.onnx"
+    onnx.write_bytes(b"onnx-nohash")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    monkeypatch.setattr(model_switcher, "_default_detector_factory",
+                        lambda path, pipe, policies, imgsz=None: _FakeDetector(path, policies=policies, imgsz=imgsz))
+    monkeypatch.setattr(ai_profile, "_sha256_of", lambda path: (_ for _ in ()).throw(AssertionError("băm lại")))
+    agent, mqtt = _agent({}, _bare_pipeline(_FakeDetector("yolo26n.pt")))
+    agent._handle_system_config({"ai_profile_version": 100, "model": _uploaded_spec(sha)})
+    assert ai_profile.get_model_info()["sha256"] == sha and ai_profile.get_apply_error() is None
+
+
 def test_pa3_max_wait_key_goes_through_system_config_and_http(monkeypatch):
     import asyncio
     import src.main as main

@@ -118,6 +118,7 @@ class VideoPipeline:
         from .model_switcher import owns_model_report
         if owns_model_report():
             detector_kwargs["register_info"] = False   # G4 PA3: chỉ switcher báo SHA cho heartbeat
+        detector_kwargs["model_generation"] = getattr(self, "_model_generation", 0)   # G4 H2: SHA ghi kèm thế hệ
         self.human_detector = HumanDetector(
             model_path=yolo_path,
             conf_threshold=detector_conf,

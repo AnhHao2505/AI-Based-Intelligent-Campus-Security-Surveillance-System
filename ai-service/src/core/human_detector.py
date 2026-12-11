@@ -121,13 +121,16 @@ class HumanDetector:
         class_policies: Optional[Dict[str, str]] = None,
         register_info: bool = True,
         imgsz: Optional[int] = None,
+        model_generation: Optional[int] = None,
     ):
         """
         class_policies (G4 P3): {tên lớp: IGNORE | LOG_ONLY | ALERT} cho lớp khác person; lớp không có trong dict = IGNORE.
         register_info=False: không ghi model này vào heartbeat lúc nạp (dùng khi chuẩn bị đổi model, ghi sau khi đổi xong).
         imgsz (G4 E1): kích thước ảnh vào của model tải lên (khối model của Backend), truyền cho track / predict.
         None (model dựng sẵn): để ultralytics dùng mặc định như cũ.
+        model_generation (G4 H2): thế hệ model lúc tạo detector; ghi SHA kèm thế hệ để lượt cũ xong muộn không ghi đè.
         """
+        self._model_generation = model_generation
         self.model_path = model_path
         self.conf_threshold = conf_threshold
         self.analysis_fps = analysis_fps if analysis_fps is not None else settings.ANALYSIS_MAX_FPS
@@ -233,7 +236,7 @@ class HumanDetector:
             if ckpt and os.path.exists(str(ckpt)):
                 path = str(ckpt)
         try:
-            ai_profile.register_model(path)
+            ai_profile.register_model(path, generation=getattr(self, "_model_generation", None))
         except Exception as err:
             logger.warning(f"⚠️ [HumanDetector] Không ghi nhận được thông tin model '{path}': {err}")
 
