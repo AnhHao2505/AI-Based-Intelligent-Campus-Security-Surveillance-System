@@ -16,6 +16,7 @@ import { Badge } from "../ui";
 import AccessResultBadge from "../accessHistory/AccessResultBadge";
 import WebRtcPlayer from "../video/WebRtcPlayer";
 import EvidenceImage from "./EvidenceImage";
+import IncidentOnSiteDetails from "./IncidentOnSiteDetails";
 import {
 	findMatchingRecording,
 	formatEvidenceImageUrl,
@@ -77,7 +78,7 @@ export default function IncidentEvidenceModal({
 			});
 		}
 		return list;
-	}, [incident]);
+	}, [incident?.imageUrl, incident?.evidenceImageUrl]);
 
 	const hasImage = imageCandidates.length > 0;
 	const hasCameraVideo = canViewVideo && Boolean(incident?.cameraCode);
@@ -549,6 +550,7 @@ export default function IncidentEvidenceModal({
 								</div>
 							)}
 						</div>
+						<IncidentOnSiteDetails incident={incident} />
 					</div>
 
 					<div className="inc-evidence-modal-footer">

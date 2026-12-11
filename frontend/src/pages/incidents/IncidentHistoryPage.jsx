@@ -16,6 +16,13 @@ import {
 	toRangeParams,
 } from "../../utils/accessHistoryHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
+import { useStompSubscription } from "../../hooks/useStompSubscription";
+import {
+	INCIDENT_UPDATES_TOPIC,
+	incidentWorkflowFields,
+	isObjectIncident,
+	needsIncidentDetailsRefresh,
+} from "../../utils/incidentOnSite";
 
 const PAGE_SIZE = 20;
 
@@ -107,10 +114,12 @@ export default function IncidentHistoryPage({
 		return () => clearTimeout(handler);
 	}, [searchInput]);
 
-	const loadIncidents = useCallback(async () => {
+	const loadIncidents = useCallback(async ({ silent = false } = {}) => {
 		if (rangeError) return;
-		setLoading(true);
-		setError(null);
+		if (!silent) {
+			setLoading(true);
+			setError(null);
+		}
 		try {
 			const res = await incidentApi.searchIncidents({
 				areaId,
@@ -121,20 +130,48 @@ export default function IncidentHistoryPage({
 				page,
 				size: PAGE_SIZE,
 			});
-			setIncidents(res?.content || []);
+			const rows = res?.content || [];
+			setIncidents(rows);
+			setEvidenceModal((current) => {
+				if (!current) return current;
+				const fresh = rows.find((row) => row.id === current.incident.id);
+				return fresh ? { ...current, incident: fresh } : current;
+			});
 			setTotalPages(res?.totalPages || 0);
 			setTotalElements(res?.totalElements || 0);
 		} catch (err) {
-			setError(err?.message || "Không tải được danh sách sự cố an ninh");
-			setIncidents([]);
+			if (!silent) {
+				setError(err?.message || "Không tải được danh sách sự cố an ninh");
+				setIncidents([]);
+			}
 		} finally {
-			setLoading(false);
+			if (!silent) setLoading(false);
 		}
 	}, [areaId, search, eventType, status, fromDate, toDate, page, rangeError]);
 
 	useEffect(() => {
 		loadIncidents();
 	}, [loadIncidents]);
+
+	useStompSubscription(evidenceModal ? INCIDENT_UPDATES_TOPIC : null, (update) => {
+		if (!update?.incidentId || update.incidentId !== evidenceModal?.incident.id) return;
+		const patch = incidentWorkflowFields(update);
+		setIncidents((rows) => rows.map((row) => row.id === update.incidentId ? { ...row, ...patch } : row));
+		setEvidenceModal((current) => current?.incident.id === update.incidentId
+			? { ...current, incident: { ...current.incident, ...patch } }
+			: current);
+		if (needsIncidentDetailsRefresh(update) || update.status?.startsWith("RESOLVED")) {
+			loadIncidents({ silent: true });
+		}
+	});
+
+	const evidenceOpen = Boolean(evidenceModal);
+	useEffect(() => {
+		if (!evidenceOpen) return undefined;
+		const refresh = () => loadIncidents({ silent: true });
+		window.addEventListener("icss-ws-reconnected", refresh);
+		return () => window.removeEventListener("icss-ws-reconnected", refresh);
+	}, [evidenceOpen, loadIncidents]);
 
 	const onFilter = (setter) => (e) => {
 		setter(e.target.value);
@@ -286,6 +323,13 @@ export default function IncidentHistoryPage({
 			render: (_, record) => {
 				const hasImage = Boolean(record.imageUrl || record.evidenceImageUrl);
 				const canOpenVideo = canViewVideo && Boolean(record.cameraCode);
+				if (!hasImage && !canOpenVideo && isObjectIncident(record)) {
+					return (
+						<Button variant="outline" size="sm" onClick={() => setEvidenceModal({ incident: record, tab: "image" })}>
+							Chi tiết
+						</Button>
+					);
+				}
 				if (!hasImage && !canOpenVideo) {
 					return <span className="ahp-muted">—</span>;
 				}

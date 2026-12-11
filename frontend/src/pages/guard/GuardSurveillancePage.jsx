@@ -39,6 +39,8 @@ import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import WebRtcPlayer from "../../components/video/WebRtcPlayer";
 import EvidenceImage from "../../components/incidents/EvidenceImage";
+import IncidentOnSiteDetails, { IncidentOnSiteBanner } from "../../components/incidents/IncidentOnSiteDetails";
+import { INCIDENT_UPDATES_TOPIC, incidentWorkflowFields, isObjectIncident, needsIncidentDetailsRefresh } from "../../utils/incidentOnSite";
 import SuspicionPanel from "../../components/suspicions/SuspicionPanel";
 import usePendingSuspicions from "../../hooks/usePendingSuspicions";
 import { formatEvidenceImageUrl } from "../../utils/evidenceHelpers";
@@ -1067,6 +1069,7 @@ export function SecuritySurveillancePage() {
 			status: incident.status || "NEW",
 			socAcknowledged: isAck,
 			claimedByName: incident.claimedByName || incident.claimed_by_name,
+			...incidentWorkflowFields(incident),
 			imageUrl: incident.imageUrl || incident.image_url || null,
 			severity: incident.severity || null,
 			dispatchStage: incident.dispatchStage || null,
@@ -1169,7 +1172,7 @@ export function SecuritySurveillancePage() {
 					}
 				});
 
-				stompClient.subscribe("/topic/incidents/updates", (message) => {
+				stompClient.subscribe(INCIDENT_UPDATES_TOPIC, (message) => {
 					if (message.body) {
 						try {
 							const update = JSON.parse(message.body);
@@ -1186,9 +1189,7 @@ export function SecuritySurveillancePage() {
 									String(a.id) === String(update.incidentId)
 										? {
 												...a,
-												status: update.status || a.status,
-												claimedByName: update.claimedByName || a.claimedByName,
-												claimedById: update.claimedById || a.claimedById,
+												...incidentWorkflowFields(update),
 												severity: update.severity || a.severity,
 												dispatchStage: update.dispatchStage || a.dispatchStage,
 												// V129: AI nhận ra người sau cảnh báo người lạ -> backend cập nhật loại / nội dung sự cố
@@ -1252,7 +1253,7 @@ export function SecuritySurveillancePage() {
 								) {
 									return {
 										...prev,
-										status: update.status || prev.status,
+										...incidentWorkflowFields(update),
 										severity: update.severity || prev.severity,
 										dispatchStage: update.dispatchStage || prev.dispatchStage,
 										...(update.eventType
@@ -1276,6 +1277,9 @@ export function SecuritySurveillancePage() {
 								}
 								return prev;
 							});
+							if (needsIncidentDetailsRefresh(update)) {
+								reloadActiveIncidentsRef.current?.({ silent: true });
+							}
 							// Câu báo xác minh danh tính muộn (tự đóng / cập nhật), hiện như toast, không phát âm thanh
 							if (update.identityNotice) {
 								triggerNotification(update.identityNotice);
@@ -1423,12 +1427,20 @@ export function SecuritySurveillancePage() {
 							status: incident.status || "NEW",
 							socAcknowledged: ackSet.has(String(incId)),
 							claimedByName: incident.claimedByName || incident.claimed_by_name,
+							...incidentWorkflowFields(incident),
 							imageUrl: incident.imageUrl || incident.image_url || null,
 							severity: incident.severity || null,
 							dispatchStage: incident.dispatchStage || null,
 							repeatCount: incident.repeatCount || 1,
 						};
 					});
+				setEvidenceModalAlert((current) => {
+					if (!current) return current;
+					const fresh = mapped.find((alert) => String(alert.id) === String(current.id));
+					return fresh && isAlertPending(current.status)
+						? { ...current, ...incidentWorkflowFields(fresh) }
+						: current;
+				});
 				if (silent) {
 					mergeReloadedIncidents(mapped);
 				} else {
@@ -2590,6 +2602,7 @@ export function SecuritySurveillancePage() {
 													),
 												)}
 
+												<IncidentOnSiteBanner incident={alert} />
 												<div className="soc-incident-bottom">
 													<div className="soc-incident-bottom-left">
 														{/* Nút định vị nhanh tới camera trên lưới (luôn hiện đúng mã camera thật hoặc Không xác định) */}
@@ -2625,6 +2638,16 @@ export function SecuritySurveillancePage() {
 																</button>
 															);
 														})()}
+
+														{isObjectIncident(alert) && (
+															<button
+																type="button"
+																className="btn-soc-jump-cam"
+																onClick={() => handleOpenIncidentMedia(alert, "image")}
+															>
+																Chi tiết
+															</button>
+														)}
 
 														{/* Nút xem ảnh bằng chứng quả tang từ AI */}
 														{alert.imageUrl && (
@@ -2673,7 +2696,7 @@ export function SecuritySurveillancePage() {
 																>
 																	<ShieldAlert size={12} />{" "}
 																	{alert.claimedByName
-																		? `${alert.claimedByName} đang đến`
+																		? `${alert.claimedByName} ${alert.onSiteAt ? "đã đến nơi" : "đang đến"}`
 																		: "Đang xử lý"}
 																</span>
 																{!alert.socAcknowledged && (
@@ -2947,6 +2970,7 @@ export function SecuritySurveillancePage() {
 									);
 								})()}
 							</div>
+							<IncidentOnSiteDetails incident={evidenceModalAlert} />
 						</div>
 
 						<div className="soc-evidence-modal-footer">
