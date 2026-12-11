@@ -63,5 +63,7 @@ public enum AuditAction {
     APPLY_FAILED,
     // V180: nghi ngờ người nấp: nâng thành sự cố / bỏ qua
     ESCALATE,
-    DISMISS
+    DISMISS,
+    // G2: bảo vệ xác nhận đã đến nơi xử lý sự cố (thủ công, kèm ảnh)
+    CONFIRM_ON_SITE
 }

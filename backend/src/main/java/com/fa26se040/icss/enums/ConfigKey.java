@@ -140,7 +140,10 @@ public enum ConfigKey {
     AI_TAILGATING_COOLDOWN_SECONDS("AI_TAILGATING_COOLDOWN_SECONDS", "30"),
     AI_TAILGATING_GAP_TOLERANCE_SECONDS("AI_TAILGATING_GAP_TOLERANCE_SECONDS", "0.5"),
     SUSPICION_TTL_MINUTES("SUSPICION_TTL_MINUTES", "10"),
-    SUSPICION_DEDUP_SECONDS("SUSPICION_DEDUP_SECONDS", "30");
+    SUSPICION_DEDUP_SECONDS("SUSPICION_DEDUP_SECONDS", "30"),
+    // G2: thời hạn bảo vệ đến nơi sau khi nhận sự cố vật thể ở khu Bảo mật cao; nửa cửa sổ đối chiếu camera khi xác nhận thủ công
+    ONSITE_ARRIVAL_DEADLINE_MINUTES("ONSITE_ARRIVAL_DEADLINE_MINUTES", "5"),
+    ONSITE_CROSSCHECK_SECONDS("ONSITE_CROSSCHECK_SECONDS", "60");
 
     private final String key;
     private final String defaultValue;

@@ -1,0 +1,54 @@
+-- ============================================================================
+-- V184 (G2): xác minh tại chỗ cho sự cố vật thể chuyển động bất thường (SUSPICIOUS_MOVING_OBJECT)
+--   Chỉ sự cố SUSPICIOUS_MOVING_OBJECT (gồm lớp vật thể đặt "Cảnh báo" trong AI Profile) đi theo luồng này;
+--   sự cố người giữ nguyên luồng cũ. Khu PUBLIC / CONFIDENTIAL xử lý từ xa; khu HIGHLY_CONFIDENTIAL bắt buộc
+--   bảo vệ đến tận nơi (requires_on_site = true) trước khi kết luận.
+--   1. security_incidents thêm cột:
+--      requires_on_site          true = phải ghi nhận đến nơi trước khi đóng sự cố
+--      on_site_at / on_site_by   lúc và người được ghi nhận đã đến nơi
+--      on_site_method            CAMERA (camera khu nhận ra bảo vệ, nguồn INCIDENT_RESPONSE) / MANUAL (bảo vệ tự xác nhận kèm ảnh)
+--      on_site_manual_reason     lý do camera không nhận ra (chỉ với MANUAL)
+--      on_site_manual_image_key  object key ảnh xác nhận trong bucket bằng chứng (không lưu link)
+--      on_site_crosscheck        đối chiếu camera của khu quanh lúc xác nhận thủ công; NULL = chưa có kết quả
+--      false_alarm_reason        lý do bác bỏ dạng FALSE_ALARM của sự cố SUSPICIOUS_MOVING_OBJECT
+--   2. Hai tham số nhóm INCIDENT (chỉ Backend đọc, không gửi xuống AI):
+--      ONSITE_ARRIVAL_DEADLINE_MINUTES  thời hạn bảo vệ phải đến nơi sau khi nhận sự cố
+--      ONSITE_CROSSCHECK_SECONDS        nửa cửa sổ đối chiếu camera quanh lúc xác nhận thủ công
+--   3. Cặp audit SECURITY_INCIDENT / CONFIRM_ON_SITE.
+-- ============================================================================
+ALTER TABLE security_incidents
+    ADD COLUMN IF NOT EXISTS requires_on_site         BOOLEAN      NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS on_site_at               TIMESTAMPTZ  NULL,
+    ADD COLUMN IF NOT EXISTS on_site_by               UUID         NULL REFERENCES users (id),
+    ADD COLUMN IF NOT EXISTS on_site_method           VARCHAR(10)  NULL,
+    ADD COLUMN IF NOT EXISTS on_site_manual_reason    VARCHAR(20)  NULL,
+    ADD COLUMN IF NOT EXISTS on_site_manual_image_key VARCHAR(512) NULL,
+    ADD COLUMN IF NOT EXISTS on_site_crosscheck       VARCHAR(20)  NULL,
+    ADD COLUMN IF NOT EXISTS false_alarm_reason       VARCHAR(20)  NULL;
+
+ALTER TABLE security_incidents
+    ADD CONSTRAINT chk_security_incidents_on_site_method
+        CHECK (on_site_method IS NULL OR on_site_method IN ('CAMERA', 'MANUAL')),
+    ADD CONSTRAINT chk_security_incidents_on_site_manual_reason
+        CHECK (on_site_manual_reason IS NULL OR on_site_manual_reason IN ('BACKLIGHT', 'FACE_COVERED', 'TOO_FAR', 'OTHER')),
+    ADD CONSTRAINT chk_security_incidents_on_site_crosscheck
+        CHECK (on_site_crosscheck IS NULL OR on_site_crosscheck IN ('PERSON_SEEN', 'NO_PERSON', 'CAMERA_OFFLINE')),
+    ADD CONSTRAINT chk_security_incidents_false_alarm_reason
+        CHECK (false_alarm_reason IS NULL OR false_alarm_reason IN ('ANIMAL', 'HANGING_OBJECT', 'LIGHTING', 'OTHER')),
+    ADD CONSTRAINT chk_security_incidents_on_site_consistent
+        CHECK ((on_site_at IS NULL AND on_site_method IS NULL) OR (on_site_at IS NOT NULL AND on_site_method IS NOT NULL));
+
+INSERT INTO system_configurations (
+    config_key, config_value, data_type, min_value, max_value, unit, config_group, display_order, description, editable, tooltip
+) VALUES
+    ('ONSITE_ARRIVAL_DEADLINE_MINUTES', '5', 'INTEGER', 1, 60, 'phút', 'INCIDENT', 13,
+     'Minutes a guard has to arrive on site after claiming a moving-object incident in a highly confidential area', true,
+     'Moving-object incidents in highly confidential areas must be verified on site before they can be closed. The guard who claimed the incident should be recognised by an area camera, or confirm arrival manually with a photo, within this many minutes. Recommended: 5 minutes.'),
+    ('ONSITE_CROSSCHECK_SECONDS', '60', 'INTEGER', 10, 600, 'giây', 'INCIDENT', 14,
+     'Seconds before and after a manual on-site confirmation in which the area cameras are checked for a detected person', true,
+     'When a guard confirms arrival manually, the system looks for a person detected by the cameras of the area within this many seconds before and after the confirmation, and records PERSON_SEEN, NO_PERSON or CAMERA_OFFLINE. Recommended: 60 seconds.')
+ON CONFLICT (config_key) DO NOTHING;
+
+INSERT INTO audit_event_types (target_type, action, module, description) VALUES
+    ('SECURITY_INCIDENT', 'CONFIRM_ON_SITE', 'INCIDENT', 'Bảo vệ xác nhận đã đến nơi xử lý sự cố')
+ON CONFLICT (target_type, action) DO NOTHING;
