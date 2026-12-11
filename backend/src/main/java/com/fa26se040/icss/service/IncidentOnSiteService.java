@@ -150,7 +150,7 @@ public class IncidentOnSiteService {
      * Đối chiếu ngay phần cửa sổ đã qua; chưa thấy người và cửa sổ chưa hết thì đối chiếu lại khi hết cửa sổ.
      */
     @Transactional
-    public IncidentOnSiteResponse confirmManually(UUID incidentId, MultipartFile image, OnSiteManualReason reason,
+    public IncidentOnSiteResponse confirmManually(UUID incidentId, MultipartFile image, String rawReason,
                                                   String guardEmail) {
         SecurityIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự cố an ninh"));
@@ -168,12 +168,13 @@ public class IncidentOnSiteService {
             throw alreadyRecorded();
         }
         byte[] bytes = readJpeg(image);
+        OnSiteManualReason reason = parseReason(rawReason);
         IncidentOnSiteAuditSnapshot before = IncidentOnSiteAuditSnapshot.from(incident);
 
         String imageKey = storeImage(bytes, incident.getCameraCode());
         OffsetDateTime now = OffsetDateTime.now();
         if (incidentRepository.markOnSite(incidentId, guard.getId(), now, OnSiteMethod.MANUAL.name(),
-                reason != null ? reason.name() : null, imageKey) != 1) {
+                reason.name(), imageKey) != 1) {
             // Camera vừa ghi nhận trước (hoặc sự cố vừa đổi người giữ / đã đóng): bỏ ảnh vừa lưu
             minioStorageService.deleteEvidenceObjectByUrl(imageKey);
             throw alreadyRecorded();
@@ -190,7 +191,7 @@ public class IncidentOnSiteService {
 
         auditService.record(AuditTargetType.SECURITY_INCIDENT, AuditAction.CONFIRM_ON_SITE, incidentId.toString(),
                 saved.getArea(), null, before, IncidentOnSiteAuditSnapshot.from(saved),
-                "Xác nhận đến nơi thủ công" + (reason != null ? " (" + reason.name() + ")" : ""), AuditActor.user(guard));
+                "Xác nhận đến nơi thủ công (" + reason.name() + ")", AuditActor.user(guard));
         pushOnSiteUpdate(saved, guard, now, OnSiteMethod.MANUAL, crosscheck != null ? crosscheck.name() : null);
         log.info("[G2] Sự cố [{}]: bảo vệ [{}] xác nhận đến nơi thủ công, đối chiếu {}", incidentId, guard.getUserCode(),
                 crosscheck != null ? crosscheck : "chờ hết cửa sổ");
@@ -255,6 +256,19 @@ public class IncidentOnSiteService {
                         log.warn("[G2] Đối chiếu đến nơi của sự cố [{}] lỗi: {}", incidentId, e.getMessage());
                     }
                 }));
+    }
+
+    /** reason bắt buộc, một trong BACKLIGHT / FACE_COVERED / TOO_FAR / OTHER; thiếu hoặc sai -> VALIDATION_ERROR { reason }. */
+    static OnSiteManualReason parseReason(String rawReason) {
+        if (rawReason == null || rawReason.isBlank()) {
+            throw IncidentOnSiteException.validation("reason", "Cần chọn lý do camera không nhận ra");
+        }
+        try {
+            return OnSiteManualReason.valueOf(rawReason.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw IncidentOnSiteException.validation("reason",
+                    "Lý do không hợp lệ (BACKLIGHT, FACE_COVERED, TOO_FAR, OTHER)");
+        }
     }
 
     private static byte[] readJpeg(MultipartFile image) {

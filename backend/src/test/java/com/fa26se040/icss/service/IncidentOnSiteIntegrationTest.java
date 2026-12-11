@@ -300,6 +300,13 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(body(missing)).contains("\"errorCode\":\"VALIDATION_ERROR\"").contains("\"image\"");
         MvcResult png = onSite(seen.getId(), guard, new byte[]{(byte) 0x89, 'P', 'N', 'G'}, "FACE_COVERED");
         assertThat(png.getResponse().getStatus()).isEqualTo(400);
+        // reason bắt buộc: thiếu hoặc ngoài danh sách -> VALIDATION_ERROR { reason }, không lưu ảnh, không ghi gì
+        for (String badReason : new String[]{null, " ", "SLEEPING"}) {
+            MvcResult noReason = onSite(seen.getId(), guard, JPEG, badReason);
+            assertThat(noReason.getResponse().getStatus()).as(String.valueOf(badReason)).isEqualTo(400);
+            assertThat(body(noReason)).contains("\"errorCode\":\"VALIDATION_ERROR\"").contains("\"reason\"");
+        }
+        verify(minioStorageService, org.mockito.Mockito.never()).uploadSecurityEvidence(any(), any(), any(), any());
         assertThat(onSiteAt(seen.getId())).isNull();
 
         MvcResult ok = onSite(seen.getId(), guard, JPEG, "FACE_COVERED");
