@@ -161,6 +161,17 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         nativeQuery = true)
         int setOnSiteCrosscheck(@Param("id") UUID id, @Param("crosscheck") String crosscheck);
 
+        /**
+         * G2: xác nhận thủ công chưa có kết quả đối chiếu mà cửa sổ đã qua (on_site_at <= cutoff = now - S), cũ trước.
+         * Xác nhận qua camera không cần đối chiếu nên không lấy.
+         */
+        @Query(value = "SELECT id FROM security_incidents WHERE on_site_method = 'MANUAL' AND on_site_at IS NOT NULL "
+                        + "AND on_site_crosscheck IS NULL AND on_site_at <= :cutoff ORDER BY on_site_at LIMIT :limit",
+                        nativeQuery = true)
+        List<UUID> findManualOnSiteCrosscheckDue(
+                        @Param("cutoff") java.time.OffsetDateTime cutoff,
+                        @Param("limit") int limit);
+
         /** G2 (E3): sự cố loại eventType đang CLAIMED ở khu, mới nhận trước. */
         @Query("SELECT i FROM SecurityIncident i WHERE i.area.id = :areaId "
                         + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType = :eventType "

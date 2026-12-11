@@ -358,8 +358,11 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(pending.getResponse().getStatus()).as(body(pending)).isEqualTo(200);
         assertThat(body(pending)).contains("\"onSiteCrosscheck\":null");
         int window = systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.ONSITE_CROSSCHECK_SECONDS);
-        assertThat(onSiteService.completeCrosscheck(empty.getId(), OffsetDateTime.now().plusSeconds(window + 1)))
-                .hasToString("NO_PERSON");
+        // job đọc DB: cửa sổ chưa qua -> không đụng; qua cửa sổ -> NO_PERSON
+        onSiteService.completeDueCrosschecks(OffsetDateTime.now());
+        assertThat(jdbc.queryForObject("SELECT on_site_crosscheck FROM security_incidents WHERE id = ?", String.class,
+                empty.getId())).isNull();
+        assertThat(onSiteService.completeDueCrosschecks(OffsetDateTime.now().plusSeconds(window + 1))).isPositive();
         assertThat(jdbc.queryForObject("SELECT on_site_crosscheck FROM security_incidents WHERE id = ?", String.class,
                 empty.getId())).isEqualTo("NO_PERSON");
 
@@ -370,6 +373,57 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         MvcResult offlineResult = onSite(dark.getId(), guard, JPEG, "BACKLIGHT");
         assertThat(offlineResult.getResponse().getStatus()).as(body(offlineResult)).isEqualTo(200);
         assertThat(body(offlineResult)).contains("\"onSiteCrosscheck\":\"CAMERA_OFFLINE\"");
+    }
+
+    // ------------------------------------------------------------------ job đối chiếu đọc DB
+
+    @Test
+    @DisplayName("Job đối chiếu đọc DB: xác nhận thủ công ghi thẳng vào DB (không qua API, không có hẹn giờ trong bộ nhớ, như sau khi khởi động lại) vẫn có kết quả khi cửa sổ đã qua; xác nhận qua camera và xác nhận còn trong cửa sổ không bị đụng")
+    void crosscheckJob_readsDatabaseWithoutInMemoryTimer() {
+        int window = systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User guard = guard("K");
+        SecurityIncident overdueNoPerson = claimedG2(camera, guard, true);
+        SecurityIncident overdueSeen = claimedG2(camera, guard, true);
+        SecurityIncident inWindow = claimedG2(camera, guard, true);
+        SecurityIncident byCamera = claimedG2(camera, guard, true);
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime longAgo = now.minusSeconds(window * 10L);
+        OffsetDateTime seenAt = now.minusSeconds(window * 3L);
+        markOnSiteInDb(overdueNoPerson, guard, "MANUAL", longAgo);
+        markOnSiteInDb(overdueSeen, guard, "MANUAL", seenAt);
+        markOnSiteInDb(inWindow, guard, "MANUAL", now.minusSeconds(1));
+        markOnSiteInDb(byCamera, guard, "CAMERA", longAgo);
+        // có người trong cửa sổ của overdueSeen, ngoài cửa sổ của overdueNoPerson
+        accessLogRepository.save(CameraAccessLog.builder().cameraCode(camera.getCameraCode()).area(camera.getArea())
+                .userCode("UNKNOWN").fullName("Người lạ").accessResult(AccessResult.UNKNOWN_PERSON)
+                .loggedAt(seenAt.plusSeconds(1)).build());
+
+        assertThat(onSiteService.completeDueCrosschecks(now)).isGreaterThanOrEqualTo(2);
+
+        assertThat(crosscheck(overdueNoPerson.getId())).isEqualTo("NO_PERSON");
+        assertThat(crosscheck(overdueSeen.getId())).isEqualTo("PERSON_SEEN");
+        assertThat(crosscheck(inWindow.getId())).isNull();
+        assertThat(crosscheck(byCamera.getId())).isNull();
+        verify(messagingTemplate).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
+                && overdueNoPerson.getId().equals(m.get("incidentId")) && "NO_PERSON".equals(m.get("onSiteCrosscheck"))));
+
+        // chạy lại: kết quả đã có thì giữ nguyên, không đẩy lại
+        onSiteService.completeDueCrosschecks(now.plusSeconds(window + 1L));
+        assertThat(crosscheck(overdueNoPerson.getId())).isEqualTo("NO_PERSON");
+        assertThat(crosscheck(inWindow.getId())).isEqualTo("NO_PERSON");
+        verify(messagingTemplate, org.mockito.Mockito.times(1)).convertAndSend(eq("/topic/incidents/updates"),
+                argThat((Object p) -> p instanceof Map<?, ?> m && overdueNoPerson.getId().equals(m.get("incidentId"))));
+    }
+
+    private void markOnSiteInDb(SecurityIncident incident, User guard, String method, OffsetDateTime at) {
+        jdbc.update("UPDATE security_incidents SET on_site_at = ?, on_site_by = ?, on_site_method = ?, "
+                + "on_site_manual_reason = CASE WHEN ? = 'MANUAL' THEN 'OTHER' END WHERE id = ?",
+                at, guard.getId(), method, method, incident.getId());
+    }
+
+    private String crosscheck(UUID id) {
+        return jdbc.queryForObject("SELECT on_site_crosscheck FROM security_incidents WHERE id = ?", String.class, id);
     }
 
     // ------------------------------------------------------------------ TC-G2-08

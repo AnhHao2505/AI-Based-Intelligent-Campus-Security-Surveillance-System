@@ -39,15 +39,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 
 /**
  * G2: xác minh tại chỗ cho sự cố vật thể chuyển động bất thường (SUSPICIOUS_MOVING_OBJECT, gồm lớp vật thể đặt
@@ -154,7 +151,8 @@ public class IncidentOnSiteService {
     /**
      * POST /api/incidents/{id}/on-site: bảo vệ đang giữ sự cố vật thể xác nhận đã đến nơi khi camera không nhận ra.
      * Ảnh lưu bằng MinioStorageService.uploadSecurityEvidence (bucket bằng chứng), chỉ lưu object key, không trả link.
-     * Đối chiếu ngay phần cửa sổ đã qua; chưa thấy người và cửa sổ chưa hết thì đối chiếu lại khi hết cửa sổ.
+     * Đối chiếu ngay phần cửa sổ đã qua; chưa thấy người và cửa sổ chưa hết thì để on_site_crosscheck NULL, job
+     * {@link #completeDueCrosschecks} (đọc DB) tính lại khi hết cửa sổ, nên khởi động lại backend không làm mất kết quả.
      */
     @Transactional
     public IncidentOnSiteResponse confirmManually(UUID incidentId, MultipartFile image, String rawReason,
@@ -191,8 +189,6 @@ public class IncidentOnSiteService {
         OnSiteCrosscheck crosscheck = evaluateCrosscheck(marked, now, now);
         if (crosscheck != null) {
             incidentRepository.setOnSiteCrosscheck(incidentId, crosscheck.name());
-        } else {
-            scheduleCrosscheck(incidentId, now);
         }
         SecurityIncident saved = incidentRepository.findById(incidentId).orElseThrow();
 
@@ -229,7 +225,7 @@ public class IncidentOnSiteService {
         return now.isBefore(end) ? null : OnSiteCrosscheck.NO_PERSON;
     }
 
-    /** Đối chiếu lại khi hết cửa sổ (job hẹn giờ hoặc gọi tay). Đã có kết quả thì trả kết quả cũ. */
+    /** Đối chiếu lại khi hết cửa sổ (job completeDueCrosschecks). Đã có kết quả thì trả kết quả cũ. */
     @Transactional
     public OnSiteCrosscheck completeCrosscheck(UUID incidentId, OffsetDateTime now) {
         SecurityIncident incident = incidentRepository.findById(incidentId).orElse(null);
@@ -250,19 +246,32 @@ public class IncidentOnSiteService {
         return crosscheck;
     }
 
-    /** Hẹn đối chiếu lại sau khi hết cửa sổ (sau commit). Mất khi backend khởi động lại: kết quả giữ NULL. */
-    private void scheduleCrosscheck(UUID incidentId, OffsetDateTime at) {
+    /** Số xác nhận tối đa mỗi lượt job đối chiếu (tham số vận hành, phần còn lại để lượt sau). */
+    static final int CROSSCHECK_BATCH_SIZE = 200;
+
+    /**
+     * Job đối chiếu (đọc DB, thay hẹn giờ trong bộ nhớ): xác nhận thủ công có on_site_crosscheck NULL mà cửa sổ
+     * ±ONSITE_CROSSCHECK_SECONDS đã qua (on_site_at + S <= now) -> tính lại và ghi một lần. Mỗi sự cố một transaction
+     * riêng: một sự cố lỗi không chặn các sự cố khác. Trả số sự cố vừa có kết quả.
+     */
+    public int completeDueCrosschecks(OffsetDateTime now) {
+        OffsetDateTime effectiveNow = now != null ? now : OffsetDateTime.now();
         int seconds = systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_CROSSCHECK_SECONDS);
-        long delayMs = Math.max(0, Duration.between(OffsetDateTime.now(), at.plusSeconds(seconds)).toMillis()) + 1000;
+        List<UUID> due = incidentRepository.findManualOnSiteCrosscheckDue(effectiveNow.minusSeconds(seconds),
+                CROSSCHECK_BATCH_SIZE);
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        IncidentDispatchService.runAfterCommit(() -> CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS)
-                .execute(() -> {
-                    try {
-                        tx.executeWithoutResult(status -> completeCrosscheck(incidentId, OffsetDateTime.now()));
-                    } catch (Exception e) {
-                        log.warn("[G2] Đối chiếu đến nơi của sự cố [{}] lỗi: {}", incidentId, e.getMessage());
-                    }
-                }));
+        int completed = 0;
+        for (UUID incidentId : due) {
+            try {
+                OnSiteCrosscheck result = tx.execute(status -> completeCrosscheck(incidentId, effectiveNow));
+                if (result != null) {
+                    completed++;
+                }
+            } catch (Exception e) {
+                log.warn("[G2] Đối chiếu đến nơi của sự cố [{}] lỗi: {}", incidentId, e.getMessage());
+            }
+        }
+        return completed;
     }
 
     /** reason bắt buộc, một trong BACKLIGHT / FACE_COVERED / TOO_FAR / OTHER; thiếu hoặc sai -> VALIDATION_ERROR { reason }. */
