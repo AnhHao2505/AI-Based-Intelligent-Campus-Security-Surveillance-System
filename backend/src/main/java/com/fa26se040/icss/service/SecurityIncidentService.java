@@ -956,8 +956,8 @@ public class SecurityIncidentService {
 
     /**
      * G2 (E3): cảnh báo người lạ (UNKNOWN_PERSON) ở khu có sự cố SUSPICIOUS_MOVING_OBJECT đang CLAIMED, lúc phát hiện còn
-     * trong thời hạn quyền INCIDENT_RESPONSE của người giữ -> nối ghi chú "Có thể là bảo vệ đang kiểm tra" (lúc, camera,
-     * mã sự kiện, ảnh) vào sự cố đó, ghi nhật ký ra vào như luồng thường, đẩy cập nhật realtime sau commit. Không tạo sự cố
+     * trong thời hạn quyền INCIDENT_RESPONSE của người giữ -> gắn vào sự cố đó ("Có thể là bảo vệ đang kiểm tra"), ghi
+     * nhật ký ra vào như luồng thường, đẩy cập nhật realtime sau commit. Không nối vào resolution_notes, không tạo sự cố
      * mới, không gửi cảnh báo / lời mời / bản ghi leo thang. Trả true khi đã gắn.
      */
     private boolean attachStrangerToInspectingG2(String normalizedEventType, Area area, String camCode, String locationName,
@@ -974,8 +974,6 @@ public class SecurityIncidentService {
             return false;
         }
         SecurityIncident target = inspecting.get();
-        String note = IncidentOnSiteService.strangerNote(camCode, locationName, detectedAt, eventDto.getEventId(), imageUrl);
-        incidentRepository.appendResolutionNote(target.getId(), note);
 
         if (cameraAccessLogService != null) {
             try {

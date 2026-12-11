@@ -3,6 +3,7 @@ package com.fa26se040.icss.service;
 import com.fa26se040.icss.AbstractIntegrationTest;
 import com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse;
 import com.fa26se040.icss.dto.audit.AuditActor;
+import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
 import com.fa26se040.icss.dto.incident.IncidentEventDto;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.entity.Area;
@@ -22,6 +23,9 @@ import com.fa26se040.icss.enums.FalseAlarmReason;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentResolutionCategory;
 import com.fa26se040.icss.enums.IncidentStatus;
+import com.fa26se040.icss.enums.OnSiteCrosscheck;
+import com.fa26se040.icss.enums.OnSiteManualReason;
+import com.fa26se040.icss.enums.OnSiteMethod;
 import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.repository.AreaRepository;
@@ -101,6 +105,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
 
     private static final String EVIDENCE_BUCKET = "security-evidence";
+    private static final String ORIGINAL_NOTES = "Phát hiện vật thể chuyển động bất thường";
     private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
 
     private String suffix;
@@ -249,8 +254,13 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(row.get("on_site_at")).isNotNull();
         assertThat(row.get("on_site_by")).isEqualTo(holder.getId());
         assertThat(row.get("on_site_method")).isEqualTo("CAMERA");
-        assertThat((String) row.get("resolution_notes")).contains("Phát hiện vật thể").contains("Đến nơi")
-                .contains(holder.getUserCode());
+        // không nối ghi chú vào resolution_notes; chi tiết sự cố đọc cột on_site_*
+        assertThat(row.get("resolution_notes")).isEqualTo(ORIGINAL_NOTES);
+        IncidentDetailResponse detail = detail(incident.getId());
+        assertThat(detail.getOnSiteMethod()).isEqualTo(OnSiteMethod.CAMERA);
+        assertThat(detail.getOnSiteAt()).isNotNull();
+        assertThat(detail.getOnSiteByName()).isEqualTo(holder.getFullName());
+        assertThat(detail.isRequiresOnSite()).isTrue();
         assertThat(((Number) row.get("version")).intValue()).isEqualTo(1);
         verify(messagingTemplate).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
                 && incident.getId().equals(m.get("incidentId")) && "CAMERA".equals(m.get("onSiteMethod"))));
@@ -298,7 +308,11 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat((String) row.get("on_site_manual_image_key")).startsWith("2026-12-11/" + camera.getCameraCode() + "/ONSITE_MANUAL")
                 .doesNotContain("http");
         assertThat(row.get("on_site_crosscheck")).isEqualTo("PERSON_SEEN");
-        assertThat((String) row.get("resolution_notes")).contains("xác nhận thủ công").contains("che mặt");
+        assertThat(row.get("resolution_notes")).isEqualTo(ORIGINAL_NOTES);
+        IncidentDetailResponse manualDetail = detail(seen.getId());
+        assertThat(manualDetail.getOnSiteMethod()).isEqualTo(OnSiteMethod.MANUAL);
+        assertThat(manualDetail.getOnSiteManualReason()).isEqualTo(OnSiteManualReason.FACE_COVERED);
+        assertThat(manualDetail.getOnSiteCrosscheck()).isEqualTo(OnSiteCrosscheck.PERSON_SEEN);
         verify(auditService).record(eq(AuditTargetType.SECURITY_INCIDENT), eq(AuditAction.CONFIRM_ON_SITE),
                 eq(seen.getId().toString()), any(), any(), any(), any(), any(), nullable(AuditActor.class));
 
@@ -344,8 +358,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 eventIdPrefix + "-STRANGER")).isZero();
         String notes = jdbc.queryForObject("SELECT resolution_notes FROM security_incidents WHERE id = ?", String.class,
                 g2.getId());
-        assertThat(notes).contains("Phát hiện vật thể").contains("Có thể là bảo vệ đang kiểm tra")
-                .contains(camera.getCameraCode()).contains(eventIdPrefix + "-STRANGER");
+        assertThat(notes).isEqualTo(ORIGINAL_NOTES);
         assertThat(dbStatus(g2.getId())).isEqualTo("CLAIMED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM camera_access_logs WHERE camera_code = ? AND user_code = 'UNKNOWN'",
                 Integer.class, camera.getCameraCode())).isEqualTo(1);
@@ -429,7 +442,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 .claimedBy(guard)
                 .claimedAt(OffsetDateTime.now().minusSeconds(30))
                 .requiresOnSite(requiresOnSite)
-                .resolutionNotes("Phát hiện vật thể chuyển động bất thường")
+                .resolutionNotes(ORIGINAL_NOTES)
                 .version(0)
                 .build());
     }
@@ -476,6 +489,11 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     private boolean requiresOnSite(String eventId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT requires_on_site FROM security_incidents WHERE event_id = ?", Boolean.class, eventId));
+    }
+
+    /** Chi tiết sự cố như API danh sách trả (mapToDetailResponse). */
+    private IncidentDetailResponse detail(UUID id) {
+        return incidentService.getIncidents("TOA_BETA", null).stream().filter(d -> id.equals(d.getId())).findFirst().orElseThrow();
     }
 
     private Object onSiteAt(UUID id) {

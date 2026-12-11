@@ -39,8 +39,6 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,8 +60,6 @@ public class IncidentOnSiteService {
 
     public static final String G2_EVENT_TYPE = "SUSPICIOUS_MOVING_OBJECT";
     static final String UPDATES_TOPIC = "/topic/incidents/updates";
-    private static final DateTimeFormatter NOTE_TIME = DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy")
-            .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     private final SecurityIncidentRepository incidentRepository;
     private final UserRepository userRepository;
@@ -113,7 +109,7 @@ public class IncidentOnSiteService {
 
     /**
      * Hook sau khi AccessDecisionService cho bảo vệ vào khu với nguồn INCIDENT_RESPONSE: sự cố G2 bảo vệ này đang giữ ở
-     * khu, chưa có on_site_at -> ghi on_site_at, on_site_method = CAMERA, thêm ghi chú, đẩy realtime sau commit.
+     * khu, chưa có on_site_at -> ghi on_site_at, on_site_method = CAMERA, đẩy realtime sau commit.
      * Transaction riêng: lỗi ở đây không ảnh hưởng quyết định vào khu. Trả số sự cố vừa ghi nhận.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -130,12 +126,10 @@ public class IncidentOnSiteService {
             return 0;
         }
         OffsetDateTime arrivedAt = at != null ? at : OffsetDateTime.now();
-        String note = "[Đến nơi " + NOTE_TIME.format(arrivedAt) + "] Camera " + cameraCode + " nhận ra bảo vệ "
-                + guard.getFullName() + " (" + guard.getUserCode() + ") tại khu vực sự cố.";
         int recorded = 0;
         for (SecurityIncident incident : pending) {
             if (incidentRepository.markOnSite(incident.getId(), guardId, arrivedAt, OnSiteMethod.CAMERA.name(),
-                    null, null, note) == 1) {
+                    null, null) == 1) {
                 recorded++;
                 pushOnSiteUpdate(incident, guard, arrivedAt, OnSiteMethod.CAMERA, null);
                 log.info("[G2] Sự cố [{}]: camera [{}] ghi nhận bảo vệ [{}] đã đến nơi", incident.getId(), cameraCode,
@@ -175,10 +169,8 @@ public class IncidentOnSiteService {
 
         String imageKey = storeImage(bytes, incident.getCameraCode());
         OffsetDateTime now = OffsetDateTime.now();
-        String note = "[Đến nơi " + NOTE_TIME.format(now) + "] Bảo vệ " + guard.getFullName() + " (" + guard.getUserCode()
-                + ") xác nhận thủ công kèm ảnh" + (reason != null ? ", camera không nhận ra: " + reasonLabel(reason) : "") + ".";
         if (incidentRepository.markOnSite(incidentId, guard.getId(), now, OnSiteMethod.MANUAL.name(),
-                reason != null ? reason.name() : null, imageKey, note) != 1) {
+                reason != null ? reason.name() : null, imageKey) != 1) {
             // Camera vừa ghi nhận trước (hoặc sự cố vừa đổi người giữ / đã đóng): bỏ ảnh vừa lưu
             minioStorageService.deleteEvidenceObjectByUrl(imageKey);
             throw alreadyRecorded();
@@ -296,15 +288,6 @@ public class IncidentOnSiteService {
                 "Sự cố đã được ghi nhận bảo vệ đến nơi");
     }
 
-    private static String reasonLabel(OnSiteManualReason reason) {
-        return switch (reason) {
-            case BACKLIGHT -> "ngược sáng";
-            case FACE_COVERED -> "che mặt";
-            case TOO_FAR -> "quá xa";
-            case OTHER -> "lý do khác";
-        };
-    }
-
     // ------------------------------------------------------------------ E3: người lạ khi bảo vệ đang kiểm tra
 
     public static final String POSSIBLE_GUARD_NOTE = "Có thể là bảo vệ đang kiểm tra";
@@ -322,15 +305,6 @@ public class IncidentOnSiteService {
         return incidentRepository.findClaimedInAreaByEventType(areaId, G2_EVENT_TYPE).stream()
                 .filter(i -> !detectedAt.isBefore(i.getClaimedAt()) && detectedAt.isBefore(i.getClaimedAt().plusMinutes(minutes)))
                 .findFirst();
-    }
-
-    /** Ghi chú gắn cảnh báo người lạ vào sự cố G2 (đủ dữ liệu để tra lại: lúc, camera, mã sự kiện, ảnh). */
-    public static String strangerNote(String cameraCode, String locationName, OffsetDateTime detectedAt, String eventId,
-                                      String imageUrl) {
-        return "[Người lạ " + NOTE_TIME.format(detectedAt) + "] Camera " + cameraCode + " phát hiện người lạ tại "
-                + locationName + ". " + POSSIBLE_GUARD_NOTE + "."
-                + (eventId != null && !eventId.isBlank() ? " Mã sự kiện: " + eventId + "." : "")
-                + (imageUrl != null && !imageUrl.isBlank() ? " Ảnh: " + imageUrl : "");
     }
 
     /** Đẩy realtime như các cập nhật sự cố khác (/topic/incidents/updates), chỉ sau commit. */
