@@ -201,6 +201,19 @@ class Settings(BaseSettings):
     # (cộng thêm sai số ở trên); lùi ra xa hơn mức đó là người khác. Tham số kỹ thuật, đo lại khi có video thật.
     AI_TRACK_MAX_FOOT_SPEED_RATIO: float = Field(default=1.0, validation_alias="AI_TRACK_MAX_FOOT_SPEED_RATIO")
 
+    # Nghi ngờ người nấp sau người có quyền (core/tailgating_detector.py, V180). 7 giá trị đầu do Backend gửi xuống
+    # (system_configurations, màn Cấu hình hệ thống); giá trị ở đây chỉ dùng khi chưa nhận được.
+    AI_TAILGATING_OCCLUSION_RATIO: float = Field(default=0.5, validation_alias="AI_TAILGATING_OCCLUSION_RATIO")
+    AI_TAILGATING_MIN_DURATION_SECONDS: float = Field(default=1.0, validation_alias="AI_TAILGATING_MIN_DURATION_SECONDS")
+    AI_TAILGATING_MIN_FRAMES: float = Field(default=5, validation_alias="AI_TAILGATING_MIN_FRAMES")
+    AI_TAILGATING_EDGE_MARGIN_RATIO: float = Field(default=0.3, validation_alias="AI_TAILGATING_EDGE_MARGIN_RATIO")
+    AI_TAILGATING_REAPPEAR_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_REAPPEAR_SECONDS")
+    AI_TAILGATING_REAPPEAR_RADIUS_RATIO: float = Field(default=0.5, validation_alias="AI_TAILGATING_REAPPEAR_RADIUS_RATIO")
+    AI_TAILGATING_COOLDOWN_SECONDS: float = Field(default=30.0, validation_alias="AI_TAILGATING_COOLDOWN_SECONDS")
+    # Giới hạn bộ nhớ của bộ đệm ảnh "lần đầu xuất hiện" (mỗi camera). Tham số kỹ thuật, chỉ đổi qua .env.
+    AI_TAILGATING_BUFFER_MAX_IMAGES: int = Field(default=8, validation_alias="AI_TAILGATING_BUFFER_MAX_IMAGES")
+    AI_TAILGATING_BUFFER_TTL_SECONDS: float = Field(default=30.0, validation_alias="AI_TAILGATING_BUFFER_TTL_SECONDS")
+
     # RTSP / FFmpeg Low-Latency Configuration (P1-06)
     RTSP_TRANSPORT: str = Field(default="tcp", validation_alias="RTSP_TRANSPORT")
     FFMPEG_LOW_DELAY: bool = Field(default=True, validation_alias="FFMPEG_LOW_DELAY")

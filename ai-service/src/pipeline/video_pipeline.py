@@ -25,6 +25,7 @@ from ..core.access_reasons import is_identity_gone_reason
 from .detection_settings import DetectionSettings
 from .track_context import FaceScanJob, TrackContext, new_identify_stats
 from ..core.frame_analysis_engine import FrameAnalysisEngine
+from ..core.tailgating_detector import TailgatingDetector, TailgatingSuspicion, TRIGGER_OCCLUSION
 from ..integration.mqtt_client import get_security_mqtt_client
 from ..integration.storage_service import StorageService
 from ..utils.visualizer import FrameVisualizer
@@ -162,6 +163,7 @@ class VideoPipeline:
         self._suspicious_best_boxes: List[BoundingBox] = []
         # event_id -> ảnh bằng chứng riêng của cảnh báo (thay cho frame lúc phát)
         self._alert_snapshot_overrides: Dict[str, np.ndarray] = {}
+        self.tailgating_detector = TailgatingDetector()
         self._pending_access_checks = set()
         self._pending_checks_lock = threading.Lock()
         self._invalidated_users_lock = threading.Lock()
@@ -916,6 +918,8 @@ class VideoPipeline:
             self._set_liveness_mode(detection.liveness_mode)
         if not detection.suspicious_motion_enabled:
             self._reset_suspicious_episode()
+        if not detection.tailgating_alert_enabled:
+            self.tailgating_detector.reset()
         if detection != old:
             logger.info(f"🎛️ [VideoPipeline:{self.camera_code}] Áp cài đặt phát hiện: {detection}")
 
@@ -1143,6 +1147,80 @@ class VideoPipeline:
             return vis_frame
         return FrameVisualizer.draw_fast_pass_markers(vis_frame, markers_fn(current_time))
 
+    # ------------------------------------------------------------------
+    # V180: nghi ngờ người nấp sau người có quyền
+    # ------------------------------------------------------------------
+    def _roi_pixel_polygons(self, frame_w: int, frame_h: int) -> List[List[Point]]:
+        """Polygon ROI theo pixel; rỗng = cả khung hình là vùng giám sát."""
+        if self.roi_polygons:
+            polygons = [poly.to_pixel_points(frame_w, frame_h) for poly in self.roi_polygons]
+        elif self.roi_polygon:
+            polygons = [scale_polygon_to_frame(self.roi_polygon, frame_w, frame_h)]
+        else:
+            polygons = []
+        return [pts for pts in polygons if len(pts) >= 3]
+
+    def _detect_tailgating(self, frame, detected_tracks, w: int, h: int, current_time: float) -> List[SecurityAlertEvent]:
+        """Chỉ chạy khi camera bật; ngoài khung giờ được bật thì process_frame đã dừng từ _apply_schedule."""
+        if not self.detection_settings.tailgating_alert_enabled:
+            return []
+        suspicions = self.tailgating_detector.update(
+            frame,
+            detected_tracks,
+            self.analysis_engine.active_tracks,
+            in_roi=lambda bbox: self.is_bbox_in_roi(bbox, w, h)[0],
+            roi_polygons=self._roi_pixel_polygons(w, h),
+            current_time=current_time,
+        )
+        return [self._build_tailgating_alert(s) for s in suspicions]
+
+    def _build_tailgating_alert(self, suspicion: TailgatingSuspicion) -> SecurityAlertEvent:
+        from ..utils.clock_sync import to_synced_epoch
+        reason = (
+            "Người đứng khuất sau người có quyền"
+            if suspicion.trigger == TRIGGER_OCCLUSION
+            else "Người xuất hiện đột ngột giữa vùng giám sát"
+        )
+        ratio = suspicion.occlusion_ratio
+        alert = SecurityAlertEvent(
+            camera_code=self.camera_code,
+            event_type="TAILGATING_SUSPECTED",
+            track_id=suspicion.suspect_track_id,
+            duration_seconds=suspicion.duration_seconds,
+            confidence=float(suspicion.suspect_bbox.confidence),
+            detected_at=format_utc_iso_ms(to_synced_epoch(suspicion.started_at)),
+            details=f"[TAILGATING_SUSPECTED] {reason}",
+            trigger=suspicion.trigger,
+            track_ids=list(suspicion.track_ids),
+            front_identity_code=suspicion.front_identity_code,
+            occlusion_ratio=round(ratio, 3) if ratio is not None else None,
+            appear_point=suspicion.appear_point,
+            crop_frame=suspicion.crop,
+        )
+        snapshot = suspicion.snapshot.copy()
+        x1, y1, x2, y2 = suspicion.suspect_bbox.to_int_xyxy()
+        cv2.rectangle(snapshot, (x1, y1), (x2, y2), (0, 165, 255), 2)
+        self._alert_snapshot_overrides[alert.event_id] = snapshot
+        return alert
+
+    def _upload_alert_crop(self, alert: SecurityAlertEvent) -> None:
+        """Upload ảnh cắt người bị nghi ngờ, cùng bucket và quy tắc với ảnh bằng chứng: chỉ gửi key khi đã lên MinIO."""
+        crop = alert.crop_frame
+        alert.crop_frame = None
+        if not self.storage_service or crop.size == 0:
+            return
+        try:
+            object_name, object_key, file_name, date_str = self.storage_service.precompute_evidence_key(
+                self.camera_code, alert.track_id, event_type=f"{alert.event_type}_CROP"
+            )
+            result = self.storage_service.upload_frame_evidence_with_key(
+                crop, self.camera_code, object_name, object_key, file_name, date_str
+            )
+            if result == object_key:
+                alert.crop_image_url = object_key
+        except Exception as e:
+            logger.error(f"🚨 [VideoPipeline:{self.camera_code}] Upload ảnh cắt của nghi ngờ thất bại: {e}")
+
     def _snapshot_for_alert(self, alert: SecurityAlertEvent, default_frame: np.ndarray) -> np.ndarray:
         override = self._alert_snapshot_overrides.pop(alert.event_id, None)
         return override if override is not None else default_frame
@@ -1188,6 +1266,7 @@ class VideoPipeline:
         self.analysis_engine.pending_faces.clear()
         self._tracks.clear()
         self._reset_suspicious_episode()
+        self.tailgating_detector.reset()
         if hasattr(self.analysis_engine, "fast_pass_markers"):
             self.analysis_engine.fast_pass_markers.clear()
         self._cached_motion_res = None
@@ -1272,6 +1351,8 @@ class VideoPipeline:
             area_name=cam_area_name
         )
         self._sync_liveness_to_tracks()
+        # 4c. Nghi ngờ người nấp sau người có quyền: tách khỏi alerts vì không phải sự cố (không ghi hình sự cố)
+        suspicion_alerts = self._detect_tailgating(frame, detected_tracks, w, h, current_time)
 
         if perf_by_tid:
             self._log_perf_summary(perf_by_tid, active_persons, human_ms, current_time)
@@ -1280,10 +1361,10 @@ class VideoPipeline:
         if early_alerts:
             alerts = early_alerts + alerts
 
-        if alerts and frame_captured_at is not None:
+        if (alerts or suspicion_alerts) and frame_captured_at is not None:
             from ..utils.clock_sync import to_synced_epoch
             captured_iso = format_utc_iso_ms(to_synced_epoch(frame_captured_at))
-            for alert in alerts:
+            for alert in alerts + suspicion_alerts:
                 if getattr(alert, "frame_captured_at", None) is None:
                     alert.frame_captured_at = captured_iso
 
@@ -1312,6 +1393,8 @@ class VideoPipeline:
         self._update_incident_recording(alerts, is_suspicious_candidate, current_time)
         if alerts:
             self._dispatch_alerts(alerts, annotated_frame, frame)
+        if suspicion_alerts:
+            self._dispatch_alerts(suspicion_alerts, None, frame)
 
         result_frame = annotated_frame if annotated_frame is not None else frame
         return result_frame, active_persons, alerts
@@ -2529,6 +2612,8 @@ class VideoPipeline:
             )
         if uploaded is not True:
             alert.image_url = None
+        if alert.crop_frame is not None:
+            self._upload_alert_crop(alert)
 
         # 4. Gửi cảnh báo qua MQTT / Durable Outbox (image_url = key đã upload xong, hoặc None)
         try:
