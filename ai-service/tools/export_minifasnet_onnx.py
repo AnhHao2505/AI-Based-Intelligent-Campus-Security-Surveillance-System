@@ -4,7 +4,7 @@ Tạo 2 model ONNX MiniFASNet cho lớp B chống giả mạo bằng ảnh in (s
   1. Tải trọng số .pth gốc của Silent-Face-Anti-Spoofing (Minivision, Apache-2.0) và kiểm tra SHA-256.
   2. Dựng mạng bằng tools/third_party/minifasnet/MiniFASNet.py (bản sao nguyên gốc, đọc được trong repo),
      nạp trọng số bằng torch.load(weights_only=True) (không chạy code trong file .pth).
-  3. Xuất ONNX input cố định 1x3x80x80 (ảnh BGR 0-255), output logits 3 lớp; so kết quả ONNX với PyTorch.
+  3. Xuất ONNX input 1x3x80x80 (ảnh BGR 0-255, chiều batch động), output logits 3 lớp; so kết quả ONNX với PyTorch.
 
 Cần torch (CPU là đủ), chỉ dùng lúc xuất; AI Service chạy model bằng onnxruntime. torch mới (exporter dynamo) cần
 thêm: pip install onnxscript.
@@ -67,14 +67,17 @@ def _load_arch():
 
 def _export(torch, net, sample, out_path: str) -> None:
     kwargs = dict(input_names=["input"], output_names=["logits"], opset_version=17)
+    # Chiều batch động: AI Service chấm nhiều khuôn mặt cùng khung hình trong một lần chạy (FaceLivenessChecker.check_many)
+    batch_axes = {"input": {0: "batch"}, "logits": {0: "batch"}}
     try:
-        torch.onnx.export(net, sample, out_path, dynamo=False, **kwargs)
+        torch.onnx.export(net, sample, out_path, dynamo=False, dynamic_axes=batch_axes, **kwargs)
     except TypeError:
         # torch cũ chưa có tham số dynamo
-        torch.onnx.export(net, sample, out_path, **kwargs)
+        torch.onnx.export(net, sample, out_path, dynamic_axes=batch_axes, **kwargs)
     except Exception as legacy_err:
         print(f"Exporter cũ lỗi ({legacy_err}), thử exporter dynamo (cần onnxscript)...")
-        torch.onnx.export(net, sample, out_path, dynamo=True, **kwargs)
+        batch = torch.export.Dim("batch", min=1, max=64)
+        torch.onnx.export(net, sample, out_path, dynamo=True, dynamic_shapes=({0: batch},), **kwargs)
 
 
 def main() -> int:

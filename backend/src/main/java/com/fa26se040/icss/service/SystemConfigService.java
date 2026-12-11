@@ -121,9 +121,16 @@ public class SystemConfigService {
             ConfigKey.AI_UNKNOWN_ALERT_COOLDOWN_SECONDS.getKey(),
             ConfigKey.AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS.getKey(),
             ConfigKey.AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS.getKey(),
-            ConfigKey.AI_SUSPICIOUS_MOTION_ENABLED.getKey(),
             ConfigKey.RECORDING_RETENTION_HOURS.getKey(),
-            ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS.getKey());
+            ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS.getKey(),
+            ConfigKey.AI_TAILGATING_OCCLUSION_RATIO.getKey(),
+            ConfigKey.AI_TAILGATING_MIN_DURATION_SECONDS.getKey(),
+            ConfigKey.AI_TAILGATING_MIN_FRAMES.getKey(),
+            ConfigKey.AI_TAILGATING_EDGE_MARGIN_RATIO.getKey(),
+            ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS.getKey(),
+            ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO.getKey(),
+            ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS.getKey(),
+            ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS.getKey());
 
     private final SystemConfigurationRepository systemConfigurationRepository;
     private final SystemConfigurationChangeLogRepository changeLogRepository;
@@ -516,11 +523,19 @@ public class SystemConfigService {
         map.put("unknown_alert_cooldown", getInt(ConfigKey.AI_UNKNOWN_ALERT_COOLDOWN_SECONDS));
         map.put("unauthorized_alert_cooldown", getInt(ConfigKey.AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS));
         map.put("suspicious_motion_cooldown", getInt(ConfigKey.AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS));
-        map.put("suspicious_motion_enabled", getBoolean(ConfigKey.AI_SUSPICIOUS_MOTION_ENABLED));
         map.put("recording_retention_hours", getDouble(ConfigKey.RECORDING_RETENTION_HOURS));
         // V142: các tham số kỹ thuật (max_inactive_seconds, identity_grace/hold, cache TTL, timeout check-entry,
         // camera_unknown_min_interval, recording_segment_seconds, incident_start_delay) AI đọc từ .env, không gửi nữa
         map.put("incident_no_detection_timeout_seconds", getDouble(ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS));
+        // V180: nghi ngờ người nấp sau người có quyền (khớp RUNTIME_FIELDS của ai-service)
+        map.put("tailgating_occlusion_ratio", getDouble(ConfigKey.AI_TAILGATING_OCCLUSION_RATIO));
+        map.put("tailgating_min_duration_seconds", getDouble(ConfigKey.AI_TAILGATING_MIN_DURATION_SECONDS));
+        map.put("tailgating_min_frames", getInt(ConfigKey.AI_TAILGATING_MIN_FRAMES));
+        map.put("tailgating_edge_margin_ratio", getDouble(ConfigKey.AI_TAILGATING_EDGE_MARGIN_RATIO));
+        map.put("tailgating_reappear_seconds", getDouble(ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS));
+        map.put("tailgating_reappear_radius_ratio", getDouble(ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO));
+        map.put("tailgating_cooldown_seconds", getInt(ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS));
+        map.put("tailgating_gap_tolerance_seconds", getDouble(ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS));
         return map;
     }
 

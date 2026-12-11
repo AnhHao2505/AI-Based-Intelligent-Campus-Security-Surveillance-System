@@ -3,6 +3,7 @@ from typing import List, Tuple, Optional, Dict, Any
 from datetime import datetime, timezone
 import time
 import uuid
+from ..config import settings
 from ..utils.clock_sync import synced_time
 from .ai_profile import get_running_profile_version
 
@@ -79,6 +80,37 @@ class BoundingBox:
         inter = iw * ih
         min_a = min(self.area, other.area)
         return (inter / min_a) if min_a > 0.0 else 0.0
+
+    def is_front_back_pair(self, other: "BoundingBox", tolerance: float) -> bool:
+        """
+        Hai khung chồng nhau là HAI người đứng trước sau (True) hay một người bị detector vẽ 2 khung (False),
+        dựa trên vị trí chân. Cùng một người: đáy hai khung lệch <= tolerance x chiều cao khung thấp hơn VÀ
+        chiều cao hai khung lệch không quá mức đó. Người phía sau có chân cao hơn rõ rệt hoặc khung thấp hơn hẳn.
+        """
+        min_h = min(self.height, other.height)
+        if min_h <= 0:
+            return False
+        limit = tolerance * min_h
+        return abs(self.y2 - other.y2) > limit or abs(self.height - other.height) > limit
+
+    def is_double_box_glitch(self, other: "BoundingBox") -> bool:
+        """Hai khung gần như trùng khít nhau là box kép detector sinh cho CÙNG một người, không phải hai người."""
+        if self.is_front_back_pair(other, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE):
+            return False
+        iou = self.iou(other)
+        if iou >= 0.85:
+            return True
+        if iou < 0.50:
+            return False
+        min_w = min(self.width, other.width)
+        min_h = min(self.height, other.height)
+        if min_w <= 0 or min_h <= 0:
+            return False
+        dx = abs(self.center.x - other.center.x)
+        dy = abs(self.center.y - other.center.y)
+        # Box kép của 1 người: tâm hai box gần như trùng khớp (< 20% kích thước)
+        # Hai người thật đứng sát / luồn sau lưng nhau: tâm tách biệt (dx >= 20% min_w hoặc dy >= 20% min_h)
+        return dx < 0.20 * min_w and dy < 0.20 * min_h
 
 @dataclass
 class FaceDetectionResult:
@@ -208,7 +240,7 @@ class MotionResult:
 class SecurityAlertEvent:
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     camera_code: str = ""
-    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, IDENTITY_UPDATE
+    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE, TAILGATING_SUSPECTED
     track_id: int = -1
     duration_seconds: float = 0.0
     confidence: float = 1.0
@@ -229,6 +261,17 @@ class SecurityAlertEvent:
     verification_status: Optional[str] = None
     # G4: phiên bản AI profile đang chạy tại thời điểm tạo cảnh báo (None nếu backend chưa gửi ai_profile_version)
     ai_profile_version: Optional[int] = field(default_factory=get_running_profile_version)
+    # Chỉ dùng cho event_type = TAILGATING_SUSPECTED (core/tailgating_detector.py). image_url là ảnh toàn cảnh.
+    trigger: Optional[str] = None  # OCCLUSION | SUDDEN_APPEARANCE
+    track_ids: Optional[List[int]] = None
+    front_identity_code: Optional[str] = None
+    occlusion_ratio: Optional[float] = None
+    appear_point: Optional[Dict[str, float]] = None
+    crop_image_url: Optional[str] = None
+    # Ngoài giờ theo engine lúc phát hiện: Backend dùng để chọn loại sự cố khi nâng cấp nghi ngờ
+    after_hours: Optional[bool] = None
+    # Ảnh cắt chờ upload; không gửi qua MQTT
+    crop_frame: Optional[Any] = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         data = {
@@ -252,6 +295,13 @@ class SecurityAlertEvent:
             "frame_captured_at",
             "mqtt_published_at",
             "verification_status",
+            "trigger",
+            "track_ids",
+            "front_identity_code",
+            "occlusion_ratio",
+            "appear_point",
+            "crop_image_url",
+            "after_hours",
         ):
             value = getattr(self, key)
             if value is not None:

@@ -40,7 +40,8 @@ class TestIdentifyLatency(unittest.TestCase):
         self.pipeline.human_detector.detect_and_track.return_value = [(track_id, bbox)]
         self.pipeline.process_frame(frame, current_time=current_time)
 
-        stats = self.pipeline._track_identify_stats.get(track_id)
+        ctx = self.pipeline._tracks.get(track_id)
+        stats = ctx.stats if ctx else None
         self.assertIsNotNone(stats)
         self.assertEqual(stats["drop_no_face"], 1)
 
@@ -102,7 +103,7 @@ class TestIdentifyLatency(unittest.TestCase):
                 self.pipeline._log_identify_latency(track_id, stats, current_time + 2.0)
 
     def test_track_identify_stats_cleanup_on_removal(self):
-        """Bộ đệm _track_identify_stats được dọn dẹp sạch khi track biến mất khỏi tầm nhìn"""
+        """TrackContext được dọn dẹp sạch khi track biến mất khỏi tầm nhìn"""
         frame = np.zeros((480, 640, 3), dtype=np.uint8)
         current_time = 100.0
         track_id = 99
@@ -112,7 +113,7 @@ class TestIdentifyLatency(unittest.TestCase):
         self.pipeline.human_detector.detect_and_track.return_value = [(track_id, bbox)]
         self.pipeline.process_frame(frame, current_time=current_time)
 
-        self.assertIn(track_id, self.pipeline._track_identify_stats)
+        self.assertIn(track_id, self.pipeline._tracks)
 
         # Cho track biến mất quá max_inactive_seconds
         self.pipeline.human_detector.detect_and_track.return_value = []
@@ -123,7 +124,7 @@ class TestIdentifyLatency(unittest.TestCase):
             self.assertIn("⏱️ [IdentifyLatency:CAM-TEST-01] Track #99 -> CHƯA ĐỊNH DANH", log_output)
 
         # Xác nhận đã dọn dẹp khỏi dict
-        self.assertNotIn(track_id, self.pipeline._track_identify_stats)
+        self.assertNotIn(track_id, self.pipeline._tracks)
 
 if __name__ == "__main__":
     unittest.main()
@@ -139,13 +140,14 @@ def test_inherited_identity_does_not_log_bogus_latency(caplog):
 
     p = VideoPipeline.__new__(VideoPipeline)
     p.camera_code = "CAM-T"
-    p._track_identify_stats = {}
+    from src.pipeline.track_context import TrackContext
+    p._tracks = {}
     import threading
     p._identify_stats_lock = threading.Lock()
     stats = {"first_seen_time": _time.time(), "first_matched_time": None, "access_checked_time": None,
              "matched_code": None, "drop_no_face": 0, "drop_too_small": 0, "drop_blurry": 0,
              "drop_low_score": 0, "best_unmatched_score": 0.0, "latency_logged": False}
-    p._track_identify_stats[7] = stats
+    p._tracks[7] = TrackContext(stats=stats)
     # Mô phỏng nhánh "existing đã có danh tính": đánh dấu như code thật
     stats["first_matched_time"] = _time.time(); stats["matched_code"] = "SE1"; stats["latency_logged"] = True
     with caplog.at_level(logging.INFO, logger="src.pipeline.video_pipeline"):

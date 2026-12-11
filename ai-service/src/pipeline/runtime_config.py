@@ -33,10 +33,9 @@ VALID_NIGHT_ALLOWED_SOURCES: Tuple[str, ...] = (
 _VALID_NIGHT_ALLOWED_SOURCES_SET = frozenset(VALID_NIGHT_ALLOWED_SOURCES)
 
 # Khoá bật/tắt (bool) trong payload -> thuộc tính settings. Code đọc thẳng settings ở mỗi frame nên áp ngay.
-BOOL_FIELDS: Dict[str, str] = {
-    # V174: cảnh báo chuyển động lạ (SUSPICIOUS_MOVING_OBJECT)
-    "suspicious_motion_enabled": "SUSPICIOUS_MOTION_ENABLED",
-}
+# V178: "suspicious_motion_enabled" (V174) đã chuyển sang cài đặt phát hiện theo camera (mục detection của cấu hình
+# camera); Backend cũ còn gửi khoá này thì coi là khoá lạ và bỏ qua.
+BOOL_FIELDS: Dict[str, str] = {}
 
 
 def _parse_bool(raw: Any) -> Optional[bool]:
@@ -79,6 +78,15 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "recording_segment_seconds": ("RECORDING_SEGMENT_SECONDS", None),
     # G4 / G1-a: thời gian giữ dấu đỏ "Đi qua nhanh" trên AI View; visualizer đọc thẳng settings mỗi frame
     "unknown_marker_seconds": ("UNKNOWN_MARKER_SECONDS", None),
+    # V180: nghi ngờ người nấp sau người có quyền; TailgatingDetector đọc thẳng settings mỗi frame
+    "tailgating_occlusion_ratio": ("AI_TAILGATING_OCCLUSION_RATIO", None),
+    "tailgating_min_duration_seconds": ("AI_TAILGATING_MIN_DURATION_SECONDS", None),
+    "tailgating_min_frames": ("AI_TAILGATING_MIN_FRAMES", None),
+    "tailgating_edge_margin_ratio": ("AI_TAILGATING_EDGE_MARGIN_RATIO", None),
+    "tailgating_reappear_seconds": ("AI_TAILGATING_REAPPEAR_SECONDS", None),
+    "tailgating_reappear_radius_ratio": ("AI_TAILGATING_REAPPEAR_RADIUS_RATIO", None),
+    "tailgating_cooldown_seconds": ("AI_TAILGATING_COOLDOWN_SECONDS", None),
+    "tailgating_gap_tolerance_seconds": ("AI_TAILGATING_GAP_TOLERANCE_SECONDS", None),
 }
 
 
@@ -380,7 +388,7 @@ def apply_system_config_atomic(data: Dict[str, Any], apply_fn: Callable[[], None
 def current_runtime_config() -> Dict[str, Any]:
     """Giá trị AI đang dùng cho mọi khoá runtime (đọc từ settings)."""
     result: Dict[str, Any] = {key: getattr(settings, attr) for key, (attr, _) in RUNTIME_FIELDS.items()}
-    result["night_allowed_access_sources"] = list(getattr(settings, "NIGHT_ALLOWED_ACCESS_SOURCES", []))
+    result["night_allowed_access_sources"] = list(settings.NIGHT_ALLOWED_ACCESS_SOURCES)
     for key, attr in BOOL_FIELDS.items():
         result[key] = bool(getattr(settings, attr, False))
     return result

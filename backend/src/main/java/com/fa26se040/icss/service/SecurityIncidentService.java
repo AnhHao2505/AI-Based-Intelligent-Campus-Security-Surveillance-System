@@ -290,17 +290,21 @@ public class SecurityIncidentService {
                 case "UNAUTHORIZED_PERSON" -> "Phát hiện đối tượng không có quyền truy cập tại " + locationName + ".";
                 case "UNKNOWN_PERSON" -> "Phát hiện người chưa đăng ký tại " + locationName + ".";
                 case "SUSPICIOUS_MOVING_OBJECT" -> "Phát hiện vật thể chuyển động bất thường tại " + locationName + ".";
+                case "FACE_SPOOF" -> "Phát hiện giả mạo khuôn mặt tại " + locationName + ".";
                 default -> "Phát hiện sự cố an ninh tại " + locationName + ".";
             };
         }
 
         String camCode = eventDto.getCameraCode() != null ? eventDto.getCameraCode() : "CAM-UNKNOWN";
-        ExtractedPersonInfo extractedSubjectInfo = extractPersonInfo(cleanDetails);
-        String extractedSubjectCode = subjectUserCodeOf(extractedSubjectInfo);
+        boolean isFaceSpoof = "FACE_SPOOF".equals(normalizedEventType);
+        ExtractedPersonInfo extractedSubjectInfo = isFaceSpoof ? null : extractPersonInfo(cleanDetails);
+        String extractedSubjectCode = isFaceSpoof ? null : subjectUserCodeOf(extractedSubjectInfo);
         // Khách không có trong bảng users nên parser không ra mã: lấy họ tên khách (không lưu mã nội bộ của khách)
-        String extractedSubjectFullName = extractedSubjectCode != null
-                ? subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode)
-                : guestSubjectFullNameOf(cleanDetails);
+        String extractedSubjectFullName = isFaceSpoof
+                ? "Giả mạo ảnh in"
+                : (extractedSubjectCode != null
+                        ? subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode)
+                        : guestSubjectFullNameOf(cleanDetails));
         if (extractedSubjectCode != null && !extractedSubjectCode.isBlank()
                 && ("UNAUTHORIZED_PERSON".equals(normalizedEventType) || "PERSON_INTRUSION".equals(normalizedEventType))) {
             int dedupMinutes = systemConfigService != null
@@ -355,20 +359,25 @@ public class SecurityIncidentService {
         // 1b. Tự động đồng bộ sự cố người lạ / vi phạm / sai giờ / ngoài giờ sang Nhật ký ra vào của Camera (Tab 4 Camera Detail)
         if (cameraAccessLogService != null && eventDto.getCameraCode() != null) {
             try {
-                ExtractedPersonInfo personInfo = extractPersonInfo(cleanDetails);
+                ExtractedPersonInfo personInfo = isFaceSpoof ? null : extractPersonInfo(cleanDetails);
                 String logReason = cleanDetails;
                 if (cleanDetails.contains("Lý do:")) {
                     logReason = cleanDetails.substring(cleanDetails.indexOf("Lý do:") + 6).trim();
+                } else if (isFaceSpoof) {
+                    logReason = "Giả mạo khuôn mặt bằng ảnh in";
                 } else if (!personInfo.isExistingUser || logReason.isBlank()) {
                     logReason = "Phát hiện người chưa đăng ký tại khu vực giám sát.";
+                }
+                if (isFaceSpoof && !logReason.toLowerCase().contains("giả mạo") && !logReason.toLowerCase().contains("ảnh in")) {
+                    logReason = "[FACE_SPOOF] " + logReason;
                 }
 
                 CheckCameraEntryResponse logEntry = CheckCameraEntryResponse.builder()
                         .cameraCode(eventDto.getCameraCode())
                         .areaId(area != null ? area.getId() : null)
                         .areaName(locationName)
-                        .userCode(personInfo.userCode)
-                        .fullName(personInfo.fullName)
+                        .userCode(isFaceSpoof ? "UNKNOWN" : personInfo.userCode)
+                        .fullName(isFaceSpoof ? "Giả mạo ảnh in" : personInfo.fullName)
                         .allowed(false)
                         .source(AccessSource.NONE)
                         .reason(logReason)
@@ -1763,6 +1772,7 @@ public class SecurityIncidentService {
             case "UNAUTHORIZED", "UNAUTHORIZED_ACCESS", "ACCESS_OUT_OF_TIME", "OUT_OF_TIME", "UNAUTHORIZED_PERSON" -> "UNAUTHORIZED_PERSON";
             case "UNKNOWN", "UNKNOWN_IDENTITY", "UNKNOWN_PERSON" -> "UNKNOWN_PERSON";
             case "SUSPICIOUS_MOTION", "CAMOUFLAGE", "MOVING_OBJECT", "SUSPICIOUS_MOVING_OBJECT" -> "SUSPICIOUS_MOVING_OBJECT";
+            case "FACE_SPOOF", "FACE_SPOOFING", "SPOOF" -> "FACE_SPOOF";
             case "AUTHORIZED_ACCESS", "AUTHORIZED_PERSON" -> "AUTHORIZED_PERSON";
             default -> rawEventType;
         };

@@ -17,6 +17,7 @@ public enum AccessResult {
     UNKNOWN_PERSON("Đối tượng không xác định", "#8b5cf6"),
     PERSON_INTRUSION("Đột nhập sau giờ hoạt động", "#ef4444"),
     SUSPICIOUS_MOVING_OBJECT("Vật thể chuyển động bất thường", "#f97316"),
+    FACE_SPOOF("Giả mạo khuôn mặt", "#e11d48"),
 
     // Tương thích dữ liệu cũ trong CSDL (Legacy Compatibility): chỉ để đọc dòng chưa migrate (V95 đã đổi tên),
     // KHÔNG ghi mới. Sai khung giờ (ACCESS_OUT_OF_TIME) nay ghi là UNAUTHORIZED_PERSON.
@@ -26,9 +27,9 @@ public enum AccessResult {
     @Deprecated ACCESS_OUT_OF_TIME("Không có quyền", "#f59e0b"),
     @Deprecated INTRUSION("Đột nhập sau giờ hoạt động", "#eab308");
 
-    /** 5 nhãn chuẩn (quyết định 03/11), theo thứ tự hiển thị trên Dashboard / báo cáo. */
+    /** Các nhãn chuẩn, theo thứ tự hiển thị trên Dashboard / báo cáo. */
     public static final List<AccessResult> CANONICAL = List.of(
-            AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, UNKNOWN_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT);
+            AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, UNKNOWN_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF);
 
     private final String description;
     private final String colorCode;

@@ -49,7 +49,7 @@ def configure_system_threads(num_threads: Optional[int] = None) -> int:
 
     threads = num_threads
     if threads is None:
-        threads = getattr(settings, "AI_NUM_THREADS", None)
+        threads = settings.AI_NUM_THREADS
     if threads is None:
         env_val = os.environ.get("AI_NUM_THREADS") or os.environ.get("OMP_NUM_THREADS")
         if env_val:

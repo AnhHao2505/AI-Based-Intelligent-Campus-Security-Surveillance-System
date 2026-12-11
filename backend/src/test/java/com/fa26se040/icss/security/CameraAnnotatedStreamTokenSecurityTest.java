@@ -60,6 +60,9 @@ class CameraAnnotatedStreamTokenSecurityTest {
     private CameraStreamLifecycleService cameraStreamLifecycleService;
 
     @MockBean
+    private CameraDetectionSettingsService cameraDetectionSettingsService;
+
+    @MockBean
     private CameraRecordingService cameraRecordingService;
 
     @MockBean

@@ -3,7 +3,7 @@ Chống giả mạo bằng ảnh in (src/core/face_liveness.py) và cách VideoP
 
 Lớp A (màu): cảnh có màu + vùng da xám -> ảnh in đen trắng; khung hình xám (hồng ngoại) / mặt nhỏ -> không kết luận.
 Lớp B (MiniFASNet): tiền xử lý giữ đúng repo gốc (BGR 0-255, vùng cắt 2.7x / 4.0x, 80x80), điểm = trung bình P(lớp 1).
-Pipeline: shadow không đổi kết quả nhận diện; enforce bỏ kết quả khớp của frame ảnh in, khoá track sau N frame,
+Pipeline: off không chạy kiểm tra; enforce bỏ kết quả khớp của frame ảnh in, khoá track sau N frame,
 gỡ danh tính track đang có khi bị khoá.
 """
 from unittest.mock import MagicMock, patch
@@ -179,7 +179,7 @@ def test_missing_model_files_fall_back_to_color_layer(tmp_path):
 
 def test_mode_parsing_and_off_creates_nothing():
     assert normalize_liveness_mode(" Enforce ") == "enforce"
-    assert normalize_liveness_mode("shadow") == "shadow"
+    assert normalize_liveness_mode("shadow") == "off"
     assert normalize_liveness_mode("bogus") == "off"
     assert normalize_liveness_mode(None) == "off"
     with patch.object(fl.settings, "FACE_LIVENESS_MODE", "off"):
@@ -237,11 +237,11 @@ def _code(pipeline):
 
 
 @_with_patches
-def test_shadow_mode_never_changes_recognition(*_mocks):
-    pipeline = _make_pipeline("shadow", [VERDICT_SPOOF] * 5)
+def test_off_mode_never_changes_recognition(*_mocks):
+    pipeline = _make_pipeline("off", [VERDICT_SPOOF] * 5)
     pipeline.process_frame(FRAME, current_time=0.0)
     assert _code(pipeline) == "USER_GA"
-    assert pipeline.face_liveness.check.call_count == 1
+    assert pipeline.face_liveness.check.call_count == 0
 
 
 @_with_patches
@@ -251,10 +251,10 @@ def test_enforce_drops_spoof_frames_and_locks_track(*_mocks):
     for t in (0.0, 0.1, 0.2):
         pipeline.process_frame(FRAME, current_time=t)
     assert _code(pipeline) is None
-    assert pipeline._track_liveness[1]["flagged"] is True
+    assert pipeline._tracks[1].liveness["flagged"] is True
     assert pipeline.face_liveness.check.call_count == 2
-    assert pipeline._track_identify_stats[1]["drop_spoof"] == 3
-    assert pipeline._track_identify_stats[1]["drop_low_score"] == 0
+    assert pipeline._tracks[1].stats["drop_spoof"] == 3
+    assert pipeline._tracks[1].stats["drop_low_score"] == 0
 
 
 @_with_patches
@@ -275,7 +275,7 @@ def test_enforce_single_spoof_frame_does_not_lock_track(*_mocks):
     assert _code(pipeline) is None
     pipeline.process_frame(FRAME, current_time=0.1)
     assert _code(pipeline) == "USER_GA"
-    assert pipeline._track_liveness[1]["flagged"] is False
+    assert pipeline._tracks[1].liveness["flagged"] is False
 
 
 @_with_patches
@@ -284,8 +284,8 @@ def test_enforce_spoof_frames_must_be_consecutive(*_mocks):
     pipeline = _make_pipeline("enforce", [VERDICT_SPOOF, VERDICT_LIVE] * 4)
     for i in range(8):
         pipeline.process_frame(FRAME, current_time=i * 0.1)
-    assert pipeline._track_liveness[1]["flagged"] is False
-    assert pipeline._track_liveness[1]["spoof"] <= 1
+    assert pipeline._tracks[1].liveness["flagged"] is False
+    assert pipeline._tracks[1].liveness["spoof"] <= 1
     assert _code(pipeline) == "USER_GA"
 
 
@@ -315,11 +315,11 @@ def test_liveness_not_run_when_face_does_not_match(*_mocks):
 def test_liveness_state_is_cleaned_when_track_disappears(*_mocks):
     pipeline = _make_pipeline("enforce", [VERDICT_SPOOF])
     pipeline.process_frame(FRAME, current_time=0.0)
-    assert 1 in pipeline._track_liveness
+    assert pipeline._tracks[1].liveness is not None
     pipeline.human_detector.detect_and_track.return_value = []
     for t in (1.0, 5.0, 10.0, 20.0):
         pipeline.process_frame(FRAME, current_time=t)
-    assert 1 not in pipeline._track_liveness
+    assert 1 not in pipeline._tracks
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +403,7 @@ def test_small_face_waits_for_verification_then_live_grants_identity(*_mocks):
     person = pipeline.analysis_engine.active_tracks[1]
     assert _code(pipeline) is None
     assert person.liveness_pending_since == 0.0 and person.liveness_pending_code == "USER_GA"
-    assert pipeline._track_identify_stats[1]["drop_liveness_pending"] == 1
+    assert pipeline._tracks[1].stats["drop_liveness_pending"] == 1
 
     pipeline.process_frame(FRAME, current_time=3.0)  # sau thời gian đệm nhưng còn trong giờ chờ
     person = pipeline.analysis_engine.active_tracks[1]
@@ -445,8 +445,8 @@ def test_small_face_on_reverify_keeps_live_verified_identity(*_mocks):
 
 
 @_with_patches
-def test_small_face_does_not_block_in_shadow_mode(*_mocks):
-    pipeline = _make_pipeline("shadow", [])
+def test_small_face_does_not_block_in_off_mode(*_mocks):
+    pipeline = _make_pipeline("off", [])
     _set_verdicts(pipeline, [SMALL])
     pipeline.process_frame(FRAME, current_time=0.0)
     assert _code(pipeline) == "USER_GA"
@@ -467,3 +467,29 @@ def test_overlay_label_for_pending_verification():
     assert _drawn_label(p) == "#7 LAI GAN"
     p = _person("UNKNOWN", pending_since=1.0, pending_code="USER_GA")
     assert _drawn_label(p) == "#7 NGUOI LA"
+
+
+@_with_patches
+def test_enforce_spoof_emits_face_spoof_event_even_in_public_area(*_mocks):
+    from src.pipeline.detection_settings import DetectionSettings
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF, VERDICT_SPOOF, VERDICT_SPOOF])
+    pipeline.face_matcher.is_camera_public.return_value = True
+    pipeline.apply_detection_settings(
+        DetectionSettings(
+            day_enabled=True,
+            night_enabled=True,
+            unknown_alert_enabled=False,
+            liveness_mode="enforce",
+            area_public=True,
+            from_backend=True,
+        )
+    )
+    all_alerts = []
+    for t in (0.0, 0.4, 0.8):
+        _, _, alerts = pipeline.process_frame(FRAME, current_time=t)
+        all_alerts.extend(alerts)
+    spoof_alerts = [a for a in all_alerts if a.event_type == "FACE_SPOOF"]
+    assert len(spoof_alerts) >= 1
+    assert "USER_GA" in spoof_alerts[0].details
+    assert pipeline.analysis_engine.active_tracks[1].security_display_state == "SPOOF"
+    assert all(a.event_type != "UNKNOWN_PERSON" for a in all_alerts)

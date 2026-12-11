@@ -7,6 +7,7 @@ import com.fa26se040.icss.service.CameraService;
 import com.fa26se040.icss.service.CameraStreamLifecycleService;
 import com.fa26se040.icss.service.AnnotatedStreamTokenService;
 import com.fa26se040.icss.service.RecordingStreamTokenService;
+import com.fa26se040.icss.service.CameraDetectionSettingsService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -65,10 +66,14 @@ class CameraControllerSecurityTest {
         RecordingStreamTokenService recordingStreamTokenService() { return mock(RecordingStreamTokenService.class); }
 
         @Bean
+        CameraDetectionSettingsService cameraDetectionSettingsService() { return mock(CameraDetectionSettingsService.class); }
+
+        @Bean
         CameraController cameraController(
                 CameraService cameraService,
                 CameraConnectionService cameraConnectionService,
                 CameraStreamLifecycleService cameraStreamLifecycleService,
+                CameraDetectionSettingsService cameraDetectionSettingsService,
                 CameraRecordingService cameraRecordingService,
                 AnnotatedStreamTokenService annotatedStreamTokenService,
                 RecordingStreamTokenService recordingStreamTokenService
@@ -77,6 +82,7 @@ class CameraControllerSecurityTest {
                     cameraService,
                     cameraConnectionService,
                     cameraStreamLifecycleService,
+                    cameraDetectionSettingsService,
                     cameraRecordingService,
                     annotatedStreamTokenService,
                     recordingStreamTokenService

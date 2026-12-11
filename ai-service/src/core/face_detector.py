@@ -92,21 +92,21 @@ class FaceDetector:
         share_session: bool = True
     ):
         # Mặc định sử dụng SCRFD-2.5G
-        default_model = getattr(settings, "MODEL_FACE_DETECTOR_PATH", settings.MODEL_SCRFD_PATH)
+        default_model = settings.MODEL_FACE_DETECTOR_PATH
         self.model_path = model_path or default_model
         self.score_threshold = score_threshold if score_threshold is not None else settings.DEFAULT_FACE_CONFIDENCE
         self.nms_threshold = nms_threshold if nms_threshold is not None else settings.DEFAULT_FACE_NMS_THRESHOLD
-        self.upscale_threshold = upscale_threshold if upscale_threshold is not None else getattr(settings, "FACE_CROP_UPSCALE_THRESHOLD", 160)
-        self.max_dim = max_dim if max_dim is not None else int(getattr(settings, "FACE_CROP_MAX_DIM", 480))
-        raw_reg_max = registration_max_dim if registration_max_dim is not None else getattr(settings, "FACE_REGISTRATION_MAX_DIM", 640)
+        self.upscale_threshold = upscale_threshold if upscale_threshold is not None else settings.FACE_CROP_UPSCALE_THRESHOLD
+        self.max_dim = max_dim if max_dim is not None else int(settings.FACE_CROP_MAX_DIM)
+        raw_reg_max = registration_max_dim if registration_max_dim is not None else settings.FACE_REGISTRATION_MAX_DIM
         self.registration_max_dim = int(raw_reg_max) if raw_reg_max is not None else 640
-        self.use_cuda = bool(getattr(settings, "AI_PREFER_GPU", True)) if use_cuda is None else bool(use_cuda)
+        self.use_cuda = bool(settings.AI_PREFER_GPU) if use_cuda is None else bool(use_cuda)
         self.device_id = device_id
         self.share_session = bool(share_session)
         # ONNX Runtime CUDA lập lại kế hoạch tính toán mỗi khi kích thước input đổi (~50ms/lần thay vì ~10ms).
         # Crop người mỗi frame một cỡ -> đệm mọi ảnh vừa khung về đúng 1 kích thước vuông cố định.
         # Ảnh lớn hơn khung (vd ảnh đăng ký toàn khung hình) giữ đường cũ, không thu nhỏ để khỏi mất mặt nhỏ. 0 = tắt.
-        raw_fixed = fixed_input_size if fixed_input_size is not None else int(getattr(settings, "FACE_DETECT_FIXED_INPUT", 480))
+        raw_fixed = fixed_input_size if fixed_input_size is not None else int(settings.FACE_DETECT_FIXED_INPUT)
         self.fixed_input_size = int(np.ceil(raw_fixed / 32.0) * 32) if raw_fixed and raw_fixed > 0 else 0
 
         self.backend = "scrfd"
@@ -377,6 +377,52 @@ class FaceDetector:
             landmarks=landmarks
         )
 
+    def crop_scale(self, w: int, h: int) -> float:
+        """
+        Hệ số đổi cỡ vùng crop trước khi đưa vào SCRFD:
+        - Crop nhỏ (cạnh ngắn < upscale_threshold): phóng to để bắt được mặt ở xa.
+        - Crop lớn (cạnh dài > max_dim): thu nhỏ để tối ưu tốc độ.
+        Không phóng to quá max_dim ở cạnh dài: crop thấp-rộng (người ngồi / ở xa) phóng cạnh ngắn lên 160 sẽ thành
+        ~500px, vượt khung cố định của SCRFD -> rơi về input đổi cỡ, làm chậm cả các lần gọi khác (~50ms thay vì ~10ms).
+        """
+        scale = 1.0
+        if min(h, w) < self.upscale_threshold:
+            scale = float(self.upscale_threshold) / float(min(h, w))
+        elif self.max_dim > 0 and max(h, w) > self.max_dim:
+            scale = float(self.max_dim) / float(max(h, w))
+        if self.max_dim > 0 and max(h, w) * scale > self.max_dim:
+            scale = float(self.max_dim) / float(max(h, w))
+        return scale
+
+    def detect_faces_in_region(
+        self,
+        frame: np.ndarray,
+        box_xyxy: Tuple[int, int, int, int],
+        scale: float,
+    ) -> List[FaceDetectionResult]:
+        """
+        Việc #1: phát hiện MỌI khuôn mặt trong một vùng của khung hình (vùng gộp của nhiều người đứng gần nhau), đổi cỡ
+        theo `scale` (do pipeline chọn = hệ số của crop cần phóng to nhất, để không mất độ phân giải). Toạ độ trả về là
+        toạ độ khung hình gốc.
+        """
+        x1, y1, x2, y2 = [int(v) for v in box_xyxy]
+        region = frame[max(0, y1):y2, max(0, x1):x2]
+        if region is None or region.size == 0:
+            return []
+        h, w = region.shape[:2]
+        if w < 10 or h < 10:
+            return []
+        offset = (max(0, x1), max(0, y1))
+        if abs(scale - 1.0) < 1e-6:
+            return self.detect_in_image(region, offset_xy=offset)
+        new_w = max(10, int(round(w * scale)))
+        new_h = max(10, int(round(h * scale)))
+        interp = cv2.INTER_LINEAR if scale > 1.0 else cv2.INTER_AREA
+        resized = cv2.resize(region, (new_w, new_h), interpolation=interp)
+        faces = self.detect_in_image(resized, offset_xy=(0, 0))
+        sx, sy = float(new_w) / float(w), float(new_h) / float(h)
+        return [self._map_face_to_frame(f, sx, sy, offset) for f in faces]
+
     def detect_best_face_in_crop(
         self,
         crop: np.ndarray,
@@ -398,15 +444,7 @@ class FaceDetector:
         if w < 10 or h < 10:
             return None
 
-        scale = 1.0
-        if min(h, w) < self.upscale_threshold:
-            scale = float(self.upscale_threshold) / float(min(h, w))
-        elif self.max_dim > 0 and max(h, w) > self.max_dim:
-            scale = float(self.max_dim) / float(max(h, w))
-        # Không phóng to quá max_dim ở cạnh dài: crop thấp-rộng (người ngồi / ở xa) phóng cạnh ngắn lên 160 sẽ thành
-        # ~500px, vượt khung cố định của SCRFD -> rơi về input đổi cỡ, làm chậm cả các lần gọi khác (~50ms thay vì ~10ms).
-        if self.max_dim > 0 and max(h, w) * scale > self.max_dim:
-            scale = float(self.max_dim) / float(max(h, w))
+        scale = self.crop_scale(w, h)
 
         if scale == 1.0:
             faces = self.detect_in_image(crop, offset_xy=offset_xy)

@@ -84,7 +84,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     private static final List<String> LEGACY_PAYLOAD_KEYS = List.of(
             "face_match_threshold", "detection_confidence", "face_confidence", "after_hour_start", "after_hour_end",
             "night_allowed_access_sources", "unknown_alert_cooldown", "unauthorized_alert_cooldown",
-            "suspicious_motion_cooldown", "suspicious_motion_enabled", "recording_retention_hours",
+            "suspicious_motion_cooldown", "recording_retention_hours",
             "incident_no_detection_timeout_seconds");
 
     @MockBean private EdgeMqttControlService edgeMqttControlService;
@@ -260,7 +260,11 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(((Number) now.getParams().get("suspicious_motion_min_duration")).doubleValue(), sent.get("suspicious_motion_min_duration"));
         assertEquals(((Number) now.getParams().get("suspicious_motion_confirm_seconds")).doubleValue(), sent.get("suspicious_motion_confirm_seconds"));
         assertFalse(sent.containsKey("alert_target_seconds"), sent.toString());
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7, sent.size(), sent.toString());
+        // V180: 8 tham số nghi ngờ người nấp đi kèm từ system_configurations, không thuộc AI Profile
+        List<String> tailgatingKeys = sent.keySet().stream()
+                .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
+        assertEquals(8, tailgatingKeys.size(), sent.toString());
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7 + tailgatingKeys.size(), sent.size(), sent.toString());
 
         // GET /active (FM) kèm spec min / max; imgsz chỉ đọc lấy theo model
         JsonNode activeJson = json(call(get(BASE + "/active"), fm, null)).path("data");
@@ -323,9 +327,8 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(g1No - 1, ((Number) g1.get("based_on_version_no")).intValue());
         assertEquals("SUPERSEDED", jdbc.queryForObject("SELECT status FROM ai_profile_versions WHERE version_no = ?", String.class, g1No - 1));
 
-        assertEquals(17, jdbc.queryForObject("SELECT display_order FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED'", Integer.class));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED' "
-                + "AND updated_by IS NULL AND config_value <> 'true'", Integer.class));
+        // V178 xoá khoá toàn hệ thống AI_SUSPICIOUS_MOTION_ENABLED (V174/V176), chỉ còn công tắc theo camera
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED'", Integer.class));
         Map<String, Object> evidence = jdbc.queryForMap("SELECT data_type, min_value, max_value, config_group, display_order FROM system_configurations "
                 + "WHERE config_key = 'EVIDENCE_RETENTION_DAYS'");
         assertEquals("INTEGER", evidence.get("data_type"));

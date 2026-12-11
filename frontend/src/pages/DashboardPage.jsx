@@ -92,6 +92,7 @@ const ACCESS_RESULT_FILL = {
 	UNKNOWN_PERSON: "var(--theme-text-muted)",
 	PERSON_INTRUSION: "var(--theme-danger-text)",
 	SUSPICIOUS_MOVING_OBJECT: "var(--theme-warning)",
+	FACE_SPOOF: "var(--theme-danger)",
 };
 
 const ACCESS_RESULT_CODES = CANONICAL_ACCESS_RESULTS;

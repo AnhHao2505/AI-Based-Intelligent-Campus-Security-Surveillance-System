@@ -73,7 +73,6 @@ class TestUnknownKeysIgnored(unittest.TestCase):
             logger.debug("sentinel")
             check = validate_system_config({
                 "unknown_alert_cooldown": 20,
-                "suspicious_motion_enabled": True,
                 "night_allowed_access_sources": ["ACCESS_REQUEST"],
                 "after_hour_start": "22:00",
                 "after_hour_end": "06:00",

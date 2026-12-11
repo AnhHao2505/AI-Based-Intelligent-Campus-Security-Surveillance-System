@@ -68,10 +68,13 @@ const CONFIG_SUBGROUPS = {
 			keys: [
 				"AI_UNKNOWN_ALERT_COOLDOWN_SECONDS",
 				"AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS",
-				"AI_SUSPICIOUS_MOTION_ENABLED",
 				"AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS",
 				"INCIDENT_DEDUP_WINDOW_MINUTES",
 			],
+		},
+		{
+			title: "Nghi ngờ người nấp",
+			prefixes: ["AI_TAILGATING_", "SUSPICION_"],
 		},
 		{
 			title: "Ghi hình & Luồng xem",

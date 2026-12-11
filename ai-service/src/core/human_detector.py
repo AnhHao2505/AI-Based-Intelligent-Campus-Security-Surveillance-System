@@ -93,12 +93,12 @@ class HumanDetector:
     ):
         self.model_path = model_path
         self.conf_threshold = conf_threshold
-        self.analysis_fps = analysis_fps if analysis_fps is not None else getattr(settings, "ANALYSIS_MAX_FPS", 10.0)
+        self.analysis_fps = analysis_fps if analysis_fps is not None else settings.ANALYSIS_MAX_FPS
         self.tracker_config = get_tracker_config_path(self.analysis_fps)
         self.track_buffer = compute_track_buffer(self.analysis_fps)
         
         # Tự động phân bổ thiết bị suy luận (Multi-GPU CUDA round-robin / OpenVINO / MPS / CPU fallback)
-        cfg_device = getattr(settings, "AI_DEVICE", "auto")
+        cfg_device = settings.AI_DEVICE
         explicit_cpu = (
             (device is not None and str(device).strip().lower() == "cpu")
             or (device is None and str(cfg_device).strip().lower() == "cpu")
@@ -126,7 +126,7 @@ class HumanDetector:
         else:
             logger.info("ℹ️ [HumanDetector] Không phát hiện CUDA GPU, sử dụng CPU.")
 
-        self.half = bool(getattr(settings, "AI_HALF", False)) and supports_fp16_on_device(self.device)
+        self.half = bool(settings.AI_HALF) and supports_fp16_on_device(self.device)
         if self.half:
             logger.info("⚡ [HumanDetector] Kích hoạt chế độ suy luận nửa chính xác (FP16/half) cho YOLO trên GPU.")
         else:

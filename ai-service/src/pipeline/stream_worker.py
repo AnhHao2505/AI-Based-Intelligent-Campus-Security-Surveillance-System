@@ -50,7 +50,7 @@ def resolve_camera_rtsp_url(
     và gắn thông tin xác thực nội bộ icss-internal để MediaMTX không trả về 401.
     """
     stream_name = select_stream_path(camera_code, available_paths)
-    effective_base = base_rtsp_gateway or getattr(settings, "MEDIAMTX_RTSP_URL", "rtsp://localhost:8554")
+    effective_base = base_rtsp_gateway or settings.MEDIAMTX_RTSP_URL
     try:
         from ..security import build_internal_rtsp_url
         return build_internal_rtsp_url(effective_base, stream_name)
@@ -132,7 +132,7 @@ class CameraStreamWorker:
                 self.rtsp_url = build_internal_rtsp_url(base_part, clean_path)
             except Exception as e:
                 logger.warning(f"Không thể gắn internal RTSP secret cho [{self.camera_code}]: {e}")
-        self.analysis_max_fps = analysis_max_fps if analysis_max_fps is not None else getattr(settings, "ANALYSIS_MAX_FPS", 10.0)
+        self.analysis_max_fps = analysis_max_fps if analysis_max_fps is not None else settings.ANALYSIS_MAX_FPS
         self.pipeline = VideoPipeline(camera_code=self.camera_code, analysis_max_fps=self.analysis_max_fps)
         if not roi_geometry:
             roi_geometry = self._fetch_roi_geometry(self.camera_code)
@@ -146,7 +146,7 @@ class CameraStreamWorker:
         self.recorder = StreamRecorder(
             camera_code=self.camera_code,
             base_dir=settings.RECORDING_BASE_DIR,
-            segment_seconds=int(getattr(settings, "RECORDING_SEGMENT_SECONDS", 60))
+            segment_seconds=int(settings.RECORDING_SEGMENT_SECONDS)
         )
 
         self.is_running = False

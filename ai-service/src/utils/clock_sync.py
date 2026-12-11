@@ -145,8 +145,8 @@ def sync_clock_with_backend(timeout: float = 3.0) -> Optional[float]:
     Nếu Backend chưa có endpoint `/time` (404), fallback sang `/api/internal/ai/runtime-config`
     để lấy HTTP `Date` header.
     """
-    backend_url = getattr(settings, "BACKEND_API_URL", "http://localhost:8080").rstrip("/")
-    headers = {INTERNAL_SERVICE_KEY_HEADER: getattr(settings, "INTERNAL_SERVICE_KEY", "")}
+    backend_url = settings.BACKEND_API_URL.rstrip("/")
+    headers = {INTERNAL_SERVICE_KEY_HEADER: settings.INTERNAL_SERVICE_KEY}
     session = get_http_session()
 
     for path in ("/api/internal/ai/time", "/api/internal/ai/runtime-config"):

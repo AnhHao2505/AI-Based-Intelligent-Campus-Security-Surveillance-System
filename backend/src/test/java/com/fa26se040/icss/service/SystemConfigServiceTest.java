@@ -282,7 +282,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150 + G4 P1 + V174 + G1: getAiRuntimeConfigMap gửi 19 khoá (9 khoá cấu hình + 10 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1 + G1 + V178: getAiRuntimeConfigMap gửi 25 khoá (15 khoá cấu hình + 10 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
@@ -290,7 +290,7 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(19, map.size());
+        assertEquals(26, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
@@ -313,9 +313,19 @@ class SystemConfigServiceTest {
         assertEquals(30, map.get("unknown_alert_cooldown"));
         assertEquals(30, map.get("unauthorized_alert_cooldown"));
         assertEquals(30, map.get("suspicious_motion_cooldown"));
-        assertEquals(true, map.get("suspicious_motion_enabled"));
+        // V178: công tắc chuyển động lạ chuyển sang cài đặt theo camera, không còn trong payload hệ thống
+        assertFalse(map.containsKey("suspicious_motion_enabled"));
         assertEquals(0.5, map.get("recording_retention_hours"));
         assertEquals(0.0, map.get("incident_no_detection_timeout_seconds"));
+        // V180: 7 tham số nghi ngờ người nấp; SUSPICION_TTL_MINUTES / DEDUP_SECONDS chỉ Backend dùng
+        assertEquals(0.5, map.get("tailgating_occlusion_ratio"));
+        assertEquals(1.0, map.get("tailgating_min_duration_seconds"));
+        assertEquals(5, map.get("tailgating_min_frames"));
+        assertEquals(0.3, map.get("tailgating_edge_margin_ratio"));
+        assertEquals(2.0, map.get("tailgating_reappear_seconds"));
+        assertEquals(0.5, map.get("tailgating_reappear_radius_ratio"));
+        assertEquals(30, map.get("tailgating_cooldown_seconds"));
+        assertEquals(0.5, map.get("tailgating_gap_tolerance_seconds"));
     }
 
     @Test

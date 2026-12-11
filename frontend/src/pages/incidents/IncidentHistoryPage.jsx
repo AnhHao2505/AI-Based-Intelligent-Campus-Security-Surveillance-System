@@ -25,6 +25,7 @@ const INCIDENT_TYPE_OPTIONS = [
 	{ value: "UNKNOWN_PERSON", label: "Người lạ" },
 	{ value: "PERSON_INTRUSION", label: "Đột nhập ngoài giờ" },
 	{ value: "SUSPICIOUS_MOVING_OBJECT", label: "Vật thể bất thường" },
+	{ value: "FACE_SPOOF", label: "Giả mạo khuôn mặt" },
 ];
 
 const INCIDENT_STATUS_OPTIONS = [
