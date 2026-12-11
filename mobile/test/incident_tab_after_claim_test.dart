@@ -72,6 +72,7 @@ class FakeIncidentService extends IncidentService {
     required String resolutionCategory,
     String? resolutionNotes,
     String? evidenceImageUrl,
+    String? falseAlarmReason,
   }) async {
     final resolved = server[incidentId]!.copyWith(status: 'RESOLVED_VERIFIED');
     server[incidentId] = resolved;
