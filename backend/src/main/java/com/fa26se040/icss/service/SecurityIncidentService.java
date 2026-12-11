@@ -334,7 +334,7 @@ public class SecurityIncidentService {
 
         // G2 (E3): người lạ mới ở khu đang có sự cố vật thể CLAIMED, còn trong thời hạn INCIDENT_RESPONSE -> gắn vào
         // sự cố đó kèm ghi chú, không tạo sự cố mới, không điều phối thêm
-        if (attachStrangerToInspectingG2(normalizedEventType, area, camCode, locationName, detectedAt, imageUrl, eventDto)) {
+        if (attachStrangerToInspectingG2(normalizedEventType, area, camera, camCode, locationName, detectedAt, imageUrl, eventDto)) {
             return null;
         }
 
@@ -956,12 +956,14 @@ public class SecurityIncidentService {
 
     /**
      * G2 (E3): cảnh báo người lạ (UNKNOWN_PERSON) ở khu có sự cố SUSPICIOUS_MOVING_OBJECT đang CLAIMED, lúc phát hiện còn
-     * trong thời hạn quyền INCIDENT_RESPONSE của người giữ -> gắn vào sự cố đó ("Có thể là bảo vệ đang kiểm tra"), ghi
-     * nhật ký ra vào như luồng thường, đẩy cập nhật realtime sau commit. Không nối vào resolution_notes, không tạo sự cố
-     * mới, không gửi cảnh báo / lời mời / bản ghi leo thang. Trả true khi đã gắn.
+     * trong thời hạn quyền INCIDENT_RESPONSE của người giữ -> ghi incident_related_events (idempotent theo event_id),
+     * ghi nhật ký ra vào như luồng thường, đẩy cập nhật realtime sau commit ("Có thể là bảo vệ đang kiểm tra"). Không tạo
+     * sự cố mới, không gửi cảnh báo / lời mời / bản ghi leo thang. MQTT gửi lại cùng event_id: không ghi gì thêm.
+     * Trả true khi tin đã được gắn (kể cả lần gửi lại).
      */
-    private boolean attachStrangerToInspectingG2(String normalizedEventType, Area area, String camCode, String locationName,
-                                                 OffsetDateTime detectedAt, String imageUrl, IncidentEventDto eventDto) {
+    private boolean attachStrangerToInspectingG2(String normalizedEventType, Area area, Camera camera, String camCode,
+                                                 String locationName, OffsetDateTime detectedAt, String imageUrl,
+                                                 IncidentEventDto eventDto) {
         if (!"UNKNOWN_PERSON".equals(normalizedEventType) || area == null || incidentOnSiteServiceProvider == null) {
             return false;
         }
@@ -974,6 +976,12 @@ public class SecurityIncidentService {
             return false;
         }
         SecurityIncident target = inspecting.get();
+        if (!onSite.recordRelatedEvent(target.getId(), eventDto.getEventId(), camera != null ? camera.getId() : null,
+                detectedAt, imageUrl, normalizedEventType)) {
+            log.info("[G2] Bỏ qua cảnh báo người lạ trùng event_id [{}]: đã gắn vào sự cố [{}]", eventDto.getEventId(),
+                    target.getId());
+            return true;
+        }
 
         if (cameraAccessLogService != null) {
             try {
@@ -1009,6 +1017,16 @@ public class SecurityIncidentService {
         log.info("[G2] Gắn cảnh báo người lạ [{}] tại camera [{}] vào sự cố vật thể [{}] đang xử lý",
                 eventDto.getEventId(), camCode, target.getId());
         return true;
+    }
+
+    /** G2 (E3): sự kiện gắn vào sự cố vật thể; sự cố khác hoặc service chưa inject -> rỗng. */
+    private List<com.fa26se040.icss.dto.incident.IncidentRelatedEventResponse> relatedEventsOf(SecurityIncident incident) {
+        if (incident.getId() == null || !IncidentOnSiteService.isG2(incident.getEventType())
+                || incidentOnSiteServiceProvider == null) {
+            return List.of();
+        }
+        IncidentOnSiteService onSite = incidentOnSiteServiceProvider.getIfAvailable();
+        return onSite != null ? onSite.relatedEvents(incident.getId()) : List.of();
     }
 
     private void mergeIntoOpenIncident(SecurityIncident primary, OffsetDateTime detectedAt, String imageUrl, String repeatEventId) {
@@ -1601,6 +1619,7 @@ public class SecurityIncidentService {
                 .onSiteManualReason(i.getOnSiteManualReason())
                 .onSiteCrosscheck(i.getOnSiteCrosscheck())
                 .falseAlarmReason(i.getFalseAlarmReason())
+                .relatedEvents(relatedEventsOf(i))
                 .build();
     }
 

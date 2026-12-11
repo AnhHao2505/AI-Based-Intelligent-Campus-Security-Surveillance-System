@@ -3,6 +3,7 @@ package com.fa26se040.icss.service;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentOnSiteAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.incident.IncidentOnSiteResponse;
+import com.fa26se040.icss.dto.incident.IncidentRelatedEventResponse;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.SecurityIncident;
@@ -22,6 +23,7 @@ import com.fa26se040.icss.exception.IncidentOnSiteException;
 import com.fa26se040.icss.exception.ResourceNotFoundException;
 import com.fa26se040.icss.repository.CameraAccessLogRepository;
 import com.fa26se040.icss.repository.CameraRepository;
+import com.fa26se040.icss.repository.IncidentRelatedEventRepository;
 import com.fa26se040.icss.repository.SecurityIncidentRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -70,6 +72,7 @@ public class IncidentOnSiteService {
     private final MinioStorageService minioStorageService;
     private final AuditService auditService;
     private final PlatformTransactionManager transactionManager;
+    private final IncidentRelatedEventRepository relatedEventRepository;
 
     /** Sự cố đi theo luồng G2. */
     public static boolean isG2(String eventType) {
@@ -305,6 +308,30 @@ public class IncidentOnSiteService {
         return incidentRepository.findClaimedInAreaByEventType(areaId, G2_EVENT_TYPE).stream()
                 .filter(i -> !detectedAt.isBefore(i.getClaimedAt()) && detectedAt.isBefore(i.getClaimedAt().plusMinutes(minutes)))
                 .findFirst();
+    }
+
+    /**
+     * E3: ghi sự kiện gắn vào sự cố, idempotent theo event_id (ON CONFLICT DO NOTHING). Ảnh lưu object key trong bucket
+     * bằng chứng. Trả true khi vừa ghi; false khi event_id đã có (MQTT gửi lại).
+     */
+    @Transactional
+    public boolean recordRelatedEvent(UUID incidentId, String eventId, UUID cameraId, OffsetDateTime occurredAt,
+                                      String imageUrl, String eventType) {
+        String snapshotKey = imageUrl != null && !imageUrl.isBlank()
+                ? MinioStorageService.extractBucketObjectKey(imageUrl, minioStorageService.getEvidenceBucket())
+                : null;
+        String cleanEventId = eventId != null && !eventId.isBlank() ? eventId.trim() : null;
+        return relatedEventRepository.insertIgnoringDuplicateEventId(incidentId, cleanEventId, cameraId, occurredAt,
+                snapshotKey, eventType) == 1;
+    }
+
+    /** Danh sách sự kiện gắn vào sự cố cho DTO chi tiết, cũ trước. */
+    @Transactional(readOnly = true)
+    public List<IncidentRelatedEventResponse> relatedEvents(UUID incidentId) {
+        return relatedEventRepository.findByIncidentIdOrderByOccurredAtAsc(incidentId).stream()
+                .map(e -> new IncidentRelatedEventResponse(e.getId(), e.getEventId(), e.getEventType(), e.getCameraId(),
+                        e.getOccurredAt(), e.getSnapshotKey()))
+                .toList();
     }
 
     /** Đẩy realtime như các cập nhật sự cố khác (/topic/incidents/updates), chỉ sau commit. */

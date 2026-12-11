@@ -15,6 +15,9 @@
 --      ONSITE_ARRIVAL_DEADLINE_MINUTES  thời hạn bảo vệ phải đến nơi sau khi nhận sự cố
 --      ONSITE_CROSSCHECK_SECONDS        nửa cửa sổ đối chiếu camera quanh lúc xác nhận thủ công
 --   3. Cặp audit SECURITY_INCIDENT / CONFIRM_ON_SITE.
+--   4. incident_related_events (E3): cảnh báo người lạ mới ở khu đang có sự cố vật thể CLAIMED (trong thời hạn quyền
+--      INCIDENT_RESPONSE) được gắn vào sự cố đó thay vì tạo sự cố mới. event_id UNIQUE: MQTT gửi lại cùng tin chỉ có 1 dòng.
+--      snapshot_key: object key ảnh trong bucket bằng chứng (job dọn file mồ côi coi là có tham chiếu).
 -- ============================================================================
 ALTER TABLE security_incidents
     ADD COLUMN IF NOT EXISTS requires_on_site         BOOLEAN      NOT NULL DEFAULT false,
@@ -52,3 +55,18 @@ ON CONFLICT (config_key) DO NOTHING;
 INSERT INTO audit_event_types (target_type, action, module, description) VALUES
     ('SECURITY_INCIDENT', 'CONFIRM_ON_SITE', 'INCIDENT', 'Bảo vệ xác nhận đã đến nơi xử lý sự cố')
 ON CONFLICT (target_type, action) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS incident_related_events (
+    id           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    incident_id  UUID         NOT NULL REFERENCES security_incidents (id) ON DELETE CASCADE,
+    event_id     VARCHAR(100) NULL,
+    camera_id    UUID         NULL REFERENCES cameras (id) ON DELETE SET NULL,
+    occurred_at  TIMESTAMPTZ  NOT NULL,
+    snapshot_key VARCHAR(512) NULL,
+    event_type   VARCHAR(50)  NOT NULL,
+    created_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT uq_incident_related_events_event_id UNIQUE (event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_incident_related_events_incident
+    ON incident_related_events (incident_id, occurred_at);

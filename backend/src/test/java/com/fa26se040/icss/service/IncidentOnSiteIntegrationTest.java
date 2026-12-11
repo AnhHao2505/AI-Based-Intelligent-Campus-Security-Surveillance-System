@@ -37,6 +37,7 @@ import com.fa26se040.icss.repository.SecurityIncidentRepository;
 import com.fa26se040.icss.repository.UserRepository;
 import com.fa26se040.icss.security.JwtTokenProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -89,6 +90,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     private MinioStorageService minioStorageService;
 
     @Autowired private SecurityIncidentService incidentService;
+    @Autowired private com.fa26se040.icss.consumer.SecurityIncidentMqttConsumer mqttConsumer;
     @Autowired private AccessDecisionService accessDecisionService;
     @Autowired private IncidentOnSiteService onSiteService;
     @Autowired private CameraAccessLogRepository accessLogRepository;
@@ -346,13 +348,35 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ TC-G2-08
 
     @Test
-    @DisplayName("TC-G2-08: người lạ mới ở khu đang có sự cố vật thể CLAIMED, trong thời hạn INCIDENT_RESPONSE -> gắn vào sự cố đó (ghi chú, nhật ký, realtime), không tạo sự cố mới; quá thời hạn -> luồng cũ")
+    @DisplayName("TC-G2-08: người lạ mới ở khu đang có sự cố vật thể CLAIMED, trong thời hạn INCIDENT_RESPONSE -> gắn vào sự cố đó (incident_related_events, nhật ký, realtime), MQTT gửi lại chỉ 1 dòng, không tạo sự cố mới; quá thời hạn -> luồng cũ")
     void strangerWhileInspecting_attachedToG2() throws Exception {
         Camera camera = camera(AreaLevel.CONFIDENTIAL);
         User guard = guard("I");
         SecurityIncident g2 = claimedG2(camera, guard, false);
 
-        assertThat(incidentService.ingestIncident(event(camera, "STRANGER", "UNKNOWN_PERSON"))).isNull();
+        // MQTT gửi tin người lạ 2 lần (broker gửi lại khi mất PUBACK) -> chỉ 1 dòng incident_related_events
+        String strangerEventId = eventIdPrefix + "-STRANGER";
+        String imageUrl = "http://localhost:9000/" + EVIDENCE_BUCKET + "/2026-12-11/" + camera.getCameraCode()
+                + "/UNKNOWN_PERSON_Track7_101010.jpg";
+        MqttMessage message = new MqttMessage(objectMapper.writeValueAsString(Map.of(
+                "event_id", strangerEventId,
+                "camera_code", camera.getCameraCode(),
+                "event_type", "UNKNOWN_PERSON",
+                "image_url", imageUrl,
+                "details", "Kiểm thử G2 người lạ")).getBytes(StandardCharsets.UTF_8));
+        mqttConsumer.messageArrived("campus/alerts/incidents", message);
+        mqttConsumer.messageArrived("campus/alerts/incidents", message);
+
+        Map<String, Object> related = jdbc.queryForMap("SELECT incident_id, camera_id, snapshot_key, event_type, occurred_at "
+                + "FROM incident_related_events WHERE event_id = ?", strangerEventId);
+        assertThat(related.get("incident_id")).isEqualTo(g2.getId());
+        assertThat(related.get("camera_id")).isEqualTo(camera.getId());
+        assertThat(related.get("snapshot_key")).isEqualTo("2026-12-11/" + camera.getCameraCode() + "/UNKNOWN_PERSON_Track7_101010.jpg");
+        assertThat(related.get("event_type")).isEqualTo("UNKNOWN_PERSON");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM incident_related_events WHERE incident_id = ?", Integer.class,
+                g2.getId())).isEqualTo(1);
+        assertThat(detail(g2.getId()).getRelatedEvents()).singleElement()
+                .satisfies(e -> assertThat(e.eventId()).isEqualTo(strangerEventId));
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM security_incidents WHERE event_id = ?", Integer.class,
                 eventIdPrefix + "-STRANGER")).isZero();
@@ -360,9 +384,10 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 g2.getId());
         assertThat(notes).isEqualTo(ORIGINAL_NOTES);
         assertThat(dbStatus(g2.getId())).isEqualTo("CLAIMED");
+        // lần gửi lại không ghi thêm nhật ký, không đẩy realtime thêm
         assertThat(jdbc.queryForObject("SELECT count(*) FROM camera_access_logs WHERE camera_code = ? AND user_code = 'UNKNOWN'",
                 Integer.class, camera.getCameraCode())).isEqualTo(1);
-        verify(messagingTemplate).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
+        verify(messagingTemplate, org.mockito.Mockito.times(1)).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
                 && g2.getId().equals(m.get("incidentId")) && Boolean.TRUE.equals(m.get("strangerAttached"))));
 
         // quá thời hạn quyền INCIDENT_RESPONSE (nhận sự cố từ 3 giờ trước) -> tạo sự cố người lạ như cũ
