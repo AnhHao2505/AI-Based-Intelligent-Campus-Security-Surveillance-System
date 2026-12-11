@@ -290,13 +290,20 @@ class FrameVisualizer:
 
             # Nhãn ngắn: màu khung đã thể hiện trạng thái, chữ chỉ gồm mã track + tên + 1 từ khoá khi cần.
             id_prefix = f"#{p.track_id}"
+            obj_type = getattr(p, "object_type", "person")
             short_name = matched_name or (p.face_info.matched_code if is_identified else None)
             if short_name and len(short_name) > 18:
                 short_name = short_name[:17] + "."
             who = f"{id_prefix} {short_name}" if short_name else id_prefix
             if state == "NEUTRAL":
                 box_color = (180, 180, 180)  # Xám trung tính (ngoài ROI, chưa vào)
-                label = who
+                label = f"{id_prefix} ANIMAL" if obj_type == "animal" else who
+            elif state == "ANIMAL":
+                box_color = (0, 140, 255)  # Cam đậm: Động vật xâm nhập ROI
+                label = f"{id_prefix} ANIMAL_INTRUSION"
+            elif state == "DISGUISED":
+                box_color = (180, 0, 255)  # Tím đỏ: Nghi vấn người hoá trang / che mặt
+                label = f"{id_prefix} DISGUISED_PERSON"
             elif state == "VERIFYING":
                 box_color = (0, 165, 255)  # Vàng cam (vừa chạm ROI, đang quét mặt / chờ backend xét quyền)
                 label = f"{who} ..." if is_identified else f"{id_prefix} XAC THUC..."

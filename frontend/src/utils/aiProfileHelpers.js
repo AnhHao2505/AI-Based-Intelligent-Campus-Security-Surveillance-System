@@ -8,6 +8,9 @@ export const AI_PROFILE_ERROR = {
   NO_CHANGE: 'AI_PROFILE_NO_CHANGE',
   NO_ACTIVE: 'AI_PROFILE_NO_ACTIVE',
   VALIDATION_ERROR: 'VALIDATION_ERROR',
+  // G4 P2+P3: model chọn cho version (tạo version / rollback), data = { modelId: câu lỗi }
+  MODEL_NOT_USABLE: 'AI_MODEL_NOT_USABLE',
+  MODEL_RETIRED: 'AI_MODEL_RETIRED',
 };
 
 export const APPLY_STATUS = {
@@ -143,27 +146,40 @@ export function buildChangeRows(params, edited) {
     }));
 }
 
-/** Body POST /versions: chỉ các tham số đổi (khoá không gửi giữ giá trị của version ACTIVE). */
-export function buildCreatePayload({ baseVersionNo, params, edited, reason, password }) {
+/**
+ * Body POST /versions: chỉ các tham số đổi (khoá không gửi giữ giá trị của version ACTIVE).
+ * G4 P2+P3: đổi model thì gửi thêm modelId và classPolicies [{class_name, action}] (tên field của
+ * AiProfileCreateVersionRequest); không đổi model thì không gửi hai khoá này (backend chép của version ACTIVE).
+ */
+export function buildCreatePayload({ baseVersionNo, params, edited, reason, password, modelId = null, classPolicies = null }) {
   const changed = {};
   (params || []).forEach((p) => {
     if (isParamModified(p, edited[p.key])) changed[p.key] = toNumber(edited[p.key]);
   });
-  return { baseVersionNo, params: changed, password, reason };
+  const body = { baseVersionNo, params: changed, password, reason };
+  if (modelId) body.modelId = modelId;
+  if (Array.isArray(classPolicies)) body.classPolicies = classPolicies;
+  return body;
 }
 
 /**
  * Quy lỗi API AI Profile về một dạng để giao diện hiển thị đúng chỗ.
- * kind: 'conflict' (409) | 'password' | 'noChange' | 'validation' | 'noActive' | 'generic'.
+ * kind: 'conflict' (409) | 'password' | 'noChange' | 'validation' | 'noActive' | 'model' | 'generic'.
  * - validation: lỗi theo ô nằm ở err.data.data (apiClient gắn cả body vào err.data): khoá tham số → paramErrors,
  *   'reason' / 'password' → reasonError / passwordError, khoá khác → message chung.
+ * - model (AI_MODEL_NOT_USABLE / AI_MODEL_RETIRED, G4 P2+P3): modelError = data.modelId hoặc thông điệp backend.
+ * - validation có khoá 'modelId' → modelError; 'classPolicies.<lớp>' → classPolicyErrors[lớp];
+ *   'classPolicies[i]' → message chung.
  * - generic (gồm mã khoá do sai mật khẩu nhiều lần nếu backend thêm): hiện thông điệp backend nguyên văn.
  */
 export function mapAiProfileError(err, paramKeys = []) {
   const code = err?.code || err?.data?.code || err?.data?.errorCode || null;
   const status = err?.status ?? null;
   const backendMessage = typeof err?.message === 'string' && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
-  const base = { code, status, message: backendMessage, paramErrors: {}, reasonError: null, passwordError: null };
+  const base = {
+    code, status, message: backendMessage, paramErrors: {}, reasonError: null, passwordError: null,
+    modelError: null, classPolicyErrors: {},
+  };
 
   if (code === AI_PROFILE_ERROR.VERSION_CONFLICT || (status === 409 && !code)) {
     return { ...base, kind: 'conflict', message: VERSION_CONFLICT_MESSAGE };
@@ -177,6 +193,10 @@ export function mapAiProfileError(err, paramKeys = []) {
   if (code === AI_PROFILE_ERROR.NO_ACTIVE) {
     return { ...base, kind: 'noActive' };
   }
+  if (code === AI_PROFILE_ERROR.MODEL_NOT_USABLE || code === AI_PROFILE_ERROR.MODEL_RETIRED) {
+    const fields = err?.data?.data && typeof err.data.data === 'object' ? err.data.data : {};
+    return { ...base, kind: 'model', modelError: fields.modelId ? String(fields.modelId) : backendMessage };
+  }
   if (code === AI_PROFILE_ERROR.VALIDATION_ERROR) {
     const fields = err?.data?.data && typeof err.data.data === 'object' ? err.data.data : {};
     const known = new Set(paramKeys);
@@ -186,10 +206,14 @@ export function mapAiProfileError(err, paramKeys = []) {
       if (key === 'reason') result.reasonError = String(text);
       else if (key === 'password') result.passwordError = String(text);
       else if (known.has(key)) result.paramErrors[key] = String(text);
+      else if (key === 'modelId') result.modelError = String(text);
+      else if (key.startsWith('classPolicies.')) result.classPolicyErrors = { ...result.classPolicyErrors, [key.slice('classPolicies.'.length)]: String(text) };
       else otherMessages.push(String(text));
     });
+    const located = result.reasonError || result.passwordError || result.modelError
+      || Object.keys(result.paramErrors).length > 0 || Object.keys(result.classPolicyErrors).length > 0;
     if (otherMessages.length > 0) result.message = otherMessages.join('. ');
-    else if (result.reasonError || result.passwordError || Object.keys(result.paramErrors).length > 0) result.message = '';
+    else if (located) result.message = '';
     return result;
   }
   return { ...base, kind: 'generic' };
@@ -198,7 +222,7 @@ export function mapAiProfileError(err, paramKeys = []) {
 /**
  * Hiển thị một dòng của bảng trạng thái áp dụng.
  * @param {Object} cam CameraAiRuntimeStatusResponse
- * @param {{activeVersionNo: number|null, activatedAt: string|null, now?: number}} ctx
+ * @param {{activeVersionNo: number|null, applyTimeoutSeconds?: number}} ctx
  * @returns {{tone: 'success'|'warning'|'neutral'|'danger', label: string, detail: string|null}}
  */
 export function runtimeStatusView(cam, ctx = {}) {
@@ -207,12 +231,10 @@ export function runtimeStatusView(cam, ctx = {}) {
     case APPLY_STATUS.APPLIED:
       return { tone: 'success', label: `v${cam.runningProfileVersion ?? active}`, detail: null };
     case APPLY_STATUS.PENDING: {
-      const since = ctx.activatedAt ? new Date(ctx.activatedAt).getTime() : NaN;
-      const now = ctx.now ?? Date.now();
-      const seconds = Number.isNaN(since) ? null : Math.max(0, Math.floor((now - since) / 1000));
+      const seconds = ctx.applyTimeoutSeconds;
       return {
         tone: 'warning',
-        label: seconds === null ? `Đang chờ v${active}` : `Đang chờ v${active} (${seconds} s)`,
+        label: !Number.isFinite(seconds) ? `Đang chờ v${active}` : `Đang chờ v${active} (tối đa ${seconds} s)`,
         detail: null,
       };
     }
@@ -274,5 +296,5 @@ export function describeIncidentAiProfile(version) {
 
 /** Đường dẫn mở lịch sử version trong màn Cấu hình hệ thống (tab AI & Camera). */
 export function aiProfileVersionPath(versionNo) {
-  return `/admin/system-configurations?aiProfileVersion=${encodeURIComponent(versionNo)}`;
+  return `/admin/system-configurations?tab=ai-models&aiProfileVersion=${encodeURIComponent(versionNo)}`;
 }

@@ -295,6 +295,8 @@ public class SecurityIncidentService {
                 case "UNAUTHORIZED_PERSON" -> "Phát hiện đối tượng không có quyền truy cập tại " + locationName + ".";
                 case "UNKNOWN_PERSON" -> "Phát hiện người chưa đăng ký tại " + locationName + ".";
                 case "SUSPICIOUS_MOVING_OBJECT" -> "Phát hiện vật thể chuyển động bất thường tại " + locationName + ".";
+                case "ANIMAL_INTRUSION" -> "Phát hiện động vật xâm nhập vào " + locationName + ".";
+                case "DISGUISED_PERSON" -> "Phát hiện người nghi vấn hoá trang / che mặt tại " + locationName + ".";
                 case "FACE_SPOOF" -> "Phát hiện giả mạo khuôn mặt tại " + locationName + ".";
                 default -> "Phát hiện sự cố an ninh tại " + locationName + ".";
             };
@@ -1943,6 +1945,8 @@ public class SecurityIncidentService {
             case "UNAUTHORIZED", "UNAUTHORIZED_ACCESS", "ACCESS_OUT_OF_TIME", "OUT_OF_TIME", "UNAUTHORIZED_PERSON" -> "UNAUTHORIZED_PERSON";
             case "UNKNOWN", "UNKNOWN_IDENTITY", "UNKNOWN_PERSON" -> "UNKNOWN_PERSON";
             case "SUSPICIOUS_MOTION", "CAMOUFLAGE", "MOVING_OBJECT", "SUSPICIOUS_MOVING_OBJECT" -> "SUSPICIOUS_MOVING_OBJECT";
+            case "ANIMAL_INTRUSION", "ANIMAL_DETECTED", "ANIMAL" -> "ANIMAL_INTRUSION";
+            case "DISGUISED_PERSON", "MASKED_PERSON", "FACE_OCCLUDED" -> "DISGUISED_PERSON";
             case "FACE_SPOOF", "FACE_SPOOFING", "SPOOF" -> "FACE_SPOOF";
             case "AUTHORIZED_ACCESS", "AUTHORIZED_PERSON" -> "AUTHORIZED_PERSON";
             default -> rawEventType;
