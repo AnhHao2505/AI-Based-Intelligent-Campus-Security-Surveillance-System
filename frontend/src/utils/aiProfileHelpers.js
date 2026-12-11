@@ -222,7 +222,7 @@ export function mapAiProfileError(err, paramKeys = []) {
 /**
  * Hiển thị một dòng của bảng trạng thái áp dụng.
  * @param {Object} cam CameraAiRuntimeStatusResponse
- * @param {{activeVersionNo: number|null, activatedAt: string|null, now?: number}} ctx
+ * @param {{activeVersionNo: number|null, applyTimeoutSeconds?: number}} ctx
  * @returns {{tone: 'success'|'warning'|'neutral'|'danger', label: string, detail: string|null}}
  */
 export function runtimeStatusView(cam, ctx = {}) {
@@ -231,12 +231,10 @@ export function runtimeStatusView(cam, ctx = {}) {
     case APPLY_STATUS.APPLIED:
       return { tone: 'success', label: `v${cam.runningProfileVersion ?? active}`, detail: null };
     case APPLY_STATUS.PENDING: {
-      const since = ctx.activatedAt ? new Date(ctx.activatedAt).getTime() : NaN;
-      const now = ctx.now ?? Date.now();
-      const seconds = Number.isNaN(since) ? null : Math.max(0, Math.floor((now - since) / 1000));
+      const seconds = ctx.applyTimeoutSeconds;
       return {
         tone: 'warning',
-        label: seconds === null ? `Đang chờ v${active}` : `Đang chờ v${active} (${seconds} s)`,
+        label: !Number.isFinite(seconds) ? `Đang chờ v${active}` : `Đang chờ v${active} (tối đa ${seconds} s)`,
         detail: null,
       };
     }

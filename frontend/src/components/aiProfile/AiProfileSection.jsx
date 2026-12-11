@@ -13,7 +13,6 @@ import {
 } from "../../services/aiProfileService";
 import {
 	NO_CHANGE_MESSAGE,
-	APPLY_STATUS,
 	buildChangeRows,
 	buildCreatePayload,
 	canManageAiProfile,
@@ -67,7 +66,6 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 
 	const [runtime, setRuntime] = useState(null);
 	const [republishing, setRepublishing] = useState(false);
-	const [now, setNow] = useState(() => Date.now());
 
 	const [history, setHistory] = useState(null);
 	const [historyLoading, setHistoryLoading] = useState(false);
@@ -141,7 +139,6 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	const loadRuntime = useCallback(async () => {
 		try {
 			setRuntime(await getAiProfileRuntimeStatus());
-			setNow(Date.now());
 		} catch (err) {
 			console.error("Lỗi khi tải trạng thái áp dụng AI Profile:", err);
 		}
@@ -200,14 +197,6 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		startModelPolling((signal) => loadModels({ silent: true, signal }), modelPollLimit, controller.signal);
 		return () => controller.abort();
 	}, [pollModels, loadModels, modelPollLimit, pollGeneration]);
-
-	// Đếm giây "Đang chờ v7 (12 s)" mượt hơn chu kỳ 5 s, chỉ chạy khi còn camera PENDING.
-	const hasPending = (runtime?.cameras || []).some((c) => c.status === APPLY_STATUS.PENDING);
-	useEffect(() => {
-		if (!hasPending) return undefined;
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
-	}, [hasPending]);
 
 	const openDetail = useCallback(async (versionNo) => {
 		setDetail({ open: true, loading: true, data: null, error: null });
@@ -502,7 +491,6 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 				runtime={runtime}
 				canManage={canManage}
 				republishing={republishing}
-				now={now}
 				onRepublish={handleRepublish}
 			/>
 			)}

@@ -24,11 +24,10 @@ export function AiProfileRuntimeBanner({ runtime, onJump }) {
 }
 
 /** Bảng trạng thái áp dụng version ACTIVE trên từng camera (dữ liệu GET /runtime-status, tự làm mới ở component cha). */
-export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republishing = false, now, onRepublish }) {
+export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republishing = false, onRepublish }) {
 	const ctx = {
 		activeVersionNo: runtime?.activeVersionNo,
-		activatedAt: runtime?.activatedAt,
-		now,
+		applyTimeoutSeconds: runtime?.applyTimeoutSeconds,
 	};
 	const columns = [
 		{ key: "cameraCode", title: "Mã camera", isCode: true },
