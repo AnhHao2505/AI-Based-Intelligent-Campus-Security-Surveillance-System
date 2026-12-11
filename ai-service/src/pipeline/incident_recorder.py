@@ -73,11 +73,11 @@ class IncidentRecorder:
         self.event_type = event_type
         self.details = details or "Phát hiện sự cố an ninh"
         self.base_dir = os.path.abspath(
-            base_dir or getattr(settings, "EVIDENCE_BASE_DIR", r"C:\DATN\AI-Based-Intelligent-Campus-Security-Surveillance-System\evidence")
+            base_dir or settings.EVIDENCE_BASE_DIR
         )
         self.fps = fps
         self.frame_provider = frame_provider
-        self.max_duration_seconds = max_duration_seconds if max_duration_seconds is not None else float(getattr(settings, "INCIDENT_RECORDING_MAX_DURATION_SECONDS", 300.0))
+        self.max_duration_seconds = max_duration_seconds if max_duration_seconds is not None else float(settings.INCIDENT_RECORDING_MAX_DURATION_SECONDS)
 
         self.start_dt = _now_vn()
         self.start_ts = time.time()
@@ -220,7 +220,7 @@ class IncidentRecorder:
                 frame_to_write = self._draw_incident_overlay_on_real_frame(real_frame, elapsed, now_dt)
             elif last_real_frame is not None and last_real_frame.size > 0:
                 # Nếu không nhận được frame mới quá lâu (luồng camera bị ngắt hoặc StreamWorker đã dừng)
-                stale_limit = float(getattr(settings, "INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS", 5.0)) + 3.0
+                stale_limit = float(settings.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS) + 3.0
                 if now_ts - last_new_frame_ts > stale_limit:
                     logger.info(
                         f"⏹️ [IncidentRecorder] Camera [{self.camera_code}] không còn nhận được frame mới ({now_ts - last_new_frame_ts:.1f}s > {stale_limit:.1f}s). "
@@ -322,7 +322,7 @@ class IncidentRecorder:
                 norm_path = os.path.normpath(file_path)
                 filename = os.path.basename(norm_path)
                 obj_name = f"{camera_code}/{start_dt.strftime('%Y/%m/%d')}/{filename}"
-                bucket = getattr(settings, "MINIO_BUCKET_EVIDENCE", "security-evidence")
+                bucket = settings.MINIO_BUCKET_EVIDENCE
 
                 telemetry_payload = build_recording_completed_payload(
                     camera_code=camera_code,
@@ -356,7 +356,7 @@ class IncidentRecorder:
                     except Exception as ex:
                         logger.warning(f"Không thể xóa file tạm {file_path}: {ex}")
                 else:
-                    emergency_mb = getattr(settings, "EMERGENCY_DISK_FREE_MIN_MB", 500)
+                    emergency_mb = settings.EMERGENCY_DISK_FREE_MIN_MB
                     enforce_emergency_evidence_retention(self.base_dir, emergency_free_mb=emergency_mb)
             except Exception as e:
                 logger.error(f"❌ [IncidentRecorder MinIO Upload Task] Lỗi: {e}")

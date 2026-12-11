@@ -41,7 +41,7 @@ class FaceEmbedder:
         device_id: Optional[int] = None,
     ):
         self.embedding_dim = embedding_dim
-        self.model_path = model_path or getattr(settings, "MODEL_ARCFACE_PATH", "models/w600k_r50.onnx")
+        self.model_path = model_path or settings.MODEL_ARCFACE_PATH
         self.device_id = device_id
         self.session: Optional[any] = None
         self.input_name: Optional[str] = None
@@ -66,7 +66,7 @@ class FaceEmbedder:
 
         try:
             available_providers = ort.get_available_providers()
-            prefer_gpu = bool(getattr(settings, "AI_PREFER_GPU", True))
+            prefer_gpu = bool(settings.AI_PREFER_GPU)
             if prefer_gpu and not any(ep in available_providers for ep in HARDWARE_ORT_PROVIDERS):
                 self._warn_if_gpu_unused()
 
@@ -228,6 +228,44 @@ class FaceEmbedder:
         # 3. Fallback Heuristic DCT (Dự phòng trường hợp thiếu file model)
         return self._extract_fallback_dct(aligned)
 
+    def extract_embeddings_batch(
+        self,
+        items: List[Tuple[np.ndarray, Optional[Union[np.ndarray, List[Tuple[float, float]]]]]],
+    ) -> List[List[float]]:
+        """
+        Việc #2: trích vector cho NHIỀU khuôn mặt trong một lần chạy ArcFace (model w600k_r50 có chiều batch động).
+        items: [(ảnh, landmarks)] như extract_embedding. Không có session / lỗi -> từng mặt qua extract_embedding.
+        """
+        if not items:
+            return []
+        if self.session is None or len(items) == 1 or self.__dict__.get("_batch_unsupported"):
+            return [self.extract_embedding(img, landmarks=lm) for img, lm in items]
+        blobs, valid = [], []
+        for idx, (img, lm) in enumerate(items):
+            if img is None or img.size == 0:
+                continue
+            aligned = self.align_face(img, landmarks=lm)
+            rgb = cv2.cvtColor(aligned, cv2.COLOR_GRAY2RGB) if len(aligned.shape) == 2 else cv2.cvtColor(aligned, cv2.COLOR_BGR2RGB)
+            blobs.append(np.transpose((rgb.astype(np.float32) - 127.5) / 127.5, (2, 0, 1)))
+            valid.append(idx)
+        out: List[List[float]] = [[0.0] * self.embedding_dim for _ in items]
+        if not blobs:
+            return out
+        try:
+            preds = self.session.run([self.output_name], {self.input_name: np.stack(blobs, axis=0)})[0]
+        except Exception as e:
+            # Một số execution provider (vd DirectML với w600k_r50) không chạy được batch > 1: tắt hẳn chạy theo lô cho
+            # session này để không thử lại (và tốn thêm thời gian) ở mọi khung hình.
+            self._batch_unsupported = True
+            logger.warning(f"[FaceEmbedder] ArcFace không chạy được theo lô trên provider này, chuyển sang từng mặt: {e}")
+            return [self.extract_embedding(img, landmarks=lm) for img, lm in items]
+        for row, idx in enumerate(valid):
+            feat = np.asarray(preds[row]).flatten()
+            norm = np.linalg.norm(feat)
+            feat = feat / norm if norm > 1e-6 else np.zeros(self.embedding_dim, dtype=np.float32)
+            out[idx] = [round(float(x), 6) for x in feat[:self.embedding_dim]]
+        return out
+
     def _extract_fallback_dct(self, aligned: np.ndarray) -> List[float]:
         """Thuật toán dự phòng trích xuất DCT đa phân giải khi không có model ONNX"""
         gray = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY) if len(aligned.shape) == 3 else aligned
@@ -272,7 +310,7 @@ _shared_embedder_lock = threading.Lock()
 
 def _supports_multi_device_ort() -> bool:
     """Chỉ tách riêng phiên ArcFace theo device_id > 0 khi ONNX Runtime thực sự có provider hỗ trợ device_id (CUDA / DirectML)."""
-    if not ort or not bool(getattr(settings, "AI_PREFER_GPU", True)):
+    if not ort or not bool(settings.AI_PREFER_GPU):
         return False
     try:
         avail = set(ort.get_available_providers() or [])

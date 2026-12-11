@@ -67,14 +67,17 @@ def _load_arch():
 
 def _export(torch, net, sample, out_path: str) -> None:
     kwargs = dict(input_names=["input"], output_names=["logits"], opset_version=17)
+    # Chiều batch động: AI Service chấm nhiều khuôn mặt cùng khung hình trong một lần chạy (FaceLivenessChecker.check_many)
+    batch_axes = {"input": {0: "batch"}, "logits": {0: "batch"}}
     try:
-        torch.onnx.export(net, sample, out_path, dynamo=False, **kwargs)
+        torch.onnx.export(net, sample, out_path, dynamo=False, dynamic_axes=batch_axes, **kwargs)
     except TypeError:
         # torch cũ chưa có tham số dynamo
-        torch.onnx.export(net, sample, out_path, **kwargs)
+        torch.onnx.export(net, sample, out_path, dynamic_axes=batch_axes, **kwargs)
     except Exception as legacy_err:
         print(f"Exporter cũ lỗi ({legacy_err}), thử exporter dynamo (cần onnxscript)...")
-        torch.onnx.export(net, sample, out_path, dynamo=True, **kwargs)
+        batch = torch.export.Dim("batch", min=1, max=64)
+        torch.onnx.export(net, sample, out_path, dynamo=True, dynamic_shapes=({0: batch},), **kwargs)
 
 
 def main() -> int:

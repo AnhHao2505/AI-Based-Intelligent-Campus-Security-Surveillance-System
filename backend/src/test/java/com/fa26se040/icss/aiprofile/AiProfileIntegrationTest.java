@@ -84,7 +84,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     private static final List<String> LEGACY_PAYLOAD_KEYS = List.of(
             "face_match_threshold", "detection_confidence", "face_confidence", "after_hour_start", "after_hour_end",
             "night_allowed_access_sources", "unknown_alert_cooldown", "unauthorized_alert_cooldown",
-            "suspicious_motion_cooldown", "suspicious_motion_enabled", "recording_retention_hours",
+            "suspicious_motion_cooldown", "recording_retention_hours",
             "incident_no_detection_timeout_seconds");
 
     @MockBean private EdgeMqttControlService edgeMqttControlService;
@@ -323,9 +323,8 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(g1No - 1, ((Number) g1.get("based_on_version_no")).intValue());
         assertEquals("SUPERSEDED", jdbc.queryForObject("SELECT status FROM ai_profile_versions WHERE version_no = ?", String.class, g1No - 1));
 
-        assertEquals(17, jdbc.queryForObject("SELECT display_order FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED'", Integer.class));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED' "
-                + "AND updated_by IS NULL AND config_value <> 'true'", Integer.class));
+        // V178 xoá khoá toàn hệ thống AI_SUSPICIOUS_MOTION_ENABLED (V174/V176), chỉ còn công tắc theo camera
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED'", Integer.class));
         Map<String, Object> evidence = jdbc.queryForMap("SELECT data_type, min_value, max_value, config_group, display_order FROM system_configurations "
                 + "WHERE config_key = 'EVIDENCE_RETENTION_DAYS'");
         assertEquals("INTEGER", evidence.get("data_type"));

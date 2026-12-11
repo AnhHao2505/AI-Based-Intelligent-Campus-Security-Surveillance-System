@@ -353,6 +353,31 @@ public class CameraStreamLifecycleService {
         return count;
     }
 
+    /**
+     * V178: gửi lại cấu hình stream retained của MỘT camera (kèm cài đặt phát hiện mới) nếu người dùng đang bật stream.
+     * Stream đang tắt thì không gửi: lần bật stream sau, payload sẽ mang cài đặt mới.
+     *
+     * @return true nếu đã gửi
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public boolean republishStreamConfig(UUID cameraId) {
+        if (edgeMqttControlService == null || !edgeMqttControlService.isConnected()) {
+            return false;
+        }
+        Camera cam = cameraRepository.findById(cameraId).orElse(null);
+        if (cam == null || cam.getDeletedAt() != null || !cam.isStreamDesiredEnabled() || cam.getStreamConfiguration() == null) {
+            return false;
+        }
+        CameraStreamConfiguration cfg = cam.getStreamConfiguration();
+        String mainRtspUrl = cameraService.buildRtspUrl(cfg);
+        if (mainRtspUrl == null || mainRtspUrl.isBlank()) {
+            return false;
+        }
+        publishRetainedStreamConfig(cam, cameraService.buildSubRtspUrl(cfg), mainRtspUrl, true);
+        log.info("📡 [DetectionSettings] Đã gửi lại cấu hình camera [{}] kèm cài đặt phát hiện mới", cam.getCameraCode());
+        return true;
+    }
+
     /** Publish cấu hình stream retained qua MQTT, cùng URL (sub/main) và ROI dùng khi khởi động. */
     private void publishRetainedStreamConfig(Camera cam, String subRtspUrl, String mainRtspUrl, boolean enabled) {
         boolean hasSub = (subRtspUrl != null && !subRtspUrl.isBlank());

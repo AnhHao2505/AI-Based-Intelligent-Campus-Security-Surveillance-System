@@ -190,13 +190,13 @@ class FaceLivenessChecker:
         prefer_gpu: Optional[bool] = None,
         load_models: bool = True,
     ):
-        self.color_min_face_px = int(getattr(settings, "FACE_LIVENESS_COLOR_MIN_FACE_PX", 32))
-        self.scene_min_chroma = float(getattr(settings, "FACE_LIVENESS_SCENE_MIN_CHROMA", 4.0))
-        self.face_max_chroma = float(getattr(settings, "FACE_LIVENESS_GRAY_FACE_MAX_CHROMA", 6.0))
-        self.model_min_face_px = int(getattr(settings, "FACE_LIVENESS_MODEL_MIN_FACE_PX", 64))
-        self.model_threshold = float(getattr(settings, "FACE_LIVENESS_MODEL_THRESHOLD", 0.5))
+        self.color_min_face_px = int(settings.FACE_LIVENESS_COLOR_MIN_FACE_PX)
+        self.scene_min_chroma = float(settings.FACE_LIVENESS_SCENE_MIN_CHROMA)
+        self.face_max_chroma = float(settings.FACE_LIVENESS_GRAY_FACE_MAX_CHROMA)
+        self.model_min_face_px = int(settings.FACE_LIVENESS_MODEL_MIN_FACE_PX)
+        self.model_threshold = float(settings.FACE_LIVENESS_MODEL_THRESHOLD)
         self.device_id = device_id
-        self.prefer_gpu = bool(getattr(settings, "AI_PREFER_GPU", True)) if prefer_gpu is None else bool(prefer_gpu)
+        self.prefer_gpu = bool(settings.AI_PREFER_GPU) if prefer_gpu is None else bool(prefer_gpu)
         if model_paths is None:
             model_paths = [
                 (settings.MODEL_LIVENESS_V2_PATH, 2.7),
@@ -293,29 +293,83 @@ class FaceLivenessChecker:
             return None
         return total / len(self._models)
 
+    def model_live_scores(self, frame: np.ndarray, boxes: Sequence[Sequence[float]]) -> List[Optional[float]]:
+        """
+        Việc #2: điểm mặt thật cho NHIỀU khuôn mặt. Model có chiều batch động (export bằng
+        tools/export_minifasnet_onnx.py bản mới) -> một lần chạy mỗi model cho cả lô; model batch = 1 (bản export cũ)
+        -> chạy từng mặt như model_live_score.
+        """
+        if not boxes:
+            return []
+        if len(boxes) == 1 or not self._models or not all(self._session_batches(sess) for sess, _, _ in self._models):
+            return [self.model_live_score(frame, b) for b in boxes]
+        if frame is None or frame.size == 0:
+            return [None] * len(boxes)
+        src_h, src_w = frame.shape[:2]
+        totals = np.zeros(len(boxes), dtype=np.float64)
+        try:
+            for sess, input_name, scale in self._models:
+                patches = []
+                for b in boxes:
+                    x1, y1, x2, y2 = [float(v) for v in b[:4]]
+                    lx, ly, rx, ry = silent_face_crop_box(src_w, src_h, (x1, y1, x2 - x1 + 1, y2 - y1 + 1), scale)
+                    patch = frame[ly:ry + 1, lx:rx + 1]
+                    if patch.size == 0:
+                        return [self.model_live_score(frame, bb) for bb in boxes]
+                    patches.append(cv2.resize(patch, (80, 80)).astype(np.float32).transpose(2, 0, 1))
+                logits = np.asarray(sess.run(None, {input_name: np.stack(patches, axis=0)})[0], dtype=np.float32)
+                probs = _softmax(logits.reshape(len(boxes), -1))
+                totals += probs[:, 1] if probs.shape[1] > 1 else 0.0
+        except Exception as e:
+            logger.debug(f"[FaceLiveness] MiniFASNet theo lô lỗi ({e}), chạy từng mặt")
+            return [self.model_live_score(frame, b) for b in boxes]
+        return [float(t / len(self._models)) for t in totals]
+
+    @staticmethod
+    def _session_batches(sess) -> bool:
+        """Session ONNX nhận batch > 1 (chiều 0 của input không cố định = 1)."""
+        try:
+            dim0 = sess.get_inputs()[0].shape[0]
+        except Exception:
+            return False
+        return not (isinstance(dim0, int) and dim0 == 1)
+
     # ------------------------------------------------------------------ tổng hợp
     def check(self, frame: np.ndarray, bbox_xyxy: Sequence[float],
               landmarks: Optional[Sequence[Sequence[float]]] = None) -> LivenessResult:
-        t0 = time.perf_counter()
-        is_gray, face_c, scene_c = self.check_color(frame, bbox_xyxy, landmarks)
-        if is_gray:
-            return LivenessResult(VERDICT_SPOOF, REASON_GRAYSCALE_PRINT, face_c, scene_c, None,
-                                  (time.perf_counter() - t0) * 1000.0)
+        return self.check_many(frame, [(bbox_xyxy, landmarks)])[0]
 
-        x1, y1, x2, y2 = [float(v) for v in bbox_xyxy[:4]]
-        if not self._models:
-            verdict, reason, score = VERDICT_UNKNOWN, REASON_NO_MODEL, None
-        elif min(x2 - x1, y2 - y1) < self.model_min_face_px:
-            verdict, reason, score = VERDICT_UNKNOWN, REASON_FACE_TOO_SMALL, None
-        else:
-            score = self.model_live_score(frame, bbox_xyxy)
+    def check_many(self, frame: np.ndarray,
+                   items: Sequence[Tuple[Sequence[float], Optional[Sequence[Sequence[float]]]]]) -> List[LivenessResult]:
+        """Kết luận cho nhiều khuôn mặt cùng khung hình: lớp màu từng mặt, MiniFASNet theo lô cho các mặt đủ lớn."""
+        t0 = time.perf_counter()
+        results: List[Optional[LivenessResult]] = [None] * len(items)
+        pending: List[Tuple[int, Sequence[float], Optional[float], Optional[float]]] = []
+        for idx, (bbox_xyxy, landmarks) in enumerate(items):
+            is_gray, face_c, scene_c = self.check_color(frame, bbox_xyxy, landmarks)
+            if is_gray:
+                results[idx] = LivenessResult(VERDICT_SPOOF, REASON_GRAYSCALE_PRINT, face_c, scene_c, None, 0.0)
+                continue
+            x1, y1, x2, y2 = [float(v) for v in bbox_xyxy[:4]]
+            if not self._models:
+                results[idx] = LivenessResult(VERDICT_UNKNOWN, REASON_NO_MODEL, face_c, scene_c, None, 0.0)
+            elif min(x2 - x1, y2 - y1) < self.model_min_face_px:
+                results[idx] = LivenessResult(VERDICT_UNKNOWN, REASON_FACE_TOO_SMALL, face_c, scene_c, None, 0.0)
+            else:
+                pending.append((idx, bbox_xyxy, face_c, scene_c))
+        scores = self.model_live_scores(frame, [p[1] for p in pending]) if pending else []
+        for (idx, _, face_c, scene_c), score in zip(pending, scores):
             if score is None:
                 verdict, reason = VERDICT_UNKNOWN, REASON_NO_MODEL
             elif score < self.model_threshold:
                 verdict, reason = VERDICT_SPOOF, REASON_MODEL_SPOOF
             else:
                 verdict, reason = VERDICT_LIVE, REASON_MODEL_LIVE
-        return LivenessResult(verdict, reason, face_c, scene_c, score, (time.perf_counter() - t0) * 1000.0)
+            results[idx] = LivenessResult(verdict, reason, face_c, scene_c, score, 0.0)
+        per_face_ms = (time.perf_counter() - t0) * 1000.0 / max(1, len(items))
+        for r in results:
+            r.elapsed_ms = per_face_ms
+        return results  # type: ignore[return-value]
 
     def warmup(self) -> None:
         if not self._models:
@@ -326,7 +380,7 @@ class FaceLivenessChecker:
 
 def create_face_liveness_checker(device_id: Optional[int] = None) -> Optional[FaceLivenessChecker]:
     """Tạo checker theo FACE_LIVENESS_MODE; mode off -> None (không nạp model)."""
-    if normalize_liveness_mode(getattr(settings, "FACE_LIVENESS_MODE", LIVENESS_MODE_OFF)) == LIVENESS_MODE_OFF:
+    if normalize_liveness_mode(settings.FACE_LIVENESS_MODE) == LIVENESS_MODE_OFF:
         return None
     try:
         return FaceLivenessChecker(device_id=device_id)

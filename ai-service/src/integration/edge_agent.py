@@ -140,7 +140,7 @@ class EdgeMqttAgent:
 
     def collect_edge_status(self, status: str = "ONLINE") -> Dict[str, Any]:
         """Thu thập trạng thái sức khỏe và danh sách camera của thiết bị biên."""
-        edge_id = getattr(settings, "MQTT_CLIENT_ID", "campus-security-ai-service")
+        edge_id = settings.MQTT_CLIENT_ID
         cameras = []
         with self._lock:
             now_ts = time.time()
@@ -190,7 +190,7 @@ class EdgeMqttAgent:
         return snapshot
 
     def _heartbeat_loop(self):
-        interval = float(getattr(settings, "EDGE_HEARTBEAT_SECONDS", 30.0))
+        interval = float(settings.EDGE_HEARTBEAT_SECONDS)
         poll_step = min(3.0, max(0.5, interval))
         last_sent_ts = 0.0
         last_snapshot: Dict[str, bool] = {}
@@ -251,8 +251,8 @@ class EdgeMqttAgent:
     # ------------------------------------------------------------------
 
     def _sync_local_mediamtx_path(self, camera_code: str, rtsp_source_url: str) -> str:
-        api_base = getattr(settings, "MEDIAMTX_API_URL", "http://localhost:9997").rstrip("/")
-        rtsp_base = getattr(settings, "MEDIAMTX_RTSP_URL", "rtsp://localhost:8554").rstrip("/")
+        api_base = settings.MEDIAMTX_API_URL.rstrip("/")
+        rtsp_base = settings.MEDIAMTX_RTSP_URL.rstrip("/")
         path_name = _format_mediamtx_path(camera_code)
         if not api_base or not path_name:
             return rtsp_source_url
@@ -275,7 +275,7 @@ class EdgeMqttAgent:
             return rtsp_source_url
 
     def _delete_local_mediamtx_path(self, camera_code: str):
-        api_base = getattr(settings, "MEDIAMTX_API_URL", "http://localhost:9997").rstrip("/")
+        api_base = settings.MEDIAMTX_API_URL.rstrip("/")
         path_name = _format_mediamtx_path(camera_code)
         if not api_base or not path_name:
             return
@@ -301,6 +301,7 @@ class EdgeMqttAgent:
 
         if not camera_code:
             return
+        detection = self._remember_detection(camera_code, data.get("detection"))
 
         worker_to_stop = None
         should_stop_stream = False
@@ -366,9 +367,30 @@ class EdgeMqttAgent:
             if roi_geometry and isinstance(roi_geometry, dict) and hasattr(worker, "update_roi"):
                 worker.update_roi(polygons=roi_geometry.get("polygons", []))
 
+        self._apply_detection(worker, camera_code, detection)
         if not started:
             return
         logger.info(f"✅ [EdgeAgent] Đã kích hoạt CameraStreamWorker [{camera_code}] -> {mask_rtsp_url(effective_rtsp)}")
+
+    def _remember_detection(self, camera_code: str, raw: Any):
+        """V178: đọc và ghi nhận cài đặt phát hiện của camera (mục detection). Không có mục -> dùng bản đã nhận trước đó."""
+        from ..pipeline.detection_settings import parse_detection_settings
+        parsed, errors = parse_detection_settings(raw)
+        for err in errors:
+            logger.warning(f"⚠️ [EdgeAgent] [{camera_code}] {err}")
+        store = self.__dict__.setdefault("_detection_by_camera", {})
+        if parsed is not None:
+            store[camera_code] = parsed
+        return store.get(camera_code)
+
+    def _apply_detection(self, worker: Any, camera_code: str, detection: Any) -> None:
+        pipeline = getattr(worker, "pipeline", None)
+        if detection is None or pipeline is None or not hasattr(pipeline, "apply_detection_settings"):
+            return
+        try:
+            pipeline.apply_detection_settings(detection)
+        except Exception as e:
+            logger.warning(f"⚠️ [EdgeAgent] Không áp được cài đặt phát hiện cho camera [{camera_code}]: {e}")
 
     def remember_roi(self, camera_code: Optional[str], polygons: Optional[List[Any]]):
         """
@@ -478,7 +500,7 @@ class EdgeMqttAgent:
     def _handle_cloud_relay(self, data: Dict[str, Any]):
         camera_code = str(data.get("camera_code") or "").strip().upper()
         active = bool(data.get("active", False))
-        cloud_rtsp_base = getattr(settings, "CLOUD_MEDIAMTX_RTSP_URL", "").strip().rstrip("/")
+        cloud_rtsp_base = settings.CLOUD_MEDIAMTX_RTSP_URL.strip().rstrip("/")
         if not camera_code:
             return
 
@@ -493,7 +515,7 @@ class EdgeMqttAgent:
 
             path_name = _format_mediamtx_path(camera_code)
             local_rtsp = build_internal_rtsp_url(
-                getattr(settings, 'MEDIAMTX_RTSP_URL', 'rtsp://localhost:8554'),
+                settings.MEDIAMTX_RTSP_URL,
                 path_name,
             )
             cloud_target = build_internal_rtsp_url(cloud_rtsp_base, path_name)
@@ -674,7 +696,7 @@ class EdgeMqttAgent:
         }
 
     def _rpc_extract_face_embedding(self, corr_id: str, payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
-        bucket = str(payload.get("bucket") or getattr(settings, "MINIO_BUCKET_FACES", "face-profiles"))
+        bucket = str(payload.get("bucket") or settings.MINIO_BUCKET_FACES)
         object_key = str(payload.get("object_key") or "").strip()
         code = str(payload.get("code") or "")
 
@@ -727,11 +749,11 @@ class EdgeMqttAgent:
                 "latencyMs": int((time.time() - t0) * 1000),
             }
 
-        reg_max_dim = getattr(detector, "registration_max_dim", getattr(settings, "FACE_REGISTRATION_MAX_DIM", 640))
+        reg_max_dim = getattr(detector, "registration_max_dim", settings.FACE_REGISTRATION_MAX_DIM)
         # Cùng cách đếm với POST /api/v1/faces/process-registration (mặt chính ở reg_max_dim + lượt đếm mặt phụ nhỏ)
         from ..core.face_detector import detect_registration_faces, ERR_NO_FACE_DETECTED
         faces, face_count = detect_registration_faces(
-            detector, img, reg_max_dim, getattr(settings, "FACE_REGISTRATION_COUNT_MAX_DIM", 0)
+            detector, img, reg_max_dim, settings.FACE_REGISTRATION_COUNT_MAX_DIM
         )
         if not faces:
             return {

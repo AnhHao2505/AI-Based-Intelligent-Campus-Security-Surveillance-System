@@ -251,10 +251,10 @@ def test_enforce_drops_spoof_frames_and_locks_track(*_mocks):
     for t in (0.0, 0.1, 0.2):
         pipeline.process_frame(FRAME, current_time=t)
     assert _code(pipeline) is None
-    assert pipeline._track_liveness[1]["flagged"] is True
+    assert pipeline._tracks[1].liveness["flagged"] is True
     assert pipeline.face_liveness.check.call_count == 2
-    assert pipeline._track_identify_stats[1]["drop_spoof"] == 3
-    assert pipeline._track_identify_stats[1]["drop_low_score"] == 0
+    assert pipeline._tracks[1].stats["drop_spoof"] == 3
+    assert pipeline._tracks[1].stats["drop_low_score"] == 0
 
 
 @_with_patches
@@ -275,7 +275,7 @@ def test_enforce_single_spoof_frame_does_not_lock_track(*_mocks):
     assert _code(pipeline) is None
     pipeline.process_frame(FRAME, current_time=0.1)
     assert _code(pipeline) == "USER_GA"
-    assert pipeline._track_liveness[1]["flagged"] is False
+    assert pipeline._tracks[1].liveness["flagged"] is False
 
 
 @_with_patches
@@ -284,8 +284,8 @@ def test_enforce_spoof_frames_must_be_consecutive(*_mocks):
     pipeline = _make_pipeline("enforce", [VERDICT_SPOOF, VERDICT_LIVE] * 4)
     for i in range(8):
         pipeline.process_frame(FRAME, current_time=i * 0.1)
-    assert pipeline._track_liveness[1]["flagged"] is False
-    assert pipeline._track_liveness[1]["spoof"] <= 1
+    assert pipeline._tracks[1].liveness["flagged"] is False
+    assert pipeline._tracks[1].liveness["spoof"] <= 1
     assert _code(pipeline) == "USER_GA"
 
 
@@ -315,11 +315,11 @@ def test_liveness_not_run_when_face_does_not_match(*_mocks):
 def test_liveness_state_is_cleaned_when_track_disappears(*_mocks):
     pipeline = _make_pipeline("enforce", [VERDICT_SPOOF])
     pipeline.process_frame(FRAME, current_time=0.0)
-    assert 1 in pipeline._track_liveness
+    assert pipeline._tracks[1].liveness is not None
     pipeline.human_detector.detect_and_track.return_value = []
     for t in (1.0, 5.0, 10.0, 20.0):
         pipeline.process_frame(FRAME, current_time=t)
-    assert 1 not in pipeline._track_liveness
+    assert 1 not in pipeline._tracks
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +403,7 @@ def test_small_face_waits_for_verification_then_live_grants_identity(*_mocks):
     person = pipeline.analysis_engine.active_tracks[1]
     assert _code(pipeline) is None
     assert person.liveness_pending_since == 0.0 and person.liveness_pending_code == "USER_GA"
-    assert pipeline._track_identify_stats[1]["drop_liveness_pending"] == 1
+    assert pipeline._tracks[1].stats["drop_liveness_pending"] == 1
 
     pipeline.process_frame(FRAME, current_time=3.0)  # sau thời gian đệm nhưng còn trong giờ chờ
     person = pipeline.analysis_engine.active_tracks[1]

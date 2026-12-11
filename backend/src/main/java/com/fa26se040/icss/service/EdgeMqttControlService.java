@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -58,6 +59,10 @@ public class EdgeMqttControlService {
     private final String internalServiceKey;
     private final ConcurrentHashMap<String, CompletableFuture<EdgeRpcReplyDto>> pendingRequests = new ConcurrentHashMap<>();
     private final SecureRandom secureRandom = new SecureRandom();
+
+    /** V178: cài đặt phát hiện theo camera, gắn vào payload cấu hình camera (lấy lười để tránh vòng phụ thuộc). */
+    @Autowired(required = false)
+    private ObjectProvider<CameraDetectionSettingsService> detectionSettingsProvider;
 
     private volatile MqttClient mqttClient;
 
@@ -185,8 +190,26 @@ public class EdgeMqttControlService {
         if (roiGeometry != null) {
             body.put("roi_geometry", roiGeometry);
         }
+        Map<String, Object> detection = detectionPayload(normCode);
+        if (detection != null) {
+            body.put("detection", detection);
+        }
         body.put("updated_at", OffsetDateTime.now().toString());
         publishInternal(TOPIC_CONFIG_CAMERAS_PREFIX + normCode, body, true);
+    }
+
+    private Map<String, Object> detectionPayload(String cameraCode) {
+        CameraDetectionSettingsService svc = detectionSettingsProvider != null ? detectionSettingsProvider.getIfAvailable() : null;
+        if (svc == null) {
+            return null;
+        }
+        try {
+            return svc.edgePayload(cameraCode);
+        } catch (Exception e) {
+            // Không có mục detection -> edge giữ cài đặt đang dùng / mặc định; không chặn việc gửi cấu hình stream
+            log.warn("⚠️ [Cloud-Edge] Không đọc được cài đặt phát hiện của camera [{}]: {}", cameraCode, e.getMessage());
+            return null;
+        }
     }
 
     public void publishRoiConfig(String cameraCode, Map<String, Object> roiPayload) {

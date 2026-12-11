@@ -98,7 +98,7 @@ class FaceMatcher:
     @property
     def access_cache_ttl(self) -> float:
         """Đọc động từ settings tại thời điểm truy cập để thay đổi cấu hình runtime có hiệu lực ngay"""
-        return float(getattr(settings, "ACCESS_DECISION_CACHE_TTL", 30.0))
+        return float(settings.ACCESS_DECISION_CACHE_TTL)
 
     @access_cache_ttl.setter
     def access_cache_ttl(self, val: float):
@@ -168,11 +168,32 @@ class FaceMatcher:
             return None
         return self.camera_area_map.get(camera_code.strip().upper())
 
+    def set_camera_public(self, camera_code: str, is_public: Optional[bool]) -> None:
+        """
+        V178: cờ khu công cộng do Backend gửi kèm cài đặt phát hiện của camera (detection.area_public).
+        Ưu tiên hơn danh sách đọc từ DB (edge thường không kết nối được DB). None -> bỏ, quay về danh sách DB.
+        """
+        if not camera_code:
+            return
+        code = camera_code.strip().upper()
+        overrides = self.__dict__.setdefault("_camera_public_override", {})
+        if is_public is None:
+            overrides.pop(code, None)
+        else:
+            overrides[code] = bool(is_public)
+
     def is_camera_public(self, camera_code: str) -> bool:
-        """Kiểm tra camera có thuộc khu vực Cấp 1 (Công cộng - PUBLIC) hay không"""
+        """
+        Camera thuộc khu công cộng (cấp 1). Chỉ dùng cho phân quyền: Backend không phản hồi thì cho qua; người đã nhận
+        diện trong khu công cộng ban ngày là hợp lệ. AI chạy lúc nào / cảnh báo gì do cài đặt phát hiện quyết định.
+        """
         if not camera_code:
             return False
-        return camera_code.strip().upper() in self.public_camera_codes
+        code = camera_code.strip().upper()
+        overrides = self.__dict__.get("_camera_public_override") or {}
+        if code in overrides:
+            return overrides[code]
+        return code in self.public_camera_codes
 
     def match_face(
         self,
@@ -194,6 +215,40 @@ class FaceMatcher:
         # Trích xuất vector 512 chiều từ ảnh mặt camera qua ArcFace ONNX (kèm 5 điểm mốc căn chỉnh)
         t0 = time.perf_counter()
         vec_list = self.embedder.extract_embedding(face_crop, landmarks=landmarks)
+        return self._match_vector(vec_list, threshold, t0)
+
+    def match_faces_batch(
+        self,
+        items: List[Tuple[np.ndarray, Optional[List[Tuple[float, float]]]]],
+        threshold: Optional[float] = None,
+    ) -> List[Tuple[Optional[Tuple], float, float]]:
+        """
+        Việc #2: khớp NHIỀU khuôn mặt, ArcFace chạy một lần cho cả lô. Trả [(kết quả như match_face, best_score, ms)]
+        theo đúng thứ tự items; ms là thời gian cả lô chia đều cho từng mặt.
+        """
+        if not items:
+            return []
+        if threshold is None:
+            threshold = settings.FACE_MATCH_THRESHOLD
+        t0 = time.perf_counter()
+        batch_fn = getattr(self.embedder, "extract_embeddings_batch", None)
+        if callable(batch_fn):
+            vectors = batch_fn(list(items))
+        else:
+            vectors = [self.embedder.extract_embedding(img, landmarks=lm) for img, lm in items]
+        embed_ms = (time.perf_counter() - t0) * 1000.0 / len(items)
+        results = []
+        for (img, _), vec in zip(items, vectors):
+            if img is None or img.size == 0:
+                results.append((None, 0.0, 0.0))
+                continue
+            t1 = time.perf_counter()
+            match = self._match_vector(vec, threshold, t1)
+            results.append((match, float(self.last_best_score), embed_ms + float(self.last_match_ms or 0.0)))
+        return results
+
+    def _match_vector(self, vec_list, threshold: float, t0: float):
+        """So vector camera (chưa chuẩn hoá) với cache khuôn mặt; cập nhật last_best_score / last_match_ms."""
         cam_vec = np.array(vec_list, dtype=np.float32)
         norm = np.linalg.norm(cam_vec)
         if norm < 1e-6:
@@ -336,7 +391,7 @@ class FaceMatcher:
                         return AccessCheckResult(allowed, reason, area_name, source, deny_reason, expires_at=cached_expires_at, starts_at=cached_starts_at)
 
         # 2. Gọi API Backend Spring Boot (có retry 1 lần khi timeout/lỗi mạng)
-        backend_url = getattr(settings, "BACKEND_API_URL", "http://localhost:8080")
+        backend_url = settings.BACKEND_API_URL
         endpoint = f"{backend_url.rstrip('/')}/api/access-control/check-entry"
         headers = {INTERNAL_SERVICE_KEY_HEADER: settings.INTERNAL_SERVICE_KEY}
         payload = {
@@ -351,9 +406,9 @@ class FaceMatcher:
             payload["durationSeconds"] = round(duration_seconds, 1)
 
         # M3: Đọc timeout và TTL từ settings tại thời điểm gọi, cập nhật lúc chạy có hiệu lực ngay
-        timeout = float(getattr(settings, "ACCESS_CHECK_TIMEOUT_SECONDS", 1.5))
-        decision_ttl = float(getattr(settings, "ACCESS_DECISION_CACHE_TTL", 30.0))
-        deny_ttl = float(getattr(settings, "ACCESS_DENY_CACHE_TTL", 5.0))
+        timeout = float(settings.ACCESS_CHECK_TIMEOUT_SECONDS)
+        decision_ttl = float(settings.ACCESS_DECISION_CACHE_TTL)
+        deny_ttl = float(settings.ACCESS_DENY_CACHE_TTL)
 
         from ..utils.http_client import get_http_session
         last_error = None
@@ -438,7 +493,7 @@ class FaceMatcher:
                 c_source = entry[4] if len(entry) >= 5 else None
                 c_deny_reason = entry[5] if len(entry) >= 6 else None
                 stale_elapsed = now - c_expire_at
-                max_stale = getattr(settings, "ACCESS_STALE_MAX_SECONDS", 600.0)
+                max_stale = settings.ACCESS_STALE_MAX_SECONDS
                 max_stale_allowed = settings.ACCESS_STALE_ALLOWED_MAX_SECONDS
 
                 can_use_stale = False

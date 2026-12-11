@@ -42,8 +42,8 @@ from .utils.system_threads import configure_system_threads
 from .pipeline.model_warmup import warmup_pipeline_models
 
 setup_ai_logging(
-    level=getattr(settings, "AI_LOG_LEVEL", "INFO"),
-    use_colors=getattr(settings, "AI_LOG_TERMINAL_COLORS", True)
+    level=settings.AI_LOG_LEVEL,
+    use_colors=settings.AI_LOG_TERMINAL_COLORS
 )
 configure_system_threads()
 models_warmed_up: bool = False
@@ -112,7 +112,7 @@ def resolve_default_camera_code() -> str:
     3. Truy vấn trực tiếp bảng cameras trong PostgreSQL (nếu khả dụng).
     4. Fallback trung tính 'CAM-DEFAULT' (không hardcode 'CAM-001').
     """
-    configured = (getattr(settings, "DEFAULT_CAMERA_CODE", None) or "").strip().upper()
+    configured = (settings.DEFAULT_CAMERA_CODE or "").strip().upper()
     if configured:
         return configured
 
@@ -139,7 +139,7 @@ async def sync_ai_config_from_backend(max_retries: int = 10, retry_delay: float 
     Tự động kéo cấu hình an ninh và runtime mới nhất từ Backend CSDL khi khởi động.
     Tránh lệch ngưỡng giữa AI service và Database khi restart hoặc demo sau khi bật máy.
     """
-    backend_url = getattr(settings, "BACKEND_API_URL", "http://localhost:8080").rstrip("/")
+    backend_url = settings.BACKEND_API_URL.rstrip("/")
     endpoint = f"{backend_url}/api/internal/ai/runtime-config"
     for attempt in range(1, max_retries + 1):
         try:
@@ -243,8 +243,8 @@ _retry_upload_thread: Optional[threading.Thread] = None
 _retry_upload_stop_event = threading.Event()
 
 def _retry_upload_worker():
-    interval = getattr(settings, "RETRY_UPLOAD_INTERVAL_SECONDS", 30.0)
-    max_batch = getattr(settings, "RETRY_UPLOAD_MAX_BATCH_FILES", 5)
+    interval = settings.RETRY_UPLOAD_INTERVAL_SECONDS
+    max_batch = settings.RETRY_UPLOAD_MAX_BATCH_FILES
     logger.info(f"🔄 [Retry Uploader] Background worker started (interval={interval}s, batch={max_batch})")
     while not _retry_upload_stop_event.is_set():
         try:
@@ -269,7 +269,7 @@ async def sync_online_cameras_worker():
     cho mọi camera đang ONLINE mà chưa có worker chạy (kể cả khi restart service).
     """
     await asyncio.sleep(2.0)
-    api_base = getattr(settings, "MEDIAMTX_API_URL", "http://localhost:9997").rstrip("/")
+    api_base = settings.MEDIAMTX_API_URL.rstrip("/")
     while True:
         try:
             import requests
@@ -545,8 +545,6 @@ class AIRuntimeConfigRequest(BaseModel):
     unauthorized_alert_cooldown: Optional[float] = None
     suspicious_motion_cooldown: Optional[float] = None
     suspicious_motion_min_duration: Optional[float] = None
-    # V174: bật/tắt cảnh báo chuyển động lạ
-    suspicious_motion_enabled: Optional[bool] = None
     # V126: thời hạn lưu trữ video ghi hình (giờ)
     recording_retention_hours: Optional[float] = None
     # V127 (origin/main): thời gian giữ thêm trước khi chốt cảnh báo người lạ (giây)
@@ -721,10 +719,10 @@ async def process_face_registration(
 
     try:
         detector = default_pipeline.face_detector if default_pipeline else face_detector
-        reg_max_dim = getattr(detector, "registration_max_dim", getattr(settings, "FACE_REGISTRATION_MAX_DIM", 640))
+        reg_max_dim = getattr(detector, "registration_max_dim", settings.FACE_REGISTRATION_MAX_DIM)
         # Mặt chính ở reg_max_dim như trước; thêm lượt đếm mặt phụ nhỏ ở FACE_REGISTRATION_COUNT_MAX_DIM (chỉ luồng này)
         faces, face_count = detect_registration_faces(
-            detector, img, reg_max_dim, getattr(settings, "FACE_REGISTRATION_COUNT_MAX_DIM", 0)
+            detector, img, reg_max_dim, settings.FACE_REGISTRATION_COUNT_MAX_DIM
         )
 
         if not faces:
