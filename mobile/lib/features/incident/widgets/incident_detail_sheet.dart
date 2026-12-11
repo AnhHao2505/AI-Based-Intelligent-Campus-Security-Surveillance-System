@@ -1,27 +1,42 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import '../models/incident_action_errors.dart';
 import '../models/incident_model.dart';
+import '../models/incident_on_site.dart';
 import '../models/incident_resolution_rules.dart';
 import '../providers/incident_provider.dart';
+import '../services/incident_camera.dart';
+import '../services/incident_service.dart';
+import 'incident_on_site_details.dart';
+import 'incident_reason_dialog.dart';
 import '../../../core/widgets/authorized_network_image.dart';
 
 class IncidentDetailSheet extends StatefulWidget {
   final IncidentModel incident;
   final VoidCallback onResolved;
+  final VoidCallback? onReleased;
   final VoidCallback? onCancelNavigation;
+  final String? guardId;
 
   const IncidentDetailSheet({
     super.key,
     required this.incident,
     required this.onResolved,
+    this.onReleased,
     this.onCancelNavigation,
+    this.guardId,
   });
 
   static void show({
     required BuildContext context,
     required IncidentModel incident,
     required VoidCallback onResolved,
+    VoidCallback? onReleased,
     VoidCallback? onCancelNavigation,
+    String? guardId,
   }) {
     showModalBottomSheet(
       context: context,
@@ -30,7 +45,9 @@ class IncidentDetailSheet extends StatefulWidget {
       builder: (ctx) => IncidentDetailSheet(
         incident: incident,
         onResolved: onResolved,
+        onReleased: onReleased,
         onCancelNavigation: onCancelNavigation,
+        guardId: guardId,
       ),
     );
   }
@@ -40,7 +57,210 @@ class IncidentDetailSheet extends StatefulWidget {
 }
 
 class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
-  bool _isExpanded = false;
+  late bool _isExpanded = widget.incident.isSuspiciousMovingObject;
+  bool _isConfirmingOnSite = false;
+  bool _isUploadingPhoto = false;
+  bool _isChoosingFalseAlarm = false;
+  bool _isReleasing = false;
+  String? _actionError;
+  late IncidentModel _incident = widget.incident;
+  StreamSubscription<Map<String, dynamic>?>? _g2Subscription;
+  int _detailRevision = 0;
+  int _ownershipRevision = 0;
+  bool _refreshingDetail = false;
+  bool _refreshAgain = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_incident.isSuspiciousMovingObject) return;
+    final provider = context.read<IncidentProvider>();
+    _g2Subscription = provider.g2DetailUpdates.listen(_handleDetailUpdate);
+    if (!_incident.isResolved) unawaited(_refreshDetail(provider.incidentService));
+  }
+
+  void _handleDetailUpdate(Map<String, dynamic>? update) {
+    if (update != null) {
+      final id = (update['incidentId'] ?? update['id'])?.toString();
+      if (id != _incident.id) return;
+      final status = update['status']?.toString();
+      final arrival = update['onSiteAt'] != null && !update.containsKey('claimedById');
+      final hasClaimChange = update.containsKey('claimedById');
+      final resolved = status?.startsWith('RESOLVED') ?? false;
+      if (!arrival && !hasClaimChange && !resolved && update['strangerAttached'] != true) return;
+
+      if ((!arrival || (_incident.isClaimed && _incident.claimedById == update['onSiteById']?.toString())) &&
+          (arrival || hasClaimChange || resolved)) {
+        _applyDetailSnapshot(IncidentModel.fromJson({
+          ..._incident.toJson(),
+          ...update,
+          if (status == 'NEW') 'onSiteManualImageKey': null,
+        }));
+      }
+    }
+    _detailRevision++;
+    unawaited(_refreshDetail(context.read<IncidentProvider>().incidentService));
+  }
+
+  Future<void> _refreshDetail(IncidentService service) async {
+    if (_refreshingDetail) {
+      _refreshAgain = true;
+      return;
+    }
+    _refreshingDetail = true;
+    try {
+      do {
+        _refreshAgain = false;
+        final revision = _detailRevision;
+        try {
+          final incident = _incident;
+          final candidates = incident.isResolved
+              ? await service.getIncidents(status: incident.status)
+              : await service.getActiveIncidents();
+          if (!mounted || revision != _detailRevision) continue;
+
+          var latest = candidates.where((candidate) => candidate.id == incident.id).firstOrNull;
+          if (latest == null && !incident.isResolved && !incident.isNew) {
+            // Sự cố có thể đã được kết luận lúc mất kết nối.
+            final history = await service.getIncidents(building: incident.building);
+            if (!mounted || revision != _detailRevision) continue;
+            latest = history.where((candidate) => candidate.id == incident.id).firstOrNull;
+          }
+          if (latest != null) _applyDetailSnapshot(latest);
+        } catch (_) {
+          // Giữ dữ liệu hiện có khi mất mạng; STOMP sẽ yêu cầu thử lại lúc kết nối lại.
+        }
+      } while (mounted && _refreshAgain);
+    } finally {
+      _refreshingDetail = false;
+    }
+  }
+
+  void _applyDetailSnapshot(IncidentModel latest) {
+    if (_incident.status != latest.status ||
+        _incident.claimedById != latest.claimedById) {
+      _ownershipRevision++;
+    }
+    setState(() {
+      _incident = latest;
+      if (_submitError == arrivalRequiredMessage && !latest.needsOnSite) {
+        _submitError = null;
+      }
+    });
+  }
+
+  bool get _canResolve => _incident.isHeldBy(widget.guardId);
+
+  bool get _canRelease => _incident.isSuspiciousMovingObject && _canResolve;
+
+  Future<void> _releaseIncident() async {
+    if (!_canRelease || _isReleasing) return;
+    final provider = context.read<IncidentProvider>();
+    final route = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _isReleasing = true;
+      _actionError = null;
+    });
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Trả lại sự cố?'),
+          content: const Text('Sự cố sẽ chuyển về chờ tiếp nhận để điều phối lại.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Huỷ'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Trả lại'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || !_canRelease) return;
+      final released = await provider.releaseIncident(_incident.id);
+      if (!mounted) return;
+      if (released == null) {
+        setState(() => _actionError = provider.errorMessage);
+        _handleDetailUpdate(null);
+        return;
+      }
+      _detailRevision++;
+      _applyDetailSnapshot(released);
+      widget.onReleased?.call();
+      if (route is PopupRoute && route.isCurrent) navigator.pop();
+      messenger.showSnackBar(const SnackBar(content: Text('Đã trả lại sự cố để điều phối lại.')));
+    } finally {
+      if (mounted) setState(() => _isReleasing = false);
+    }
+  }
+
+  Future<void> _confirmOnSite() async {
+    if (_isConfirmingOnSite || !_incident.canConfirmOnSite(widget.guardId)) return;
+    final provider = context.read<IncidentProvider>();
+    setState(() {
+      _isConfirmingOnSite = true;
+      _actionError = null;
+    });
+
+    try {
+      final photo = await captureIncidentPhoto();
+      if (!mounted || photo == null || !_incident.canConfirmOnSite(widget.guardId)) return;
+      final selection = await askIncidentReason(
+        context,
+        title: 'Xác nhận đến nơi',
+        reasons: onSiteManualReasonLabels,
+        action: 'Gửi xác nhận',
+      );
+      if (!mounted || selection == null || !_incident.canConfirmOnSite(widget.guardId)) return;
+      final incidentId = _incident.id;
+      final ownershipRevision = _ownershipRevision;
+      setState(() => _isUploadingPhoto = true);
+      final response = await provider.incidentService.confirmOnSite(
+        incidentId,
+        photo: photo,
+        reason: selection.reason,
+      );
+      if (!mounted || !_canResolve || ownershipRevision != _ownershipRevision) return;
+      if (response.incidentId != incidentId || !response.imageStored) {
+        setState(() => _actionError = 'Không lưu được ảnh xác nhận. Vui lòng thử lại.');
+        return;
+      }
+      _detailRevision++;
+      _applyDetailSnapshot(IncidentModel.fromJson({
+        ..._incident.toJson(),
+        ...response.arrivalFields,
+        'onSiteByName': _incident.onSiteByName ?? _incident.claimedByName,
+      }));
+      provider.recordOnSiteSnapshot(_incident);
+    } on DioException catch (error) {
+      if (mounted) {
+        setState(() => _actionError = onSiteActionError(error));
+        if (error.response?.statusCode == 403 ||
+            incidentErrorCode(error) == 'INCIDENT_ONSITE_ALREADY_RECORDED') {
+          _handleDetailUpdate(null);
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _actionError = _isUploadingPhoto
+            ? 'Không thể gửi xác nhận đến nơi. Vui lòng thử lại.'
+            : 'Không chụp được ảnh. Hãy kiểm tra quyền camera và thử lại.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isConfirmingOnSite = false;
+          _isUploadingPhoto = false;
+        });
+      }
+    }
+  }
+
   String _outcome = IncidentResolutionRules.outcomeVerified;
   // null = chưa chọn biện pháp (bị đặt lại khi đổi kết quả), chưa gửi được
   String? _category = 'REMINDED_DISPERSED';
@@ -50,6 +270,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
 
   @override
   void dispose() {
+    unawaited(_g2Subscription?.cancel());
     _notesController.dispose();
     super.dispose();
   }
@@ -67,20 +288,44 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
     });
   }
 
-  void _submitResolution(BuildContext context) async {
-    final category = _category;
-    if (category == null) return;
+  Future<void> _dismissAsFalseAlarm() async {
+    if (!_canResolve || _incident.needsOnSite || _isChoosingFalseAlarm) return;
+    setState(() => _isChoosingFalseAlarm = true);
+    final selection = await askIncidentReason(
+      context,
+      title: 'Bạn có chắc đây là báo động giả?',
+      message: 'Vui lòng xem lại vật thể bất thường này nếu cần. Nếu chắc chắn, nhấn Bỏ qua.',
+      reasons: falseAlarmReasonLabels,
+      action: 'Bỏ qua',
+      includeNotes: true,
+    );
+    if (!mounted) return;
+    setState(() => _isChoosingFalseAlarm = false);
+    if (selection == null) return;
+    await _submitResolution(context, falseAlarmReason: selection.reason, notes: selection.notes);
+  }
+
+  Future<void> _submitResolution(
+    BuildContext context, {
+    String? falseAlarmReason,
+    String? notes,
+  }) async {
+    final isFalseAlarm = falseAlarmReason != null;
+    final category = isFalseAlarm ? IncidentResolutionRules.categoryFalseAlarm : _category;
+    if (category == null || !_canResolve || _incident.needsOnSite || _isConfirmingOnSite) return;
     final provider = context.read<IncidentProvider>();
+    if (provider.isResolveLoading) return;
+    final resolutionNotes = (notes ?? _notesController.text).trim();
     final messenger = ScaffoldMessenger.of(context);
     final route = ModalRoute.of(context);
     final navigator = Navigator.of(context);
     setState(() => _submitError = null);
     final success = await provider.resolveIncident(
-      outcome: _outcome,
+      incidentId: _incident.id,
+      outcome: isFalseAlarm ? IncidentResolutionRules.outcomeDismissed : _outcome,
       resolutionCategory: category,
-      resolutionNotes: _notesController.text.trim().isNotEmpty
-          ? _notesController.text.trim()
-          : null,
+      resolutionNotes: resolutionNotes.isEmpty ? null : resolutionNotes,
+      falseAlarmReason: falseAlarmReason,
     );
 
     if (!mounted) return;
@@ -97,8 +342,8 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
         ),
       );
     } else if (provider.errorMessage != null) {
-      // Thông điệp lấy nguyên từ body lỗi backend (ApiClient.formatError -> message)
       setState(() => _submitError = provider.errorMessage);
+      if (provider.errorMessage == arrivalRequiredMessage) _handleDetailUpdate(null);
     }
   }
 
@@ -106,6 +351,9 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
   Widget build(BuildContext context) {
     final provider = context.watch<IncidentProvider>();
     // Dropdown chỉ hiện biện pháp hợp lệ với kết quả đang chọn
+    final resolutionLocked = _incident.needsOnSite && _canResolve;
+    final actionInProgress = _isConfirmingOnSite || _isChoosingFalseAlarm || _isReleasing || provider.isResolveLoading;
+    final resolutionUnavailable = resolutionLocked || actionInProgress;
     final allowedCategories = IncidentResolutionRules.allowedCategories(
       _outcome,
     );
@@ -167,7 +415,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.incident.eventTypeDisplay,
+                          _incident.eventTypeDisplay,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 15,
@@ -175,14 +423,14 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                           ),
                         ),
                         Text(
-                          widget.incident.isCorridor
+                          _incident.isCorridor
                               ? [
-                                  widget.incident.displayLocationName,
-                                  if (widget.incident.displayBuildingFloor !=
+                                  _incident.displayLocationName,
+                                  if (_incident.displayBuildingFloor !=
                                       null)
-                                    widget.incident.displayBuildingFloor!,
+                                    _incident.displayBuildingFloor!,
                                 ].join(' • ')
-                              : '${widget.incident.cameraCode} • ${widget.incident.displayLocationName}',
+                              : '${_incident.cameraCode} • ${_incident.displayLocationName}',
                           style: const TextStyle(
                             color: Colors.white70,
                             fontSize: 13,
@@ -191,25 +439,26 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: Icon(
-                      _isExpanded
-                          ? Icons.keyboard_arrow_down
-                          : Icons.keyboard_arrow_up,
-                      color: Colors.white70,
+                  if (_canResolve)
+                    IconButton(
+                      icon: Icon(
+                        _isExpanded
+                            ? Icons.keyboard_arrow_down
+                            : Icons.keyboard_arrow_up,
+                        color: Colors.white70,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _isExpanded = !_isExpanded;
+                        });
+                      },
                     ),
-                    onPressed: () {
-                      setState(() {
-                        _isExpanded = !_isExpanded;
-                      });
-                    },
-                  ),
                 ],
               ),
 
               // Evidence Snapshot Card (Ảnh chụp bằng chứng quả tang từ AI)
-              if (widget.incident.imageUrl != null &&
-                  widget.incident.imageUrl!.trim().isNotEmpty) ...[
+              if (_incident.imageUrl != null &&
+                  _incident.imageUrl!.trim().isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Container(
                   decoration: BoxDecoration(
@@ -255,7 +504,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                           width: double.infinity,
                           height: 160,
                           child: AuthorizedNetworkImage(
-                            imageUrl: widget.incident.imageUrl,
+                            imageUrl: _incident.imageUrl,
                             width: double.infinity,
                             height: 160,
                             fit: BoxFit.contain,
@@ -269,8 +518,30 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                 ),
               ],
 
+              IncidentOnSiteDetails(incident: _incident),
+              if (_incident.canConfirmOnSite(widget.guardId) || _isUploadingPhoto)
+                FilledButton.icon(
+                  onPressed: actionInProgress ? null : _confirmOnSite,
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: Text(_isUploadingPhoto ? 'Đang gửi ảnh...' : 'Tôi đã đến nơi'),
+                ),
+              if (_canRelease || _isReleasing)
+                OutlinedButton.icon(
+                  onPressed: actionInProgress ? null : _releaseIncident,
+                  icon: const Icon(Icons.undo),
+                  label: Text(_isReleasing ? 'Đang trả lại...' : 'Trả lại sự cố'),
+                ),
+              if (_actionError case final message?)
+                Text(message, style: const TextStyle(color: Color(0xFFFCA5A5))),
+
+              if (resolutionLocked)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(arrivalRequiredMessage, style: TextStyle(color: Color(0xFFFCD34D))),
+                ),
+
               // Expanded Resolution Form
-              if (_isExpanded) ...[
+              if (_isExpanded && _canResolve) ...[
                 const Divider(color: Color(0xFF334155), height: 20),
                 const Align(
                   alignment: Alignment.centerLeft,
@@ -291,10 +562,10 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                   children: [
                     Expanded(
                       child: ChoiceChip(
-                        label: const Center(
+                        label: Center(
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Text('Có sự cố (Xác thực)'),
+                            child: Text(_incident.isSuspiciousMovingObject ? 'Xác nhận' : 'Có sự cố (Xác thực)'),
                           ),
                         ),
                         selected: _outcome == 'VERIFIED',
@@ -312,7 +583,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
-                        onSelected: (val) {
+                        onSelected: resolutionUnavailable ? null : (val) {
                           if (val) {
                             _selectOutcome(
                               IncidentResolutionRules.outcomeVerified,
@@ -324,10 +595,10 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: ChoiceChip(
-                        label: const Center(
+                        label: Center(
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Text('Báo động giả / Nhầm'),
+                            child: Text(_incident.isSuspiciousMovingObject ? 'Bác bỏ' : 'Báo động giả / Nhầm'),
                           ),
                         ),
                         selected: _outcome == 'DISMISSED',
@@ -345,8 +616,11 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
-                        onSelected: (val) {
-                          if (val) {
+                        onSelected: resolutionUnavailable ? null : (val) {
+                          if (!val) return;
+                          if (_incident.isSuspiciousMovingObject) {
+                            _dismissAsFalseAlarm();
+                          } else {
                             _selectOutcome(
                               IncidentResolutionRules.outcomeDismissed,
                               presetCategory:
@@ -407,7 +681,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                       ),
                     );
                   }).toList(),
-                  onChanged: (val) {
+                  onChanged: resolutionUnavailable ? null : (val) {
                     if (val != null) {
                       setState(() {
                         _category = val;
@@ -421,6 +695,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                 // Notes input
                 TextField(
                   controller: _notesController,
+                  enabled: !resolutionUnavailable,
                   maxLines: 2,
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                   cursorColor: const Color(0xFF38BDF8),
@@ -483,7 +758,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
               // Actions Row
               Row(
                 children: [
-                  if (!_isExpanded)
+                  if (_canResolve && !_isExpanded)
                     Expanded(
                       child: OutlinedButton(
                         onPressed: () {
@@ -506,7 +781,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                         ),
                       ),
                     ),
-                  if (_isExpanded) ...[
+                  if (_canResolve && _isExpanded) ...[
                     Expanded(
                       flex: 2,
                       child: OutlinedButton(
@@ -535,7 +810,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                       flex: 3,
                       child: ElevatedButton.icon(
                         onPressed:
-                            provider.isResolveLoading || _category == null
+                            resolutionUnavailable || _category == null
                             ? null
                             : () => _submitResolution(context),
                         icon: provider.isResolveLoading
