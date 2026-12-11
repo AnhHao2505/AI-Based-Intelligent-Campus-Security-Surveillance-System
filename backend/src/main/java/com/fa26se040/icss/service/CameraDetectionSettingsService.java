@@ -77,6 +77,7 @@ public class CameraDetectionSettingsService {
                 .unauthorizedAlertEnabled(true)
                 .intrusionAlertEnabled(true)
                 .suspiciousMotionEnabled(true)
+                .tailgatingAlertEnabled(false)
                 .livenessMode(LivenessMode.ENFORCE)
                 .build();
     }
@@ -107,6 +108,9 @@ public class CameraDetectionSettingsService {
         s.setUnauthorizedAlertEnabled(req.unauthorizedAlertEnabled());
         s.setIntrusionAlertEnabled(req.intrusionAlertEnabled());
         s.setSuspiciousMotionEnabled(req.suspiciousMotionEnabled());
+        if (req.tailgatingAlertEnabled() != null) {
+            s.setTailgatingAlertEnabled(req.tailgatingAlertEnabled());
+        }
         s.setLivenessMode(req.livenessMode());
         s.setUpdatedAt(OffsetDateTime.now());
         User actor = currentUser();
@@ -152,6 +156,7 @@ public class CameraDetectionSettingsService {
         m.put("unauthorized_alert_enabled", s.isUnauthorizedAlertEnabled());
         m.put("intrusion_alert_enabled", s.isIntrusionAlertEnabled());
         m.put("suspicious_motion_enabled", s.isSuspiciousMotionEnabled());
+        m.put("tailgating_alert_enabled", s.isTailgatingAlertEnabled());
         m.put("liveness_mode", s.getLivenessMode().name().toLowerCase());
         m.put("area_public", isPublicCamera(camera));
         return m;
@@ -195,6 +200,7 @@ public class CameraDetectionSettingsService {
                 s.isUnauthorizedAlertEnabled(),
                 s.isIntrusionAlertEnabled(),
                 s.isSuspiciousMotionEnabled(),
+                s.isTailgatingAlertEnabled(),
                 s.getLivenessMode(),
                 saved,
                 systemConfigService.getString(ConfigKey.AI_AFTER_HOUR_START),

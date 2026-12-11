@@ -260,7 +260,11 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(((Number) now.getParams().get("suspicious_motion_min_duration")).doubleValue(), sent.get("suspicious_motion_min_duration"));
         assertEquals(((Number) now.getParams().get("suspicious_motion_confirm_seconds")).doubleValue(), sent.get("suspicious_motion_confirm_seconds"));
         assertFalse(sent.containsKey("alert_target_seconds"), sent.toString());
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7, sent.size(), sent.toString());
+        // V180: 7 tham số nghi ngờ người nấp đi kèm từ system_configurations, không thuộc AI Profile
+        List<String> tailgatingKeys = sent.keySet().stream()
+                .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
+        assertEquals(7, tailgatingKeys.size(), sent.toString());
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7 + tailgatingKeys.size(), sent.size(), sent.toString());
 
         // GET /active (FM) kèm spec min / max; imgsz chỉ đọc lấy theo model
         JsonNode activeJson = json(call(get(BASE + "/active"), fm, null)).path("data");

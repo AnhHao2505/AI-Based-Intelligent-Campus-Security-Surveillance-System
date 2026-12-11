@@ -19,6 +19,7 @@ public record CameraDetectionSettingsResponse(
         boolean unauthorizedAlertEnabled,
         boolean intrusionAlertEnabled,
         boolean suspiciousMotionEnabled,
+        boolean tailgatingAlertEnabled,
         LivenessMode livenessMode,
         boolean saved,
         String nightStart,

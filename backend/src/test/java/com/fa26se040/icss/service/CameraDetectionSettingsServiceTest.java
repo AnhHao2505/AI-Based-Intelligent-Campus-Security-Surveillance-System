@@ -94,13 +94,31 @@ class CameraDetectionSettingsServiceTest {
     void updateSavesAndRepublishes() {
         Camera cam = camera(CameraType.PUBLIC_AREA, AreaLevel.PUBLIC);
         CameraDetectionSettingsResponse res = service.update(cam.getId(), new CameraDetectionSettingsRequest(
-                true, true, false, true, true, false, LivenessMode.ENFORCE));
+                true, true, false, true, true, false, LivenessMode.ENFORCE, true));
         assertTrue(res.saved());
         assertTrue(res.dayEnabled());
         assertFalse(res.unknownAlertEnabled());
         assertFalse(res.suspiciousMotionEnabled());
+        assertTrue(res.tailgatingAlertEnabled());
         assertEquals(LivenessMode.ENFORCE, res.livenessMode());
         verify(lifecycle).republishStreamConfig(cam.getId());
+    }
+
+    @Test
+    @DisplayName("V180: nghi ngờ người nấp mặc định tắt; client cũ không gửi trường này thì giữ giá trị đang lưu")
+    void tailgatingSwitchDefaultsOffAndIsKeptWhenOmitted() {
+        Camera cam = camera(CameraType.RESTRICTED_AREA, AreaLevel.CONFIDENTIAL);
+        assertFalse(service.get(cam.getId()).tailgatingAlertEnabled());
+        assertEquals(false, service.edgePayload("CAM-T1").get("tailgating_alert_enabled"));
+
+        CameraDetectionSettings saved = CameraDetectionSettingsService.defaultsFor(cam);
+        saved.setTailgatingAlertEnabled(true);
+        when(settingsRepository.findById(cam.getId())).thenReturn(Optional.of(saved));
+        CameraDetectionSettingsResponse res = service.update(cam.getId(),
+                new CameraDetectionSettingsRequest(true, true, true, true, true, true, LivenessMode.ENFORCE, null));
+
+        assertTrue(res.tailgatingAlertEnabled());
+        assertEquals(true, service.edgePayload("CAM-T1").get("tailgating_alert_enabled"));
     }
 
     @Test
@@ -108,7 +126,7 @@ class CameraDetectionSettingsServiceTest {
     void rejectsNoActivePeriod() {
         Camera cam = camera(CameraType.RESTRICTED_AREA, null);
         assertThrows(IllegalArgumentException.class, () -> service.update(cam.getId(),
-                new CameraDetectionSettingsRequest(false, false, true, true, true, true, LivenessMode.OFF)));
+                new CameraDetectionSettingsRequest(false, false, true, true, true, true, LivenessMode.OFF, false)));
         verify(settingsRepository, never()).save(any());
     }
 
@@ -134,7 +152,8 @@ class CameraDetectionSettingsServiceTest {
         assertEquals(false, p.get("suspicious_motion_enabled"));
         assertEquals("enforce", p.get("liveness_mode"));
         assertEquals(false, p.get("area_public"));
-        assertEquals(8, p.size());
+        assertEquals(false, p.get("tailgating_alert_enabled"));
+        assertEquals(9, p.size());
         assertNull(service.edgePayload("CAM-KHONG-CO"));
     }
 }
