@@ -28,9 +28,9 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    /** Giới hạn cứng multipart (application.yml); câu 413 nêu đúng giá trị đang cấu hình. Dựng tay trong test: 1000MB. */
-    @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:1000MB}")
-    private String maxUploadSize = "1000MB";
+    /** Giới hạn cứng multipart (application.yml, 500MB); câu 413 nêu đúng giá trị đang cấu hình. Dựng tay trong test: 500MB. */
+    @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:500MB}")
+    private String maxUploadSize = "500MB";
 
     @ExceptionHandler(MaxRecordsExceededException.class)
     public ResponseEntity<ApiResponse<Object>> handleMaxRecordsExceeded(MaxRecordsExceededException ex) {
