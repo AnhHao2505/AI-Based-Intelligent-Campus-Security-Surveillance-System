@@ -8,13 +8,15 @@ Hai dấu hiệu:
   A2  Chân B cao hơn chân A trong ảnh và hai khung đủ khác nhau để là hai người (BoundingBox.is_front_back_pair).
   A3  Diện tích giao / diện tích khung B >= AI_TAILGATING_OCCLUSION_RATIO.
   A4  B chưa khớp mặt của chính nó, A1-A3 đúng liên tục đủ AI_TAILGATING_MIN_DURATION_SECONDS và
-      AI_TAILGATING_MIN_FRAMES frame.
+      AI_TAILGATING_MIN_FRAMES frame. Được hở tối đa AI_TAILGATING_GAP_TOLERANCE_SECONDS: frame hở không tính
+      vào số frame, thời gian vẫn tính từ lúc bắt đầu; hở lâu hơn thì đếm lại từ đầu.
 - SUDDEN_APPEARANCE: một người mới xuất hiện giữa vùng giám sát đang đông (không đi vào từ mép).
   B1  Lúc track xuất hiện, ROI đang có >= 2 track người khác đã có từ trước.
   B2  Vị trí chân đầu tiên cách mép ROI và mép khung hình >= AI_TAILGATING_EDGE_MARGIN_RATIO x chiều cao khung người.
   B3  Trong AI_TAILGATING_REAPPEAR_SECONDS trước đó không có track nào mất dấu trong bán kính
       AI_TAILGATING_REAPPEAR_RADIUS_RATIO x chiều cao khung người quanh vị trí đó (loại ByteTrack đổi ID).
-  B4  Track được thấy >= AI_TAILGATING_MIN_FRAMES frame.
+  B4  Track được thấy >= AI_TAILGATING_MIN_FRAMES frame; mất dấu quá AI_TAILGATING_GAP_TOLERANCE_SECONDS thì
+      đếm lại B4 / B5 từ đầu.
   B5  Sau AI_TAILGATING_MIN_DURATION_SECONDS vẫn chưa khớp mặt của chính nó.
 
 Mỗi cặp / mỗi track chỉ báo 1 lần; hai lần báo của cùng một camera cách nhau >= AI_TAILGATING_COOLDOWN_SECONDS.
@@ -73,6 +75,8 @@ class _TrackState:
     last_time: float
     bbox: BoundingBox
     frames: int = 0
+    # Mốc bắt đầu đếm B4 / B5; None = vừa mất dấu quá khoảng hở cho phép, đếm lại khi thấy lại
+    counting_since: Optional[float] = None
     # Đã đủ B1-B3 và đang chờ B4-B5; image chỉ được giữ khi candidate
     image: Optional[_FirstImage] = None
 
@@ -209,13 +213,20 @@ class TailgatingDetector:
             image = self._claim_untracked(bbox)
             first_bbox = image.bbox if image else bbox
             first_time = image.first_time if image else now
-            state = _TrackState(first_time=first_time, last_time=now, bbox=bbox)
+            state = _TrackState(first_time=first_time, last_time=now, bbox=bbox, counting_since=first_time)
             if self._is_sudden_appearance(tid, first_bbox, first_time, frame, current, in_roi, roi_polygons):
                 state.image = image or _FirstImage(first_bbox, now, now, frame.copy(), _crop(frame, first_bbox))
             states[tid] = state
         self._tracks.update(states)
+        gap = float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS)
+        for tid, state in self._tracks.items():
+            if tid not in current and now - state.last_time > gap:  # B4: hở quá lâu
+                state.frames = 0
+                state.counting_since = None
         for tid, bbox in current.items():
             state = self._tracks[tid]
+            if state.counting_since is None:
+                state.counting_since = now
             state.frames += 1
             state.last_time = now
             state.bbox = bbox
@@ -319,7 +330,12 @@ class TailgatingDetector:
                     front_identity_code=persons[front_tid].face_info.matched_code,
                     occlusion_ratio=ratio,
                 ))
-        # Cặp không còn đủ điều kiện ở frame này bị bỏ: A4 yêu cầu đúng LIÊN TỤC
+        # A4 cho phép hở: cặp không đủ điều kiện ở frame này được giữ nguyên (không cộng frame) nếu mới hở
+        # trong khoảng cho phép; quá khoảng đó thì bỏ, lần sau đếm lại từ đầu
+        gap = float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS)
+        for key, state in self._pairs.items():
+            if key not in pairs and now - state.last_time <= gap:
+                pairs[key] = state
         self._pairs = pairs
         return found
 
@@ -334,7 +350,7 @@ class TailgatingDetector:
             if has_own_face(persons.get(tid)):  # B5: đã khớp mặt -> thôi theo dõi
                 state.image = None
                 continue
-            duration = now - state.first_time
+            duration = now - state.counting_since
             if state.frames < min_frames or duration < min_duration:  # B4, B5
                 continue
             if tid in self._reported_tracks:

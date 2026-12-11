@@ -268,6 +268,8 @@ class SecurityAlertEvent:
     occlusion_ratio: Optional[float] = None
     appear_point: Optional[Dict[str, float]] = None
     crop_image_url: Optional[str] = None
+    # Ngoài giờ theo engine lúc phát hiện: Backend dùng để chọn loại sự cố khi nâng cấp nghi ngờ
+    after_hours: Optional[bool] = None
     # Ảnh cắt chờ upload; không gửi qua MQTT
     crop_frame: Optional[Any] = field(default=None, repr=False, compare=False)
 
@@ -299,6 +301,7 @@ class SecurityAlertEvent:
             "occlusion_ratio",
             "appear_point",
             "crop_image_url",
+            "after_hours",
         ):
             value = getattr(self, key)
             if value is not None:

@@ -1195,6 +1195,7 @@ class VideoPipeline:
             front_identity_code=suspicion.front_identity_code,
             occlusion_ratio=round(ratio, 3) if ratio is not None else None,
             appear_point=suspicion.appear_point,
+            after_hours=self.analysis_engine.last_after_hours,
             crop_frame=suspicion.crop,
         )
         snapshot = suspicion.snapshot.copy()

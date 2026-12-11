@@ -30,6 +30,7 @@ DEFAULTS = {
     "AI_TAILGATING_REAPPEAR_SECONDS": 2.0,
     "AI_TAILGATING_REAPPEAR_RADIUS_RATIO": 0.5,
     "AI_TAILGATING_COOLDOWN_SECONDS": 30.0,
+    "AI_TAILGATING_GAP_TOLERANCE_SECONDS": 0.5,
     "AI_TAILGATING_BUFFER_MAX_IMAGES": 8,
     "AI_TAILGATING_BUFFER_TTL_SECONDS": 30.0,
     "AI_TRACK_DEDUP_FOOT_TOLERANCE": 0.15,
@@ -142,12 +143,42 @@ def test_a4_needs_minimum_frames():
     assert _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], _occlusion_persons(), frames=4, step=1.33) == []
 
 
-def test_a4_conditions_must_be_continuous():
+BOTH = [(1, FRONT), (2, BACK)]
+
+
+def test_a4_one_missed_frame_within_gap_still_reports():
     detector = TailgatingDetector()
-    both = [(1, FRONT), (2, BACK)]
-    assert _run(detector, both, _occlusion_persons(), frames=4, start=100.0) == []
+    assert _run(detector, BOTH, _occlusion_persons(), frames=3, start=100.0) == []
+    assert _run(detector, [(1, FRONT)], _occlusion_persons(), frames=1, start=100.75) == []
+    # Frame hở không được cộng: tới 101.0 mới có 4 frame đủ điều kiện
+    assert _run(detector, BOTH, _occlusion_persons(), frames=1, start=101.0) == []
+
+    found = _run(detector, BOTH, _occlusion_persons(), frames=1, start=101.25)
+
+    assert len(found) == 1
+    # Thời gian vẫn tính từ lúc bắt đầu, không tính lại sau chỗ hở
+    assert found[0].started_at == pytest.approx(100.0)
+    assert found[0].duration_seconds == pytest.approx(1.25)
+
+
+def test_a4_gap_longer_than_tolerance_restarts_counting():
+    detector = TailgatingDetector()
+    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=100.0) == []
+    # Hở 3 frame: frame cuối cách lần đủ điều kiện gần nhất 0.75 giây > 0.5
+    assert _run(detector, [(1, FRONT)], _occlusion_persons(), frames=3, start=101.0) == []
+    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=101.75) == []
+
+    found = _run(detector, BOTH, _occlusion_persons(), frames=1, start=102.75)
+
+    assert [s.started_at for s in found] == [pytest.approx(101.75)]
+
+
+def test_a4_zero_tolerance_requires_every_frame(monkeypatch):
+    monkeypatch.setattr(settings, "AI_TAILGATING_GAP_TOLERANCE_SECONDS", 0.0)
+    detector = TailgatingDetector()
+    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=100.0) == []
     assert _run(detector, [(1, FRONT)], _occlusion_persons(), frames=1, start=101.0) == []
-    assert _run(detector, both, _occlusion_persons(), frames=4, start=101.25) == []
+    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=101.25) == []
 
 
 def test_back_person_outside_roi_is_ignored():
@@ -242,6 +273,34 @@ def test_b4_flickering_detection_is_ignored():
     assert _run(detector, CROWD, frames=10, start=103.0) == []
 
 
+def test_b4_track_lost_briefly_keeps_counting():
+    detector = _crowded_detector()
+    new = CROWD + [(3, MIDDLE)]
+    assert _run(detector, new, frames=3, start=101.0) == []
+    assert _run(detector, CROWD, frames=1, start=101.75) == []
+    assert _run(detector, new, frames=1, start=102.0) == []  # mới 4 frame
+
+    found = _run(detector, new, frames=1, start=102.25)
+
+    assert [s.track_ids for s in found] == [[3]]
+    assert found[0].duration_seconds == pytest.approx(1.25)
+
+
+def test_b4_track_lost_longer_than_gap_restarts_counting():
+    detector = _crowded_detector()
+    new = CROWD + [(3, MIDDLE)]
+    assert _run(detector, new, frames=4, start=101.0) == []
+    assert _run(detector, CROWD, frames=3, start=102.0) == []  # lần cuối thấy 101.75, hở 0.75 giây
+    assert _run(detector, new, frames=4, start=102.75) == []
+
+    found = _run(detector, new, frames=1, start=103.75)
+
+    assert [s.track_ids for s in found] == [[3]]
+    assert found[0].duration_seconds == pytest.approx(1.0)
+    # Ảnh và mốc phát hiện vẫn là lần xuất hiện đầu tiên
+    assert found[0].started_at == pytest.approx(101.0)
+
+
 def test_b5_own_face_match_cancels():
     detector = _crowded_detector()
     persons = {3: _person(3, MIDDLE, code="SE0003")}
@@ -282,6 +341,7 @@ def test_image_buffer_is_bounded_and_expires(monkeypatch):
 
 VN_TZ = timezone(timedelta(hours=7))
 NOON = datetime(2026, 12, 11, 12, 0, 0, tzinfo=VN_TZ).timestamp()
+NIGHT = datetime(2026, 12, 11, 23, 0, 0, tzinfo=VN_TZ).timestamp()
 
 
 def _pipeline():
@@ -306,13 +366,13 @@ def _pipeline():
     return p
 
 
-def _drive_sudden_appearance(p):
+def _drive_sudden_appearance(p, start=NOON):
     """Chạy pipeline thật: 2 người đứng sẵn, người thứ 3 hiện ra giữa ROI. Trả các cảnh báo đã đưa đi gửi."""
     returned = []
     with patch("src.pipeline.video_pipeline.incident_recording_manager"):
         for i in range(16):
             p.human_detector.detect_and_track.return_value = CROWD if i < 4 else CROWD + [(3, MIDDLE)]
-            _, _, alerts = p.process_frame(FRAME, current_time=NOON + i * 0.25)
+            _, _, alerts = p.process_frame(FRAME, current_time=start + i * 0.25)
             returned += alerts
     dispatched = [c.args[1] for c in p.io_executor.submit.call_args_list
                   if c.args and c.args[0] == p._dispatch_alert_async]
@@ -348,6 +408,19 @@ def test_pipeline_sends_suspicion_separately_from_incident_alerts():
     assert [a for a in returned if a.event_type == "TAILGATING_SUSPECTED"] == []
 
 
+@pytest.mark.parametrize("start, after_hours", [(NOON, False), (NIGHT, True)], ids=["day", "night"])
+def test_payload_carries_the_after_hours_value_of_the_engine(start, after_hours):
+    p = _pipeline()  # ngoài giờ: 22:00 -> 06:00
+    p.apply_detection_settings(parse_detection_settings({"tailgating_alert_enabled": True})[0])
+
+    _, dispatched = _drive_sudden_appearance(p, start)
+
+    suspicions = [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]
+    assert len(suspicions) == 1
+    assert p.analysis_engine.last_after_hours is after_hours
+    assert suspicions[0].to_dict()["after_hours"] is after_hours
+
+
 def test_dispatch_uploads_snapshot_and_crop_then_sends_payload():
     p = _pipeline()
     p.io_executor = None
@@ -379,12 +452,15 @@ def test_dispatch_uploads_snapshot_and_crop_then_sends_payload():
 
 def test_incident_alert_payload_has_no_tailgating_fields():
     payload = SecurityAlertEvent(camera_code="CAM", event_type="UNKNOWN_PERSON").to_dict()
-    for key in ("trigger", "track_ids", "front_identity_code", "occlusion_ratio", "appear_point", "crop_image_url"):
+    for key in ("trigger", "track_ids", "front_identity_code", "occlusion_ratio", "appear_point", "crop_image_url",
+                "after_hours"):
         assert key not in payload
 
 
 def test_runtime_config_updates_tailgating_parameters():
-    values, errors = apply_runtime_config({"tailgating_occlusion_ratio": 0.7, "tailgating_min_frames": 9})
+    values, errors = apply_runtime_config({"tailgating_occlusion_ratio": 0.7, "tailgating_min_frames": 9,
+                                           "tailgating_gap_tolerance_seconds": 1.5})
     assert errors == []
+    assert settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS == 1.5
     assert settings.AI_TAILGATING_OCCLUSION_RATIO == 0.7
     assert settings.AI_TAILGATING_MIN_FRAMES == 9

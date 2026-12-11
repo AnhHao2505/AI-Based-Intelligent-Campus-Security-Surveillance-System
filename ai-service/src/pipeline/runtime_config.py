@@ -86,6 +86,7 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "tailgating_reappear_seconds": ("AI_TAILGATING_REAPPEAR_SECONDS", None),
     "tailgating_reappear_radius_ratio": ("AI_TAILGATING_REAPPEAR_RADIUS_RATIO", None),
     "tailgating_cooldown_seconds": ("AI_TAILGATING_COOLDOWN_SECONDS", None),
+    "tailgating_gap_tolerance_seconds": ("AI_TAILGATING_GAP_TOLERANCE_SECONDS", None),
 }
 
 
