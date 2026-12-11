@@ -181,11 +181,9 @@ def _warmup(detector: Any) -> None:
 
 
 def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
+    """Giao detector cho pipeline. Chỉ VideoPipeline._apply_pending_detector_swap gán human_detector (một điểm thay)."""
     pipeline._model_generation = generation
-    if hasattr(pipeline, "request_detector_swap"):
-        pipeline.request_detector_swap(detector)
-    else:
-        pipeline.human_detector = detector
+    pipeline.request_detector_swap(detector)
 
 
 def _unique_pipelines(pipelines: Iterable[Any]) -> List[Any]:
@@ -227,9 +225,10 @@ def prepare(
                 _active["class_policies"] = dict(policies)
                 registered = list(_registry)
             for p in _unique_pipelines(targets + registered):
-                det = getattr(p, "human_detector", None)
-                if det is not None and hasattr(det, "set_class_policies"):
-                    det.set_class_policies(policies)
+                # Cả detector đang chạy lẫn detector đang chờ thay (đổi model ngay trước đó, chưa tới frame kế)
+                for det in (getattr(p, "human_detector", None), getattr(p, "_pending_detector", None)):
+                    if det is not None and hasattr(det, "set_class_policies"):
+                        det.set_class_policies(policies)
             logger.info(f"✅ [ModelSwitcher] Đổi chính sách lớp (không nạp lại model): {policies}")
             return None
 

@@ -328,6 +328,15 @@ def test_convert_model_upload_url_refused_is_error(monkeypatch):
     assert reply["data"] == {"edge_id": settings.MQTT_CLIENT_ID}
 
 
+def test_error_codes_follow_contract_doc():
+    """docs/ai-model-rpc-contract.md §7 (nhánh backend feat/g4-model-upload)."""
+    assert (ma.ERR_MODEL_DOWNLOAD, ma.ERR_MODEL_SHA256_MISMATCH, ma.ERR_MODEL_INVALID, ma.ERR_MODEL_CONVERT_FAILED,
+            ma.ERR_MODEL_CONVERT_NO_DOCKER, ma.ERR_MODEL_UPLOAD, ma.ERR_MODEL_VALIDATE_TIMEOUT,
+            ma.ERR_MODEL_CONVERT_TIMEOUT) == (
+        "ERR_MODEL_DOWNLOAD", "ERR_MODEL_SHA_MISMATCH", "ERR_MODEL_LOAD", "ERR_MODEL_CONVERT",
+        "ERR_MODEL_CONVERT", "ERR_MODEL_UPLOAD", "ERR_MODEL_TIMEOUT", "ERR_MODEL_TIMEOUT")
+
+
 def test_backend_signed_url_calls_internal_api_with_service_key(monkeypatch):
     seen = []
 
@@ -719,9 +728,17 @@ DOG = BoundingBox(300, 260, 380, 330, confidence=0.77)
 
 
 def test_alert_class_ignores_suspicious_motion_switch(_motion_settings, monkeypatch):
-    """ADMIN đã chọn ALERT cho dog: tắt SUSPICIOUS_MOTION_ENABLED vẫn cảnh báo (qua chờ xác nhận)."""
+    """
+    ADMIN đã chọn ALERT cho dog: camera tắt chuyển động lạ (cài đặt phát hiện #382) và tắt cả 3 loại cảnh báo người
+    (AlertPolicy) vẫn cảnh báo dog (qua chờ xác nhận). Edge không có cài đặt từ Backend: cờ SUSPICIOUS_MOTION_ENABLED.
+    """
+    from src.pipeline.detection_settings import DetectionSettings
     monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", False)
     pipe = _policy_pipeline()
+    pipe.apply_detection_settings(DetectionSettings(
+        suspicious_motion_enabled=False, unknown_alert_enabled=False, unauthorized_alert_enabled=False,
+        intrusion_alert_enabled=False, from_backend=True))
+    assert pipe._suspicious_motion_enabled() is False
     early = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(0.0, 0.3, 0.6))
     assert early == []                                       # chưa đủ min_duration + confirm
     alerts = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(1.0, 1.4, 1.8))
@@ -740,6 +757,79 @@ def test_alert_class_cancelled_when_object_disappears_before_confirm(_motion_set
     pipe = _policy_pipeline()
     assert _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(0.0, 0.3, 0.6)) == []
     assert _run_objects(pipe, [], steps=(1.4, 1.8, 2.2, 2.6)) == []
+
+
+def test_alert_class_not_counted_while_camera_sleeps(_motion_settings):
+    """Camera tắt ban ngày (day_enabled=false, 14:00): không chạy YOLO, không tính lớp ALERT."""
+    from src.pipeline.detection_settings import DetectionSettings
+    pipe = _policy_pipeline()
+    pipe.apply_detection_settings(DetectionSettings(day_enabled=False, night_enabled=True, from_backend=True))
+    assert _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)]) == []
+    pipe.human_detector.detect_and_track.assert_not_called()
+    assert pipe._object_alert_episodes == {}
+
+
+def test_alert_class_not_counted_on_motion_gated_frames(_motion_settings):
+    """Khung bị motion-gate (IDLE, không chuyển động) không chạy YOLO: đợt đang chờ xác nhận không được phát từ khung đó."""
+    pipe = _policy_pipeline()
+    dog = [DetectedObject("dog", "ALERT", 3, DOG)]
+    assert _run_objects(pipe, dog, steps=(0.0, 0.3, 0.6)) == []      # đủ min_duration -> đang chờ xác nhận
+    assert pipe._object_alert_episodes["dog"]["pending_since"] is not None
+    calls = pipe.human_detector.detect_and_track.call_count
+    pipe.motion_detector.detect = MagicMock(return_value=MotionResult(
+        has_motion=False, has_motion_full=False, has_motion_roi=False, motion_area=0, motion_boxes=[]))
+    pipe.state_machine.reset()
+    pipe._last_heartbeat_time = None
+    assert _run_objects(pipe, dog, steps=(1.0, 1.4, 1.8, 2.2)) == []  # quá hạn xác nhận nhưng YOLO không chạy
+    assert pipe.human_detector.detect_and_track.call_count == calls
+
+
+class _TrackingFakeDetector(_FakeDetector):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.track_calls = 0
+        self.last_objects = []
+
+    def detect_and_track(self, frame, persist=True):
+        self.track_calls += 1
+        return []
+
+
+def test_switch_model_while_camera_sleeps_uses_new_model_on_wake(monkeypatch, tmp_path, _motion_settings):
+    """Đổi model lúc camera ngủ: heartbeat báo sha mới ngay; detector mới thay ở frame kế (trước _apply_schedule);
+    thức dậy chạy model mới, không nạp lại."""
+    from test_phase3_public_corridor_ai import _ts
+    from src.pipeline.detection_settings import DetectionSettings
+    onnx = tmp_path / "night.onnx"
+    onnx.write_bytes(b"onnx-night")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    created = []
+
+    def _factory(path, pipe, policies):
+        det = _TrackingFakeDetector(path, policies=policies)
+        created.append(det)
+        return det
+
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
+    pipe = _policy_pipeline()
+    pipe.apply_detection_settings(DetectionSettings(day_enabled=False, night_enabled=True, from_backend=True))
+    frame = np.full((480, 640, 3), 10, dtype=np.uint8)
+    pipe.process_frame(frame, current_time=_ts(14))                       # ngủ ban ngày
+    assert pipe._is_daytime_sleeping is True
+
+    agent, mqtt = _agent({}, pipe)
+    agent._handle_system_config({"ai_profile_version": 40, "model": _uploaded_spec(sha)})
+    status = mqtt.publish_json.call_args[0][1]
+    assert status["model"]["sha256"] == sha and status["ai_profile_version"] == 40   # báo ngay, camera vẫn ngủ
+    assert len(created) == 1
+
+    pipe.process_frame(frame, current_time=_ts(14) + 1)                   # vẫn ngủ: nhận detector mới, không chạy YOLO
+    assert pipe.human_detector is created[0] and created[0].reset_calls == 1 and created[0].track_calls == 0
+
+    pipe.apply_detection_settings(DetectionSettings(day_enabled=True, night_enabled=True, from_backend=True))
+    pipe.process_frame(frame, current_time=_ts(14) + 2)                   # thức dậy
+    assert created[0].track_calls == 1 and len(created) == 1               # chạy model mới, không nạp lại
 
 
 # ----------------------------------------------------------------------

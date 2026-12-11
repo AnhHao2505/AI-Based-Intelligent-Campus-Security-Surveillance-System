@@ -616,7 +616,7 @@ class EdgeMqttAgent:
         target_edge = req.get("target_edge_id")
         if target_edge is None and isinstance(payload, dict):
             target_edge = payload.get("target_edge_id")
-        my_edge_id = getattr(settings, "MQTT_CLIENT_ID", "campus-security-ai-service")
+        my_edge_id = settings.MQTT_CLIENT_ID
         if target_edge not in (None, "") and str(target_edge) != str(my_edge_id):
             logger.debug(f"[EdgeAgent] Bỏ qua RPC {action} ({corr_id}) gửi cho edge {target_edge}")
             return
@@ -677,7 +677,7 @@ class EdgeMqttAgent:
             "errorCode": code,
             "errorMessage": message,
             "latencyMs": int((time.time() - t0) * 1000),
-            "data": {"edge_id": getattr(settings, "MQTT_CLIENT_ID", "campus-security-ai-service")},
+            "data": {"edge_id": settings.MQTT_CLIENT_ID},
         }
 
     @staticmethod
@@ -686,7 +686,7 @@ class EdgeMqttAgent:
             "correlationId": corr_id,
             "success": True,
             "latencyMs": int((time.time() - t0) * 1000),
-            "data": {"edge_id": getattr(settings, "MQTT_CLIENT_ID", "campus-security-ai-service"), **data},
+            "data": {"edge_id": settings.MQTT_CLIENT_ID, **data},
         }
 
     @staticmethod
@@ -712,7 +712,7 @@ class EdgeMqttAgent:
         from . import model_artifacts as ma
         model_id = str(payload.get("model_id") or "").strip()
         sha256 = str(payload.get("sha256") or "").strip().lower()
-        timeout_s = self._payload_timeout(payload, getattr(settings, "MODEL_VALIDATE_TIMEOUT_SECONDS", 120.0))
+        timeout_s = self._payload_timeout(payload, settings.MODEL_VALIDATE_TIMEOUT_SECONDS)
         if not model_id:
             return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, "Thiếu model_id", t0)
         try:
@@ -737,7 +737,7 @@ class EdgeMqttAgent:
         model_id = str(payload.get("model_id") or "").strip()
         pt_sha256 = str(payload.get("sha256") or "").strip().lower() or None
         # Hạn do ADMIN cấu hình (AI_MODEL_CONVERT_TIMEOUT_SECONDS) đi trong payload; env chỉ là dự phòng
-        timeout_s = self._payload_timeout(payload, getattr(settings, "MODEL_CONVERT_TIMEOUT_SECONDS", 600.0))
+        timeout_s = self._payload_timeout(payload, settings.MODEL_CONVERT_TIMEOUT_SECONDS)
         output_key = str(payload.get("output_object_key") or "").strip() or None
         try:
             imgsz = int(payload.get("imgsz") or 640)

@@ -32,15 +32,16 @@ _CHILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model_
 _SAFE_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT",
                   "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "SYSTEMROOT")
 
+# Mã lỗi theo docs/ai-model-rpc-contract.md §7 (Backend không phân nhánh theo mã, chỉ lưu "errorMessage (errorCode)").
 ERR_MODEL_DOWNLOAD = "ERR_MODEL_DOWNLOAD"
-ERR_MODEL_SHA256_MISMATCH = "ERR_MODEL_SHA256_MISMATCH"
-ERR_MODEL_INVALID = "ERR_MODEL_INVALID"
-ERR_MODEL_VALIDATE_TIMEOUT = "ERR_MODEL_VALIDATE_TIMEOUT"
-ERR_MODEL_CONVERT_NO_DOCKER = "ERR_MODEL_CONVERT_NO_DOCKER"
-ERR_MODEL_CONVERT_TIMEOUT = "ERR_MODEL_CONVERT_TIMEOUT"
-ERR_MODEL_CONVERT_FAILED = "ERR_MODEL_CONVERT_FAILED"
+ERR_MODEL_SHA256_MISMATCH = "ERR_MODEL_SHA_MISMATCH"
+ERR_MODEL_INVALID = "ERR_MODEL_LOAD"
+ERR_MODEL_VALIDATE_TIMEOUT = "ERR_MODEL_TIMEOUT"
+ERR_MODEL_CONVERT_NO_DOCKER = "ERR_MODEL_CONVERT"      # thông điệp riêng: "Edge không có Docker để chuyển .pt"
+ERR_MODEL_CONVERT_TIMEOUT = "ERR_MODEL_TIMEOUT"
+ERR_MODEL_CONVERT_FAILED = "ERR_MODEL_CONVERT"
 ERR_MODEL_UPLOAD = "ERR_MODEL_UPLOAD"
-ERR_MODEL_BAD_REQUEST = "ERR_MODEL_BAD_REQUEST"
+ERR_MODEL_BAD_REQUEST = "ERR_MODEL_BAD_REQUEST"         # payload thiếu / sai (không có trong bảng gợi ý của §7)
 
 
 class ModelJobError(Exception):
@@ -75,7 +76,7 @@ def sha256_file(path: str) -> str:
 
 
 def model_cache_dir() -> str:
-    path = os.path.expanduser(str(getattr(settings, "MODEL_CACHE_DIR", "~/.icss/models")))
+    path = os.path.expanduser(str(settings.MODEL_CACHE_DIR))
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -95,7 +96,7 @@ def _backend_signed_url(method: str, path: str, params: Optional[Dict[str, str]]
     """
     from ..utils.http_client import get_http_session
 
-    backend_url = str(getattr(settings, "BACKEND_API_URL", "http://localhost:8080")).rstrip("/")
+    backend_url = str(settings.BACKEND_API_URL).rstrip("/")
     endpoint = f"{backend_url}{path}"
     try:
         resp = get_http_session().request(
@@ -161,7 +162,7 @@ def _stream_to_file(url: str, dest_path: str, expected_sha256: Optional[str]) ->
     """Tải url vào dest_path, băm trong lúc tải. Sai sha256 / quá cỡ -> xoá file, ném ModelJobError."""
     import requests
 
-    max_bytes = int(getattr(settings, "MODEL_MAX_DOWNLOAD_MB", 500)) * 1024 * 1024
+    max_bytes = int(settings.MODEL_MAX_DOWNLOAD_MB) * 1024 * 1024
     digest = hashlib.sha256()
     written = 0
     tmp_path = f"{dest_path}.part-{uuid.uuid4().hex[:8]}"
@@ -245,7 +246,7 @@ def validate_onnx_in_subprocess(onnx_path: str, timeout_s: Optional[float] = Non
     YOLO(onnx).predict một khung 640x640 trong tiến trình con. Trả {class_names, imgsz, task, ultralytics_version, infer_ms}.
     Lỗi / timeout -> ModelJobError.
     """
-    timeout = float(timeout_s if timeout_s else getattr(settings, "MODEL_VALIDATE_TIMEOUT_SECONDS", 120.0))
+    timeout = float(timeout_s if timeout_s else settings.MODEL_VALIDATE_TIMEOUT_SECONDS)
     cmd = [sys.executable, "-I", _CHILD_SCRIPT, onnx_path]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=safe_env())
@@ -313,7 +314,7 @@ def run_convert_container(pt_dir: str, out_dir: str, timeout_s: float, imgsz: in
     docker_bin = docker_bin or find_docker()
     if not docker_bin:
         raise ModelJobError(ERR_MODEL_CONVERT_NO_DOCKER, "Edge không có Docker để chuyển .pt")
-    image = image or str(getattr(settings, "MODEL_CONVERT_IMAGE", "icss-model-convert:latest"))
+    image = image or str(settings.MODEL_CONVERT_IMAGE)
     container_name = f"icss-convert-{uuid.uuid4().hex[:12]}"
     cmd = build_convert_command(docker_bin, container_name, pt_dir, out_dir, image, imgsz)
     try:
@@ -426,7 +427,7 @@ def validate_uploaded_model(model_id: str, sha256: str, timeout_s: Optional[floa
     Trả data reply {task, class_names, imgsz (số nguyên), infer_ms, ultralytics_version, sha256}. Việc so task / lớp
     person là của Backend (BR-AIM-07), edge chỉ báo đúng những gì model có.
     """
-    deadline = time.time() + float(timeout_s if timeout_s else getattr(settings, "MODEL_VALIDATE_TIMEOUT_SECONDS", 120.0))
+    deadline = time.time() + float(timeout_s if timeout_s else settings.MODEL_VALIDATE_TIMEOUT_SECONDS)
     fmt = str(model_format or "onnx").strip().lower()
     if fmt != "onnx":
         raise ModelJobError(ERR_MODEL_BAD_REQUEST, f"Edge chỉ kiểm được model ONNX, nhận format {fmt!r}")
