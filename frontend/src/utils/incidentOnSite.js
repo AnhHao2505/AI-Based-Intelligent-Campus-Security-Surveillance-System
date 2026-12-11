@@ -18,12 +18,17 @@ export function isOnSiteBlocked(incident) {
 // REST returns a full snapshot. WebSocket messages only carry the fields that changed.
 export function incidentWorkflowFields(data) {
 	const fields = [
-		"status", "claimedById", "claimedByName", "claimedAt",
+		"status", "dispatchStage", "claimedById", "claimedByName", "claimedByCode", "claimedAt",
 		"requiresOnSite", "onSiteAt", "onSiteByName", "onSiteMethod",
 		"onSiteManualReason", "onSiteManualImageKey", "onSiteCrosscheck",
 		"falseAlarmReason", "relatedEvents",
 	];
-	return Object.fromEntries(fields.filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]]));
+	const patch = Object.fromEntries(fields.filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]]));
+	// The release notification clears arrival but omits the previous guard's photo key.
+	if (data.status === "NEW" && data.claimedById === null && data.onSiteAt === null) {
+		patch.onSiteManualImageKey = null;
+	}
+	return patch;
 }
 
 export function needsIncidentDetailsRefresh(update) {
@@ -54,9 +59,13 @@ export function isOnSiteRequiredError(error) {
 	);
 }
 
-export function canConcludeObjectIncident(incident, user) {
-	return isObjectIncident(incident) && incident.status === "CLAIMED"
+export function canReleaseIncident(incident, user) {
+	return incident?.status === "CLAIMED"
 		&& user?.role === "GUARD" && Boolean(user.id) && incident.claimedById === user.id;
+}
+
+export function canConcludeObjectIncident(incident, user) {
+	return isObjectIncident(incident) && canReleaseIncident(incident, user);
 }
 
 export function buildObjectResolution(mode, selection, notes) {

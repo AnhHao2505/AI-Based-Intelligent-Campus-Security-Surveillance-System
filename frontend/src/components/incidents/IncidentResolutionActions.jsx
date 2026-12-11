@@ -9,6 +9,7 @@ import {
 	VERIFIED_RESOLUTION_CATEGORIES,
 	buildObjectResolution,
 	canConcludeObjectIncident,
+	canReleaseIncident,
 	isObjectIncident,
 	isOnSiteBlocked,
 	isOnSiteRequiredError,
@@ -18,7 +19,11 @@ import "./IncidentResolutionActions.css";
 export function IncidentResolutionActions({ incident, user, onChange, onOpenResolution }) {
 	const [claiming, setClaiming] = useState(false);
 	const [error, setError] = useState("");
-	if (!isObjectIncident(incident) || user?.role !== "GUARD") return null;
+	const showClaim = isObjectIncident(incident) && incident.status === "NEW" && user?.role === "GUARD";
+	const showRelease = canReleaseIncident(incident, user);
+	const showConclusion = canConcludeObjectIncident(incident, user);
+	const blocked = isOnSiteBlocked(incident);
+	if (!showClaim && !showRelease && !error) return null;
 
 	const claim = async () => {
 		setClaiming(true);
@@ -38,13 +43,11 @@ export function IncidentResolutionActions({ incident, user, onChange, onOpenReso
 		}
 	};
 
-	const showConclusion = canConcludeObjectIncident(incident, user);
-	const blocked = isOnSiteBlocked(incident);
-	if (incident.status !== "NEW" && !showConclusion && !error) return null;
 	return (
 		<div className="incident-resolution-actions">
 			<div className="incident-resolution-buttons">
-				{incident.status === "NEW" && <Button size="sm" loading={claiming} onClick={claim}>Tiếp nhận</Button>}
+				{showClaim && <Button size="sm" loading={claiming} onClick={claim}>Tiếp nhận</Button>}
+				{showRelease && <Button size="sm" variant="outline" onClick={() => onOpenResolution("release")}>Trả lại sự cố</Button>}
 				{showConclusion && (
 					<>
 						<Button size="sm" variant="outline" disabled={blocked} onClick={() => onOpenResolution("dismiss")}>Bỏ qua</Button>
@@ -53,6 +56,59 @@ export function IncidentResolutionActions({ incident, user, onChange, onOpenReso
 				)}
 			</div>
 			{error && <p className="incident-resolution-error" role="alert">{error}</p>}
+		</div>
+	);
+}
+
+export function IncidentReleaseDialog({ incident, user, onClose, onReleased }) {
+	const [releasing, setReleasing] = useState(false);
+	const [error, setError] = useState("");
+	const canRelease = canReleaseIncident(incident, user);
+
+	const release = async () => {
+		if (releasing || !canRelease) return;
+		setReleasing(true);
+		setError("");
+		try {
+			const released = await incidentApi.releaseIncident(incident.id);
+			onReleased(incident, released);
+			onClose();
+		} catch (err) {
+			if (err?.status === 403) {
+				setError("Chỉ bảo vệ đang giữ sự cố mới có thể trả lại.");
+			} else if (err?.status === 409) {
+				setError("Sự cố đã được kết luận và không thể trả lại.");
+			} else {
+				setError(err?.message || "Không thể trả lại sự cố.");
+			}
+		} finally {
+			setReleasing(false);
+		}
+	};
+
+	return (
+		<div className="soc-incident-resolution-popup">
+			<Modal
+				isOpen
+				onClose={() => { if (!releasing) onClose(); }}
+				title="Trả lại sự cố"
+				size="sm"
+				footer={
+					<>
+						<Button variant="secondary" disabled={releasing} onClick={onClose}>Hủy</Button>
+						<Button variant="danger" loading={releasing} disabled={!canRelease} onClick={release}>Trả lại sự cố</Button>
+					</>
+				}
+			>
+				<div className="incident-resolution-form">
+					<p>Bạn có muốn trả lại sự cố để hệ thống điều phối lại?</p>
+					{(error || !canRelease) && (
+						<p className="incident-resolution-error" role="alert">
+							{error || "Trạng thái sự cố đã thay đổi. Sự cố hiện không thể trả lại."}
+						</p>
+					)}
+				</div>
+			</Modal>
 		</div>
 	);
 }

@@ -39,7 +39,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import WebRtcPlayer from "../../components/video/WebRtcPlayer";
 import EvidenceImage from "../../components/incidents/EvidenceImage";
-import { IncidentResolutionActions, IncidentResolutionDialog } from "../../components/incidents/IncidentResolutionActions";
+import { IncidentReleaseDialog, IncidentResolutionActions, IncidentResolutionDialog } from "../../components/incidents/IncidentResolutionActions";
 import IncidentOnSiteDetails, { IncidentOnSiteBanner } from "../../components/incidents/IncidentOnSiteDetails";
 import { INCIDENT_UPDATES_TOPIC, incidentWorkflowFields, isObjectIncident, needsIncidentDetailsRefresh } from "../../utils/incidentOnSite";
 import SuspicionPanel from "../../components/suspicions/SuspicionPanel";
@@ -1572,15 +1572,22 @@ export function SecuritySurveillancePage() {
 		triggerNotification("Đã khôi phục toàn bộ danh sách sự cố an ninh");
 	};
 
-	// Mở modal xem Ảnh hoặc Video hiện trường (YouTube-Live DVR Playback tại mốc sự cố)
-	const patchIncidentWorkflow = (id, update) => {
-		const apply = (alert) => alert && String(alert.id) === String(id)
-			? { ...alert, ...incidentWorkflowFields(update) }
-			: alert;
+	const patchIncidentWorkflow = (id, update, previousClaim) => {
+		const fields = incidentWorkflowFields(update);
+		const apply = (alert) => {
+			if (!alert || String(alert.id) !== String(id)) return alert;
+			// An update for a new claim or a conclusion can arrive before the release response.
+			if (previousClaim && (
+				alert.status !== "CLAIMED" || alert.claimedById !== previousClaim.claimedById
+				|| alert.claimedAt !== previousClaim.claimedAt
+			)) return alert;
+			return { ...alert, ...fields };
+		};
 		setActiveAlerts((alerts) => alerts.map(apply));
 		setEvidenceModalAlert(apply);
 	};
 
+	// Mở modal xem Ảnh hoặc Video hiện trường (YouTube-Live DVR Playback tại mốc sự cố)
 	const handleOpenIncidentMedia = (alert, initialTab = "image") => {
 		setEvidenceModalAlert(alert);
 		setEvidenceModalTab(initialTab);
@@ -3120,7 +3127,19 @@ export function SecuritySurveillancePage() {
 				</div>
 			)}
 
-			{evidenceModalAlert && resolutionMode && (
+			{evidenceModalAlert && resolutionMode === "release" && (
+				<IncidentReleaseDialog
+					key={evidenceModalAlert.id}
+					incident={evidenceModalAlert}
+					user={user}
+					onClose={() => setResolutionMode(null)}
+					onReleased={(previousClaim, released) => {
+						patchIncidentWorkflow(previousClaim.id, released, previousClaim);
+						triggerNotification("Đã trả lại sự cố để điều phối lại");
+					}}
+				/>
+			)}
+			{evidenceModalAlert && (resolutionMode === "dismiss" || resolutionMode === "verify") && (
 				<IncidentResolutionDialog
 					key={`${evidenceModalAlert.id}-${resolutionMode}`}
 					incident={evidenceModalAlert}

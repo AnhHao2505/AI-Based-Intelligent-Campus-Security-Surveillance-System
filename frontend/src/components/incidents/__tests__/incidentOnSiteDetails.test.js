@@ -70,6 +70,17 @@ test("guard conclusion buttons stay disabled until onSiteAt arrives", () => {
 	assert.equal(render(claimed, { id: "another", role: "GUARD" }), "");
 });
 
+test("release is available before arrival and only for the current guard holding an open incident", () => {
+	const render = (row, user) => renderToStaticMarkup(createElement(actions.IncidentResolutionActions, { incident: row, user }));
+	const otherType = { ...claimed, eventType: "UNKNOWN_PERSON" };
+	assert.match(render(claimed, holdingGuard), /Trả lại sự cố/);
+	assert.match(render(otherType, holdingGuard), /Trả lại sự cố/);
+	assert.doesNotMatch(render(otherType, holdingGuard), /Kết luận/);
+	assert.doesNotMatch(render({ ...claimed, status: "NEW" }, holdingGuard), /Trả lại sự cố/);
+	assert.doesNotMatch(render({ ...claimed, status: "RESOLVED_VERIFIED" }, holdingGuard), /Trả lại sự cố/);
+	assert.doesNotMatch(render(claimed, { ...holdingGuard, role: "ADMIN" }), /Trả lại sự cố/);
+});
+
 test("false-alarm popup requires a reason and presents the four backend choices and a notes field", () => {
 	const html = renderToStaticMarkup(createElement(actions.IncidentResolutionDialog, {
 		incident: { ...claimed, onSiteAt: "2026-12-12T08:00:00+07:00" },

@@ -29,5 +29,7 @@ export const incidentApi = {
 
   claimIncident: (id) => apiPost(`/api/incidents/${id}/claim`),
 
+  releaseIncident: (id) => apiPost(`/api/incidents/${id}/release`),
+
   resolveIncident: (id, data) => apiPost(`/api/incidents/${id}/resolve`, data),
 };

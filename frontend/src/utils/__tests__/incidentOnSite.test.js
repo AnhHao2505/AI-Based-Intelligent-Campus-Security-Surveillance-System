@@ -22,9 +22,13 @@ test("an arrival update unlocks the incident, keeping omitted metadata intact", 
 	assert.equal(needsIncidentDetailsRefresh(arrival), true);
 	assert.equal(needsIncidentDetailsRefresh({ strangerAttached: true }), true);
 
-	const reset = incidentWorkflowFields({ status: "NEW", claimedById: null, onSiteAt: null, onSiteMethod: null });
+	const reset = incidentWorkflowFields({
+		status: "NEW", claimedById: null, onSiteAt: null, onSiteMethod: null, dispatchStage: "STEP1",
+	});
 	assert.equal(isOnSiteBlocked({ ...updated, ...reset }), true);
 	assert.equal(reset.claimedById, null);
+	assert.equal(reset.onSiteManualImageKey, null);
+	assert.equal(reset.dispatchStage, "STEP1");
 });
 
 test("evidence keys go through the authenticated media endpoint", () => {
