@@ -299,6 +299,34 @@ def _unique_pipelines(pipelines: Iterable[Any]) -> List[Any]:
     return out
 
 
+def _reload_stale(
+    stale: List[Any],
+    current: Dict[str, Any],
+    policies: Dict[str, str],
+    detector_factory: Optional[Callable[..., Any]],
+) -> Tuple[List[Tuple[Any, Any]], List[str]]:
+    """Nạp model hiện hành cho pipeline chưa chạy nó. Lỗi không chặn cả bộ: trả về để đặt lại apply_error."""
+    if not stale:
+        return [], []
+    factory = detector_factory or _default_detector_factory
+    path = current["path"] if current["source"] == SOURCE_UPLOADED else settings.MODEL_YOLO_PATH
+    imgsz = current.get("imgsz") if current["source"] == SOURCE_UPLOADED else None
+    retried: List[Tuple[Any, Any]] = []
+    errors: List[str] = []
+    for p in stale:
+        try:
+            det = factory(path, p, policies, imgsz=imgsz) if imgsz else factory(path, p, policies)
+            _warmup(det)
+        except Exception as err:
+            code = getattr(p, "camera_code", "?")
+            logger.error(f"❌ [ModelSwitcher] Pipeline {code}: nạp lại model hiện hành vẫn lỗi "
+                         f"({type(err).__name__}: {err}), vẫn chạy model cũ")
+            errors.append(f"camera {code} không nạp được model mới ({type(err).__name__}: {err})")
+            continue
+        retried.append((p, det))
+    return retried, errors
+
+
 def prepare(
     spec: Dict[str, Any],
     pipelines: Iterable[Any],
@@ -321,8 +349,14 @@ def prepare(
     )
 
     if same_model:
-        if policies == current["class_policies"]:
+        # Pipeline chưa chạy model hiện hành (lần đổi trước nạp lỗi -> apply_error, hoặc lệch model): nạp lại cho nó,
+        # không trả về sớm. apply_error chỉ được xoá khi chính pipeline đó nạp thành công.
+        with _state_lock:
+            current_generation = _generation
+        stale = [p for p in targets if getattr(p, "_model_generation", current_generation) < current_generation]
+        if policies == current["class_policies"] and not stale:
             return None
+        retried, retry_errors = _reload_stale(stale, current, policies, detector_factory)
 
         def _commit_policies() -> Optional[str]:
             with _state_lock:
@@ -334,7 +368,11 @@ def prepare(
                     if det is not None and hasattr(det, "set_class_policies"):
                         det.set_class_policies(policies)
             logger.info(f"✅ [ModelSwitcher] Đổi chính sách lớp (không nạp lại model): {policies}")
-            return None
+            for p, det in retried:
+                _hand_over(p, det, current_generation)
+            if retried:
+                logger.info(f"🔁 [ModelSwitcher] Đã nạp lại model hiện hành cho {len(retried)} pipeline lỗi lần trước")
+            return "; ".join(retry_errors) or None
 
         return _commit_policies
 

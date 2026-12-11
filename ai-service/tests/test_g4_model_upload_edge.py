@@ -1185,9 +1185,53 @@ def test_late_pipeline_load_failure_sets_apply_error_but_keeps_new_version(monke
     assert mqtt.publish_json.call_args[0][1]["apply_error"] == expected
     assert pipe._pending_detector is not None and pipe._pending_detector.model_path == str(onnx)
     assert late._pending_detector is None                    # camera lỗi vẫn chạy model cũ
-    # Lần áp sau thành công thì xoá lỗi
+    # Áp lại cùng model khi camera lỗi vẫn nạp lỗi: không trả về sớm, lỗi giữ nguyên
     agent._handle_system_config({"ai_profile_version": 32, "model": _uploaded_spec(sha)})
+    assert ai_profile.get_running_profile_version() == 32
+    assert ai_profile.get_apply_error() == expected and late._pending_detector is None
+
+
+def test_reapply_same_model_retries_failed_camera_and_clears_error_only_when_it_loads(monkeypatch, tmp_path):
+    """Dùng lại fixture camera CAM-LATE nạp lỗi: lần áp sau (cùng model) phải nạp lại cho chính camera đó."""
+    onnx = tmp_path / "v5.onnx"
+    onnx.write_bytes(b"onnx-v5")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    broken = {"CAM-LATE"}
+
+    def _factory(path, pipe, policies, imgsz=None):
+        if pipe.camera_code in broken:
+            raise RuntimeError("out of memory")
+        return _FakeDetector(path, policies=policies, imgsz=imgsz)
+
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
+    pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    agent, mqtt = _agent({}, pipe)
+    late = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    late.camera_code = "CAM-LATE"
+    original_prepare = agent._prepare_model_switch
+
+    def _prepare_then_camera_starts(spec):
+        commit = original_prepare(spec)
+        model_switcher.active_detector_kwargs(late)
+        return commit
+
+    monkeypatch.setattr(agent, "_prepare_model_switch", _prepare_then_camera_starts)
+    agent._handle_system_config({"ai_profile_version": 41, "model": _uploaded_spec(sha)})
+    assert ai_profile.get_apply_error().startswith("model: camera CAM-LATE") and late._pending_detector is None
+    monkeypatch.setattr(agent, "_prepare_model_switch", original_prepare)
+
+    broken.clear()                                            # camera hết lỗi
+    agent._handle_system_config({"ai_profile_version": 42, "model": _uploaded_spec(sha)})
     assert ai_profile.get_apply_error() is None
+    assert late._pending_detector is not None and late._pending_detector.model_path == str(onnx)
+    assert late._model_generation == pipe._model_generation
+    # Mọi pipeline đã chạy model hiện hành: lần áp sau không nạp lại gì
+    late._apply_pending_detector_swap()
+    calls = []
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", lambda *a, **kw: calls.append(a))
+    agent._handle_system_config({"ai_profile_version": 43, "model": _uploaded_spec(sha)})
+    assert calls == [] and ai_profile.get_apply_error() is None
 
 
 def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
