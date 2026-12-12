@@ -258,7 +258,7 @@ class IncidentProvider extends ChangeNotifier {
       final active = _activeIncident;
       if (active != null &&
           (!returnedIds.contains(active.id) ||
-              (active.isSuspiciousMovingObject &&
+              (active.isG2 &&
                   !activeList.any((incident) =>
                       incident.id == active.id && incident.isHeldBy(currentUser?.id))))) {
         _activeIncident = null;
@@ -273,11 +273,11 @@ class IncidentProvider extends ChangeNotifier {
           final index = _alertQueue.indexWhere((i) => i.id == incident.id);
           if (index == -1) {
             _alertQueue.add(incident);
-          } else if (incident.isSuspiciousMovingObject) {
+          } else if (incident.isG2) {
             _alertQueue[index] = incident;
           }
         }
-        if (incident.isSuspiciousMovingObject && !incident.isNew) {
+        if (incident.isG2 && !incident.isNew) {
           _alertQueue.removeWhere((queued) => queued.id == incident.id);
         }
       }
@@ -657,7 +657,7 @@ class IncidentProvider extends ChangeNotifier {
         }
       }
       _alertQueue.removeWhere((i) => i.id == incidentId);
-      if (_activeIncident?.isSuspiciousMovingObject == true) _g2StateRevision++;
+      if (_activeIncident?.isG2 == true) _g2StateRevision++;
       return true;
     } on DioException catch (e) {
       // 409 Conflict: Người khác đã claim
@@ -953,7 +953,7 @@ class IncidentProvider extends ChangeNotifier {
       );
 
       if (_activeIncident?.id == targetId) {
-        if (_activeIncident!.isSuspiciousMovingObject) _g2StateRevision++;
+        if (_activeIncident!.isG2) _g2StateRevision++;
         _activeIncident = null;
       }
       _alertQueue.removeWhere((i) => i.id == resolved.id);

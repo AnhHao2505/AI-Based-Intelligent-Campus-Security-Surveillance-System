@@ -20,6 +20,11 @@ const falseAlarmReasonLabels = {
   'OTHER': 'Khác',
 };
 
+Map<String, String> falseAlarmReasonsFor(String eventType) {
+  if (eventType != 'ANIMAL_INTRUSION') return falseAlarmReasonLabels;
+  return {...falseAlarmReasonLabels}..remove('ANIMAL');
+}
+
 class IncidentRelatedEvent {
   final String id;
   final String? eventId;

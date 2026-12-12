@@ -12,19 +12,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-IncidentModel g2Incident([Map<String, dynamic> fields = const {}]) =>
-    IncidentModel.fromJson({
-      'id': 'incident-1',
-      'eventType': 'SUSPICIOUS_MOVING_OBJECT',
-      'claimedById': 'guard-me',
-      'status': 'CLAIMED',
-      'requiresOnSite': true,
-      ...fields,
-    });
+IncidentModel _g2Incident(
+  String eventType, [
+  Map<String, dynamic> fields = const {},
+]) => IncidentModel.fromJson({
+  'id': 'incident-1',
+  'eventType': eventType,
+  'claimedById': 'guard-me',
+  'status': 'CLAIMED',
+  'requiresOnSite': true,
+  ...fields,
+});
 
 class _RecordingIncidentService extends IncidentService {
-  _RecordingIncidentService() : super(ApiClient());
+  _RecordingIncidentService(this.eventType) : super(ApiClient());
 
+  final String eventType;
   Map<String, String?>? resolution;
   String? releasedId;
   List<IncidentModel> active = [];
@@ -46,7 +49,7 @@ class _RecordingIncidentService extends IncidentService {
   @override
   Future<IncidentModel> releaseIncident(String incidentId) async {
     releasedId = incidentId;
-    return g2Incident({'status': 'NEW', 'claimedById': null});
+    return _g2Incident(eventType, {'status': 'NEW', 'claimedById': null});
   }
 
   @override
@@ -65,17 +68,26 @@ class _RecordingIncidentService extends IncidentService {
       'resolutionNotes': resolutionNotes,
       'falseAlarmReason': falseAlarmReason,
     };
-    return g2Incident({'status': 'RESOLVED_DISMISSED'});
+    return _g2Incident(eventType, {'status': 'RESOLVED_DISMISSED'});
   }
 }
 
 void main() {
+  for (final eventType in ['SUSPICIOUS_MOVING_OBJECT', 'ANIMAL_INTRUSION']) {
+    group(eventType, () => _testG2Sheet(eventType));
+  }
+}
+
+void _testG2Sheet(String eventType) {
+  IncidentModel g2Incident([Map<String, dynamic> fields = const {}]) =>
+      _g2Incident(eventType, fields);
+
   late IncidentProvider provider;
   late _RecordingIncidentService service;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    service = _RecordingIncidentService();
+    service = _RecordingIncidentService(eventType);
     provider = IncidentProvider(
       incidentService: service,
       stompService: StompService(),
@@ -169,7 +181,7 @@ void main() {
   });
 
   testWidgets(
-    'dismissing a G2 object requires a reason and submits it with notes',
+    'dismissing a G2 incident requires a reason and submits it with notes',
     (tester) async {
       await openSheet(tester, g2Incident({'requiresOnSite': false}));
       await tester.tap(find.text('Bác bỏ'));
@@ -191,6 +203,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(
+        find.text('Con vật'),
+        eventType == 'ANIMAL_INTRUSION' ? findsNothing : findsWidgets,
+      );
+      expect(find.text('Ánh sáng'), findsWidgets);
+      expect(find.text('Khác'), findsWidgets);
       await tester.tap(find.text('Rèm–vật treo').last);
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -227,6 +245,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(service.releasedId, 'incident-1');
       expect(provider.alertQueue.single.isNew, isTrue);
+      expect(provider.alertQueue.single.eventType, eventType);
       expect(find.text('Trả lại sự cố'), findsNothing);
       expect(find.text('Tôi đã đến nơi'), findsNothing);
     },
@@ -314,6 +333,7 @@ void main() {
     expect(find.text('Bác bỏ'), findsNothing);
 
     await openSheet(tester, g2Incident({'eventType': 'UNKNOWN_PERSON'}));
+    expect(find.text('Cần đến tận nơi'), findsNothing);
     expect(find.text('Tôi đã đến nơi'), findsNothing);
     expect(find.text('Trả lại sự cố'), findsNothing);
     expect(find.text('Báo cáo xử lý'), findsOneWidget);

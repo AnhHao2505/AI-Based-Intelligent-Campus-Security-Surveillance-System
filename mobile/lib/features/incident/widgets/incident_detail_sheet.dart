@@ -57,7 +57,7 @@ class IncidentDetailSheet extends StatefulWidget {
 }
 
 class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
-  late bool _isExpanded = widget.incident.isSuspiciousMovingObject;
+  late bool _isExpanded = widget.incident.isG2;
   bool _isConfirmingOnSite = false;
   bool _isUploadingPhoto = false;
   bool _isChoosingFalseAlarm = false;
@@ -73,7 +73,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
   @override
   void initState() {
     super.initState();
-    if (!_incident.isSuspiciousMovingObject) return;
+    if (!_incident.isG2) return;
     final provider = context.read<IncidentProvider>();
     _g2Subscription = provider.g2DetailUpdates.listen(_handleDetailUpdate);
     if (!_incident.isResolved) unawaited(_refreshDetail(provider.incidentService));
@@ -151,7 +151,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
 
   bool get _canResolve => _incident.isHeldBy(widget.guardId);
 
-  bool get _canRelease => _incident.isSuspiciousMovingObject && _canResolve;
+  bool get _canRelease => _incident.isG2 && _canResolve;
 
   Future<void> _releaseIncident() async {
     if (!_canRelease || _isReleasing) return;
@@ -294,8 +294,8 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
     final selection = await askIncidentReason(
       context,
       title: 'Bạn có chắc đây là báo động giả?',
-      message: 'Vui lòng xem lại vật thể bất thường này nếu cần. Nếu chắc chắn, nhấn Bỏ qua.',
-      reasons: falseAlarmReasonLabels,
+      message: 'Vui lòng xem lại cảnh báo này nếu cần. Nếu chắc chắn, nhấn Bỏ qua.',
+      reasons: falseAlarmReasonsFor(_incident.eventType),
       action: 'Bỏ qua',
       includeNotes: true,
     );
@@ -565,7 +565,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                         label: Center(
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Text(_incident.isSuspiciousMovingObject ? 'Xác nhận' : 'Có sự cố (Xác thực)'),
+                            child: Text(_incident.isG2 ? 'Xác nhận' : 'Có sự cố (Xác thực)'),
                           ),
                         ),
                         selected: _outcome == 'VERIFIED',
@@ -598,7 +598,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                         label: Center(
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Text(_incident.isSuspiciousMovingObject ? 'Bác bỏ' : 'Báo động giả / Nhầm'),
+                            child: Text(_incident.isG2 ? 'Bác bỏ' : 'Báo động giả / Nhầm'),
                           ),
                         ),
                         selected: _outcome == 'DISMISSED',
@@ -618,7 +618,7 @@ class _IncidentDetailSheetState extends State<IncidentDetailSheet> {
                         ),
                         onSelected: resolutionUnavailable ? null : (val) {
                           if (!val) return;
-                          if (_incident.isSuspiciousMovingObject) {
+                          if (_incident.isG2) {
                             _dismissAsFalseAlarm();
                           } else {
                             _selectOutcome(

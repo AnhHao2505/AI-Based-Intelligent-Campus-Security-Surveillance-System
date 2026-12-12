@@ -1,5 +1,7 @@
 import 'incident_on_site.dart';
 
+const _g2EventTypes = {'SUSPICIOUS_MOVING_OBJECT', 'ANIMAL_INTRUSION'};
+
 class IncidentModel {
   final String id;
   final String? eventId;
@@ -113,8 +115,8 @@ class IncidentModel {
     return b.severityWeight.compareTo(a.severityWeight);
   }
 
-  /// Trọng số mức độ nghiêm trọng theo 5 nhãn (03/11): UNAUTHORIZED_PERSON > PERSON_INTRUSION = SUSPICIOUS_MOVING_OBJECT
-  /// > UNKNOWN_PERSON. Vẫn nhận tên cũ cho sự cố lưu trước V95; sai khung giờ tính như vào trái phép.
+  /// Trọng số theo loại sự cố, dùng làm dự phòng và phân hạng phụ.
+  /// Vẫn nhận tên cũ cho sự cố lưu trước V95; sai khung giờ tính như vào trái phép.
   int get severityWeight {
     switch (eventType.toUpperCase()) {
       case 'UNAUTHORIZED_PERSON':
@@ -135,6 +137,8 @@ class IncidentModel {
       case 'SUSPICIOUS_MOTION':
       case 'MOVING_OBJECT':
         return 2; // 🟠 MỨC ĐỘ CAO (High)
+      case 'ANIMAL_INTRUSION':
+        return serverSeverityRank ?? 1; // MEDIUM khi bản ghi thiếu severity.
       case 'UNKNOWN_PERSON':
       case 'UNKNOWN':
       default:
@@ -186,6 +190,8 @@ class IncidentModel {
       case 'SUSPICIOUS_MOTION':
       case 'MOVING_OBJECT':
         return 'Vật thể chuyển động bất thường';
+      case 'ANIMAL_INTRUSION':
+        return 'Động vật xâm nhập khu vực';
       case 'FACE_SPOOF':
       case 'FACE_SPOOFING':
         return 'Giả mạo khuôn mặt';
@@ -196,8 +202,8 @@ class IncidentModel {
     }
   }
 
-  bool get isSuspiciousMovingObject => eventType == 'SUSPICIOUS_MOVING_OBJECT';
-  bool get needsOnSite => isSuspiciousMovingObject && requiresOnSite && onSiteAt == null;
+  bool get isG2 => _g2EventTypes.contains(eventType);
+  bool get needsOnSite => isG2 && requiresOnSite && onSiteAt == null;
 
   bool isHeldBy(String? guardId) =>
       isClaimed && guardId != null && claimedById == guardId;

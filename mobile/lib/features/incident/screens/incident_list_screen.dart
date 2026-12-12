@@ -621,7 +621,7 @@ class _IncidentListScreenState extends State<IncidentListScreen>
           borderRadius: BorderRadius.circular(8),
           onTap: () {
             // Xem chi tiết / xử lý
-            if (isClaimedByMe || incident.isSuspiciousMovingObject) {
+            if (isClaimedByMe || incident.isG2) {
               IncidentDetailSheet.show(
                 context: context,
                 incident: incident,

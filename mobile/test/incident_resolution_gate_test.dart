@@ -22,6 +22,7 @@ void main() {
         InterceptorsWrapper(
           onRequest: (request, handler) {
             expect(request.uri.path, '/api/incidents/incident-1/resolve');
+            expect(request.data, isNot(contains('falseAlarmReason')));
             handler.reject(
               DioException.badResponse(
                 statusCode: 409,

@@ -16,7 +16,7 @@ class IncidentOnSiteDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!incident.isSuspiciousMovingObject) return const SizedBox.shrink();
+    if (!incident.isG2) return const SizedBox.shrink();
     final manualImage = incidentEvidencePath(incident.onSiteManualImageKey);
     final manualReason = onSiteManualReasonLabels[incident.onSiteManualReason];
     final falseAlarmReason = falseAlarmReasonLabels[incident.falseAlarmReason];

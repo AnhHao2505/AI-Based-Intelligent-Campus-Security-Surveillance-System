@@ -101,7 +101,7 @@ class IncidentService {
             ? resolutionNotes
             : resolutionNotes ?? 'Bảo vệ đã kiểm tra và xử lý tại hiện trường',
         'evidenceImageUrl': evidenceImageUrl,
-        if (falseAlarmReason != null) 'falseAlarmReason': falseAlarmReason,
+        'falseAlarmReason': ?falseAlarmReason,
       },
     );
 

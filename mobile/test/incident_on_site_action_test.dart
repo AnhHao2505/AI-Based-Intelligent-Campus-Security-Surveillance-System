@@ -138,6 +138,8 @@ void main() {
   test('encodes a JPEG of at most 1600 pixels on its longest edge', () {
     final input = img.encodePng(img.Image(width: 800, height: 2000));
     final bytes = encodeIncidentPhoto(Uint8List.fromList(input));
+    expect(bytes.take(3), [0xff, 0xd8, 0xff]);
+    expect(bytes.skip(bytes.length - 2), [0xff, 0xd9]);
     final jpeg = img.decodeJpg(bytes)!;
     expect(jpeg.height, 1600);
     expect(jpeg.width, 640);
