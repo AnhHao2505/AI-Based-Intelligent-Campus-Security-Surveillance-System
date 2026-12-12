@@ -53,8 +53,9 @@ class ApiEndpoints {
   static String get incidentsAll => '$baseUrl/api/incidents';
   static String incidentsFiltered({String? building, String? status}) {
     final params = <String>[];
-    if (building != null && building.isNotEmpty)
+    if (building != null && building.isNotEmpty) {
       params.add('building=$building');
+    }
     if (status != null && status.isNotEmpty) params.add('status=$status');
     return params.isEmpty
         ? '$baseUrl/api/incidents'

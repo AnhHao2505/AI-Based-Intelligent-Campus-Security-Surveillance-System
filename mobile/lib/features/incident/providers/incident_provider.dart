@@ -532,8 +532,9 @@ class IncidentProvider extends ChangeNotifier {
     final notes = update['resolutionNotes']?.toString();
     final imageUrl = update['imageUrl']?.toString();
     if (update['identityUpdate'] != true ||
-        (eventType == null && notes == null && imageUrl == null))
+        (eventType == null && notes == null && imageUrl == null)) {
       return;
+    }
     final idx = _alertQueue.indexWhere((i) => i.id == incidentId);
     if (idx >= 0) {
       _alertQueue[idx] = _alertQueue[idx].copyWith(
@@ -717,8 +718,9 @@ class IncidentProvider extends ChangeNotifier {
       final value = body[key]?.toString();
       if (value == notOnShiftCode ||
           value == subjectConflictCode ||
-          value == claimLimitCode)
+          value == claimLimitCode) {
         return value;
+      }
     }
     return null;
   }
@@ -853,8 +855,9 @@ class IncidentProvider extends ChangeNotifier {
     if (current == null) return;
     if (offerId != null &&
         current.offerId != null &&
-        offerId != current.offerId)
+        offerId != current.offerId) {
       return;
+    }
     _offers.remove(incidentId);
     _offerTimers.remove(incidentId)?.cancel();
     LocalNotificationService.instance.cancelIncident(incidentId);
@@ -874,8 +877,9 @@ class IncidentProvider extends ChangeNotifier {
     final current = _alertQueue[idx];
     final newSeverity = severity ?? current.severity;
     final newStage = dispatchStage ?? current.dispatchStage;
-    if (newSeverity == current.severity && newStage == current.dispatchStage)
+    if (newSeverity == current.severity && newStage == current.dispatchStage) {
       return false;
+    }
     // Không sắp xếp ở đây để idx của nơi gọi còn đúng; nơi gọi tự gọi _sortQueue()
     _alertQueue[idx] = current.copyWith(
       severity: newSeverity,
