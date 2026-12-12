@@ -1,7 +1,7 @@
 import logging
 import os
 import torch
-from typing import List, Tuple, Optional, Union
+from typing import Any, Dict, List, NamedTuple, Tuple, Optional, Union
 import numpy as np
 from ultralytics import YOLO, YOLOWorld
 from .entity import BoundingBox
@@ -78,39 +78,42 @@ def get_tracker_config_path(analysis_fps: Optional[float] = None) -> str:
 
 logger = logging.getLogger(__name__)
 
-ANIMAL_CLASS_NAMES = {
-    14: "bird",
-    15: "cat",
-    16: "dog",
-    17: "horse",
-    18: "sheep",
-    19: "cow",
-    20: "elephant",
-    21: "bear",
-    22: "zebra",
-    23: "giraffe",
-    77: "teddy bear",
-}
+# G4 P3: chính sách cho từng lớp KHÁC person của model (person luôn đi luồng hiện tại)
+CLASS_POLICY_IGNORE = "IGNORE"
+CLASS_POLICY_LOG_ONLY = "LOG_ONLY"
+CLASS_POLICY_ALERT = "ALERT"
+CLASS_POLICIES = (CLASS_POLICY_IGNORE, CLASS_POLICY_LOG_ONLY, CLASS_POLICY_ALERT)
+PERSON_CLASS_NAME = "person"
+ANIMAL_CLASS_NAMES = frozenset({
+    "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "teddy bear",
+    "animal",  # Lớp tổng quát của YOLOWorld
+})
 
-ANIMAL_CLASS_LABELS_VI = {
-    14: "Chim",
-    15: "Mèo",
-    16: "Chó",
-    17: "Ngựa",
-    18: "Cừu",
-    19: "Bò",
-    20: "Voi",
-    21: "Gấu / Đồ thú",
-    22: "Ngựa vằn",
-    23: "Hươu cao cổ",
-    77: "Thú nhồi bông / Hoá trang",
-}
+
+class DetectedObject(NamedTuple):
+    """Vật thể không phải người (lớp có chính sách LOG_ONLY / ALERT) thấy ở frame gần nhất."""
+    class_name: str
+    policy: str
+    track_id: int
+    bbox: BoundingBox
+
+
+def _names_to_dict(names: Any) -> Dict[int, str]:
+    if isinstance(names, dict):
+        return {int(k): str(v) for k, v in names.items()}
+    if isinstance(names, (list, tuple)):
+        return {i: str(v) for i, v in enumerate(names)}
+    return {}
+
+
+def _is_onnx_path(path: Any) -> bool:
+    return str(path or "").lower().endswith(".onnx")
 
 
 class HumanDetector:
     """
     Module phát hiện & theo dõi con người và động vật sử dụng YOLO26 và thuật toán ByteTrack.
-    Hỗ trợ class 0 (Person) và các class động vật COCO (tùy chọn bật/tắt qua cấu hình).
+    Chọn lớp person và các lớp theo chính sách dựa trên tên trong metadata của model.
     Tự động kích hoạt GPU CUDA (card rời) nếu có sẵn để giải phóng CPU.
     """
     def __init__(
@@ -119,30 +122,26 @@ class HumanDetector:
         conf_threshold: float = 0.35,
         device: Optional[Union[str, int]] = None,
         analysis_fps: Optional[float] = None,
-        enable_animals: Optional[bool] = None,
-        animal_classes: Optional[List[int]] = None,
+        class_policies: Optional[Dict[str, str]] = None,
+        register_info: bool = True,
+        imgsz: Optional[int] = None,
+        model_generation: Optional[int] = None,
+        *,
         animal_conf_threshold: Optional[float] = None,
     ):
+        """
+        class_policies (G4 P3): {tên lớp: IGNORE | LOG_ONLY | ALERT} cho lớp khác person.
+        Mặc định ALERT cho lớp động vật, IGNORE cho các lớp khác.
+        register_info=False: không ghi model này vào heartbeat lúc nạp (dùng khi chuẩn bị đổi model, ghi sau khi đổi xong).
+        imgsz (G4 E1): kích thước ảnh vào của model tải lên (khối model của Backend), truyền cho track / predict.
+        None (model dựng sẵn): để ultralytics dùng mặc định như cũ.
+        model_generation (G4 H2): thế hệ model lúc tạo detector; ghi SHA kèm thế hệ để lượt cũ xong muộn không ghi đè.
+        """
+        self._model_generation = model_generation
         self.model_path = model_path
         self.conf_threshold = conf_threshold
-        self.enable_animals = (
-            enable_animals if enable_animals is not None
-            else bool(getattr(settings, "ANIMAL_DETECTION_ENABLED", True))
-        )
-        raw_animal_classes = (
-            animal_classes if animal_classes is not None
-            else list(getattr(settings, "YOLO_ANIMAL_CLASSES", [14, 15, 16, 17, 18, 19, 21, 77]))
-        )
-        self.animal_classes = [int(c) for c in raw_animal_classes if int(c) != 0]
         self.animal_conf_threshold = (
-            animal_conf_threshold if animal_conf_threshold is not None
-            else float(getattr(settings, "ANIMAL_DETECTION_CONFIDENCE", 0.25))
-        )
-        self.active_classes = [0] + (self.animal_classes if self.enable_animals else [])
-        self.yolo_base_conf = (
-            min(self.conf_threshold, self.animal_conf_threshold)
-            if self.enable_animals and self.animal_classes
-            else self.conf_threshold
+            animal_conf_threshold if animal_conf_threshold is not None else settings.ANIMAL_DETECTION_CONFIDENCE
         )
         self.analysis_fps = analysis_fps if analysis_fps is not None else settings.ANALYSIS_MAX_FPS
         self.tracker_config = get_tracker_config_path(self.analysis_fps)
@@ -159,6 +158,9 @@ class HumanDetector:
             model_path, resolved_dev, explicit_cpu_requested=explicit_cpu
         )
         self.device = resolved_dev
+        if _is_onnx_path(model_path) and not str(self.device).lower().startswith("cuda") and not isinstance(self.device, int):
+            # ONNX qua ultralytics chạy bằng ONNX Runtime: chỉ CUDA hoặc CPU (MPS / OpenVINO không áp cho file .onnx)
+            self.device = "cpu"
 
         if cuda_idx is not None and torch.cuda.is_available():
             try:
@@ -183,6 +185,8 @@ class HumanDetector:
         else:
             logger.info("ℹ️ [HumanDetector] Chế độ suy luận FP32 chuẩn cho YOLO (AI_HALF=False).")
         self._precision_kwargs = self._build_precision_kwargs(self.half)
+        self.imgsz: Optional[int] = int(imgsz) if imgsz else None
+        self._imgsz_kwargs: Dict[str, Any] = {"imgsz": self.imgsz} if self.imgsz else {}
 
         if eff_model_path != model_path:
             try:
@@ -196,20 +200,50 @@ class HumanDetector:
                 self.model = self._load_yolo_model(model_path)
         else:
             self.model = self._load_yolo_model(model_path)
-        self._register_model_info()
+        self.last_objects: List[DetectedObject] = []
+        self._init_class_map(class_policies)
+        if register_info:
+            self._register_model_info()
+
+    def _init_class_map(self, class_policies: Optional[Dict[str, str]]) -> None:
+        """Tìm chỉ số lớp person và các lớp cần đưa vào YOLO (person + lớp không IGNORE)."""
+        names = _names_to_dict(getattr(self.model, "names", None))
+        self.class_names = {i: name.strip().lower() for i, name in names.items()}
+        self.person_class_id = next((i for i, name in self.class_names.items() if name == PERSON_CLASS_NAME), None)
+        if self.person_class_id is None:
+            raise ValueError("Model không có lớp 'person'")
+        self.set_class_policies(class_policies)
+
+    def set_class_policies(self, class_policies: Optional[Dict[str, str]]) -> None:
+        """Đổi chính sách lớp (không cần nạp lại model). person luôn được giữ, không theo chính sách."""
+        policies = {name: CLASS_POLICY_ALERT for name in ANIMAL_CLASS_NAMES}
+        for name, policy in (class_policies or {}).items():
+            key = str(name).strip().lower()
+            pol = str(policy).strip().upper()
+            if key and key != PERSON_CLASS_NAME and pol in CLASS_POLICIES:
+                policies[key] = pol
+        self.class_policies = policies
+        self.track_classes = [self.person_class_id] + sorted(
+            i for i in self.class_names if self.policy_for_class_id(i) != CLASS_POLICY_IGNORE
+        )
+
+    def policy_for_class_id(self, class_id: int) -> str:
+        return self.class_policies.get(self.class_names.get(class_id, ""), CLASS_POLICY_IGNORE)
+
+    def _base_confidence(self, classes: List[int]) -> float:
+        if any(self.class_names[i] in ANIMAL_CLASS_NAMES for i in classes):
+            return min(self.conf_threshold, self.animal_conf_threshold)
+        return self.conf_threshold
 
     def _load_yolo_model(self, path: str):
         """Nạp YOLO chuẩn hoặc YOLOWorld (open-vocabulary ['person', 'animal']) nếu tên model chứa 'world'."""
         if "world" in os.path.basename(str(path)).lower():
             model = YOLOWorld(path)
-            vocab = list(getattr(settings, "YOLO_OPEN_VOCAB_CLASSES", ["person", "animal"]))
-            if not self.enable_animals:
-                vocab = ["person"]
+            vocab = list(settings.YOLO_OPEN_VOCAB_CLASSES)
             model.set_classes(vocab)
-            self.active_classes = list(range(len(vocab)))
             logger.info(f"🌍 [HumanDetector] Kích hoạt YOLOWorld open-vocabulary với classes={vocab}.")
             return model
-        return YOLO(path)
+        return YOLO(path, task="detect") if _is_onnx_path(path) else YOLO(path)
 
     def _register_model_info(self):
         """G4: ghi tên / sha256 / định dạng file model vừa nạp (băm một lần, heartbeat chỉ đọc lại)."""
@@ -220,7 +254,7 @@ class HumanDetector:
             if ckpt and os.path.exists(str(ckpt)):
                 path = str(ckpt)
         try:
-            ai_profile.register_model(path)
+            ai_profile.register_model(path, generation=getattr(self, "_model_generation", None))
         except Exception as err:
             logger.warning(f"⚠️ [HumanDetector] Không ghi nhận được thông tin model '{path}': {err}")
 
@@ -241,7 +275,7 @@ class HumanDetector:
         return {"quantize": 16} if supports_quantize else {"half": True}
 
     def _parse_yolo_boxes(self, boxes, with_track_id: bool) -> List[Tuple[int, BoundingBox]]:
-        """Phân tích kết quả YOLO boxes theo từng class (person vs animal) và lọc nhiễu hình học."""
+        """Lọc theo tên lớp, chính sách và ngưỡng nhận diện của từng nhóm."""
         detected: List[Tuple[int, BoundingBox]] = []
         if boxes is None or len(boxes) == 0:
             return detected
@@ -249,12 +283,21 @@ class HumanDetector:
         for idx, box in enumerate(boxes):
             xyxy = box.xyxy[0].cpu().numpy()
             conf = float(box.conf[0].cpu().numpy()) if box.conf is not None else 1.0
-            cls_id = int(box.cls[0].cpu().numpy()) if getattr(box, "cls", None) is not None else 0
+            if getattr(box, "cls", None) is None:
+                continue
+            cls_id = int(box.cls[0].cpu().numpy())
+            class_name = self.class_names.get(cls_id, "")
+            if class_name == PERSON_CLASS_NAME:
+                object_type = "person"
+            elif self.policy_for_class_id(cls_id) == CLASS_POLICY_IGNORE:
+                continue
+            else:
+                object_type = "animal" if class_name in ANIMAL_CLASS_NAMES else "object"
 
             x1, y1, x2, y2 = float(xyxy[0]), float(xyxy[1]), float(xyxy[2]), float(xyxy[3])
             w, h = x2 - x1, y2 - y1
 
-            if cls_id == 0:
+            if object_type == "person":
                 if conf < self.conf_threshold:
                     continue
                 if h < 25 or w < 12:
@@ -263,16 +306,14 @@ class HumanDetector:
                 min_ar = 0.15 if conf >= 0.60 else 0.20
                 if aspect_ratio < min_ar or aspect_ratio > 7.0:
                     continue
-                object_type = "person"
-                class_name = "person"
-            else:
+            elif object_type == "animal":
                 if conf < self.animal_conf_threshold:
                     continue
                 # Động vật có thể nhỏ hơn người (mèo/chim) và chiều ngang lớn hơn chiều cao
                 if h < 16 or w < 16:
                     continue
-                object_type = "animal"
-                class_name = ANIMAL_CLASS_NAMES.get(cls_id, f"animal_{cls_id}")
+            elif conf < self.conf_threshold:
+                continue
 
             if with_track_id:
                 track_id = int(box.id[0].cpu().numpy()) if box.id is not None else -1
@@ -302,20 +343,29 @@ class HumanDetector:
         if frame is None or frame.size == 0:
             return []
 
+        # Ảnh lẻ chạy luồng người và động vật ALERT của #385.
+        classes = [self.person_class_id] + [
+            i for i in self.track_classes
+            if self.class_names[i] in ANIMAL_CLASS_NAMES and self.policy_for_class_id(i) == CLASS_POLICY_ALERT
+        ]
         results = self.model(
             source=frame,
-            classes=self.active_classes,
-            conf=self.yolo_base_conf,
-            agnostic_nms=len(self.active_classes) > 1,
+            classes=classes,
+            conf=self._base_confidence(classes),
+            agnostic_nms=len(classes) > 1,
             device=self.device,
             **self._precision_kwargs,
+            **getattr(self, "_imgsz_kwargs", {}),
             verbose=False
         )
 
         if not results or len(results) == 0:
             return []
 
-        return self._parse_yolo_boxes(results[0].boxes, with_track_id=False)
+        return [
+            (tid, bbox) for tid, bbox in self._parse_yolo_boxes(results[0].boxes, with_track_id=False)
+            if bbox.class_id in classes
+        ]
 
     def set_analysis_fps(self, fps: float):
         """Cập nhật FPS phân tích và đồng bộ track_buffer cho ByteTrack (P0-03)"""
@@ -341,23 +391,25 @@ class HumanDetector:
 
     def detect_and_track(self, frame: np.ndarray, persist: bool = True) -> List[Tuple[int, BoundingBox]]:
         """
-        Thực hiện phát hiện người và gán Track ID liên tục qua các frames.
-        Trả về danh sách tuple: [(track_id, BoundingBox), ...]
+        Trả track của người và động vật ALERT cho luồng ROI.
+        Ghi các lớp khác person có chính sách LOG_ONLY hoặc ALERT vào last_objects.
         """
         if frame is None or frame.size == 0:
+            self.last_objects = []
             return []
 
-        # Chạy YOLO26 tracking với person + animal classes (nếu bật)
-        # tracker="bytetrack.yaml" được tích hợp sẵn trong Ultralytics
+        classes = self.track_classes
+        self.last_objects = []
         results = self.model.track(
             source=frame,
             persist=persist,
-            classes=self.active_classes,
-            conf=self.yolo_base_conf,
-            agnostic_nms=len(self.active_classes) > 1,
+            classes=classes,
+            conf=self._base_confidence(classes),
+            agnostic_nms=len(classes) > 1,
             tracker=self.tracker_config,
             device=self.device,
             **self._precision_kwargs,
+            **getattr(self, "_imgsz_kwargs", {}),
             verbose=False
         )
         if hasattr(self.model, "predictor") and self.model.predictor is not None:
@@ -370,4 +422,13 @@ class HumanDetector:
         if not results or len(results) == 0:
             return []
 
-        return self._parse_yolo_boxes(results[0].boxes, with_track_id=True)
+        tracks: List[Tuple[int, BoundingBox]] = []
+        for track_id, bbox in self._parse_yolo_boxes(results[0].boxes, with_track_id=True):
+            if bbox.object_type == "person":
+                tracks.append((track_id, bbox))
+                continue
+            policy = self.policy_for_class_id(bbox.class_id)
+            self.last_objects.append(DetectedObject(bbox.class_name, policy, track_id, bbox))
+            if bbox.object_type == "animal" and policy == CLASS_POLICY_ALERT:
+                tracks.append((track_id, bbox))
+        return tracks

@@ -45,8 +45,9 @@ class _FakeResult:
 
 
 class _FakeYoloModel:
-    def __init__(self, boxes):
+    def __init__(self, boxes, names):
         self._boxes = boxes
+        self.names = names
         self.last_call_kwargs = None
         self.last_track_kwargs = None
         self.predictor = None
@@ -60,11 +61,20 @@ class _FakeYoloModel:
         return [_FakeResult(self._boxes)]
 
 
-def test_parse_yolo_boxes_separates_person_and_animal():
+def _detector_with(boxes, names, policies=None):
     detector = HumanDetector.__new__(HumanDetector)
     detector.conf_threshold = 0.35
-    detector.animal_conf_threshold = 0.35
+    detector.animal_conf_threshold = 0.30
+    detector.device = "cpu"
+    detector._precision_kwargs = {}
+    detector.tracker_config = "bytetrack.yaml"
+    detector.track_buffer = 20
+    detector.model = _FakeYoloModel(boxes, names)
+    detector._init_class_map(policies)
+    return detector
 
+
+def test_parse_yolo_boxes_separates_person_and_animal():
     boxes = [
         # Person (valid)
         _FakeBox([100, 100, 160, 260], conf=0.85, cls_id=0, track_id=1),
@@ -74,6 +84,7 @@ def test_parse_yolo_boxes_separates_person_and_animal():
         _FakeBox([300, 300, 310, 310], conf=0.90, cls_id=15, track_id=3),
     ]
 
+    detector = _detector_with(boxes, {0: "person", 15: "cat", 16: "dog"})
     parsed = detector._parse_yolo_boxes(boxes, with_track_id=True)
     assert len(parsed) == 2
 
@@ -91,19 +102,11 @@ def test_parse_yolo_boxes_separates_person_and_animal():
 
 
 def test_detector_passes_agnostic_nms_and_multiclass_args():
-    detector = HumanDetector.__new__(HumanDetector)
-    detector.conf_threshold = 0.35
-    detector.animal_conf_threshold = 0.30
-    detector.enable_animals = True
-    detector.animal_classes = [14, 15, 16, 21, 77]
-    detector.active_classes = [0, 14, 15, 16, 21, 77]
-    detector.yolo_base_conf = 0.30
-    detector.device = "cpu"
-    detector._precision_kwargs = {}
-    detector.tracker_config = "bytetrack.yaml"
-    detector.track_buffer = 20
-    fake_model = _FakeYoloModel([_FakeBox([10, 10, 80, 150], conf=0.8, cls_id=0, track_id=5)])
-    detector.model = fake_model
+    detector = _detector_with(
+        [_FakeBox([10, 10, 80, 150], conf=0.8, cls_id=0, track_id=5)],
+        {0: "person", 14: "bird", 15: "cat", 16: "dog", 21: "bear", 77: "teddy bear"},
+    )
+    fake_model = detector.model
 
     frame = np.zeros((240, 320, 3), dtype=np.uint8)
     res_det = detector.detect(frame)
@@ -165,7 +168,7 @@ def test_engine_reclassifies_upright_mascot_costume_as_disguised_person():
     # Upright teddy bear / mascot (w=60, h=140 -> ar=2.33 >= 1.1)
     mascot_bbox = BoundingBox(
         x1=100, y1=40, x2=160, y2=180, confidence=0.75,
-        class_id=77, class_name="teddy bear", object_type="animal"
+        class_id=3, class_name="teddy bear", object_type="animal"
     )
     t0 = 1500.0
     engine.process_frame(
@@ -281,16 +284,17 @@ def test_load_yolo_world_sets_generic_person_and_animal_classes(monkeypatch):
 
         def set_classes(self, vocab):
             called["vocab"] = vocab
+            self.names = dict(enumerate(vocab))
 
     monkeypatch.setattr(hd, "YOLOWorld", _FakeWorld)
     detector = HumanDetector.__new__(HumanDetector)
-    detector.enable_animals = True
-    detector.active_classes = [0, 14, 15]
-
-    detector._load_yolo_model("yolov8s-worldv2.pt")
+    detector.model = detector._load_yolo_model("yolov8s-worldv2.pt")
+    detector._init_class_map(None)
     assert called["path"] == "yolov8s-worldv2.pt"
     assert called["vocab"] == ["person", "animal"]
-    assert detector.active_classes == [0, 1]
+    assert detector.track_classes == [0, 1]
+    detector.set_class_policies({"animal": "IGNORE"})
+    assert detector.track_classes == [0]
 
 
 def test_pose_orientation_distinguishes_masked_facing_vs_back_turned():

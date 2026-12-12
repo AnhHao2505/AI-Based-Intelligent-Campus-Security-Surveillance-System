@@ -17,7 +17,6 @@ from ..utils.geometry import (
     segment_passes_through_polygon, interior_point_of_crossing, boundary_edge_between
 )
 from .access_reasons import is_identity_gone_reason
-from .human_detector import ANIMAL_CLASS_LABELS_VI
 
 logger = logging.getLogger(__name__)
 # G1: log DEBUG theo track, bật bằng AI_TRACK_DEBUG_LOG=true (xem utils/logger.py)
@@ -686,14 +685,13 @@ class FrameAnalysisEngine:
     def _is_disguised_candidate(person: TrackedPerson, elapsed_in_roi: float = 0.0) -> bool:
         """
         Kiểm tra nghi vấn người hoá trang / che mặt:
-        - Trường hợp 1: Trang phục mascot/đồ thú toàn thân (class_id 21=bear, 77=teddy bear với tỷ lệ đứng giống người).
+        - Trường hợp 1: Trang phục mascot/đồ thú toàn thân (lớp bear hoặc teddy bear với tỷ lệ đứng giống người).
         - Trường hợp 2: Người (object_type == 'person') ở cự ly gần (h >= DISGUISED_PERSON_MIN_BOX_HEIGHT)
           lưu lại trong ROI đủ lâu (>= DISGUISED_PERSON_MIN_DWELL_SECONDS) nhưng không phát hiện được khuôn mặt.
         """
         if not getattr(settings, "DISGUISED_PERSON_DETECTION_ENABLED", True):
             return False
-        cls_id = getattr(person, "class_id", 0)
-        if cls_id in (21, 77):
+        if getattr(person, "class_name", "").strip().lower() in ("bear", "teddy bear"):
             ar = person.bbox.height / max(1.0, person.bbox.width)
             if ar >= 1.1:
                 return True

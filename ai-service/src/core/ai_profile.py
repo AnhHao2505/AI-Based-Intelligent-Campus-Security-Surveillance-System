@@ -18,6 +18,8 @@ _lock = threading.Lock()
 _running_profile_version: Optional[int] = None
 _apply_error: Optional[str] = None
 _model_info: Optional[Dict[str, Any]] = None
+# G4 H2: thế hệ model (model_switcher._generation) của lần ghi _model_info gần nhất; lần ghi thế hệ cũ hơn bị bỏ qua
+_model_info_generation: Optional[int] = None
 # Cache theo (đường dẫn, kích thước, mtime): nhiều worker cùng nạp một file model thì chỉ băm một lần
 _model_info_cache: Dict[Any, Dict[str, Any]] = {}
 
@@ -104,14 +106,27 @@ def describe_model_file(path: str) -> Dict[str, Any]:
     return info
 
 
-def register_model(path: Optional[str]) -> None:
-    """Gọi lúc nạp model YOLO: ghi thông tin model đang dùng để heartbeat báo lên."""
-    global _model_info
+def register_model(path: Optional[str], generation: Optional[int] = None, sha256: Optional[str] = None) -> None:
+    """
+    Gọi lúc nạp model YOLO: ghi thông tin model đang dùng để heartbeat báo lên.
+    G4 H2: generation = thế hệ model của lần ghi; nhỏ hơn thế hệ đã ghi thì bỏ qua (lượt cũ băm chậm không được ghi đè
+    lượt mới). sha256 có sẵn (khối model của Backend) thì dùng luôn, không băm lại. Băm xong mới lấy lock và kiểm thế hệ.
+    """
+    global _model_info, _model_info_generation
     if not path:
         return
-    info = describe_model_file(str(path))
+    if sha256:
+        info = {"name": _model_name(str(path)), "sha256": str(sha256).lower(), "format": _model_format(str(path))}
+    else:
+        info = describe_model_file(str(path))
     with _lock:
+        if generation is not None and _model_info_generation is not None and generation < _model_info_generation:
+            logger.info(f"ℹ️ [AiProfile] Bỏ qua thông tin model thế hệ {generation} (đã ghi thế hệ "
+                        f"{_model_info_generation}): {path}")
+            return
         _model_info = info
+        if generation is not None:
+            _model_info_generation = generation
 
 
 def get_model_info() -> Dict[str, Any]:
@@ -128,9 +143,10 @@ def get_model_info() -> Dict[str, Any]:
 
 def reset_for_tests() -> None:
     """Chỉ dùng trong test: đưa trạng thái về ban đầu."""
-    global _running_profile_version, _apply_error, _model_info
+    global _running_profile_version, _apply_error, _model_info, _model_info_generation
     with _lock:
         _running_profile_version = None
         _apply_error = None
         _model_info = None
+        _model_info_generation = None
         _model_info_cache.clear()
