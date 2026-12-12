@@ -274,7 +274,9 @@ public class CameraService {
      * Job này CHỈ cập nhật trạng thái hiển thị: không bao giờ tắt AI worker hay publish enabled=false.
      * Tắt worker chỉ đến từ hành động người dùng (stream/stop, decommission, delete).
      */
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 15000)
+    @org.springframework.scheduling.annotation.Scheduled(
+            fixedDelayString = "${icss.scheduler.camera-status-sync.fixed-delay-ms:15000}",
+            initialDelayString = "${icss.scheduler.camera-status-sync.initial-delay-ms:0}")
     @Transactional
     public void syncLiveOperationalStatuses() {
         try {
