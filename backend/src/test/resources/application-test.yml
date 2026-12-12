@@ -35,6 +35,9 @@ icss:
     guest-visit-tick-cron: "-"
     # Job kiểm AI Profile áp dụng thất bại (AiProfileRuntimeService): test gọi thẳng checkApplyFailures(now)
     ai-profile-apply-check-cron: "-"
+    # Hoãn đồng bộ trạng thái camera 24 giờ để job nền không đổi dữ liệu camera của test.
+    camera-status-sync:
+      initial-delay-ms: 86400000
     # Job model AI chờ edge quá hạn (AiModelService): test gọi thẳng expireTimedOut(now)
     ai-model-rpc-timeout-cron: "-"
     # G2: job đối chiếu xác nhận đến nơi (OnSiteCrosscheckScheduler): test gọi thẳng completeDueCrosschecks(now)
