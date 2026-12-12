@@ -24,6 +24,7 @@ void main() {
           'cameraId': 'ab9cc0d7-244c-4040-8f26-865488524604',
           'occurredAt': '2026-12-12T22:16:00+07:00',
           'snapshotKey': 'camera/frame 1.jpg',
+          'cameraCode': 'CAM-012',
         },
       ],
     });
@@ -45,6 +46,7 @@ void main() {
       'cameraId': 'ab9cc0d7-244c-4040-8f26-865488524604',
       'occurredAt': '2026-12-12T15:16:00.000Z',
       'snapshotKey': 'camera/frame 1.jpg',
+      'cameraCode': 'CAM-012',
     });
     expect(
       incidentEvidencePath(copy.relatedEvents.single.snapshotKey),

@@ -32,6 +32,7 @@ class IncidentRelatedEvent {
   final String? cameraId;
   final DateTime? occurredAt;
   final String? snapshotKey;
+  final String? cameraCode;
 
   IncidentRelatedEvent.fromJson(Map<String, dynamic> json)
     : id = (json['id'] ?? '').toString(),
@@ -39,7 +40,8 @@ class IncidentRelatedEvent {
       eventType = json['eventType']?.toString(),
       cameraId = json['cameraId']?.toString(),
       occurredAt = DateTime.tryParse(json['occurredAt']?.toString() ?? ''),
-      snapshotKey = json['snapshotKey']?.toString();
+      snapshotKey = json['snapshotKey']?.toString(),
+      cameraCode = json['cameraCode']?.toString();
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -48,6 +50,7 @@ class IncidentRelatedEvent {
     'cameraId': cameraId,
     'occurredAt': occurredAt?.toIso8601String(),
     'snapshotKey': snapshotKey,
+    'cameraCode': cameraCode,
   };
 }
 

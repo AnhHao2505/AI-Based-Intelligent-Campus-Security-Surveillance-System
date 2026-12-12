@@ -70,7 +70,9 @@ class IncidentOnSiteDetails extends StatelessWidget {
             for (final event in incident.relatedEvents) ...[
               const SizedBox(height: 8),
               Text(_time(event.occurredAt)),
-              Text('Camera · ${event.cameraId ?? 'Chưa rõ'}'),
+              Text(
+                'Camera · ${event.cameraCode ?? event.cameraId ?? 'Chưa rõ'}',
+              ),
               if (incidentEvidencePath(event.snapshotKey) case final path?)
                 AuthorizedNetworkImage(
                   imageUrl: path,
