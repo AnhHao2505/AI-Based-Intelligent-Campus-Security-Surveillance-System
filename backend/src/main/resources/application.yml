@@ -130,6 +130,8 @@ minio:
     evidence: security-evidence
     recordings: camera-recordings
     chat: chat-media
+    # G4 P2+P3: file model AI (.onnx / .pt) ADMIN tải lên; bucket riêng tư, tạo lúc khởi động
+    ai-models: ai-models
 
 icss:
   mail:
@@ -172,6 +174,9 @@ icss:
     incident-dispatch-enabled: ${INCIDENT_DISPATCH_ENABLED:true}
     # G4 P1: kiểm camera áp dụng AI Profile thất bại (thời gian chờ: AI_PROFILE_APPLY_TIMEOUT_SECONDS), báo ADMIN một lần
     ai-profile-apply-check-cron: ${AI_PROFILE_APPLY_CHECK_CRON:*/15 * * * * *}
+    # G4 P2+P3: model đang chờ edge chuyển đổi / kiểm tra quá AI_MODEL_CONVERT_TIMEOUT_SECONDS -> REJECTED
+    # (kiểm lại model version ACTIVE đang dùng: chỉ ghi last_check FAILED)
+    ai-model-rpc-timeout-cron: ${AI_MODEL_RPC_TIMEOUT_CRON:*/30 * * * * *}
   internal:
     # Khoá dùng chung AI service ↔ backend (header X-Service-Key) cho check-entry và /api/internal/**.
     # Bắt buộc, tối thiểu 32 ký tự: thiếu thì backend không khởi động. Giá trị chỉ đặt trong .env, không commit.

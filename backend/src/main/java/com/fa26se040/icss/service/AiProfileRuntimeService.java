@@ -19,6 +19,7 @@ import com.fa26se040.icss.enums.NotificationType;
 import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.repository.AiModelRepository;
+import com.fa26se040.icss.repository.AiProfileVersionRepository;
 import com.fa26se040.icss.repository.CameraAiRuntimeStatusRepository;
 import com.fa26se040.icss.repository.CameraRepository;
 import com.fa26se040.icss.repository.EdgeDeviceStatusRepository;
@@ -39,6 +40,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -67,6 +69,7 @@ public class AiProfileRuntimeService {
     private final CameraRepository cameraRepository;
     private final EdgeDeviceStatusRepository edgeDeviceStatusRepository;
     private final AiModelRepository aiModelRepository;
+    private final AiProfileVersionRepository aiProfileVersionRepository;
     private final AiProfileService aiProfileService;
     private final SystemConfigService systemConfigService;
     private final AuditService auditService;
@@ -195,7 +198,7 @@ public class AiProfileRuntimeService {
     public AiProfileRuntimeStatusResponse getRuntimeStatus() {
         OffsetDateTime now = OffsetDateTime.now();
         AiProfileVersion active = aiProfileService.getActive();
-        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS);
+        int timeout = applyTimeoutSeconds(active);
         List<Evaluation> evaluations = evaluateAll(active, now, timeout);
         Map<AiProfileApplyStatus, Long> summary = new EnumMap<>(AiProfileApplyStatus.class);
         for (AiProfileApplyStatus s : AiProfileApplyStatus.values()) {
@@ -225,13 +228,47 @@ public class AiProfileRuntimeService {
             edges.put(edge.getEdgeId(), edge);
         }
         OffsetDateTime since = applyWindowStart(active);
+        String expectedSha = active.getModel() != null ? active.getModel().getSha256() : null;
         List<Evaluation> result = new ArrayList<>();
         for (Camera camera : cameras) {
             CameraAiRuntimeStatus runtime = runtimes.get(camera.getId());
             EdgeDeviceStatus edge = runtime != null && runtime.getEdgeId() != null ? edges.get(runtime.getEdgeId()) : null;
-            result.add(evaluate(camera, runtime, edge, active.getVersionNo(), since, now, timeoutSeconds));
+            result.add(evaluate(camera, runtime, edge, active.getVersionNo(), expectedSha, since, now, timeoutSeconds));
         }
         return result;
+    }
+
+    /**
+     * Thời hạn PENDING của version ACTIVE (giây): AI_PROFILE_APPLY_TIMEOUT_SECONDS; version có model (sha256) khác version
+     * trước nó (based_on_version_no, gồm cả rollback) cộng thêm AI_MODEL_SWAP_MAX_WAIT_SECONDS vì edge chỉ thay model ở
+     * khung không còn phát hiện. Version chỉ đổi tham số giữ nguyên thời hạn cũ.
+     */
+    public int applyTimeoutSeconds(AiProfileVersion active) {
+        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS);
+        if (modelSwapped(active)) {
+            timeout += systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS);
+        }
+        return timeout;
+    }
+
+    private boolean modelSwapped(AiProfileVersion active) {
+        if (active == null || active.getBasedOnVersionNo() == null) {
+            return false;
+        }
+        return aiProfileVersionRepository.findByVersionNo(active.getBasedOnVersionNo())
+                .map(previous -> modelDiffers(previous.getModel(), active.getModel()))
+                .orElse(false);
+    }
+
+    /** Khác model: so sha256 khi cả hai có; model dựng sẵn chưa có sha256 thì so id. */
+    static boolean modelDiffers(AiModel previous, AiModel current) {
+        if (previous == null || current == null) {
+            return false;
+        }
+        if (previous.getSha256() != null && current.getSha256() != null) {
+            return !previous.getSha256().equalsIgnoreCase(current.getSha256());
+        }
+        return !Objects.equals(previous.getId(), current.getId());
     }
 
     /** Mốc bắt đầu thời gian chờ: lúc kích hoạt version, hoặc lúc ADMIN gửi lại cấu hình nếu muộn hơn. */
@@ -251,6 +288,16 @@ public class AiProfileRuntimeService {
      */
     static Evaluation evaluate(Camera camera, CameraAiRuntimeStatus runtime, EdgeDeviceStatus edge, int activeVersion,
                                OffsetDateTime since, OffsetDateTime now, int timeoutSeconds) {
+        return evaluate(camera, runtime, edge, activeVersion, null, since, now, timeoutSeconds);
+    }
+
+    /**
+     * G4 P2+P3: APPLIED khi edge báo đúng version VÀ sha256 model khớp model của version ACTIVE. Không so được (model dựng
+     * sẵn chưa có sha256, hoặc edge chưa báo sha256 model) thì chỉ xét version như G4 P1. Đúng version mà khác sha256 ->
+     * PENDING trong thời gian chờ, quá thời gian -> FAILED (nêu sha256 edge đang chạy).
+     */
+    static Evaluation evaluate(Camera camera, CameraAiRuntimeStatus runtime, EdgeDeviceStatus edge, int activeVersion,
+                               String expectedModelSha256, OffsetDateTime since, OffsetDateTime now, int timeoutSeconds) {
         if (runtime == null) {
             return new Evaluation(camera, null, AiProfileApplyStatus.WAITING_CAMERA, "Chưa có heartbeat từ edge cho camera này");
         }
@@ -269,11 +316,19 @@ public class AiProfileRuntimeService {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.UNKNOWN_VERSION,
                     "Edge chưa báo version AI Profile đang chạy (bản edge chưa hỗ trợ)");
         }
-        if (runtime.getRunningProfileVersion() == activeVersion) {
+        boolean versionMatches = runtime.getRunningProfileVersion() == activeVersion;
+        String runningSha = runtime.getRunningModelSha256();
+        boolean modelMismatch = expectedModelSha256 != null && runningSha != null
+                && !expectedModelSha256.equalsIgnoreCase(runningSha);
+        if (versionMatches && !modelMismatch) {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.APPLIED, null);
         }
         if (since == null || !now.isAfter(since.plusSeconds(timeoutSeconds))) {
             return new Evaluation(camera, runtime, AiProfileApplyStatus.PENDING, null);
+        }
+        if (versionMatches) {
+            return new Evaluation(camera, runtime, AiProfileApplyStatus.FAILED,
+                    "Edge chạy đúng version nhưng model khác (sha256 đang chạy " + runningSha + ") sau " + timeoutSeconds + " s");
         }
         return new Evaluation(camera, runtime, AiProfileApplyStatus.FAILED,
                 "Edge không xác nhận sau " + timeoutSeconds + " s");
@@ -301,7 +356,7 @@ public class AiProfileRuntimeService {
             return 0;
         }
         AiProfileVersion active = activeOpt.get();
-        int timeout = systemConfigService.getIntWithinBounds(ConfigKey.AI_PROFILE_APPLY_TIMEOUT_SECONDS);
+        int timeout = applyTimeoutSeconds(active);
         List<Evaluation> newlyFailed = new ArrayList<>();
         for (Evaluation e : evaluateAll(active, now, timeout)) {
             if (e.status() == AiProfileApplyStatus.FAILED && e.runtime() != null
