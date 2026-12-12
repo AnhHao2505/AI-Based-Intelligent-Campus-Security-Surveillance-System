@@ -66,6 +66,18 @@ class Settings(BaseSettings):
         default=os.path.join(AI_SERVICE_DIR, "models", "yolo26n.pt") if os.path.exists(os.path.join(AI_SERVICE_DIR, "models", "yolo26n.pt")) else "yolo26n.pt",
         validation_alias="MODEL_YOLO_PATH"
     )
+    # G4 P2/P3: model tải lên. Tham số vận hành của edge (không phải nghiệp vụ), override bằng env.
+    # Cache model ONNX đã kiểm sha256: <MODEL_CACHE_DIR>/<sha256>.onnx
+    MODEL_CACHE_DIR: str = Field(default="~/.icss/models", validation_alias="MODEL_CACHE_DIR")
+    # Image Docker sandbox chuyển .pt -> .onnx (build bằng ai-service/sandbox/build.sh)
+    MODEL_CONVERT_IMAGE: str = Field(default="icss-model-convert:latest", validation_alias="MODEL_CONVERT_IMAGE")
+    MODEL_CONVERT_TIMEOUT_SECONDS: float = Field(default=600.0, validation_alias="MODEL_CONVERT_TIMEOUT_SECONDS")
+    MODEL_VALIDATE_TIMEOUT_SECONDS: float = Field(default=120.0, validation_alias="MODEL_VALIDATE_TIMEOUT_SECONDS")
+    # Chặn file tải về quá lớn (MB) để không làm đầy đĩa edge
+    MODEL_MAX_DOWNLOAD_MB: int = Field(default=500, validation_alias="MODEL_MAX_DOWNLOAD_MB")
+    # G4 PA3: chờ tối đa (giây) một khung không còn track (person / LOG_ONLY / ALERT) rồi mới thay model; quá thì ép thay.
+    # 0 = thay ngay ở frame kế. Backend gửi qua config/system (khoá model_swap_max_wait_seconds, AI_CONFIG)
+    AI_MODEL_SWAP_MAX_WAIT_SECONDS: int = Field(default=120, ge=0, le=1800, validation_alias="AI_MODEL_SWAP_MAX_WAIT_SECONDS")
     MODEL_POSE_PATH: str = Field(
         default=os.path.join(AI_SERVICE_DIR, "yolo11n-pose.pt"),
         validation_alias="MODEL_POSE_PATH"
@@ -101,11 +113,6 @@ class Settings(BaseSettings):
     
     # AI Thresholds & Business Rules
     DEFAULT_DETECTION_CONFIDENCE: float = Field(default=0.35, validation_alias="DEFAULT_DETECTION_CONFIDENCE")
-    ANIMAL_DETECTION_ENABLED: bool = Field(default=True, validation_alias="ANIMAL_DETECTION_ENABLED")
-    YOLO_ANIMAL_CLASSES: List[int] = Field(
-        default=[14, 15, 16, 17, 18, 19, 21, 77],
-        validation_alias="YOLO_ANIMAL_CLASSES"
-    )
     YOLO_OPEN_VOCAB_CLASSES: List[str] = Field(
         default=["person", "animal"],
         validation_alias="YOLO_OPEN_VOCAB_CLASSES"

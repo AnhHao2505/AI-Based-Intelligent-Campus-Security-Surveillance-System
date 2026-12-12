@@ -124,7 +124,12 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
     private static final Set<String> AI_PROFILE_ENDPOINTS = Set.of(
             "POST /api/ai-profile/versions",
             "POST /api/ai-profile/versions/{versionNo}/rollback",
-            "POST /api/ai-profile/republish"
+            "POST /api/ai-profile/republish",
+            "GET /api/ai-profile/models",
+            "POST /api/ai-profile/models",
+            "GET /api/ai-profile/models/{id}",
+            "DELETE /api/ai-profile/models/{id}",
+            "POST /api/ai-profile/models/{id}/revalidate"
     );
 
     /**
@@ -136,15 +141,23 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "POST /api/suspicions/{id}/dismiss"
     );
 
+    /** G4 P2+P3: tải model lên là multipart -> ADMIN gửi JSON {} nhận 415. */
+    private static final Set<String> AI_MODEL_MULTIPART_ENDPOINTS = Set.of("POST /api/ai-profile/models");
+
     private static final Set<String> G2_ENDPOINTS = Set.of(
             "POST /api/incidents/{id}/release",
             "GET /api/dashboard/incident-onsite-stats"
     );
 
+    /** Không có body: vai trò hợp lệ với id ngẫu nhiên nhận 200 / 404. */
     private static final Set<String> NO_BODY_ENDPOINTS = Set.of(
             "POST /api/incidents/{id}/release",
             "POST /api/ai-profile/republish",
-            "POST /api/suspicions/{id}/escalate"
+            "POST /api/suspicions/{id}/escalate",
+            "GET /api/ai-profile/models",
+            "GET /api/ai-profile/models/{id}",
+            "DELETE /api/ai-profile/models/{id}",
+            "POST /api/ai-profile/models/{id}/revalidate"
     );
 
     @Autowired
@@ -182,7 +195,7 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
     }
 
     private static boolean isMultipart(Rule rule) {
-        return BE02_MULTIPART_ENDPOINTS.contains(key(rule));
+        return BE02_MULTIPART_ENDPOINTS.contains(key(rule)) || AI_MODEL_MULTIPART_ENDPOINTS.contains(key(rule));
     }
 
     private static MockHttpServletRequestBuilder jsonEmptyBody(Rule rule) {

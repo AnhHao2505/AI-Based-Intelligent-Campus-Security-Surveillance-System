@@ -82,7 +82,8 @@ def test_human_detector_runtime_fps_update():
     - Khi khởi tạo HumanDetector với analysis_fps = 10.0, track_buffer tự động tính = 20.
     - Khi cập nhật qua set_analysis_fps(15.0), track_buffer tự động tính lại = 30.
     """
-    with patch("src.core.human_detector.YOLO"):
+    with patch("src.core.human_detector.YOLO") as mock_yolo_cls:
+        mock_yolo_cls.return_value.names = {0: "person"}
         detector = HumanDetector(model_path="yolo26n.pt", analysis_fps=10.0)
         assert detector.analysis_fps == 10.0
         assert detector.track_buffer == 20

@@ -28,6 +28,10 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    /** Giới hạn cứng multipart (application.yml, 500MB); câu 413 nêu đúng giá trị đang cấu hình. Dựng tay trong test: 500MB. */
+    @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:500MB}")
+    private String maxUploadSize = "500MB";
+
     @ExceptionHandler(MaxRecordsExceededException.class)
     public ResponseEntity<ApiResponse<Object>> handleMaxRecordsExceeded(MaxRecordsExceededException ex) {
         return buildResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
@@ -38,7 +42,7 @@ public class GlobalExceptionHandler {
         ApiResponse<Object> body = ApiResponse.error(
                 HttpStatus.PAYLOAD_TOO_LARGE.value(),
                 "PAYLOAD_TOO_LARGE",
-                "File nạp vào vượt quá dung lượng tối đa cho phép (500MB)."
+                "File nạp vào vượt quá dung lượng tối đa cho phép (" + maxUploadSize + ")."
         );
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .contentType(MediaType.APPLICATION_JSON)

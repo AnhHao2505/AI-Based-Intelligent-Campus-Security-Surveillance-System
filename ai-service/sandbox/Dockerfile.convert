@@ -1,0 +1,27 @@
+# G4 P2: sandbox chuyển model .pt (người dùng tải lên) sang .onnx.
+# File .pt là pickle (nạp = chạy mã tuỳ ý) nên chỉ được mở TRONG container này, chạy với:
+#   --network none --cpus 2 --memory 4g --read-only --cap-drop ALL --user <uid>, /in chỉ đọc, chỉ /out ghi được.
+# Mọi gói export cần (onnx, onnxslim, onnxruntime) phải cài sẵn lúc build: lúc chạy không có mạng để ultralytics tự cài.
+FROM python:3.11-slim
+
+ARG ULTRALYTICS_VERSION=8.4.219
+ARG TORCH_VERSION=2.15.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# torch bản CPU (không kéo CUDA, image nhỏ hơn nhiều)
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==${TORCH_VERSION}" \
+    && pip install --no-cache-dir "ultralytics==${ULTRALYTICS_VERSION}" onnx onnxslim onnxruntime opencv-python-headless
+
+COPY convert_entrypoint.py /opt/convert/convert_entrypoint.py
+
+# Thư mục cấu hình của ultralytics trong /tmp (root filesystem chỉ đọc khi chạy)
+ENV YOLO_CONFIG_DIR=/tmp/ultralytics \
+    YOLO_OFFLINE=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp
+
+USER 65534:65534
+ENTRYPOINT ["python", "-I", "/opt/convert/convert_entrypoint.py"]

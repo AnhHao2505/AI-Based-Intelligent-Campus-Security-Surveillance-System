@@ -35,6 +35,8 @@ icss:
     guest-visit-tick-cron: "-"
     # Job kiểm AI Profile áp dụng thất bại (AiProfileRuntimeService): test gọi thẳng checkApplyFailures(now)
     ai-profile-apply-check-cron: "-"
+    # Job model AI chờ edge quá hạn (AiModelService): test gọi thẳng expireTimedOut(now)
+    ai-model-rpc-timeout-cron: "-"
     # G2: job đối chiếu xác nhận đến nơi (OnSiteCrosscheckScheduler): test gọi thẳng completeDueCrosschecks(now)
     onsite-crosscheck-cron: "-"
     # Job dọn nhật ký ra vào (AccessLogRetentionService)

@@ -11,7 +11,7 @@ from ..config import settings
 from ..core.entity import Point, TrackedPerson, SecurityAlertEvent, RoiPolygonConfig, BoundingBox, MotionResult, format_utc_iso_ms
 from ..core.motion_detector import MotionDetector
 from ..core.zone_state_machine import ZoneStateMachine, ZoneState
-from ..core.human_detector import HumanDetector
+from ..core.human_detector import ANIMAL_CLASS_NAMES, HumanDetector
 from ..core.pose_orientation import PoseOrientationChecker
 from ..core.face_detector import FaceDetector
 from ..core.face_matcher import FaceMatcher
@@ -96,12 +96,42 @@ class VideoPipeline:
         logger.info(
             f"Khởi tạo VideoPipeline cho Camera [{camera_code}] (device={yolo_device}, onnx_device_id={onnx_device_id})..."
         )
+        # G4 P3: detector mới (đổi model) chờ thay ở đầu frame kế tiếp, dưới lock. Tạo TRƯỚC khi đăng ký với
+        # model_switcher: commit đổi model chạy xen giữa có thể giao detector mới ngay.
+        self._detector_swap_lock = threading.Lock()
+        self._pending_detector: Optional[Any] = None
+        # G4 PA3: lúc nhận yêu cầu thay (đồng hồ monotonic), hàm báo đã thay, số phát hiện khác IGNORE ở khung YOLO gần nhất
+        self._pending_requested_at: Optional[float] = None
+        self._pending_on_swapped: Optional[Any] = None
+        self._last_yolo_track_count: Optional[int] = None
+        # G4 PA3: ByteTrack của model mới cấp lại ID từ 1 (BYTETracker.__init__ gọi reset_id). ID của detector mới được
+        # cộng offset = ID lớn nhất đã cấp + 1, để người mới không đọc nhầm bản ghi cũ (_tracks, active_tracks, tailgating)
+        self._track_id_offset: int = 0
+        self._max_track_id_seen: int = -1
+        # G4 P3: pipeline tạo sau khi đã đổi model dùng model đang có hiệu lực (ONNX tải lên) + chính sách lớp
+        from .model_switcher import active_detector_kwargs
+        active_kwargs = active_detector_kwargs(self)
+        if model_yolo_path is None and active_kwargs.get("model_path"):
+            yolo_path = active_kwargs["model_path"]
+        detector_kwargs = {"class_policies": active_kwargs["class_policies"]} if active_kwargs.get("class_policies") else {}
+        if active_kwargs.get("imgsz"):
+            detector_kwargs["imgsz"] = active_kwargs["imgsz"]   # G4 E1: model tải lên
+        from .model_switcher import owns_model_report
+        if owns_model_report():
+            detector_kwargs["register_info"] = False   # G4 PA3: chỉ switcher báo SHA cho heartbeat
+        detector_kwargs["model_generation"] = getattr(self, "_model_generation", 0)   # G4 H2: SHA ghi kèm thế hệ
         self.human_detector = HumanDetector(
             model_path=yolo_path,
             conf_threshold=detector_conf,
             device=hd_device,
             analysis_fps=self.analysis_max_fps,
+            **detector_kwargs,
         )
+        # Vật thể LOG_ONLY đã ghi log (theo lớp + track_id), giới hạn kích thước
+        self._logged_object_keys: set = set()
+        # Lớp ALERT: đợt đang theo dõi / chờ xác nhận theo tên lớp, và lần phát cuối (cooldown) theo tên lớp
+        self._object_alert_episodes: Dict[str, Dict[str, Any]] = {}
+        self._object_alert_last_time: Dict[str, float] = {}
         self.face_detector = FaceDetector(
             model_path=face_path,
             score_threshold=settings.DEFAULT_FACE_CONFIDENCE,
@@ -589,6 +619,8 @@ class VideoPipeline:
         """
         if frame is None or frame.size == 0:
             return frame, [], []
+        # G4 P3: đổi model (nếu có) trước khi dùng detector
+        self._apply_pending_detector_swap()
 
         if current_time is None:
             current_time = time.time()
@@ -1062,6 +1094,219 @@ class VideoPipeline:
     # ------------------------------------------------------------------
     _SUSPICIOUS_REGION_MAX_BOXES = 64
 
+    _LOGGED_OBJECT_KEYS_MAX = 512
+
+    # ------------------------------------------------------------------
+    # G4 P3: đổi model giữa 2 frame + chính sách lớp khác person
+    # ------------------------------------------------------------------
+    def request_detector_swap(self, detector: Any, on_swapped: Optional[Any] = None) -> None:
+        """
+        Giao detector mới (đã nạp + chạy thử ở luồng nền). Thay thật ở đầu một frame khi _swap_ready (G4 PA3).
+        on_swapped: gọi sau khi thay thật (model_switcher ghi model vào heartbeat khi mọi pipeline đã thay).
+        """
+        with self._detector_swap_lock:
+            if self._pending_detector is None or getattr(self, "_pending_requested_at", None) is None:
+                self._pending_requested_at = self._swap_now()   # yêu cầu chồng yêu cầu: giữ mốc chờ đầu tiên
+            self._pending_detector = detector
+            self._pending_on_swapped = on_swapped
+
+    def _swap_now(self) -> float:
+        return time.monotonic()
+
+    def _swap_ready(self) -> bool:
+        """
+        G4 PA3: chỉ thay model khi (a) camera đang ngủ theo lịch (khung không chạy YOLO), hoặc (b) khung YOLO gần nhất
+        không còn phát hiện nào thuộc lớp khác IGNORE (person, LOG_ONLY, ALERT), hoặc (c) đã chờ đủ
+        AI_MODEL_SWAP_MAX_WAIT_SECONDS từ lúc nhận yêu cầu (ép thay, WARNING). Giá trị 0 = thay ngay.
+        """
+        max_wait = float(settings.AI_MODEL_SWAP_MAX_WAIT_SECONDS)
+        if max_wait <= 0:
+            return True
+        # Pipeline ảnh lẻ (default_pipeline, persist=False): không giữ track ID nào, thay ngay
+        if getattr(self, "_model_swap_immediate", False):
+            return True
+        # G4 H3: worker mất kết nối lúc đang chờ (model_switcher đánh dấu): thay ở frame đầu tiên khi có frame lại
+        if getattr(self, "_model_swap_on_next_frame", False):
+            return True
+        # (a) camera đang ngủ: _apply_schedule đã đặt cờ ở frame trước, frame này cũng không chạy YOLO
+        if getattr(self, "_is_daytime_sleeping", False):
+            return True
+        # (b) không còn track nào cần giữ ID (chưa chạy YOLO lần nào = không có track)
+        remaining = getattr(self, "_last_yolo_track_count", None) or 0
+        if remaining == 0:
+            return True
+        # (c) quá thời gian chờ: ép thay
+        requested_at = getattr(self, "_pending_requested_at", None)
+        if requested_at is not None and (self._swap_now() - requested_at) >= max_wait:
+            logger.warning(
+                f"⚠️ [VideoPipeline:{self.camera_code}] Ép thay model YOLO sau {max_wait:g}s chờ khung trống người: "
+                f"còn {remaining} track (person / LOG_ONLY / ALERT) sẽ mất ID"
+            )
+            return True
+        return False
+
+    def _apply_pending_detector_swap(self) -> None:
+        # Một số pipeline tối giản không dùng model switcher.
+        lock = getattr(self, "_detector_swap_lock", None)
+        if lock is None:
+            return
+        with lock:
+            new_detector = self._pending_detector
+            if new_detector is None or not self._swap_ready():
+                return
+            self._pending_detector = None
+            on_swapped, self._pending_on_swapped = getattr(self, "_pending_on_swapped", None), None
+            self._pending_requested_at = None
+            self._last_yolo_track_count = None
+            self._model_swap_on_next_frame = False
+            old_detector = self.human_detector
+            # Ngưỡng có thể đã đổi qua cấu hình runtime trong lúc nạp model mới
+            old_conf = getattr(old_detector, "conf_threshold", None)
+            if isinstance(old_conf, (int, float)):
+                new_detector.conf_threshold = old_conf
+            if hasattr(new_detector, "set_analysis_fps"):
+                new_detector.set_analysis_fps(self.analysis_max_fps)
+            self.human_detector = new_detector
+            if hasattr(new_detector, "reset_tracker"):
+                new_detector.reset_tracker()
+            self._reset_suspicious_episode()
+            self._logged_object_keys.clear()
+            self._object_alert_episodes.clear()
+            # ID mới bắt đầu trên mọi ID đã cấp; bản ghi của track cũ tự hết hạn như người rời khung hình
+            self._track_id_offset = getattr(self, "_max_track_id_seen", -1) + 1
+        logger.info(
+            f"🔁 [VideoPipeline:{self.camera_code}] Đã thay model YOLO ({getattr(new_detector, 'model_path', '?')}); "
+            "ByteTrack tracker reset, track ID mới bắt đầu từ frame này"
+        )
+        if on_swapped is not None:
+            try:
+                on_swapped()
+            except Exception as err:
+                logger.warning(f"⚠️ [VideoPipeline:{self.camera_code}] Lỗi báo đã thay model: {err}")
+
+    def _remap_track_ids(self, tracks: List[Tuple[int, BoundingBox]]) -> List[Tuple[int, BoundingBox]]:
+        """G4 PA3: cộng offset cho track ID (>= 0) của detector hiện tại; nhớ ID lớn nhất đã cấp."""
+        offset = getattr(self, "_track_id_offset", 0)
+        if offset:
+            tracks = [(tid + offset if tid >= 0 else tid, bbox) for tid, bbox in tracks]
+        ids = [tid for tid, _ in tracks if tid >= 0]
+        if ids:
+            self._max_track_id_seen = max(getattr(self, "_max_track_id_seen", -1), max(ids))
+        return tracks
+
+    def _handle_detected_objects(self, w: int, h: int) -> List[Tuple[str, BoundingBox]]:
+        """
+        Vật thể không phải người ở frame vừa phát hiện: LOG_ONLY -> ghi log (một lần cho mỗi track),
+        ALERT trong ROI -> trả về để đi vào cơ chế chờ xác nhận / cooldown của SUSPICIOUS_MOVING_OBJECT.
+        """
+        objects = getattr(self.human_detector, "last_objects", None)
+        if not isinstance(objects, list) or not objects:
+            return []
+        alert_objects: List[Tuple[str, BoundingBox]] = []
+        for obj in objects:
+            policy = getattr(obj, "policy", None)
+            bbox = getattr(obj, "bbox", None)
+            name = str(getattr(obj, "class_name", "") or "")
+            if bbox is None:
+                continue
+            if policy == "LOG_ONLY":
+                key = (name, int(getattr(obj, "track_id", -1)))
+                if key[1] < 0 or key not in self._logged_object_keys:
+                    if key[1] >= 0:
+                        if len(self._logged_object_keys) >= self._LOGGED_OBJECT_KEYS_MAX:
+                            self._logged_object_keys.clear()
+                        self._logged_object_keys.add(key)
+                    logger.info(
+                        f"📝 [VideoPipeline:{self.camera_code}] [ClassPolicy] LOG_ONLY: thấy '{name}' "
+                        f"(track {key[1]}, conf {getattr(bbox, 'confidence', 0.0):.2f})"
+                    )
+            elif policy == "ALERT" and name.lower() not in ANIMAL_CLASS_NAMES and self.is_bbox_in_roi(bbox, w, h)[0]:
+                alert_objects.append((name, bbox))
+        return alert_objects
+
+    def _update_object_alerts(
+        self,
+        alert_objects: List[Tuple[str, BoundingBox]],
+        current_time: float,
+        frame: np.ndarray,
+        alerts_out: List[SecurityAlertEvent],
+    ) -> None:
+        """
+        G4 P3: lớp có chính sách ALERT trong ROI -> SUSPICIOUS_MOVING_OBJECT "Phát hiện <tên lớp>".
+        Cùng các bước của cảnh báo chuyển động lạ nhưng theo từng lớp: thấy liên tục >= suspicious_motion_min_duration
+        (khoảng hở <= suspicious_motion_gap_tolerance) -> chờ xác nhận suspicious_motion_confirm_seconds (vật thể vẫn còn
+        thấy) -> phát; sau đó cooldown _suspicious_motion_cooldown cho lớp đó. KHÔNG xét SUSPICIOUS_MOTION_ENABLED và
+        KHÔNG huỷ khi có người ở gần: ADMIN đã chủ động chọn cảnh báo cho lớp này.
+        """
+        episodes = getattr(self, "_object_alert_episodes", None)
+        if episodes is None:
+            return
+        gap = float(getattr(self, "suspicious_motion_gap_tolerance", 0.5))
+        min_duration = float(getattr(self, "suspicious_motion_min_duration", 0.5))
+        confirm = float(getattr(self, "suspicious_motion_confirm_seconds", 1.0))
+        cooldown = float(getattr(self, "_suspicious_motion_cooldown", 30.0))
+
+        seen: Dict[str, List[BoundingBox]] = {}
+        for name, bbox in alert_objects:
+            seen.setdefault(name, []).append(bbox)
+        for name, boxes in seen.items():
+            ep = episodes.get(name)
+            if ep is None or (current_time - ep["last_seen"]) > gap:
+                ep = {"start": current_time, "last_seen": current_time, "pending_since": None,
+                      "best_conf": 0.0, "best_frame": None, "best_boxes": []}
+                episodes[name] = ep
+            ep["last_seen"] = current_time
+            conf = max(float(getattr(b, "confidence", 0.0) or 0.0) for b in boxes)
+            if ep["best_frame"] is None or conf > ep["best_conf"]:
+                ep["best_conf"] = conf
+                ep["best_frame"] = frame.copy() if frame is not None else None
+                ep["best_boxes"] = [copy.copy(b) for b in boxes]
+            if (
+                ep["pending_since"] is None
+                and (current_time - ep["start"]) >= min_duration
+                and (current_time - self._object_alert_last_time.get(name, float("-inf"))) >= cooldown
+            ):
+                ep["pending_since"] = current_time
+                logger.info(
+                    f"⏳ [VideoPipeline:{self.camera_code}] [ClassPolicy] ALERT '{name}' đủ {min_duration}s "
+                    f"-> chờ xác nhận {confirm}s"
+                )
+
+        for name in list(episodes):
+            ep = episodes[name]
+            if (current_time - ep["last_seen"]) > gap:
+                if ep["pending_since"] is not None:
+                    logger.info(f"🙈 [VideoPipeline:{self.camera_code}] [ClassPolicy] Huỷ cảnh báo '{name}': mất dấu vật thể")
+                del episodes[name]
+                continue
+            if ep["pending_since"] is None or (current_time - ep["pending_since"]) < confirm:
+                continue
+            alerts_out.append(self._emit_object_alert(name, ep))
+            self._object_alert_last_time[name] = current_time
+            del episodes[name]
+
+    def _emit_object_alert(self, name: str, ep: Dict[str, Any]) -> SecurityAlertEvent:
+        from ..utils.clock_sync import to_synced_epoch
+        cam_area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
+        loc_name = cam_area_name or "Khu vực giám sát"
+        logger.warning(f"🚨 [VideoPipeline:{self.camera_code}] [ClassPolicy] CẢNH BÁO: phát hiện '{name}' (Vị trí: {loc_name})")
+        alert = SecurityAlertEvent(
+            camera_code=self.camera_code,
+            event_type="SUSPICIOUS_MOVING_OBJECT",
+            details=f"[SUSPICIOUS_MOVING_OBJECT] Phát hiện {name}. Vị trí: {loc_name}",
+            confidence=round(float(ep["best_conf"]), 3) if ep["best_conf"] else 0.9,
+            track_id=-1,
+            detected_at=format_utc_iso_ms(to_synced_epoch(ep["start"])),
+        )
+        if ep["best_frame"] is not None:
+            evidence = FrameVisualizer.draw_all_rois(
+                ep["best_frame"],
+                polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None)
+            )
+            evidence = FrameVisualizer.draw_motion_boxes(evidence, ep["best_boxes"])
+            self._alert_snapshot_overrides[alert.event_id] = evidence
+        return alert
+
     def _clear_suspicious_evidence(self) -> None:
         self._suspicious_pending_since = None
         self._suspicious_region_boxes = []
@@ -1313,6 +1558,8 @@ class VideoPipeline:
         """
         if frame is None or frame.size == 0:
             return frame, [], []
+        # G4 P3: đổi model (nếu có) ở ranh giới giữa 2 frame, trước lịch ngủ: camera đang ngủ cũng nhận model mới
+        self._apply_pending_detector_swap()
 
         if current_time is None:
             current_time = time.time()
@@ -1342,6 +1589,17 @@ class VideoPipeline:
         )
         # G1 (TH4): xét huỷ / phát cảnh báo đang chờ xác nhận (người biến mất khỏi khung không làm huỷ)
         self._flush_suspicious_pending(current_time, detected_tracks, early_alerts)
+        # G4 PA3: số phát hiện khác IGNORE ở khung YOLO vừa chạy (điều kiện (b) để thay model ở khung trống người)
+        _objs = getattr(self.human_detector, "last_objects", None)
+        self._last_yolo_track_count = len(detected_tracks)
+        if isinstance(_objs, list):
+            # Track động vật ALERT đã nằm trong detected_tracks để engine xử lý ROI.
+            self._last_yolo_track_count += sum(
+                obj.policy != "ALERT" or obj.class_name.lower() not in ANIMAL_CLASS_NAMES for obj in _objs
+            )
+        # G4 P3: lớp khác person ở khung YOLO vừa chạy: LOG_ONLY -> log; ALERT trong ROI -> cảnh báo riêng từng lớp
+        # (không theo công tắc chuyển động lạ của camera, không bị nén khi có người ở gần)
+        self._update_object_alerts(self._handle_detected_objects(w, h), current_time, frame, early_alerts)
 
         # 3. Khuôn mặt (SCRFD + ArcFace + chống giả mạo)
         submitted_access_checks_this_frame = self._scan_faces(
@@ -1541,6 +1799,7 @@ class VideoPipeline:
         self._last_heartbeat_time = current_time
         t_human_start = time.perf_counter()
         detected_tracks = self.human_detector.detect_and_track(frame, persist=True)
+        detected_tracks = self._remap_track_ids(detected_tracks)   # G4 PA3: không dùng lại ID của model trước
         human_ms = (time.perf_counter() - t_human_start) * 1000.0
         perf_by_tid: Dict[int, Dict[str, Any]] = {}
         for tid, tb in detected_tracks:
