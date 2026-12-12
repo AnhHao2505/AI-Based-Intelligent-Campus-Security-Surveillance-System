@@ -126,6 +126,22 @@ for (const eventType of ["SUSPICIOUS_MOVING_OBJECT", "ANIMAL_INTRUSION"]) {
 	});
 }
 
+test("related events prefer the camera code and can render older responses", () => {
+	const incident = {
+		eventType: "ANIMAL_INTRUSION",
+		relatedEvents: [
+			{ id: "first", cameraCode: "CAM-012", cameraId: "first-camera-id", occurredAt: arrivalTime },
+			{ id: "second", cameraId: "legacy-camera-id", occurredAt: arrivalTime },
+			{ id: "third", occurredAt: arrivalTime },
+		],
+	};
+	const html = renderToStaticMarkup(createElement(Details, { incident }));
+	assert.match(html, /· CAM-012<\/span>/);
+	assert.doesNotMatch(html, /first-camera-id/);
+	assert.match(html, /· legacy-camera-id<\/span>/);
+	assert.match(html, /· Camera không xác định<\/span>/);
+});
+
 test("non-G2 incidents do not show Release to the holding guard", () => {
 	const incident = { eventType: "UNKNOWN_PERSON", status: "CLAIMED", claimedById: holdingGuard.id };
 	assert.equal(renderToStaticMarkup(createElement(Details, { incident })), "");
