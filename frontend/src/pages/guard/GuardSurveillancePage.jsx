@@ -39,6 +39,9 @@ import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import WebRtcPlayer from "../../components/video/WebRtcPlayer";
 import EvidenceImage from "../../components/incidents/EvidenceImage";
+import { IncidentOnSiteDialog, IncidentReleaseDialog, IncidentResolutionActions, IncidentResolutionDialog } from "../../components/incidents/IncidentResolutionActions";
+import IncidentOnSiteDetails, { IncidentOnSiteBanner } from "../../components/incidents/IncidentOnSiteDetails";
+import { INCIDENT_UPDATES_TOPIC, incidentWorkflowFields, isG2IncidentType, needsIncidentDetailsRefresh } from "../../utils/incidentOnSite";
 import SuspicionPanel from "../../components/suspicions/SuspicionPanel";
 import usePendingSuspicions from "../../hooks/usePendingSuspicions";
 import { formatEvidenceImageUrl } from "../../utils/evidenceHelpers";
@@ -604,6 +607,7 @@ export function SecuritySurveillancePage() {
 	const [flashAlertCamera, setFlashAlertCamera] = useState(null);
 	const [statusNotification, setStatusNotification] = useState(null);
 	const [evidenceModalAlert, setEvidenceModalAlert] = useState(null);
+	const [resolutionMode, setResolutionMode] = useState(null);
 	const [evidenceModalTab, setEvidenceModalTab] = useState("image"); // "image" | "video"
 	const [isEvidenceImageZoomed, setIsEvidenceImageZoomed] = useState(false);
 	const evidencePlayerRef = useRef(null);
@@ -703,6 +707,7 @@ export function SecuritySurveillancePage() {
 	// Phím tắt ESC để đóng dropdown/modal và Space / Mũi tên trái-phải điều khiển video bằng chứng
 	useEffect(() => {
 		const handleKeyDown = (e) => {
+			if (resolutionMode) return;
 			if (e.key === "Escape") {
 				if (isEvidenceImageZoomed) {
 					setIsEvidenceImageZoomed(false);
@@ -741,6 +746,7 @@ export function SecuritySurveillancePage() {
 		evidenceModalTab,
 		isCategoryDropdownOpen,
 		isEvidenceImageZoomed,
+		resolutionMode,
 	]);
 
 	// Đồng bộ class body.soc-theater-active để ẩn chat/menu nổi và khóa nền tối toàn màn hình
@@ -1081,6 +1087,7 @@ export function SecuritySurveillancePage() {
 			status: incident.status || "NEW",
 			socAcknowledged: isAck,
 			claimedByName: incident.claimedByName || incident.claimed_by_name,
+			...incidentWorkflowFields(incident),
 			imageUrl: incident.imageUrl || incident.image_url || null,
 			severity: incident.severity || null,
 			dispatchStage: incident.dispatchStage || null,
@@ -1183,7 +1190,7 @@ export function SecuritySurveillancePage() {
 					}
 				});
 
-				stompClient.subscribe("/topic/incidents/updates", (message) => {
+				stompClient.subscribe(INCIDENT_UPDATES_TOPIC, (message) => {
 					if (message.body) {
 						try {
 							const update = JSON.parse(message.body);
@@ -1200,9 +1207,7 @@ export function SecuritySurveillancePage() {
 									String(a.id) === String(update.incidentId)
 										? {
 												...a,
-												status: update.status || a.status,
-												claimedByName: update.claimedByName || a.claimedByName,
-												claimedById: update.claimedById || a.claimedById,
+												...incidentWorkflowFields(update),
 												severity: update.severity || a.severity,
 												dispatchStage: update.dispatchStage || a.dispatchStage,
 												// V129: AI nhận ra người sau cảnh báo người lạ -> backend cập nhật loại / nội dung sự cố
@@ -1266,7 +1271,7 @@ export function SecuritySurveillancePage() {
 								) {
 									return {
 										...prev,
-										status: update.status || prev.status,
+										...incidentWorkflowFields(update),
 										severity: update.severity || prev.severity,
 										dispatchStage: update.dispatchStage || prev.dispatchStage,
 										...(update.eventType
@@ -1290,6 +1295,9 @@ export function SecuritySurveillancePage() {
 								}
 								return prev;
 							});
+							if (needsIncidentDetailsRefresh(update)) {
+								reloadActiveIncidentsRef.current?.({ silent: true });
+							}
 							// Câu báo xác minh danh tính muộn (tự đóng / cập nhật), hiện như toast, không phát âm thanh
 							if (update.identityNotice) {
 								triggerNotification(update.identityNotice);
@@ -1366,13 +1374,19 @@ export function SecuritySurveillancePage() {
 
 	// Nạp danh sách sự cố chưa xử lý từ Backend REST API: khi tải trang và khi STOMP kết nối lại.
 	// silent: không bật trạng thái loading toàn trang, gộp vào danh sách đang có thay vì thay thế.
-	const reloadActiveIncidents = async ({ silent = false } = {}) => {
+	const reloadActiveIncidents = async ({ silent = false, conflictedIncidentId } = {}) => {
 		if (!silent) {
 			setIncidentsLoading(true);
 		}
 		try {
 			const active = await getActiveIncidents();
 			setIncidentsError(null);
+			if (conflictedIncidentId && Array.isArray(active) && !active.some((incident) => incident.id === conflictedIncidentId)) {
+				// The active endpoint omits resolved incidents. Drop only the pending copy that failed to confirm.
+				const isStale = (alert) => alert?.id === conflictedIncidentId && isAlertPending(alert.status);
+				setActiveAlerts((alerts) => alerts.filter((alert) => !isStale(alert)));
+				setEvidenceModalAlert((alert) => isStale(alert) ? null : alert);
+			}
 			if (Array.isArray(active) && active.length > 0) {
 				const ackSet = readSocStoredSet(SOC_ACK_STORAGE_KEY, guardUserId);
 				const clearedSet = readSocStoredSet(
@@ -1437,12 +1451,20 @@ export function SecuritySurveillancePage() {
 							status: incident.status || "NEW",
 							socAcknowledged: ackSet.has(String(incId)),
 							claimedByName: incident.claimedByName || incident.claimed_by_name,
+							...incidentWorkflowFields(incident),
 							imageUrl: incident.imageUrl || incident.image_url || null,
 							severity: incident.severity || null,
 							dispatchStage: incident.dispatchStage || null,
 							repeatCount: incident.repeatCount || 1,
 						};
 					});
+				setEvidenceModalAlert((current) => {
+					if (!current) return current;
+					const fresh = mapped.find((alert) => String(alert.id) === String(current.id));
+					return fresh && isAlertPending(current.status)
+						? { ...current, ...incidentWorkflowFields(fresh) }
+						: current;
+				});
 				if (silent) {
 					mergeReloadedIncidents(mapped);
 				} else {
@@ -1568,6 +1590,21 @@ export function SecuritySurveillancePage() {
 		setHasClearedIncidents(false);
 		setIncidentsReloadKey((k) => k + 1);
 		triggerNotification("Đã khôi phục toàn bộ danh sách sự cố an ninh");
+	};
+
+	const patchIncidentWorkflow = (id, update, previousClaim) => {
+		const fields = incidentWorkflowFields(update);
+		const apply = (alert) => {
+			if (!alert || String(alert.id) !== String(id)) return alert;
+			// An update for a new claim or a conclusion can arrive before the release response.
+			if (previousClaim && (
+				alert.status !== "CLAIMED" || alert.claimedById !== previousClaim.claimedById
+				|| alert.claimedAt !== previousClaim.claimedAt
+			)) return alert;
+			return { ...alert, ...fields };
+		};
+		setActiveAlerts((alerts) => alerts.map(apply));
+		setEvidenceModalAlert(apply);
 	};
 
 	// Mở modal xem Ảnh hoặc Video hiện trường (YouTube-Live DVR Playback tại mốc sự cố)
@@ -2604,6 +2641,7 @@ export function SecuritySurveillancePage() {
 													),
 												)}
 
+												<IncidentOnSiteBanner incident={alert} />
 												<div className="soc-incident-bottom">
 													<div className="soc-incident-bottom-left">
 														{/* Nút định vị nhanh tới camera trên lưới (luôn hiện đúng mã camera thật hoặc Không xác định) */}
@@ -2639,6 +2677,16 @@ export function SecuritySurveillancePage() {
 																</button>
 															);
 														})()}
+
+														{isG2IncidentType(alert.eventType) && (
+															<button
+																type="button"
+																className="btn-soc-jump-cam"
+																onClick={() => handleOpenIncidentMedia(alert, "image")}
+															>
+																Chi tiết
+															</button>
+														)}
 
 														{/* Nút xem ảnh bằng chứng quả tang từ AI */}
 														{alert.imageUrl && (
@@ -2687,7 +2735,7 @@ export function SecuritySurveillancePage() {
 																>
 																	<ShieldAlert size={12} />{" "}
 																	{alert.claimedByName
-																		? `${alert.claimedByName} đang đến`
+																		? `${alert.claimedByName} ${alert.onSiteAt ? "đã đến nơi" : "đang đến"}`
 																		: "Đang xử lý"}
 																</span>
 																{!alert.socAcknowledged && (
@@ -2736,6 +2784,7 @@ export function SecuritySurveillancePage() {
 			{evidenceModalAlert && (
 				<div
 					className="soc-evidence-modal-backdrop"
+					aria-hidden={resolutionMode ? true : undefined}
 					onClick={() => {
 						setEvidenceModalAlert(null);
 					}}
@@ -2805,12 +2854,14 @@ export function SecuritySurveillancePage() {
 
 							{evidenceModalTab === "image" ? (
 								<div className="soc-evidence-image-container">
-									<EvidenceImage
-										key={evidenceModalAlert.id}
-										src={evidenceModalAlert.imageUrl}
-										alt="Ảnh bằng chứng vi phạm an ninh"
-										className="soc-evidence-full-img"
-									/>
+									{evidenceModalAlert.imageUrl ? (
+										<EvidenceImage
+											key={evidenceModalAlert.id}
+											src={evidenceModalAlert.imageUrl}
+											alt="Ảnh bằng chứng vi phạm an ninh"
+											className="soc-evidence-full-img"
+										/>
+									) : <span className="soc-evidence-loading">Sự cố này chưa có ảnh bằng chứng.</span>}
 									{resolvedEvidenceImageUrl && (
 										<button
 											type="button"
@@ -2965,6 +3016,14 @@ export function SecuritySurveillancePage() {
 									);
 								})()}
 							</div>
+							<IncidentOnSiteDetails incident={evidenceModalAlert} />
+							<IncidentResolutionActions
+								key={evidenceModalAlert.id}
+								incident={evidenceModalAlert}
+								user={user}
+								onChange={patchIncidentWorkflow}
+								onOpenResolution={setResolutionMode}
+							/>
 						</div>
 
 						<div className="soc-evidence-modal-footer">
@@ -3090,6 +3149,46 @@ export function SecuritySurveillancePage() {
 						</div>
 					</div>
 				</div>
+			)}
+
+			{evidenceModalAlert && resolutionMode === "onSite" && (
+				<IncidentOnSiteDialog
+					key={evidenceModalAlert.id}
+					incident={evidenceModalAlert}
+					user={user}
+					onClose={() => setResolutionMode(null)}
+					onChange={patchIncidentWorkflow}
+					onConflict={(id, message) => {
+						triggerNotification(message);
+						return reloadActiveIncidentsRef.current?.({ silent: true, conflictedIncidentId: id });
+					}}
+				/>
+			)}
+			{evidenceModalAlert && resolutionMode === "release" && (
+				<IncidentReleaseDialog
+					key={evidenceModalAlert.id}
+					incident={evidenceModalAlert}
+					user={user}
+					onClose={() => setResolutionMode(null)}
+					onReleased={(previousClaim, released) => {
+						patchIncidentWorkflow(previousClaim.id, released, previousClaim);
+						triggerNotification("Đã trả lại sự cố để điều phối lại");
+					}}
+				/>
+			)}
+			{evidenceModalAlert && (resolutionMode === "dismiss" || resolutionMode === "verify") && (
+				<IncidentResolutionDialog
+					key={`${evidenceModalAlert.id}-${resolutionMode}`}
+					incident={evidenceModalAlert}
+					user={user}
+					mode={resolutionMode}
+					onClose={() => setResolutionMode(null)}
+					onChange={patchIncidentWorkflow}
+					onArrivalConflict={(id) => {
+						patchIncidentWorkflow(id, { requiresOnSite: true, onSiteAt: null });
+						reloadActiveIncidentsRef.current?.({ silent: true });
+					}}
+				/>
 			)}
 
 			{/* Lightbox phóng to ảnh bằng chứng */}

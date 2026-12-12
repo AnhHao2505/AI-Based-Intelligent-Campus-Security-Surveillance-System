@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from './apiClient';
+import { apiFetch, apiGet, apiPost } from './apiClient';
 
 export const incidentApi = {
   getActiveIncidents: (building) => {
@@ -28,6 +28,15 @@ export const incidentApi = {
   getAreaOptions: () => apiGet('/api/incidents/area-options'),
 
   claimIncident: (id) => apiPost(`/api/incidents/${id}/claim`),
+
+  confirmOnSite: (id, image, reason) => {
+    const body = new FormData();
+    body.append('image', image);
+    body.append('reason', reason);
+    return apiFetch(`/api/incidents/${id}/on-site`, { method: 'POST', body });
+  },
+
+  releaseIncident: (id) => apiPost(`/api/incidents/${id}/release`),
 
   resolveIncident: (id, data) => apiPost(`/api/incidents/${id}/resolve`, data),
 };

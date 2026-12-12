@@ -459,6 +459,35 @@
   background: var(--theme-danger);
 }
 
+.dash-onsite-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.dash-onsite-filter > .ui-input-group {
+  width: auto;
+  max-width: 100%;
+}
+
+.dash-onsite-filter__error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--theme-danger-text);
+  font-size: 0.8rem;
+}
+
+.dash-onsite-summary {
+  margin: 0 0 0.75rem;
+  color: var(--theme-text-secondary);
+  font-size: 0.85rem;
+}
+
+.dash-onsite-content .area-type-bar__fill {
+  min-width: 0;
+}
+
 /* Camera khu vực: mỗi khu một dòng (tên khu, số trực tuyến/tổng, dãy ô camera tự xuống dòng) */
 /* Dải tóm tắt 3 trạng thái: cùng màu và kiểu viền với ô camera (ô xám viền nét đứt) */
 .camera-summary {

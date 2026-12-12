@@ -80,6 +80,11 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     });
   }
 
+  void _onIncidentReleased() {
+    switchTab(IncidentFilterTab.pending);
+    _fetchIncidentsHistory();
+  }
+
   Future<void> _loadCurrentUser() async {
     final user = await StorageHelper.getUser();
     if (mounted) {
@@ -616,10 +621,12 @@ class _IncidentListScreenState extends State<IncidentListScreen>
           borderRadius: BorderRadius.circular(8),
           onTap: () {
             // Xem chi tiết / xử lý
-            if (isClaimedByMe) {
+            if (isClaimedByMe || incident.isG2) {
               IncidentDetailSheet.show(
                 context: context,
                 incident: incident,
+                guardId: _currentUserId,
+                onReleased: _onIncidentReleased,
                 onResolved: () {
                   provider.loadActiveIncidents();
                   _fetchIncidentsHistory();
@@ -1026,6 +1033,8 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                           IncidentDetailSheet.show(
                             context: context,
                             incident: incident,
+                            guardId: _currentUserId,
+                            onReleased: _onIncidentReleased,
                             onResolved: () {
                               provider.loadActiveIncidents();
                               _fetchIncidentsHistory();

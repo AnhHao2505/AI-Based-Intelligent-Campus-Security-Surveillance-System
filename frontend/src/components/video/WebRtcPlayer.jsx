@@ -1,5 +1,6 @@
 import React, {
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 	useImperativeHandle,
@@ -38,6 +39,7 @@ import {
 	hasDecodedVideoFrame,
 	resolveWhepFailureTransition,
 } from "../../utils/webrtcState";
+import { openAnnotatedStream } from "../../utils/annotatedStream";
 import "../../styles/WebRtcPlayer.css";
 
 const ENV_CLOUD_WHEP_BASE = import.meta.env.VITE_CLOUD_WHEP_BASE_URL || "";
@@ -172,6 +174,7 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 ) {
 	const videoRef = useRef(null);
 	const dvrVideoRef = useRef(null);
+	const annotatedImageRef = useRef(null);
 	const pcRef = useRef(null);
 	const scrubberTrackRef = useRef(null);
 	const sessionStartRef = useRef(Date.now());
@@ -203,10 +206,9 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 	const [status, setStatus] = useState(enabled ? "connecting" : "offline");
 	const [errorMsg, setErrorMsg] = useState("");
 	const [showTracking, setShowTracking] = useState(false);
-	const [trackingError, setTrackingError] = useState(false);
-	const [streamToken, setStreamToken] = useState(null);
-	const [tokenLoading, setTokenLoading] = useState(false);
-	const [tokenRetryTrigger, setTokenRetryTrigger] = useState(0);
+	const [trackingStatus, setTrackingStatus] = useState("loading");
+	const trackingActive = enabled && mode === "live" && showTracking;
+	const trackingCamera = String(cameraCode || streamPath || "").trim();
 
 	// DVR Timeline state
 	const [segments, setSegments] = useState([]);
@@ -277,8 +279,6 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 		consecutiveFailuresRef.current = 0;
 		hadLiveFrameRef.current = false;
 		setConnectAttempt(0);
-		setTrackingError(false);
-		setStreamToken(null);
 		dvrTokenRef.current = { token: null, expiresAt: 0 };
 		directPlaybackBaseRef.current = null;
 	}, [streamPath, host, cameraCode, enabled]);
@@ -609,46 +609,23 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [initialSeekTimeMs, displayCamCode, enabled, enableDvr]);
 
-	// Tự động xin token xác thực ngắn hạn trước khi mở luồng Live-Annotated AI Tracking
-	useEffect(() => {
-		if (!showTracking) {
-			setStreamToken(null);
-			setTrackingError(false);
+	useLayoutEffect(() => {
+		if (!trackingActive) return;
+		if (!trackingCamera) {
+			setTrackingStatus("error");
 			return;
 		}
-
-		let isMounted = true;
-		const targetCode = String(cameraCode || streamPath || "").trim();
-		if (!targetCode) {
-			setStreamToken(null);
-			setTokenLoading(false);
-			setTrackingError(true);
-			return undefined;
-		}
-		setTokenLoading(true);
-		setTrackingError(false);
-
-		getAnnotatedStreamToken(targetCode)
-			.then((res) => {
-				if (!isMounted) return;
-				if (res && res.token) {
-					setStreamToken(res.token);
-				} else {
-					setTrackingError(true);
-				}
-			})
-			.catch(() => {
-				if (!isMounted) return;
-				setTrackingError(true);
-			})
-			.finally(() => {
-				if (isMounted) setTokenLoading(false);
-			});
-
-		return () => {
-			isMounted = false;
-		};
-	}, [showTracking, cameraCode, streamPath, tokenRetryTrigger]);
+		setTrackingStatus("loading");
+		return openAnnotatedStream(
+			annotatedImageRef.current,
+			async (signal) => {
+				const response = await getAnnotatedStreamToken(trackingCamera, { signal });
+				if (!response?.token) throw new Error("Không thể cấp token AI View");
+				return resolveAiStreamUrl(aiHost, trackingCamera, response.token);
+			},
+			setTrackingStatus,
+		);
+	}, [trackingActive, trackingCamera, aiHost]);
 
 	const handleToggleTracking = (e) => {
 		if (e) e.stopPropagation();
@@ -656,19 +633,17 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 		if (mode === "playback") {
 			jumpToLive();
 		}
-		setTrackingError(false);
 		setShowTracking((prev) => !prev);
 	};
 
 	const handleToggleDvrBar = (e) => {
 		if (e) e.stopPropagation();
-		setShowDvrBar((prev) => {
-			const next = !prev;
-			if (!next && mode === "playback") {
-				jumpToLive();
-			}
-			return next;
-		});
+		if (!showDvrBar) {
+			setShowTracking(false);
+		} else if (mode === "playback") {
+			jumpToLive();
+		}
+		setShowDvrBar(!showDvrBar);
 	};
 
 	// Tự động kích hoạt On-Demand Cloud Relay qua MQTT khi triển khai trên Cloud HTTPS
@@ -1184,57 +1159,41 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 			)}
 
 			{/* 3. Luồng AI Tracking Annotation trực tiếp */}
-			{mode === "live" &&
-				showTracking &&
-				streamToken &&
-				!trackingError &&
-				displayCamCode && (
-					<img
-						src={resolveAiStreamUrl(
-							aiHost,
-							String(cameraCode || streamPath || "").trim(),
-							streamToken,
-						)}
-						alt={`AI Tracking ${displayCamCode}`}
-						className="cctv-annotated-stream"
-						onError={() => {
-							setTrackingError(true);
-						}}
-						onLoad={() => {
-							setTrackingError(false);
-						}}
-					/>
-				)}
+			{trackingActive && trackingCamera && (
+				<img
+					key={`${aiHost}/${trackingCamera}`}
+					ref={annotatedImageRef}
+					alt={`AI Tracking ${displayCamCode}`}
+					className="cctv-annotated-stream"
+					style={{ display: trackingStatus === "streaming" ? undefined : "none" }}
+				/>
+			)}
 
 			{/* Overlay lỗi AI Tracking */}
-			{mode === "live" &&
-				showTracking &&
-				(trackingError || (!tokenLoading && !streamToken)) && (
-					<div className="cctv-tracking-error-overlay">
-						<div className="cctv-tracking-error-box">
-							<span className="cctv-tracking-error-title">
-								⚠️ AI View Chưa Khả Dụng
-							</span>
-							<span className="cctv-tracking-error-desc">
-								AI Service chưa chạy / mất kết nối
-							</span>
-							<div className="cctv-tracking-error-actions">
-								<button
-									type="button"
-									onClick={(e) => {
-										e.stopPropagation();
-										setShowTracking(false);
-										setTrackingError(false);
-										setTokenRetryTrigger((prev) => prev + 1);
-									}}
-									className="cctv-tracking-return-btn"
-								>
-									Quay lại
-								</button>
-							</div>
+			{trackingActive && trackingStatus === "error" && (
+				<div className="cctv-tracking-error-overlay">
+					<div className="cctv-tracking-error-box">
+						<span className="cctv-tracking-error-title">
+							⚠️ AI View Chưa Khả Dụng
+						</span>
+						<span className="cctv-tracking-error-desc">
+							AI Service chưa chạy / mất kết nối
+						</span>
+						<div className="cctv-tracking-error-actions">
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation();
+									setShowTracking(false);
+								}}
+								className="cctv-tracking-return-btn"
+							>
+								Quay lại
+							</button>
 						</div>
 					</div>
-				)}
+				</div>
+			)}
 
 			{/* Overlay trạng thái xem lại (Đang tải hoặc Chưa có bản ghi thân thiện, không che đen toàn khung) */}
 			{mode === "playback" &&
@@ -1390,7 +1349,7 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 								<span className="cctv-spec-item">{fps}</span>
 							</>
 						)}
-						{showTracking && streamToken && !trackingError && (
+						{trackingActive && trackingStatus === "streaming" && (
 							<>
 								<span className="cctv-spec-divider">•</span>
 								<span className="cctv-ai-active-tag">AI LIVE OVERLAY</span>
