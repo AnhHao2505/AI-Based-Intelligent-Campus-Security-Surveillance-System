@@ -74,8 +74,7 @@ edge khác thì bỏ qua và **không trả lời**.
 
 Backend bỏ qua (không ghi gì) khi gặp một trong các trường hợp sau:
 - `correlationId` không phải lệnh đang chờ: reply trùng, reply muộn sau khi đã quá hạn, hoặc lệnh đã bị huỷ do xoá model.
-- `data.edge_id` khác edge được gửi lệnh.
-- `errorCode = ERR_RPC_UNKNOWN_ACTION` mà không có `data.edge_id` (edge bản cũ trả lời lệnh lạ).
+- `data.edge_id` thiếu, rỗng hoặc khác edge được gửi lệnh (kể cả `ERR_RPC_UNKNOWN_ACTION` từ edge bản cũ).
 
 Reply đầu tiên hợp lệ thắng; reply sau cùng `correlationId` bị bỏ qua.
 
@@ -217,7 +216,7 @@ Không đạt: dòng `.pt` → `REJECTED`.
 |---|---|---|---|
 | `edge_id` | string | có | |
 | `task` | string | có | Phải là `detect` |
-| `class_names` | array string, hoặc object `{"0": "person", …}` | có | Object được sắp theo chỉ số. Phải có `person` |
+| `class_names` | array string, hoặc object `{"0": "person", …}` | có | Object được sắp theo chỉ số. Phải có `person` (không phân biệt hoa thường) |
 | `imgsz` | integer, hoặc array `[w, h]` | có | Số nguyên dương. Mảng phải đúng 2 phần tử và `w = h` (ảnh vuông); backend lưu số nguyên |
 | `infer_ms` | number ≥ 0 | không | ms chạy 1 khung |
 | `ultralytics_version` | string | không | Dài hơn 30 ký tự bị cắt |
@@ -315,6 +314,7 @@ chuyển sang `REJECTED`. Khi reply MQTT hoặc job quá hạn xử lý cùng co
 - Nếu kết quả đã được ghi trước khi endpoint đọc model, endpoint trả 409 `AI_MODEL_RPC_MISMATCH`.
 - Nếu endpoint đọc thấy model đang `CONVERTING` với đúng `correlation_id`, nhưng luồng kia giành quyền ghi trước, endpoint
   trả 200 `{ "data": { "accepted": false } }`.
+- Nếu `data.edge_id` thiếu, rỗng hoặc khác edge được giao, endpoint cũng trả 200 với `accepted: false` và giữ lệnh đang chờ.
 
 | Lỗi | Khi nào |
 |---|---|
@@ -324,7 +324,7 @@ chuyển sang `REJECTED`. Khi reply MQTT hoặc job quá hạn xử lý cùng co
 ## 7. Mã lỗi edge gửi trong reply
 
 Backend không phân nhánh theo `errorCode`, chỉ lưu `errorMessage (errorCode)` vào `rejectReason` / `lastCheckMessage`.
-Ngoại lệ duy nhất: `ERR_RPC_UNKNOWN_ACTION` không kèm `data.edge_id` bị bỏ qua (§3.2). Mã gợi ý để log thống nhất:
+Reply thiếu `data.edge_id` hoặc sai edge đích bị bỏ qua theo §3.2. Mã gợi ý để log thống nhất:
 
 | `errorCode` | Khi nào |
 |---|---|

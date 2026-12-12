@@ -91,7 +91,6 @@ public class AiModelService {
     /** Link ký tạm tải file model cho edge. */
     public static final int DOWNLOAD_URL_TTL_SECONDS = 300;
     /** Edge cũ không biết lệnh mới trả mã này (edge_agent.py). */
-    static final String ERR_RPC_UNKNOWN_ACTION = "ERR_RPC_UNKNOWN_ACTION";
     static final String CONVERTED_PREFIX = "converted/";
     private static final String AUDIT_SOURCE_EDGE = "EDGE_AI_MODEL_CHECK";
     private static final String AUDIT_SOURCE_TIMEOUT = "AI_MODEL_RPC_TIMEOUT";
@@ -393,21 +392,12 @@ public class AiModelService {
         }
         AiModel model = found.get();
         Map<String, Object> data = reply.getData() != null ? reply.getData() : Map.of();
-        String replyEdge = text(data.get("edge_id"));
-        if (replyEdge != null && model.getRpcEdgeId() != null && !replyEdge.equals(model.getRpcEdgeId())) {
-            log.warn("[AI MODEL] Bỏ reply {} của edge {}: lệnh gửi cho edge {}", reply.getCorrelationId(), replyEdge,
-                    model.getRpcEdgeId());
-            return false;
-        }
-        if (!reply.isSuccess() && replyEdge == null && ERR_RPC_UNKNOWN_ACTION.equals(reply.getErrorCode())) {
-            // Edge bản cũ (không lọc target_edge_id, không biết lệnh mới) trả lỗi cho mọi lệnh lạ: không biết có phải edge
-            // đích không, nên không từ chối model; edge đích trả lời sau hoặc job quá hạn đánh REJECTED.
-            log.warn("[AI MODEL] Bỏ reply {} ({}) không có edge_id: có thể từ edge bản cũ không phải edge đích",
-                    reply.getCorrelationId(), reply.getErrorCode());
+        String edgeId = data.get("edge_id") instanceof String edge ? edge : null;
+        if (!isExpectedRpcEdge(model, reply.getCorrelationId(), edgeId)) {
             return false;
         }
         return applyResult(model, reply.getCorrelationId(), reply.isSuccess(), reply.getErrorCode(),
-                reply.getErrorMessage(), data, replyEdge != null ? replyEdge : model.getRpcEdgeId());
+                reply.getErrorMessage(), data, edgeId);
     }
 
     /** API nội bộ: edge báo kết quả chuyển .pt sang .onnx (thay cho reply MQTT). */
@@ -419,9 +409,21 @@ public class AiModelService {
             throw rpcMismatch(model);
         }
         Map<String, Object> data = report.data() != null ? report.data() : Map.of();
-        String edge = text(data.get("edge_id"));
+        String edgeId = data.get("edge_id") instanceof String edge ? edge : null;
+        if (!isExpectedRpcEdge(model, report.correlationId(), edgeId)) {
+            return false;
+        }
         return applyResult(model, report.correlationId(), Boolean.TRUE.equals(report.success()), report.errorCode(),
-                report.errorMessage(), data, edge != null ? edge : model.getRpcEdgeId());
+                report.errorMessage(), data, edgeId);
+    }
+
+    private boolean isExpectedRpcEdge(AiModel model, String correlationId, String edgeId) {
+        if (edgeId == null || edgeId.isBlank() || !edgeId.equals(model.getRpcEdgeId())) {
+            log.warn("[AI MODEL] Bỏ kết quả {}: edge_id thiếu hoặc không khớp edge được giao {}", correlationId,
+                    model.getRpcEdgeId());
+            return false;
+        }
+        return true;
     }
 
     private boolean applyResult(AiModel model, String correlationId, boolean success, String errorCode, String errorMessage,
@@ -553,7 +555,7 @@ public class AiModelService {
         }
         if (classNames == null || classNames.isEmpty()) {
             problems.add("Edge không báo danh sách lớp (class_names) của model");
-        } else if (!classNames.contains(REQUIRED_CLASS)) {
+        } else if (classNames.stream().noneMatch(REQUIRED_CLASS::equalsIgnoreCase)) {
             problems.add("Model không có lớp \"" + REQUIRED_CLASS + "\"");
         }
         return problems;

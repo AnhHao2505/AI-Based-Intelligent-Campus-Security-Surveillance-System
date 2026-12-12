@@ -1,5 +1,7 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.dto.edge.AiModelConvertedReport;
+import com.fa26se040.icss.dto.edge.EdgeRpcReplyDto;
 import com.fa26se040.icss.entity.AiModel;
 import com.fa26se040.icss.entity.AiProfileVersion;
 import com.fa26se040.icss.entity.Camera;
@@ -9,8 +11,12 @@ import com.fa26se040.icss.enums.AiProfileApplyStatus;
 import com.fa26se040.icss.enums.AiProfileVersionStatus;
 import com.fa26se040.icss.enums.OperationalStatus;
 import com.fa26se040.icss.exception.AiProfileException;
+import com.fa26se040.icss.repository.AiModelRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -19,6 +25,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -28,6 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * G4 P2+P3: luật model (BR-AIM-07), class_policies, đọc metadata edge báo, payload "model" và trạng thái APPLIED theo
@@ -55,7 +67,8 @@ class AiModelRulesTest {
     void rpcContractDocumentsEdgeAndCallbackBehavior() throws IOException {
         String contract = Files.readString(Path.of("..", "docs", "ai-model-rpc-contract.md"));
         assertAll(Stream.of("ERR_MODEL_SHA_MISMATCH", "ERR_MODEL_LOAD", "ERR_MODEL_CONVERT", "ERR_MODEL_TIMEOUT",
-                        "ERR_MODEL_BAD_REQUEST", "AI_MODEL_RPC_MISMATCH", "model_swap_max_wait_seconds")
+                        "ERR_MODEL_BAD_REQUEST", "AI_MODEL_BUILT_IN", "AI_MODEL_NO_FILE", "AI_MODEL_RPC_MISMATCH",
+                        "AI_MODEL_STORAGE_ERROR", "model_swap_max_wait_seconds")
                 .map(term -> () -> assertTrue(contract.contains(term), "Tài liệu hợp đồng thiếu " + term)));
     }
 
@@ -64,9 +77,40 @@ class AiModelRulesTest {
     void ruleViolations() {
         assertTrue(AiModelService.ruleViolations("detect", List.of("person", "car")).isEmpty());
         assertTrue(AiModelService.ruleViolations("DETECT", List.of("person")).isEmpty());
+        assertTrue(AiModelService.ruleViolations("detect", List.of("PeRsOn")).isEmpty());
         assertEquals(1, AiModelService.ruleViolations("segment", List.of("person")).size());
         assertTrue(AiModelService.ruleViolations("detect", List.of("car")).get(0).contains("person"));
         assertEquals(2, AiModelService.ruleViolations(null, null).size());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"edge-other", " edge-target "})
+    void ignoresMqttReplyAndHttpCallbackFromUnassignedEdge(String edgeId) {
+        AiModelRepository repository = mock(AiModelRepository.class);
+        AiModelService service = new AiModelService(repository, null, null, null, null, null, null, null, null);
+        UUID modelId = UUID.randomUUID();
+        String correlationId = UUID.randomUUID().toString();
+        AiModel pending = AiModel.builder().id(modelId).status("CONVERTING")
+                .rpcCorrelationId(correlationId).rpcEdgeId("edge-target").build();
+        when(repository.findByRpcCorrelationId(correlationId)).thenReturn(Optional.of(pending));
+        when(repository.findById(modelId)).thenReturn(Optional.of(pending));
+        Map<String, Object> data = edgeId == null ? Map.of() : Map.of("edge_id", edgeId);
+
+        assertFalse(service.handleRpcReply(EdgeRpcReplyDto.builder().correlationId(correlationId)
+                .success(true).data(data).build()));
+        verify(repository, never()).claimRpcResult(modelId, correlationId, "CONVERTING");
+
+        assertFalse(service.handleConvertedReport(modelId,
+                new AiModelConvertedReport(correlationId, true, null, null, data)));
+        verify(repository, never()).claimRpcResult(modelId, correlationId, "CONVERTING");
+
+        Map<String, Object> assigned = Map.of("edge_id", "edge-target");
+        service.handleRpcReply(EdgeRpcReplyDto.builder().correlationId(correlationId)
+                .success(true).data(assigned).build());
+        service.handleConvertedReport(modelId,
+                new AiModelConvertedReport(correlationId, true, null, null, assigned));
+        verify(repository, times(2)).claimRpcResult(modelId, correlationId, "CONVERTING");
     }
 
     @Test
