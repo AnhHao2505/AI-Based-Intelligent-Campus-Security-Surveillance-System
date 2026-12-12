@@ -632,12 +632,10 @@ def test_switch_model_success_pipeline_uses_new_detector_and_heartbeat_reports_n
     assert ai_profile.get_running_profile_version() == 9 and ai_profile.get_apply_error() is None
     assert settings.FACE_MATCH_THRESHOLD == 0.58
     assert len(created) == 2 and all(d.detect_calls == 1 for d in created)    # chạy thử trước khi đổi
-    # Chưa thay ngay: chờ ranh giới frame; PA3: heartbeat vẫn báo model cũ tới khi mọi pipeline thay thật
-    assert default_pipe.human_detector is old
+    # Pipeline ảnh lẻ thay ngay trong commit, pipeline luồng thay ở ranh giới frame.
+    assert default_pipe.human_detector is created[0]
     status = mqtt.publish_json.call_args[0][1]
     assert status["ai_profile_version"] == 9 and status["model"]["sha256"] != sha
-    default_pipe._apply_pending_detector_swap()
-    assert default_pipe.human_detector is created[0]
     assert created[0].reset_calls == 1 and created[0].class_policies == {"knife": "ALERT"}
     assert ai_profile.get_model_info()["sha256"] != sha        # worker chưa thay
     worker.pipeline._apply_pending_detector_swap()
@@ -787,6 +785,7 @@ def _detector_with(names, boxes, policies):
     det.model.track.return_value = [SimpleNamespace(boxes=boxes)]
     det.model.predictor = None
     det.conf_threshold = 0.35
+    det.animal_conf_threshold = 0.25
     det.tracker_config = "bytetrack.yaml"
     det.device = "cpu"
     det._precision_kwargs = {}
@@ -833,7 +832,7 @@ def test_e1_uploaded_model_imgsz_used_for_track_predict_and_warmup(monkeypatch, 
     agent, _ = _agent({}, pipe)
     agent._handle_system_config({"ai_profile_version": 50, "model": {**_uploaded_spec(sha), "imgsz": 320}})
     assert ai_profile.get_apply_error() is None
-    assert pipe._pending_detector.imgsz == 320 and seen == [(320, 320)]          # chạy thử 320x320
+    assert pipe.human_detector.imgsz == 320 and seen == [(320, 320)]          # chạy thử 320x320
     assert model_switcher.active_detector_kwargs()["imgsz"] == 320               # pipeline tạo sau cũng dùng 320
     # Model dựng sẵn: không truyền imgsz (kể cả khối model có imgsz 640)
     built = []
@@ -858,27 +857,55 @@ def test_e1_human_detector_passes_imgsz_only_when_set():
     assert det.model.track.call_args.kwargs["imgsz"] == 320 and det.model.call_args.kwargs["imgsz"] == 320
 
 
-def test_class_missing_from_policies_is_ignored():
-    """Chốt 11/12: lớp không có trong class_policies coi như IGNORE (không đưa vào YOLO, không log, không cảnh báo)."""
+def test_missing_policy_defaults_to_alert_for_animals_and_ignore_for_other_classes():
     names = {0: "person", 1: "knife", 2: "dog", 3: "car"}
     # YOLO vẫn trả hộp car (vd. model không lọc theo classes): edge vẫn bỏ qua
-    boxes = [_box([10, 10, 60, 160], 0, 1), _box([200, 200, 260, 240], 1, 2), _box([300, 300, 360, 340], 3, 3)]
+    boxes = [
+        _box([10, 10, 60, 160], 0, 1),
+        _box([200, 200, 260, 240], 1, 2),
+        _box([310, 310, 360, 340], 2, 3),
+        _box([300, 300, 360, 340], 3, 4),
+    ]
     det = _detector_with(names, boxes, {"knife": "ALERT"})
-    persons = det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
-    assert det.model.track.call_args.kwargs["classes"] == [0, 1]       # dog, car không có chính sách
-    assert det.policy_for_class_id(2) == "IGNORE" and det.policy_for_class_id(3) == "IGNORE"
-    assert [tid for tid, _ in persons] == [1]
-    assert [(o.class_name, o.policy) for o in det.last_objects] == [("knife", "ALERT")]
-    # Khối model của Backend chỉ có person: mọi lớp khác IGNORE
+    tracks = det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert det.model.track.call_args.kwargs["classes"] == [0, 1, 2]
+    assert det.policy_for_class_id(2) == "ALERT" and det.policy_for_class_id(3) == "IGNORE"
+    assert [(tid, bbox.class_name) for tid, bbox in tracks] == [(1, "person"), (3, "dog")]
+    assert [(o.class_name, o.policy) for o in det.last_objects] == [("knife", "ALERT"), ("dog", "ALERT")]
+    # Khi cập nhật profile chỉ có person, dog trở về mặc định ALERT.
     spec, err = model_switcher.parse_model_spec(_uploaded_spec("a" * 64))
     assert err is None and spec["class_policies"] == {}
     det.set_class_policies(spec["class_policies"])
-    assert det.track_classes == [0]
+    assert det.track_classes == [0, 2]
 
 
-def test_human_detector_rejects_model_without_person():
-    with pytest.raises(ValueError):
-        _detector_with({0: "car", 1: "dog"}, [], None)
+def test_reordered_model_finds_person_and_dog_by_name():
+    boxes = [
+        _box([10, 10, 60, 160], 4, 1),
+        _box([200, 200, 224, 218], 0, 2, conf=0.28),
+        _box([300, 300, 360, 400], 16, 3),
+    ]
+    det = _detector_with({0: " Dog ", 4: "PERSON", 16: "car"}, boxes, {"DOG": "ALERT"})
+    det.model.return_value = [SimpleNamespace(boxes=boxes)]
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    for detect, model_call in ((det.detect, det.model), (det.detect_and_track, det.model.track)):
+        tracks = detect(frame)
+        assert model_call.call_args.kwargs["classes"] == [4, 0]
+        assert [(b.class_id, b.class_name, b.object_type) for _, b in tracks] == [
+            (4, "person", "person"), (0, "dog", "animal"),
+        ]
+    assert [(o.class_name, o.policy, o.track_id) for o in det.last_objects] == [("dog", "ALERT", 2)]
+
+    det.set_class_policies({"dog": "LOG_ONLY"})
+    assert [(tid, b.class_name) for tid, b in det.detect_and_track(frame)] == [(1, "person")]
+    assert [(o.class_name, o.policy) for o in det.last_objects] == [("dog", "LOG_ONLY")]
+    assert [b.class_name for _, b in det.detect(frame)] == ["person"]
+
+
+@pytest.mark.parametrize("names", [{0: "car", 1: "dog"}, {}])
+def test_human_detector_rejects_model_without_person(names):
+    with pytest.raises(ValueError, match="person"):
+        _detector_with(names, [], None)
 
 
 ROI = [Point(50, 50), Point(600, 50), Point(600, 450), Point(50, 450)]
@@ -909,7 +936,7 @@ def _run_objects(pipe, objects, steps=(0.0, 0.3, 0.6, 1.0, 1.4, 1.8)):
     for dt in steps:
         pipe.human_detector.last_objects = list(objects)
         _, _, out = pipe.process_frame(np.full((480, 640, 3), 10, dtype=np.uint8), current_time=t0 + dt)
-        alerts += [a for a in out if a.event_type == "SUSPICIOUS_MOVING_OBJECT"]
+        alerts += [a for a in out if a.event_type in ("SUSPICIOUS_MOVING_OBJECT", "ANIMAL_INTRUSION")]
     return alerts
 
 
@@ -923,12 +950,32 @@ def _motion_settings(monkeypatch):
 
 def test_alert_class_raises_suspicious_moving_object_after_confirm(_motion_settings):
     pipe = _policy_pipeline()
-    alerts = _run_objects(pipe, [DetectedObject("knife", "ALERT", 7, KNIFE)])
-    assert len(alerts) == 1
+    pipe.human_detector = _detector_with(
+        {0: "knife", 4: "person"}, [_box([200, 200, 260, 240], 0, 7)], {"knife": "ALERT"}
+    )
+    alerts = _run_objects(pipe, [])
+    assert [a.event_type for a in alerts] == ["SUSPICIOUS_MOVING_OBJECT"]
     assert "Phát hiện knife" in alerts[0].details
     # Cooldown hiện có: tiếp tục thấy dao trong 30 s không phát thêm
-    more = _run_objects(pipe, [DetectedObject("knife", "ALERT", 7, KNIFE)], steps=(2.2, 2.6, 3.0, 3.4, 3.8))
+    more = _run_objects(pipe, [], steps=(2.2, 2.6, 3.0, 3.4, 3.8))
     assert more == []
+
+
+def test_dog_alert_uses_animal_intrusion_payload_and_cooldown(_motion_settings):
+    pipe = _policy_pipeline()
+    pipe.human_detector = _detector_with(
+        {0: "dog", 4: "person"}, [_box([300, 260, 380, 330], 0, 3, conf=0.77)], {"dog": "ALERT"}
+    )
+
+    assert _run_objects(pipe, [], steps=(0.0,)) == []
+    alerts = _run_objects(pipe, [], steps=(0.3, 0.6, 1.0, 1.4, 1.8, 2.2))
+    assert [a.event_type for a in alerts] == ["ANIMAL_INTRUSION"]
+    alert = alerts[0]
+    assert (alert.track_id, alert.confidence) == (3, pytest.approx(0.77))
+    assert alert.details == "[ANIMAL_INTRUSION] Phát hiện động vật xâm nhập khu vực\nVị trí: Phòng Server"
+    assert alert.location is not None
+    assert pipe._last_yolo_track_count == 1
+    pipe.face_detector.detect_best_face_in_crop.assert_not_called()
 
 
 def test_log_only_and_ignored_classes_do_not_alert(_motion_settings, caplog):
@@ -946,8 +993,8 @@ DOG = BoundingBox(300, 260, 380, 330, confidence=0.77)
 
 def test_alert_class_ignores_suspicious_motion_switch(_motion_settings, monkeypatch):
     """
-    ADMIN đã chọn ALERT cho dog: camera tắt chuyển động lạ (cài đặt phát hiện #382) và tắt cả 3 loại cảnh báo người
-    (AlertPolicy) vẫn cảnh báo dog (qua chờ xác nhận). Edge không có cài đặt từ Backend: cờ SUSPICIOUS_MOTION_ENABLED.
+    ADMIN đã chọn ALERT cho knife: camera tắt chuyển động lạ (cài đặt phát hiện #382) và tắt cả 3 loại cảnh báo người
+    (AlertPolicy) vẫn cảnh báo knife (qua chờ xác nhận). Edge không có cài đặt từ Backend: cờ SUSPICIOUS_MOTION_ENABLED.
     """
     from src.pipeline.detection_settings import DetectionSettings
     monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", False)
@@ -956,23 +1003,23 @@ def test_alert_class_ignores_suspicious_motion_switch(_motion_settings, monkeypa
         suspicious_motion_enabled=False, unknown_alert_enabled=False, unauthorized_alert_enabled=False,
         intrusion_alert_enabled=False, from_backend=True))
     assert pipe._suspicious_motion_enabled() is False
-    early = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(0.0, 0.3, 0.6))
+    early = _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(0.0, 0.3, 0.6))
     assert early == []                                       # chưa đủ min_duration + confirm
-    alerts = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(1.0, 1.4, 1.8))
-    assert len(alerts) == 1 and "Phát hiện dog" in alerts[0].details
+    alerts = _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(1.0, 1.4, 1.8))
+    assert len(alerts) == 1 and "Phát hiện knife" in alerts[0].details
 
 
 def test_alert_class_not_suppressed_by_person_next_to_it(_motion_settings):
     pipe = _policy_pipeline()
-    person = BoundingBox(250, 150, 330, 400, confidence=0.9)     # đứng sát con chó, trong ROI
+    person = BoundingBox(250, 150, 330, 400, confidence=0.9)     # đứng sát con dao, trong ROI
     pipe.human_detector.detect_and_track = MagicMock(return_value=[(11, person)])
-    alerts = _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)])
-    assert len(alerts) == 1 and "Phát hiện dog" in alerts[0].details
+    alerts = _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)])
+    assert len(alerts) == 1 and "Phát hiện knife" in alerts[0].details
 
 
 def test_alert_class_cancelled_when_object_disappears_before_confirm(_motion_settings):
     pipe = _policy_pipeline()
-    assert _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)], steps=(0.0, 0.3, 0.6)) == []
+    assert _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(0.0, 0.3, 0.6)) == []
     assert _run_objects(pipe, [], steps=(1.4, 1.8, 2.2, 2.6)) == []
 
 
@@ -981,7 +1028,7 @@ def test_alert_class_not_counted_while_camera_sleeps(_motion_settings):
     from src.pipeline.detection_settings import DetectionSettings
     pipe = _policy_pipeline()
     pipe.apply_detection_settings(DetectionSettings(day_enabled=False, night_enabled=True, from_backend=True))
-    assert _run_objects(pipe, [DetectedObject("dog", "ALERT", 3, DOG)]) == []
+    assert _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)]) == []
     pipe.human_detector.detect_and_track.assert_not_called()
     assert pipe._object_alert_episodes == {}
 
@@ -989,15 +1036,15 @@ def test_alert_class_not_counted_while_camera_sleeps(_motion_settings):
 def test_alert_class_not_counted_on_motion_gated_frames(_motion_settings):
     """Khung bị motion-gate (IDLE, không chuyển động) không chạy YOLO: đợt đang chờ xác nhận không được phát từ khung đó."""
     pipe = _policy_pipeline()
-    dog = [DetectedObject("dog", "ALERT", 3, DOG)]
-    assert _run_objects(pipe, dog, steps=(0.0, 0.3, 0.6)) == []      # đủ min_duration -> đang chờ xác nhận
-    assert pipe._object_alert_episodes["dog"]["pending_since"] is not None
+    knife = [DetectedObject("knife", "ALERT", 3, KNIFE)]
+    assert _run_objects(pipe, knife, steps=(0.0, 0.3, 0.6)) == []      # đủ min_duration -> đang chờ xác nhận
+    assert pipe._object_alert_episodes["knife"]["pending_since"] is not None
     calls = pipe.human_detector.detect_and_track.call_count
     pipe.motion_detector.detect = MagicMock(return_value=MotionResult(
         has_motion=False, has_motion_full=False, has_motion_roi=False, motion_area=0, motion_boxes=[]))
     pipe.state_machine.reset()
     pipe._last_heartbeat_time = None
-    assert _run_objects(pipe, dog, steps=(1.0, 1.4, 1.8, 2.2)) == []  # quá hạn xác nhận nhưng YOLO không chạy
+    assert _run_objects(pipe, knife, steps=(1.0, 1.4, 1.8, 2.2)) == []  # quá hạn xác nhận nhưng YOLO không chạy
     assert pipe.human_detector.detect_and_track.call_count == calls
 
 
@@ -1196,7 +1243,7 @@ def test_pa3_camera_stopped_after_others_swapped_releases_heartbeat(monkeypatch,
 
 
 def test_pa3_default_pipeline_swaps_immediately_and_never_holds_heartbeat(monkeypatch, tmp_path):
-    """default_pipeline chỉ phân tích ảnh lẻ (persist=False): không vào tập chờ, thay ngay ở frame kế."""
+    """Pipeline mặc định thay trong commit; heartbeat vẫn chờ pipeline luồng đang có track."""
     monkeypatch.setattr(settings, "AI_MODEL_SWAP_MAX_WAIT_SECONDS", 120)
     onnx = tmp_path / "default.onnx"
     onnx.write_bytes(b"onnx-default")
@@ -1212,13 +1259,36 @@ def test_pa3_default_pipeline_swaps_immediately_and_never_holds_heartbeat(monkey
     agent, mqtt = _agent({"CAM-G4-W": SimpleNamespace(pipeline=cam, is_running=True)}, default_pipe)
     agent._handle_system_config({"ai_profile_version": 90, "model": _uploaded_spec(sha)})
     assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] != sha   # chỉ chờ camera luồng
+    assert default_pipe.human_detector.model_path == str(onnx)
+    assert default_pipe._pending_detector is None
     cam._last_yolo_track_count = 0
     cam._apply_pending_detector_swap()
     assert cam.human_detector.model_path == str(onnx)
-    # Pipeline mặc định chưa xử lý frame nào nhưng không giữ heartbeat
     assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha
-    default_pipe._apply_pending_detector_swap()          # frame ảnh lẻ kế tiếp: thay ngay dù số đếm cũ = 3
-    assert default_pipe.human_detector.model_path == str(onnx)
+
+
+def test_default_only_detector_is_replaced_before_heartbeat(monkeypatch, tmp_path):
+    onnx = tmp_path / "default-only.onnx"
+    onnx.write_bytes(b"onnx-default-only")
+    sha = _sha(onnx.read_bytes())
+    monkeypatch.setattr(ma, "ensure_cached_onnx", lambda model_id, s: str(onnx))
+    new_detector = _FakeDetector(str(onnx))
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", lambda *_args, **_kwargs: new_detector)
+    pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    agent, mqtt = _agent(default_pipe=pipe)
+    reports = []
+    mqtt.publish_json.side_effect = lambda _topic, status, **_kwargs: reports.append(
+        (status["model"]["sha256"], pipe.human_detector)
+    )
+
+    agent._handle_system_config({"ai_profile_version": 90, "model": _uploaded_spec(sha)})
+
+    assert pipe.human_detector is new_detector
+    assert pipe._pending_detector is None
+    assert new_detector.reset_calls == 1
+    new_sha_reports = [det for reported_sha, det in reports if reported_sha == sha]
+    assert new_sha_reports
+    assert all(det is new_detector for det in new_sha_reports)
 
 
 def test_pa3_pipeline_created_after_commit_does_not_report_sha_while_others_wait(monkeypatch, tmp_path,
@@ -1496,7 +1566,7 @@ def test_late_pipeline_load_failure_sets_apply_error_but_keeps_new_version(monke
     assert ai_profile.get_running_profile_version() == 31     # các camera khác đã chạy model mới
     assert ai_profile.get_apply_error() == expected
     assert mqtt.publish_json.call_args[0][1]["apply_error"] == expected
-    assert pipe._pending_detector is not None and pipe._pending_detector.model_path == str(onnx)
+    assert pipe._pending_detector is None and pipe.human_detector.model_path == str(onnx)
     assert late._pending_detector is None                    # camera lỗi vẫn chạy model cũ
     # Áp lại cùng model khi camera lỗi vẫn nạp lỗi: không trả về sớm, lỗi giữ nguyên
     agent._handle_system_config({"ai_profile_version": 32, "model": _uploaded_spec(sha)})
@@ -1668,6 +1738,7 @@ def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
     monkeypatch.setattr(model_switcher, "_default_detector_factory",
                         lambda path, pipe, policies, imgsz=None: _FakeDetector(path, policies=policies, imgsz=imgsz))
     pipe = _bare_pipeline(_FakeDetector("yolo26n.pt"))
+    pipe._model_swap_immediate = True  # Như startup của analyze-frame.
     monkeypatch.setattr(main, "default_pipeline", pipe)
     monkeypatch.setattr(main, "edge_agent", None)
     ai_profile.set_profile_state(20, None)
@@ -1676,7 +1747,6 @@ def test_http_ai_runtime_applies_model_block_like_mqtt(monkeypatch, tmp_path):
         ai_profile_version=21, face_match_threshold=0.55, model=_uploaded_spec(sha, {"dog": "LOG_ONLY"}))))
     assert res["success"] is True and res["ai_profile_version"] == 21
     assert ai_profile.get_running_profile_version() == 21 and ai_profile.get_apply_error() is None
-    pipe._apply_pending_detector_swap()
     assert pipe.human_detector.model_path == str(onnx)
     assert ai_profile.get_model_info()["sha256"] == sha
 
@@ -1735,6 +1805,9 @@ def test_real_switch_to_onnx_detector(real_onnx, monkeypatch):
     det = pipe.human_detector
     assert isinstance(det, HumanDetector) and det.model_path == real_onnx and det.device == "cpu"
     assert det.imgsz == 640                                  # E1: imgsz của khối model
-    assert det.track_classes == [0, 2]                      # person + car (COCO id 2)
+    assert {det.class_names[i] for i in det.track_classes} == {
+        "person", "car", "bird", "cat", "dog", "horse", "sheep", "cow",
+        "elephant", "bear", "zebra", "giraffe", "teddy bear",
+    }
     det.detect_and_track(np.zeros((480, 640, 3), dtype=np.uint8))
     assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha

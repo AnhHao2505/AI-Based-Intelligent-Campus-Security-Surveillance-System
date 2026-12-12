@@ -12,8 +12,8 @@ Không có khoá "model" -> giữ nguyên model đang chạy.
 Hai pha (để áp NGUYÊN KHỐI cùng các khoá khác):
   prepare(spec, pipelines)  chạy ở luồng áp cấu hình (không phải luồng xử lý frame): tải + kiểm sha256 + nạp HumanDetector
                             mới cho từng pipeline + chạy thử 1 khung. Lỗi -> ném ModelSwitchError, chưa đổi gì.
-  commit()                  ghi model đang chạy + heartbeat, giao detector mới cho từng pipeline. Pipeline tự thay ở đầu frame
-                            kế tiếp (VideoPipeline._apply_pending_detector_swap, dưới lock), reset tracker.
+  commit()                  giao detector mới cho từng pipeline. Pipeline ảnh lẻ thay ngay trong commit; pipeline luồng
+                            thay ở đầu frame khi đủ điều kiện. Heartbeat báo SHA mới sau khi thay xong.
 """
 import logging
 import threading
@@ -384,10 +384,6 @@ def _warmup(detector: Any) -> None:
 def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
     """Giao detector cho pipeline. Chỉ VideoPipeline._apply_pending_detector_swap gán human_detector (một điểm thay)."""
     pipeline._model_generation = generation
-    if getattr(pipeline, "_model_swap_immediate", False):
-        # Pipeline ảnh lẻ (default_pipeline): không có track để giữ, thay ở frame kế, không giữ heartbeat ở sha cũ
-        pipeline.request_detector_swap(detector)
-        return
     token = id(pipeline)
     with _state_lock:
         if _waiting["generation"] == generation:
@@ -399,6 +395,8 @@ def _hand_over(pipeline: Any, detector: Any, generation: int) -> None:
         _waiting_done(generation, token)
 
     pipeline.request_detector_swap(detector, on_swapped=_on_swapped)
+    if getattr(pipeline, "_model_swap_immediate", False):
+        pipeline._apply_pending_detector_swap()
 
 
 def _unique_pipelines(pipelines: Iterable[Any]) -> List[Any]:

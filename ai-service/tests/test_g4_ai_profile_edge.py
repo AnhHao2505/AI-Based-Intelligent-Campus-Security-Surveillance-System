@@ -277,7 +277,7 @@ def test_human_detector_registers_model_info_on_load(tmp_path, monkeypatch):
     from src.core import human_detector as hd_module
     model = tmp_path / "yolo-stub.pt"
     model.write_bytes(b"stub-weights")
-    monkeypatch.setattr(hd_module, "YOLO", lambda path: SimpleNamespace(path=path))
+    monkeypatch.setattr(hd_module, "YOLO", lambda path: SimpleNamespace(path=path, names={3: "person"}))
     monkeypatch.setattr(hd_module, "resolve_yolo_model_and_device", lambda p, d, explicit_cpu_requested=False: (p, "cpu"))
     monkeypatch.setattr(hd_module, "allocate_worker_device", lambda d: ("cpu", None))
 

@@ -11,7 +11,8 @@ from ..config import settings
 from ..core.entity import Point, TrackedPerson, SecurityAlertEvent, RoiPolygonConfig, BoundingBox, MotionResult, format_utc_iso_ms
 from ..core.motion_detector import MotionDetector
 from ..core.zone_state_machine import ZoneStateMachine, ZoneState
-from ..core.human_detector import HumanDetector
+from ..core.human_detector import ANIMAL_CLASS_NAMES, HumanDetector
+from ..core.pose_orientation import PoseOrientationChecker
 from ..core.face_detector import FaceDetector
 from ..core.face_matcher import FaceMatcher
 from ..core.face_liveness import (
@@ -149,6 +150,12 @@ class VideoPipeline:
         # Mặc định legacy: chưa nhận từ Backend -> giữ hành vi cũ (camera công cộng ngủ ban ngày).
         self.detection_settings = DetectionSettings.legacy()
         self.analysis_engine = FrameAnalysisEngine(after_hour_start=ah_start, after_hour_end=ah_end)
+        self.pose_checker = PoseOrientationChecker(
+            model_path=getattr(settings, "MODEL_POSE_PATH", "yolo11n-pose.pt"),
+            device=hd_device,
+            mask_world_model_path=getattr(settings, "MODEL_MASK_WORLD_PATH", None),
+        )
+        self._track_pose_scan_times: dict = {}
 
         # Khởi tạo module Motion Detector & State Machine
         self.enable_motion_gating = enable_motion_gating
@@ -632,11 +639,15 @@ class VideoPipeline:
         )
 
         for track_id, bbox in detected_tracks:
+            if getattr(bbox, "object_type", "person") == "animal":
+                continue
             x1, y1, x2, y2 = bbox.to_int_xyxy()
             x1, y1 = max(0, x1), max(0, y1)
             x2, y2 = min(w, x2), min(h, y2)
             if (x2 - x1) > 20 and (y2 - y1) > 20:
-                crop_h = int((y2 - y1) * settings.UPPER_BODY_CROP_RATIO)
+                box_w, box_h = (x2 - x1), (y2 - y1)
+                crop_ratio = 1.0 if (box_h / max(1, box_w)) < 1.35 else settings.UPPER_BODY_CROP_RATIO
+                crop_h = int(box_h * crop_ratio)
                 upper_crop = frame[y1:y1 + crop_h, x1:x2]
                 if upper_crop.size > 0:
                     face_res = self.face_detector.detect_best_face_in_crop(upper_crop, offset_xy=(x1, y1))
@@ -1135,14 +1146,15 @@ class VideoPipeline:
         return False
 
     def _apply_pending_detector_swap(self) -> None:
-        if getattr(self, "_pending_detector", None) is None:
+        # Một số pipeline tối giản không dùng model switcher.
+        lock = getattr(self, "_detector_swap_lock", None)
+        if lock is None:
             return
-        if not self._swap_ready():
-            return
-        with self._detector_swap_lock:
-            new_detector, self._pending_detector = self._pending_detector, None
-            if new_detector is None:
+        with lock:
+            new_detector = self._pending_detector
+            if new_detector is None or not self._swap_ready():
                 return
+            self._pending_detector = None
             on_swapped, self._pending_on_swapped = getattr(self, "_pending_on_swapped", None), None
             self._pending_requested_at = None
             self._last_yolo_track_count = None
@@ -1208,7 +1220,7 @@ class VideoPipeline:
                         f"📝 [VideoPipeline:{self.camera_code}] [ClassPolicy] LOG_ONLY: thấy '{name}' "
                         f"(track {key[1]}, conf {getattr(bbox, 'confidence', 0.0):.2f})"
                     )
-            elif policy == "ALERT" and self.is_bbox_in_roi(bbox, w, h)[0]:
+            elif policy == "ALERT" and name.lower() not in ANIMAL_CLASS_NAMES and self.is_bbox_in_roi(bbox, w, h)[0]:
                 alert_objects.append((name, bbox))
         return alert_objects
 
@@ -1579,7 +1591,12 @@ class VideoPipeline:
         self._flush_suspicious_pending(current_time, detected_tracks, early_alerts)
         # G4 PA3: số phát hiện khác IGNORE ở khung YOLO vừa chạy (điều kiện (b) để thay model ở khung trống người)
         _objs = getattr(self.human_detector, "last_objects", None)
-        self._last_yolo_track_count = len(detected_tracks) + (len(_objs) if isinstance(_objs, list) else 0)
+        self._last_yolo_track_count = len(detected_tracks)
+        if isinstance(_objs, list):
+            # Track động vật ALERT đã nằm trong detected_tracks để engine xử lý ROI.
+            self._last_yolo_track_count += sum(
+                obj.policy != "ALERT" or obj.class_name.lower() not in ANIMAL_CLASS_NAMES for obj in _objs
+            )
         # G4 P3: lớp khác person ở khung YOLO vừa chạy: LOG_ONLY -> log; ALERT trong ROI -> cảnh báo riêng từng lớp
         # (không theo công tắc chuyển động lạ của camera, không bị nén khi có người ở gần)
         self._update_object_alerts(self._handle_detected_objects(w, h), current_time, frame, early_alerts)
@@ -1964,6 +1981,8 @@ class VideoPipeline:
         for track_id, bbox in detected_tracks:
             if track_id < 0:
                 continue
+            if getattr(bbox, "object_type", "person") == "animal":
+                continue
             job = self._prepare_face_job(frame, track_id, bbox, detected_tracks, current_frame_tids,
                                          submitted_access_checks_this_frame, w, h, current_time)
             if job is not None:
@@ -1978,6 +1997,19 @@ class VideoPipeline:
                 continue
             if not job.face_result:
                 job.ctx.stats["drop_no_face"] += 1
+                if (
+                    job.in_roi
+                    and job.existing is not None
+                    and self.pose_checker.model is not None
+                    and job.bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
+                    and (current_time - self._track_pose_scan_times.get(job.track_id, 0.0)) >= 1.0
+                ):
+                    self._track_pose_scan_times[job.track_id] = current_time
+                    x1, y1, x2, y2 = job.bbox.to_int_xyxy()
+                    person_full_crop = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
+                    facing = self.pose_checker.check_crop(person_full_crop)
+                    if facing is not None:
+                        job.existing.is_facing_camera = facing
                 continue
             if self._qualify_face_job(frame, job, w, h, current_time):
                 ready.append(job)
@@ -2068,7 +2100,9 @@ class VideoPipeline:
         if not ((x2 - x1) > 20 and (y2 - y1) > 20):
             track_stats["drop_too_small"] += 1
             return None
-        crop_h = int((y2 - y1) * settings.UPPER_BODY_CROP_RATIO)
+        box_w, box_h = (x2 - x1), (y2 - y1)
+        crop_ratio = 1.0 if (box_h / max(1, box_w)) < 1.35 else settings.UPPER_BODY_CROP_RATIO
+        crop_h = int(box_h * crop_ratio)
         if frame[y1:y1 + crop_h, x1:x2].size == 0:
             track_stats["drop_no_face"] += 1
             return None
@@ -2215,6 +2249,20 @@ class VideoPipeline:
         if face_crop.size == 0:
             track_stats["drop_too_small"] += 1
             return False
+        face_result.is_masked = PoseOrientationChecker.is_face_masked(face_crop)
+        if (
+            not face_result.is_masked
+            and in_roi
+            and self.pose_checker.mask_model is not None
+            and job.bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
+            and (current_time - self._track_pose_scan_times.get(track_id, 0.0)) >= 1.0
+        ):
+            self._track_pose_scan_times[track_id] = current_time
+            ux1, uy1, ux2, uy2 = job.crop_box
+            if self.pose_checker.check_mask_in_upper_crop(frame[uy1:uy2, ux1:ux2]):
+                face_result.is_masked = True
+        if job.existing is not None:
+            job.existing.is_face_masked = face_result.is_masked
         # 2. Lọc độ mờ (Laplacian variance)
         if self._is_face_blurry(face_crop):
             track_stats["drop_blurry"] += 1
@@ -2637,7 +2685,7 @@ class VideoPipeline:
         if alerts:
             for alert in alerts:
                 ev_type = str(alert.event_type or "").upper()
-                if any(k in ev_type for k in ["UNAUTHORIZED", "INTRUSION", "AFTER_HOUR", "OUT_OF_TIME", "UNKNOWN", "SUSPICIOUS_MOTION", "SUSPICIOUS_MOVING_OBJECT"]):
+                if any(k in ev_type for k in ["UNAUTHORIZED", "INTRUSION", "AFTER_HOUR", "OUT_OF_TIME", "UNKNOWN", "DISGUISED", "ANIMAL", "SUSPICIOUS_MOTION", "SUSPICIOUS_MOVING_OBJECT"]):
                     active_incident_alert = alert
                     break
 
@@ -2645,7 +2693,7 @@ class VideoPipeline:
         for p in self.analysis_engine.active_tracks.values():
             if getattr(p, "is_currently_visible", True) and (current_time - p.last_seen_time <= 2.0):
                 p_state = str(getattr(p, "security_display_state", "NEUTRAL")).upper()
-                if p_state in ("UNAUTHORIZED", "INTRUSION", "UNKNOWN"):
+                if p_state in ("UNAUTHORIZED", "INTRUSION", "UNKNOWN", "DISGUISED", "ANIMAL"):
                     if self.roi_polygons or self.roi_polygon:
                         if getattr(p, "is_in_roi", False) or getattr(p, "has_entered_roi", False):
                             has_violating_person = True

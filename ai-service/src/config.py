@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     # G4 PA3: chờ tối đa (giây) một khung không còn track (person / LOG_ONLY / ALERT) rồi mới thay model; quá thì ép thay.
     # 0 = thay ngay ở frame kế. Backend gửi qua config/system (khoá model_swap_max_wait_seconds, AI_CONFIG)
     AI_MODEL_SWAP_MAX_WAIT_SECONDS: int = Field(default=120, ge=0, le=1800, validation_alias="AI_MODEL_SWAP_MAX_WAIT_SECONDS")
+    MODEL_POSE_PATH: str = Field(
+        default=os.path.join(AI_SERVICE_DIR, "yolo11n-pose.pt"),
+        validation_alias="MODEL_POSE_PATH"
+    )
+    MODEL_MASK_WORLD_PATH: str = Field(
+        default=os.path.join(AI_SERVICE_DIR, "yolov8s-worldv2.pt"),
+        validation_alias="MODEL_MASK_WORLD_PATH"
+    )
     MODEL_SCRFD_PATH: str = Field(
         default=os.path.join(AI_SERVICE_DIR, "models", "scrfd_2.5g_bnkps.onnx"),
         validation_alias="MODEL_SCRFD_PATH"
@@ -105,6 +113,14 @@ class Settings(BaseSettings):
     
     # AI Thresholds & Business Rules
     DEFAULT_DETECTION_CONFIDENCE: float = Field(default=0.35, validation_alias="DEFAULT_DETECTION_CONFIDENCE")
+    YOLO_OPEN_VOCAB_CLASSES: List[str] = Field(
+        default=["person", "animal"],
+        validation_alias="YOLO_OPEN_VOCAB_CLASSES"
+    )
+    ANIMAL_DETECTION_CONFIDENCE: float = Field(default=0.25, validation_alias="ANIMAL_DETECTION_CONFIDENCE")
+    DISGUISED_PERSON_DETECTION_ENABLED: bool = Field(default=True, validation_alias="DISGUISED_PERSON_DETECTION_ENABLED")
+    DISGUISED_PERSON_MIN_BOX_HEIGHT: int = Field(default=120, validation_alias="DISGUISED_PERSON_MIN_BOX_HEIGHT")
+    DISGUISED_PERSON_MIN_DWELL_SECONDS: float = Field(default=4.0, validation_alias="DISGUISED_PERSON_MIN_DWELL_SECONDS")
     DRAW_ONLY_IN_ROI: bool = Field(default=False, validation_alias="DRAW_ONLY_IN_ROI")
     DEFAULT_FACE_CONFIDENCE: float = Field(default=0.45, validation_alias="DEFAULT_FACE_CONFIDENCE")
     DEFAULT_FACE_NMS_THRESHOLD: float = 0.30

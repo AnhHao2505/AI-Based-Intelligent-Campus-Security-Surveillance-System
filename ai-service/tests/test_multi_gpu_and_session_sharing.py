@@ -270,6 +270,7 @@ def test_human_detector_auto_selects_openvino_model_when_available(tmp_path):
          patch.object(settings, "AI_DEVICE", "auto"), \
          patch.object(settings, "AI_PREFER_GPU", True), \
          patch.object(settings, "AI_HALF", True):
+        mock_yolo_cls.return_value.names = {0: "person"}
         detector = HumanDetector(model_path=str(pt_file))
         assert detector.device == "intel:gpu"
         assert detector.model_path == str(ov_dir)
