@@ -93,6 +93,11 @@ public class SecurityIncidentService {
     @Autowired(required = false)
     private com.fa26se040.icss.config.WebSocketSessionRegistry webSocketSessionRegistry;
 
+    // G2 (E3): gắn cảnh báo người lạ vào sự cố vật thể đang xử lý. ObjectProvider để tránh vòng phụ thuộc; null (test
+    // dựng thủ công) -> luồng cũ.
+    @Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<IncidentOnSiteService> incidentOnSiteServiceProvider;
+
     @Autowired(required = false)
     private SystemConfigService systemConfigService;
 
@@ -205,6 +210,12 @@ public class SecurityIncidentService {
                 log.info("Bỏ qua sự cố trùng event_id [{}]: đã có sự cố [{}]", eventDto.getEventId(), existing.get().getId());
                 return mapToDetailResponse(existing.get(), null);
             }
+            IncidentOnSiteService onSite = incidentOnSiteServiceProvider == null
+                    ? null : incidentOnSiteServiceProvider.getIfAvailable();
+            if (onSite != null && onSite.hasRelatedEvent(eventDto.getEventId())) {
+                log.info("[G2] Bỏ qua sự kiện đã gắn có event_id [{}]", eventDto.getEventId());
+                return null;
+            }
         }
 
         // V129: AI nhận ra mặt sau khi đã chốt cảnh báo người lạ -> cập nhật / tự đóng sự cố cũ, KHÔNG tạo sự cố mới
@@ -290,6 +301,8 @@ public class SecurityIncidentService {
                 case "UNAUTHORIZED_PERSON" -> "Phát hiện đối tượng không có quyền truy cập tại " + locationName + ".";
                 case "UNKNOWN_PERSON" -> "Phát hiện người chưa đăng ký tại " + locationName + ".";
                 case "SUSPICIOUS_MOVING_OBJECT" -> "Phát hiện vật thể chuyển động bất thường tại " + locationName + ".";
+                case "ANIMAL_INTRUSION" -> "Phát hiện động vật xâm nhập vào " + locationName + ".";
+                case "DISGUISED_PERSON" -> "Phát hiện người nghi vấn hoá trang / che mặt tại " + locationName + ".";
                 case "FACE_SPOOF" -> "Phát hiện giả mạo khuôn mặt tại " + locationName + ".";
                 default -> "Phát hiện sự cố an ninh tại " + locationName + ".";
             };
@@ -327,6 +340,12 @@ public class SecurityIncidentService {
             }
         }
 
+        // G2 (E3): người lạ mới ở khu đang có sự cố vật thể CLAIMED, còn trong thời hạn INCIDENT_RESPONSE -> gắn vào
+        // sự cố đó kèm ghi chú, không tạo sự cố mới, không điều phối thêm
+        if (attachStrangerToInspectingG2(normalizedEventType, area, camera, camCode, locationName, detectedAt, imageUrl, eventDto)) {
+            return null;
+        }
+
         SecurityIncident incident = SecurityIncident.builder()
                 .eventId(eventDto.getEventId())
                 .cameraCode(camCode)
@@ -344,6 +363,8 @@ public class SecurityIncidentService {
                 .aiProfileVersion(eventDto.getAiProfileVersion())
                 .build();
         incident.setSeverity(resolveSeverity(normalizedEventType, effectiveAreaLevel, locationName, detectedAt));
+        // G2: ở khu HIGHLY_CONFIDENTIAL, bảo vệ phải đến tận nơi trước khi kết luận.
+        incident.setRequiresOnSite(IncidentOnSiteService.requiresOnSite(normalizedEventType, effectiveAreaLevel));
         // V93 (BR-DSP-02) + V156: luôn lưu mã và họ tên người bị nhận diện để phục vụ điều phối, gộp sự cố và tìm kiếm.
         incident.setSubjectUserCode(extractedSubjectCode);
         incident.setSubjectFullName(extractedSubjectFullName);
@@ -941,6 +962,82 @@ public class SecurityIncidentService {
         return mapToDetailResponse(saved, cam);
     }
 
+    /**
+     * G2 (E3): cảnh báo người lạ (UNKNOWN_PERSON) ở khu có sự cố G2 đang CLAIMED, lúc phát hiện còn
+     * trong thời hạn quyền INCIDENT_RESPONSE của người giữ -> ghi incident_related_events (idempotent theo event_id),
+     * ghi nhật ký ra vào như luồng thường, đẩy cập nhật realtime sau commit ("Có thể là bảo vệ đang kiểm tra"). Không tạo
+     * sự cố mới, không gửi cảnh báo / lời mời / bản ghi leo thang. MQTT gửi lại cùng event_id: không ghi gì thêm.
+     * Trả true khi tin đã được gắn (kể cả lần gửi lại).
+     */
+    private boolean attachStrangerToInspectingG2(String normalizedEventType, Area area, Camera camera, String camCode,
+                                                 String locationName, OffsetDateTime detectedAt, String imageUrl,
+                                                 IncidentEventDto eventDto) {
+        if (!"UNKNOWN_PERSON".equals(normalizedEventType) || area == null || incidentOnSiteServiceProvider == null) {
+            return false;
+        }
+        IncidentOnSiteService onSite = incidentOnSiteServiceProvider.getIfAvailable();
+        if (onSite == null) {
+            return false;
+        }
+        Optional<SecurityIncident> inspecting = onSite.findInspectingG2(area.getId(), detectedAt);
+        if (inspecting.isEmpty()) {
+            return false;
+        }
+        SecurityIncident target = inspecting.get();
+        String snapshotKey = onSite.evidenceSnapshotKey(imageUrl);
+        if (!onSite.recordRelatedEvent(target.getId(), eventDto.getEventId(), camera != null ? camera.getId() : null,
+                detectedAt, snapshotKey, normalizedEventType)) {
+            log.info("[G2] Bỏ qua cảnh báo người lạ trùng event_id [{}]: đã gắn vào sự cố [{}]", eventDto.getEventId(),
+                    target.getId());
+            return true;
+        }
+
+        if (cameraAccessLogService != null) {
+            try {
+                cameraAccessLogService.recordAccessLog(CheckCameraEntryResponse.builder()
+                        .cameraCode(camCode)
+                        .areaId(area.getId())
+                        .areaName(locationName)
+                        .userCode("UNKNOWN")
+                        .fullName("Người lạ / Chưa rõ mặt")
+                        .allowed(false)
+                        .source(AccessSource.NONE)
+                        .reason("Người lạ tại khu đang xử lý sự cố G2. " + IncidentOnSiteService.POSSIBLE_GUARD_NOTE)
+                        .build(), detectedAt);
+            } catch (Exception ex) {
+                rethrowIfTransactionRollbackOnly(ex);
+                log.warn("Không thể ghi nhật ký camera cho người lạ gắn vào sự cố [{}]: {}", target.getId(), ex.getMessage());
+            }
+        }
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("incidentId", target.getId());
+        payload.put("severity", severityName(target));
+        payload.put("dispatchStage", dispatchStageName(target));
+        payload.put("strangerAttached", true);
+        payload.put("strangerNote", IncidentOnSiteService.POSSIBLE_GUARD_NOTE);
+        payload.put("strangerDetectedAt", detectedAt.toString());
+        payload.put("strangerCameraCode", camCode);
+        payload.put("strangerEventId", eventDto.getEventId());
+        if (snapshotKey != null) {
+            payload.put("strangerSnapshotKey", snapshotKey);
+        }
+        sendIncidentUpdateAfterCommit(payload);
+        log.info("[G2] Gắn cảnh báo người lạ [{}] tại camera [{}] vào sự cố G2 [{}] đang xử lý",
+                eventDto.getEventId(), camCode, target.getId());
+        return true;
+    }
+
+    /** G2 (E3): sự kiện gắn vào sự cố G2; sự cố khác hoặc service chưa inject -> rỗng. */
+    private List<com.fa26se040.icss.dto.incident.IncidentRelatedEventResponse> relatedEventsOf(SecurityIncident incident) {
+        if (incident.getId() == null || !IncidentOnSiteService.isG2(incident.getEventType())
+                || incidentOnSiteServiceProvider == null) {
+            return List.of();
+        }
+        IncidentOnSiteService onSite = incidentOnSiteServiceProvider.getIfAvailable();
+        return onSite != null ? onSite.relatedEvents(incident.getId()) : List.of();
+    }
+
     private void mergeIntoOpenIncident(SecurityIncident primary, OffsetDateTime detectedAt, String imageUrl, String repeatEventId) {
         int nextCount = (primary.getRepeatCount() != null && primary.getRepeatCount() >= 1 ? primary.getRepeatCount() : 1) + 1;
         primary.setRepeatCount(nextCount);
@@ -1360,6 +1457,8 @@ public class SecurityIncidentService {
                     incompatibleResolutionMessage(request.getOutcome(), request.getResolutionCategory())
             );
         }
+        // G2: chưa đến nơi ở khu Bảo mật cao -> 409; bác bỏ FALSE_ALARM sự cố vật thể thiếu lý do -> VALIDATION_ERROR
+        IncidentOnSiteService.ensureResolvable(incident, request);
 
         SecurityIncidentAuditSnapshot oldSnap = SecurityIncidentAuditSnapshot.from(incident);
 
@@ -1372,6 +1471,7 @@ public class SecurityIncidentService {
         incident.setResolutionCategory(request.getResolutionCategory());
         incident.setResolutionNotes(request.getResolutionNotes());
         incident.setEvidenceImageUrl(request.getEvidenceImageUrl());
+        IncidentOnSiteService.applyFalseAlarmReason(incident, request);
         incident.setResolvedBy(guard);
         incident.setResolvedAt(OffsetDateTime.now());
 
@@ -1408,6 +1508,77 @@ public class SecurityIncidentService {
         log.info("Incident [{}] resolved with status [{}] by [{}]", incidentId, newStatus, guard.getFullName());
 
         return mapToDetailResponse(saved);
+    }
+
+    /** Dispatch a new round for the same incident, without replaying ingest or its recording side effects. */
+    IncidentDetailResponse redispatchReleasedIncident(SecurityIncident incident, SecurityIncidentAuditSnapshot before,
+                                                       User guard, OffsetDateTime now) {
+        UUID id = incident.getId();
+        if (incidentDispatchService != null) {
+            incidentDispatchService.cancelPendingOffersForClosedIncident(id, now);
+        }
+        boolean dispatchEnabled = incidentDispatchService != null && incidentDispatchService.isEnabled();
+        List<IncidentDispatchOffer> offers = dispatchEnabled ? newOffersAfterRelease(incident, now) : List.of();
+        boolean broadcast = offers.isEmpty();
+        incident.setDispatchStage(broadcast ? IncidentDispatchStage.BROADCAST : IncidentDispatchStage.STEP1);
+        incident.setBroadcastAt(broadcast ? now : null);
+        SecurityIncident saved = incidentRepository.saveAndFlush(incident);
+
+        Camera camera = findCameraByCode(saved.getCameraCode());
+        IncidentDetailResponse response = mapToDetailResponse(saved, camera);
+        GuardRecipients recipients = broadcast ? resolveGuardRecipients(saved, now) : null;
+        int guardCount = broadcast ? countReachableOnDutyGuards(recipients) : offers.size();
+        incidentEscalationRepository.ensureForIncident(id, now, guardCount);
+        incidentEscalationRepository.reopenAfterRelease(id, now, guardCount);
+
+        recordIncidentAudit(AuditAction.REVOKE, saved, before, SecurityIncidentAuditSnapshot.from(saved),
+                "Trả lại sự cố đang tiếp nhận", guard);
+
+        Map<String, Object> update = new HashMap<>();
+        update.put("incidentId", id);
+        update.put("status", IncidentStatus.NEW.name());
+        update.put("claimedById", null);
+        update.put("claimedByName", null);
+        update.put("claimedByCode", null);
+        update.put("claimedAt", null);
+        update.put("onSiteAt", null);
+        update.put("onSiteById", null);
+        update.put("onSiteByName", null);
+        update.put("requiresOnSite", saved.isRequiresOnSite());
+        update.put("onSiteMethod", null);
+        update.put("onSiteManualReason", null);
+        update.put("onSiteCrosscheck", null);
+        update.put("severity", severityName(saved));
+        update.put("dispatchStage", dispatchStageName(saved));
+        runAfterCommitLogged(id, () -> messagingTemplate.convertAndSend("/topic/incidents/updates", update));
+        if (broadcast) {
+            String location = saved.getArea() != null ? saved.getArea().getName() : (camera != null ? camera.getName() : null);
+            runAfterCommitLogged(id, () -> sendIngestAlerts(saved, response, recipients, location, saved.getBuilding()));
+        } else {
+            response.setWsPushedAt(OffsetDateTime.now(ZoneOffset.UTC));
+            incidentDispatchService.sendOffersAfterCommit(offers, response);
+        }
+        if (dispatchEnabled) {
+            incidentDispatchService.sendCriticalNoticeIfConfigured(saved);
+        }
+        return response;
+    }
+
+    private List<IncidentDispatchOffer> newOffersAfterRelease(SecurityIncident incident, OffsetDateTime now) {
+        IncidentDispatchPolicy policy;
+        List<User> invited;
+        try {
+            policy = incidentDispatchService.policyFor(incident.getSeverity()).orElse(null);
+            if (policy == null || policy.getStep1Size() == null || policy.getStep1Size() <= 0) {
+                return List.of();
+            }
+            invited = incidentDispatchService.selectStep1Guards(incident, policy, now);
+        } catch (Exception ex) {
+            rethrowIfTransactionRollbackOnly(ex);
+            log.error("[DISPATCH] incident={}: lỗi chọn bảo vệ sau khi trả lại, phát cảnh báo toàn bộ", incident.getId(), ex);
+            return List.of();
+        }
+        return invited.isEmpty() ? List.of() : incidentDispatchService.createOffers(incident, invited, policy, now);
     }
 
     private void recordIncidentAudit(AuditAction action, SecurityIncident incident,
@@ -1521,6 +1692,15 @@ public class SecurityIncidentService {
                 .aiProfileVersion(i.getAiProfileVersion())
                 .subjectUserCode(displaySubjectCode(i.getSubjectUserCode()))
                 .subjectFullName(i.getSubjectFullName())
+                .requiresOnSite(i.isRequiresOnSite())
+                .onSiteAt(i.getOnSiteAt())
+                .onSiteByName(i.getOnSiteBy() != null ? i.getOnSiteBy().getFullName() : null)
+                .onSiteMethod(i.getOnSiteMethod())
+                .onSiteManualReason(i.getOnSiteManualReason())
+                .onSiteManualImageKey(i.getOnSiteManualImageKey())
+                .onSiteCrosscheck(i.getOnSiteCrosscheck())
+                .falseAlarmReason(i.getFalseAlarmReason())
+                .relatedEvents(relatedEventsOf(i))
                 .build();
     }
 
@@ -1772,6 +1952,8 @@ public class SecurityIncidentService {
             case "UNAUTHORIZED", "UNAUTHORIZED_ACCESS", "ACCESS_OUT_OF_TIME", "OUT_OF_TIME", "UNAUTHORIZED_PERSON" -> "UNAUTHORIZED_PERSON";
             case "UNKNOWN", "UNKNOWN_IDENTITY", "UNKNOWN_PERSON" -> "UNKNOWN_PERSON";
             case "SUSPICIOUS_MOTION", "CAMOUFLAGE", "MOVING_OBJECT", "SUSPICIOUS_MOVING_OBJECT" -> "SUSPICIOUS_MOVING_OBJECT";
+            case "ANIMAL_INTRUSION", "ANIMAL_DETECTED", "ANIMAL" -> "ANIMAL_INTRUSION";
+            case "DISGUISED_PERSON", "MASKED_PERSON", "FACE_OCCLUDED" -> "DISGUISED_PERSON";
             case "FACE_SPOOF", "FACE_SPOOFING", "SPOOF" -> "FACE_SPOOF";
             case "AUTHORIZED_ACCESS", "AUTHORIZED_PERSON" -> "AUTHORIZED_PERSON";
             default -> rawEventType;

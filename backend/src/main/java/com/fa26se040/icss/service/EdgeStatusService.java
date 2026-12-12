@@ -197,6 +197,20 @@ public class EdgeStatusService {
         }
     }
 
+    /**
+     * G4 P2+P3: edge đang ONLINE (heartbeat trong 90 s), edge có heartbeat gần nhất đứng đầu. Dùng chọn edge nhận lệnh
+     * chuyển đổi / kiểm tra model AI.
+     */
+    @Transactional(readOnly = true)
+    public List<String> findOnlineEdgeIds() {
+        OffsetDateTime cutoff = OffsetDateTime.now().minusSeconds(EDGE_OFFLINE_AFTER_SECONDS);
+        return edgeDeviceStatusRepository.findByStatusAndLastSeenAfter("ONLINE", cutoff).stream()
+                .sorted(java.util.Comparator.comparing(EdgeDeviceStatus::getLastSeen,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .map(EdgeDeviceStatus::getEdgeId)
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public boolean hasActiveOnlineEdge() {
         OffsetDateTime cutoff = OffsetDateTime.now().minusSeconds(90);

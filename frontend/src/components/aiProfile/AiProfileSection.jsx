@@ -6,13 +6,13 @@ import {
 	getActiveAiProfile,
 	getAiProfileRuntimeStatus,
 	getAiProfileVersion,
+	listAiModels,
 	listAiProfileVersions,
 	republishAiProfile,
 	rollbackAiProfileVersion,
 } from "../../services/aiProfileService";
 import {
 	NO_CHANGE_MESSAGE,
-	APPLY_STATUS,
 	buildChangeRows,
 	buildCreatePayload,
 	canManageAiProfile,
@@ -21,6 +21,18 @@ import {
 	mapAiProfileError,
 	validateParamInputs,
 } from "../../utils/aiProfileHelpers";
+import {
+	MODEL_MESSAGES,
+	buildClassPolicyDraft,
+	buildModelChangeRows,
+	canSeeModelBlock,
+	setClassAction,
+	shouldPollModels,
+	startModelPolling,
+	toClassPoliciesPayload,
+} from "../../utils/aiModelHelpers";
+import AiModelPanel, { AiModelSelect } from "./AiModelPanel";
+import AiModelSwitchDialog from "./AiModelSwitchDialog";
 import { AiProfileActiveCard, AiProfileParamsForm } from "./AiProfileParamsCard";
 import AiProfileConfirmDialog from "./AiProfileConfirmDialog";
 import { AiProfileRuntimeBanner, AiProfileRuntimePanel, RUNTIME_TABLE_ID } from "./AiProfileRuntimePanel";
@@ -32,15 +44,18 @@ const RUNTIME_REFRESH_MS = 5000;
 const HISTORY_PAGE_SIZE = 10;
 
 const EMPTY_DIALOG = { reason: "", password: "", errors: {}, submitting: false };
+/** Chu kỳ tự làm mới danh sách model khi còn model đang chờ edge (CONVERTING / VALIDATING / kiểm tra lại). */
 
 /**
  * Các khối AI Profile có version ở đầu tab "AI & Camera": banner lỗi áp dụng, tham số nhận diện, trạng thái áp dụng,
  * lịch sử version. Chỉ gắn khi tab đang mở nên khoảng làm mới trạng thái tự dừng khi rời tab.
  * @param {string} role vai trò người xem; chỉ ADMIN lưu / rollback / gửi lại, FACILITY_MANAGER chỉ xem.
  * @param {number|null} initialVersionNo mở sẵn chi tiết version này (từ liên kết ở chi tiết sự cố)
+ * @param {number|null} maxUploadMb AI_MODEL_MAX_UPLOAD_MB lấy từ danh sách cấu hình hệ thống (G4 P2+P3)
  */
-export default function AiProfileSection({ role, initialVersionNo = null, parts = null }) {
+export default function AiProfileSection({ role, initialVersionNo = null, parts = null, modelsTab = false, maxUploadMb = null, modelPollLimit = 0 }) {
 	const canManage = canManageAiProfile(role);
+	const canLoadModels = canManage && modelsTab;
 
 	const [active, setActive] = useState(null);
 	const [loading, setLoading] = useState(true);
@@ -51,7 +66,6 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 
 	const [runtime, setRuntime] = useState(null);
 	const [republishing, setRepublishing] = useState(false);
-	const [now, setNow] = useState(() => Date.now());
 
 	const [history, setHistory] = useState(null);
 	const [historyLoading, setHistoryLoading] = useState(false);
@@ -63,17 +77,52 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	const [detail, setDetail] = useState({ open: false, loading: false, data: null, error: null });
 	const openedInitialRef = useRef(false);
 
+	// G4 P2+P3: model AI (chỉ ADMIN), model chọn cho version mới, bước ghép tham số khi đổi model
+	const [models, setModels] = useState([]);
+	const [modelsLoading, setModelsLoading] = useState(false);
+	const [pollGeneration, setPollGeneration] = useState(0);
+	const [selectedModelId, setSelectedModelId] = useState(null);
+	const [modelError, setModelError] = useState(null);
+	const [switchOpen, setSwitchOpen] = useState(false);
+	const [switchState, setSwitchState] = useState(null); // { modelId, keepB, draft, errors } | null
+
 	const params = useMemo(() => active?.params || [], [active]);
 	const paramKeys = useMemo(() => params.map((p) => p.key), [params]);
-	const dirty = params.some((p) => isParamModified(p, edited[p.key]));
+	const activeModel = active?.model || null;
+	const newModel = useMemo(
+		() => (selectedModelId && selectedModelId !== activeModel?.id ? models.find((m) => m.id === selectedModelId) || null : null),
+		[models, selectedModelId, activeModel],
+	);
+	const modelChanged = Boolean(newModel);
+	const dirty = params.some((p) => isParamModified(p, edited[p.key])) || modelChanged;
 
 	const loadActive = useCallback(async () => {
 		const data = await getActiveAiProfile();
 		setActive(data);
 		setEdited(initialEditValues(data?.params));
 		setFieldErrors({});
+		setSelectedModelId(data?.model?.id || null);
+		setModelError(null);
+		setSwitchState(null);
+		setSwitchOpen(false);
 		return data;
 	}, []);
+
+	const loadModels = useCallback(async ({ silent = false, signal } = {}) => {
+		if (!canLoadModels || signal?.aborted) return;
+		if (!silent) setModelsLoading(true);
+		try {
+			const data = await listAiModels({ signal });
+			if (signal?.aborted) return;
+			setModels(Array.isArray(data) ? data : []);
+		} catch (err) {
+			if (signal?.aborted) return;
+			console.error("Lỗi khi tải danh sách model AI:", err);
+			if (!silent) toast.error(err?.message || "Không tải được danh sách model.");
+		} finally {
+			if (!silent && !signal?.aborted) setModelsLoading(false);
+		}
+	}, [canLoadModels]);
 
 	const loadHistory = useCallback(async (pageIndex = 0) => {
 		setHistoryLoading(true);
@@ -90,7 +139,6 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	const loadRuntime = useCallback(async () => {
 		try {
 			setRuntime(await getAiProfileRuntimeStatus());
-			setNow(Date.now());
 		} catch (err) {
 			console.error("Lỗi khi tải trạng thái áp dụng AI Profile:", err);
 		}
@@ -99,12 +147,12 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	const reloadAll = useCallback(async () => {
 		setFormAlert(null);
 		try {
-			await Promise.all([loadActive(), loadHistory(0), loadRuntime()]);
+			await Promise.all([loadActive(), loadHistory(0), loadRuntime(), loadModels({ silent: true })]);
 		} catch (err) {
 			console.error("Lỗi khi tải AI Profile:", err);
 			setLoadError(err?.message || "Không tải được AI Profile.");
 		}
-	}, [loadActive, loadHistory, loadRuntime]);
+	}, [loadActive, loadHistory, loadRuntime, loadModels]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -134,13 +182,21 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		return () => clearInterval(timer);
 	}, [loadRuntime]);
 
-	// Đếm giây "Đang chờ v7 (12 s)" mượt hơn chu kỳ 5 s, chỉ chạy khi còn camera PENDING.
-	const hasPending = (runtime?.cameras || []).some((c) => c.status === APPLY_STATUS.PENDING);
+	// Danh sách model: tải một lần khi mở tab (chỉ ADMIN); lỗi không chặn các khối khác.
 	useEffect(() => {
-		if (!hasPending) return undefined;
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
-	}, [hasPending]);
+		const controller = new AbortController();
+		loadModels({ signal: controller.signal });
+		return () => controller.abort();
+	}, [loadModels]);
+
+	// Còn model CONVERTING / VALIDATING / đang kiểm tra lại → làm mới mỗi 5 s; hết thì dừng. Rời tab (unmount) thì dừng.
+	const pollModels = canLoadModels && shouldPollModels(models);
+	useEffect(() => {
+		if (!pollModels || !modelPollLimit) return undefined;
+		const controller = new AbortController();
+		startModelPolling((signal) => loadModels({ silent: true, signal }), modelPollLimit, controller.signal);
+		return () => controller.abort();
+	}, [pollModels, loadModels, modelPollLimit, pollGeneration]);
 
 	const openDetail = useCallback(async (versionNo) => {
 		setDetail({ open: true, loading: true, data: null, error: null });
@@ -173,6 +229,9 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		setEdited(initialEditValues(params));
 		setFieldErrors({});
 		setFormAlert(null);
+		setSelectedModelId(activeModel?.id || null);
+		setModelError(null);
+		setSwitchState(null);
 	};
 
 	const closeDialogs = () => {
@@ -181,10 +240,72 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		setDialog(EMPTY_DIALOG);
 	};
 
+	const handleSelectModel = (modelId) => {
+		setSelectedModelId(modelId || activeModel?.id || null);
+		setModelError(null);
+		setSwitchState(null);
+		setFormAlert(null);
+		const target = models.find((model) => model.id === modelId && model.id !== activeModel?.id);
+		if (target) openSwitchStep(target, true);
+	};
+
+	/** Mở bước ghép tham số: nhóm B mặc định "Giữ giá trị cũ" (trừ ô đã sửa trên form), nhóm C theo lớp của model mới. */
+	const openSwitchStep = (target = newModel, reset = false) => {
+		setSwitchState((prev) => {
+			if (!reset && prev && prev.modelId === target.id) return { ...prev, errors: {} };
+			const keepB = {};
+			params
+				.filter((p) => p.groupCode === "B" && p.editable !== false)
+				.forEach((p) => {
+					keepB[p.key] = !isParamModified(p, edited[p.key]);
+				});
+			return {
+				modelId: target.id,
+				keepB,
+				draft: buildClassPolicyDraft(active?.classPolicies, target.classNames, activeModel?.classNames),
+				errors: {},
+			};
+		});
+		setSwitchOpen(true);
+	};
+
+	const handleToggleKeep = (key, keep) => {
+		setSwitchState((prev) => ({ ...prev, keepB: { ...prev.keepB, [key]: keep } }));
+		if (keep) {
+			const spec = params.find((p) => p.key === key);
+			setEdited((prev) => ({ ...prev, [key]: spec?.value === null || spec?.value === undefined ? "" : String(spec.value) }));
+		}
+	};
+
+	const handleSwitchContinue = () => {
+		if (!switchState || switchState.draft.blocked) return;
+		const errors = validateParamInputs(params, edited);
+		if (Object.keys(errors).length > 0) {
+			setSwitchState((prev) => ({ ...prev, errors: { params: errors } }));
+			return;
+		}
+		const rows = [
+			...buildModelChangeRows({
+				activeModel,
+				newModel,
+				oldPolicies: active?.classPolicies,
+				draftRows: switchState.draft.rows,
+			}),
+			...buildChangeRows(params, edited),
+		];
+		setSwitchOpen(false);
+		setDialog(EMPTY_DIALOG);
+		setSaveDialog({ rows });
+	};
+
 	const handleSaveClick = () => {
 		const errors = validateParamInputs(params, edited);
 		setFieldErrors(errors);
 		if (Object.keys(errors).length > 0) return;
+		if (modelChanged) {
+			openSwitchStep();
+			return;
+		}
 		const rows = buildChangeRows(params, edited);
 		if (rows.length === 0) {
 			setFormAlert({ kind: "info", message: NO_CHANGE_MESSAGE });
@@ -200,9 +321,32 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		await reloadAll();
 	};
 
-	/** Lỗi từ POST /versions và /rollback → đúng chỗ: ô tham số, ô lý do, ô mật khẩu, banner xung đột. */
+	/**
+	 * Lỗi từ POST /versions và /rollback → đúng chỗ: ô tham số, ô lý do, ô mật khẩu, banner xung đột;
+	 * G4 P2+P3: model không dùng được → dưới ô chọn Model (rollback: trong dialog), lỗi theo lớp → mở lại bước ghép.
+	 */
 	const handleSubmitError = (err) => {
 		const mapped = mapAiProfileError(err, paramKeys);
+		if (mapped.kind === "model" || mapped.modelError) {
+			if (rollbackTarget) {
+				setDialog((prev) => ({
+					...prev,
+					submitting: false,
+					errors: { general: MODEL_MESSAGES.ROLLBACK_MODEL_NOT_USABLE },
+				}));
+				return;
+			}
+			closeDialogs();
+			setModelError(mapped.modelError || mapped.message);
+			loadModels({ silent: true });
+			return;
+		}
+		if (Object.keys(mapped.classPolicyErrors || {}).length > 0 && switchState) {
+			closeDialogs();
+			setSwitchState((prev) => ({ ...prev, errors: { classes: mapped.classPolicyErrors, general: mapped.message || null } }));
+			setSwitchOpen(true);
+			return;
+		}
 		if (mapped.kind === "conflict") {
 			closeDialogs();
 			setFormAlert({ kind: "conflict", message: mapped.message });
@@ -234,7 +378,15 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		setDialog((prev) => ({ ...prev, submitting: true, errors: {} }));
 		try {
 			const created = await createAiProfileVersion(
-				buildCreatePayload({ baseVersionNo: active.versionNo, params, edited, reason: dialog.reason.trim(), password: dialog.password }),
+				buildCreatePayload({
+					baseVersionNo: active.versionNo,
+					params,
+					edited,
+					reason: dialog.reason.trim(),
+					password: dialog.password,
+					modelId: modelChanged ? newModel.id : null,
+					classPolicies: modelChanged && switchState ? toClassPoliciesPayload(switchState.draft.rows) : null,
+				}),
 			);
 			await finishSuccess(`Đã kích hoạt AI Profile version ${created?.versionNo ?? ""}`.trim());
 		} catch (err) {
@@ -296,6 +448,15 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 					<h3 className="aip-block__title">Tham số nhận diện (có version)</h3>
 				</div>
 				<AiProfileActiveCard active={active} />
+				{canLoadModels && (
+					<AiModelSelect
+						models={models}
+						activeModel={activeModel}
+						value={selectedModelId}
+						error={modelError}
+						onChange={handleSelectModel}
+					/>
+				)}
 				<AiProfileParamsForm
 					active={active}
 					edited={edited}
@@ -312,12 +473,24 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			</div>
 			)}
 
+			{canLoadModels && canSeeModelBlock(role, parts) && (
+				<AiModelPanel
+					models={models}
+					loading={modelsLoading}
+					maxUploadMb={maxUploadMb}
+					onReload={async () => {
+						await loadModels({ silent: true });
+						setPollGeneration((generation) => generation + 1);
+					}}
+				/>
+			)}
+
 			{showPart("runtime") && (
 			<AiProfileRuntimePanel
+				activeModel={activeModel}
 				runtime={runtime}
 				canManage={canManage}
 				republishing={republishing}
-				now={now}
 				onRepublish={handleRepublish}
 			/>
 			)}
@@ -336,10 +509,38 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			/>
 			)}
 
+			{switchState && newModel && (
+				<AiModelSwitchDialog
+					isOpen={switchOpen}
+					activeModel={activeModel}
+					newModel={newModel}
+					params={params}
+					edited={edited}
+					keepB={switchState.keepB}
+					draft={switchState.draft}
+					errors={switchState.errors}
+					onToggleKeep={handleToggleKeep}
+					onChangeValue={handleChange}
+					onChangeAction={(className, action) =>
+						setSwitchState((prev) => ({
+							...prev,
+							draft: { ...prev.draft, rows: setClassAction(prev.draft.rows, className, action) },
+							errors: { ...prev.errors, classes: { ...(prev.errors.classes || {}), [className]: null } },
+						}))
+					}
+					onContinue={handleSwitchContinue}
+					onClose={() => setSwitchOpen(false)}
+				/>
+			)}
+
 			<AiProfileConfirmDialog
 				isOpen={Boolean(saveDialog)}
 				title="Lưu thành version mới"
-				intro="Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành version mới và gửi tới thiết bị biên."
+				intro={
+					modelChanged
+						? "Xác nhận đổi model và các thay đổi dưới đây sẽ được kích hoạt thành version mới và gửi tới thiết bị biên."
+						: "Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành version mới và gửi tới thiết bị biên."
+				}
 				rows={saveDialog?.rows || []}
 				reason={dialog.reason}
 				password={dialog.password}

@@ -28,6 +28,10 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    /** Giới hạn cứng multipart (application.yml, 500MB); câu 413 nêu đúng giá trị đang cấu hình. Dựng tay trong test: 500MB. */
+    @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:500MB}")
+    private String maxUploadSize = "500MB";
+
     @ExceptionHandler(MaxRecordsExceededException.class)
     public ResponseEntity<ApiResponse<Object>> handleMaxRecordsExceeded(MaxRecordsExceededException ex) {
         return buildResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
@@ -38,7 +42,7 @@ public class GlobalExceptionHandler {
         ApiResponse<Object> body = ApiResponse.error(
                 HttpStatus.PAYLOAD_TOO_LARGE.value(),
                 "PAYLOAD_TOO_LARGE",
-                "File nạp vào vượt quá dung lượng tối đa cho phép (500MB)."
+                "File nạp vào vượt quá dung lượng tối đa cho phép (" + maxUploadSize + ")."
         );
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -129,6 +133,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ApiResponse<Object>> handleResourceNotFound(ResourceNotFoundException ex) {
         return buildResponse(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    /** G2: xác minh tại chỗ sự cố vật thể. data chỉ có với VALIDATION_ERROR ({ <trường>: <câu lỗi> }). */
+    @ExceptionHandler(IncidentOnSiteException.class)
+    public ResponseEntity<ApiResponse<Object>> handleIncidentOnSite(IncidentOnSiteException ex) {
+        ApiResponse<Object> body = ex.getData() != null
+                ? ApiResponse.error(ex.getStatus().value(), ex.getErrorCode(), ex.getMessage(), ex.getData())
+                : ApiResponse.error(ex.getStatus().value(), ex.getErrorCode(), ex.getMessage());
+        return ResponseEntity.status(ex.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
     }
 
     @ExceptionHandler(DuplicateResourceException.class)

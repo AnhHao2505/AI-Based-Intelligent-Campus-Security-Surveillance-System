@@ -8,6 +8,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -89,6 +90,21 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                 }
         }
 
+        @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+        @Query("SELECT i FROM SecurityIncident i WHERE i.id = :id")
+        Optional<SecurityIncident> findForG2Update(@Param("id") UUID id);
+
+        @Query("""
+                SELECT i.id FROM SecurityIncident i
+                WHERE i.status = 'CLAIMED' AND i.requiresOnSite = true AND i.onSiteAt IS NULL
+                    AND i.claimedAt <= :cutoff
+                    AND NOT EXISTS (
+                        SELECT 1 FROM IncidentEscalation e WHERE e.incident.id = i.id AND e.fmEscalatedAt >= i.claimedAt
+                    )
+                ORDER BY i.claimedAt, i.id
+                """)
+        List<UUID> findOverdueOnSiteIncidentIds(@Param("cutoff") java.time.OffsetDateTime cutoff);
+
         Optional<SecurityIncident> findByEventId(String eventId);
 
         /** V129: sự cố mới nhất của một phiên AI trên camera (IDENTITY_UPDATE tìm lại sự cố người lạ đã tạo). */
@@ -123,4 +139,59 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
         List<SecurityIncident> findIncidentsWithImagesBefore(
                         @Param("cutoff") java.time.OffsetDateTime cutoff,
                         Pageable pageable);
+
+        /** G2: sự cố loại eventType bảo vệ đang giữ (CLAIMED) ở khu, chưa ghi nhận đến nơi. */
+        @Query("SELECT i FROM SecurityIncident i WHERE i.claimedBy.id = :guardId AND i.area.id = :areaId "
+                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType IN :eventTypes "
+                        + "AND i.onSiteAt IS NULL")
+        List<SecurityIncident> findOnSitePendingByGuardInArea(
+                        @Param("guardId") UUID guardId,
+                        @Param("areaId") UUID areaId,
+                        @Param("eventTypes") List<String> eventTypes);
+
+        /**
+         * G2: ghi nhận đến nơi một lần duy nhất (MF3-style conditional UPDATE): chỉ khi sự cố còn CLAIMED, đúng người giữ
+         * và chưa có on_site_at. Không đụng resolution_notes (chi tiết sự cố đọc cột on_site_*). Tăng version như một lần
+         * lưu entity. Trả số dòng cập nhật.
+         */
+        @Modifying(clearAutomatically = true, flushAutomatically = true)
+        @Query(value = "UPDATE security_incidents SET on_site_at = :at, on_site_by = :guardId, on_site_method = :method, "
+                        + "on_site_manual_reason = CAST(:manualReason AS VARCHAR), "
+                        + "on_site_manual_image_key = CAST(:imageKey AS VARCHAR), "
+                        + "version = version + 1, updated_at = now() "
+                        + "WHERE id = :id AND status = 'CLAIMED' AND claimed_by = :guardId AND on_site_at IS NULL",
+                        nativeQuery = true)
+        int markOnSite(
+                        @Param("id") UUID id,
+                        @Param("guardId") UUID guardId,
+                        @Param("at") java.time.OffsetDateTime at,
+                        @Param("method") String method,
+                        @Param("manualReason") String manualReason,
+                        @Param("imageKey") String imageKey);
+
+        /** G2: ghi kết quả đối chiếu một lần (chỉ khi đã có on_site_at và chưa có kết quả). */
+        @Modifying(clearAutomatically = true, flushAutomatically = true)
+        @Query(value = "UPDATE security_incidents SET on_site_crosscheck = :crosscheck, version = version + 1, "
+                        + "updated_at = now() WHERE id = :id AND on_site_at IS NOT NULL AND on_site_crosscheck IS NULL",
+                        nativeQuery = true)
+        int setOnSiteCrosscheck(@Param("id") UUID id, @Param("crosscheck") String crosscheck);
+
+        /**
+         * G2: xác nhận thủ công chưa có kết quả đối chiếu mà cửa sổ đã qua (on_site_at <= cutoff = now - S), cũ trước.
+         * Xác nhận qua camera không cần đối chiếu nên không lấy.
+         */
+        @Query(value = "SELECT id FROM security_incidents WHERE on_site_method = 'MANUAL' AND on_site_at IS NOT NULL "
+                        + "AND on_site_crosscheck IS NULL AND on_site_at <= :cutoff ORDER BY on_site_at LIMIT :limit",
+                        nativeQuery = true)
+        List<UUID> findManualOnSiteCrosscheckDue(
+                        @Param("cutoff") java.time.OffsetDateTime cutoff,
+                        @Param("limit") int limit);
+
+        /** G2 (E3): sự cố loại eventType đang CLAIMED ở khu, mới nhận trước. */
+        @Query("SELECT i FROM SecurityIncident i WHERE i.area.id = :areaId "
+                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType IN :eventTypes "
+                        + "AND i.claimedAt IS NOT NULL ORDER BY i.claimedAt DESC")
+        List<SecurityIncident> findClaimedInAreaByEventTypes(
+                        @Param("areaId") UUID areaId,
+                        @Param("eventTypes") List<String> eventTypes);
 }

@@ -24,10 +24,12 @@ import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -37,6 +39,8 @@ import java.util.concurrent.TimeoutException;
  * - Publish cấu hình bền vững (Retained=true, QoS=1) cho Camera Stream, ROI và System Config.
  * - Publish lệnh một chiều (Incident Stop, On-Demand Cloud Stream Relay).
  * - Thực thi RPC đồng bộ (Request / Reply theo correlationId) cho Test Connection, Snapshot và Face Embedding.
+ * - G4 P2+P3: RPC bất đồng bộ (convert / validate model AI): gửi không chờ ({@link #publishRpcRequest}); reply không có
+ *   lệnh đồng bộ nào chờ được giao cho các listener đăng ký qua {@link #addRpcReplyListener}.
  */
 @Slf4j
 @Service
@@ -58,6 +62,8 @@ public class EdgeMqttControlService {
     private final ObjectMapper objectMapper;
     private final String internalServiceKey;
     private final ConcurrentHashMap<String, CompletableFuture<EdgeRpcReplyDto>> pendingRequests = new ConcurrentHashMap<>();
+    /** G4 P2+P3: nhận reply của RPC bất đồng bộ (không có future chờ). Listener tự bỏ qua correlationId không phải của mình. */
+    private final List<RpcReplyListener> rpcReplyListeners = new CopyOnWriteArrayList<>();
     private final SecureRandom secureRandom = new SecureRandom();
 
     /** V178: cài đặt phát hiện theo camera, gắn vào payload cấu hình camera (lấy lười để tránh vòng phụ thuộc). */
@@ -91,6 +97,18 @@ public class EdgeMqttControlService {
         return pendingRequests.size();
     }
 
+    /** Reply RPC không có lệnh đồng bộ nào chờ (RPC bất đồng bộ). */
+    @FunctionalInterface
+    public interface RpcReplyListener {
+        void onReply(EdgeRpcReplyDto reply);
+    }
+
+    public void addRpcReplyListener(RpcReplyListener listener) {
+        if (listener != null) {
+            rpcReplyListeners.add(listener);
+        }
+    }
+
     public void handleRpcReplyMessage(String topic, MqttMessage message) {
         if (message == null || message.getPayload() == null) {
             return;
@@ -102,10 +120,50 @@ public class EdgeMqttControlService {
                 CompletableFuture<EdgeRpcReplyDto> future = pendingRequests.remove(reply.getCorrelationId());
                 if (future != null) {
                     future.complete(reply);
+                } else {
+                    dispatchToListeners(reply);
                 }
             }
         } catch (Exception e) {
             log.warn("⚠️ [Edge RPC] Không thể parse phản hồi từ topic {}: {}", topic, e.getMessage());
+        }
+    }
+
+    private void dispatchToListeners(EdgeRpcReplyDto reply) {
+        for (RpcReplyListener listener : rpcReplyListeners) {
+            try {
+                listener.onReply(reply);
+            } catch (Exception e) {
+                log.warn("⚠️ [Edge RPC] Listener lỗi khi xử lý phản hồi {}: {}", reply.getCorrelationId(), e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * G4 P2+P3: gửi lệnh RPC không chờ phản hồi (kết quả tới sau qua {@link RpcReplyListener}). Trả false khi chưa kết nối
+     * broker hoặc publish lỗi (người gọi giữ trạng thái chờ, job quá hạn sẽ xử lý).
+     */
+    public boolean publishRpcRequest(String action, Map<String, Object> payload, String correlationId) {
+        if (!isConnected() || correlationId == null || correlationId.isBlank()) {
+            return false;
+        }
+        try {
+            EdgeRpcRequestDto reqDto = EdgeRpcRequestDto.builder()
+                    .correlationId(correlationId)
+                    .action(action)
+                    .cameraCode(null)
+                    .payload(sanitizeAndEncryptRpcPayload(payload))
+                    .timestamp(System.currentTimeMillis())
+                    .build();
+            MqttMessage mqttMessage = new MqttMessage(objectMapper.writeValueAsBytes(reqDto));
+            mqttMessage.setQos(1);
+            mqttMessage.setRetained(false);
+            mqttClient.publish(TOPIC_RPC_REQUEST, mqttMessage);
+            log.info("📡 [Edge RPC] Đã gửi lệnh bất đồng bộ {} (correlationId={})", action, correlationId);
+            return true;
+        } catch (Exception e) {
+            log.warn("⚠️ [Edge RPC] Không gửi được lệnh {} (correlationId={}): {}", action, correlationId, e.getMessage());
+            return false;
         }
     }
 

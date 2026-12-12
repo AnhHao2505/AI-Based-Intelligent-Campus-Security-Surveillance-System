@@ -110,6 +110,13 @@ public class InAppNotificationService {
         return saved;
     }
 
+    /** Use the caller's transaction when a notification must commit with its domain state. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Notification> createForUsersInTransaction(List<User> recipients, NotificationType type, String title,
+                                                          String message, UUID referenceId, String referenceType) {
+        return createForUsers(recipients, type, title, message, referenceId, referenceType);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<Notification> createForUsers(List<User> recipients, NotificationType type, String title, String message, UUID referenceId) {
         return createForUsers(recipients, type, title, message, referenceId, REF_TYPE_ACCESS_REQUEST);
@@ -307,6 +314,17 @@ public class InAppNotificationService {
             return false;
         }
         return notificationRepository.existsByReferenceIdAndType(referenceId, type);
+    }
+
+    /** Chống gửi trùng theo lượt: đã có thông báo loại này cho đối tượng, tạo từ {@code since} trở đi. since null = mọi lúc. */
+    public boolean existsByReferenceIdAndTypeSince(UUID referenceId, NotificationType type, OffsetDateTime since) {
+        if (since == null) {
+            return existsByReferenceIdAndType(referenceId, type);
+        }
+        if (referenceId == null || type == null) {
+            return false;
+        }
+        return notificationRepository.existsByReferenceIdAndTypeAndCreatedAtGreaterThanEqual(referenceId, type, since);
     }
 
     /**

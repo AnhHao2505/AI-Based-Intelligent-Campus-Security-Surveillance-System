@@ -1,0 +1,344 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import react from "@vitejs/plugin-react";
+
+// Như aiProfileRender.test.js: dựng component bằng Vite SSR rồi kiểm HTML tĩnh (frontend chưa có jsdom / testing-library).
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+
+let server;
+let panel;
+let switchDialog;
+let runtimePanel;
+let history;
+
+before(async () => {
+	server = await createServer({
+		root: ROOT,
+		configFile: false,
+		plugins: [react()],
+		appType: "custom",
+		logLevel: "silent",
+		server: { middlewareMode: true, hmr: false, watch: null },
+		optimizeDeps: { noDiscovery: true, include: [] },
+	});
+	panel = await server.ssrLoadModule("/src/components/aiProfile/AiModelPanel.jsx");
+	switchDialog = await server.ssrLoadModule("/src/components/aiProfile/AiModelSwitchDialog.jsx");
+	runtimePanel = await server.ssrLoadModule("/src/components/aiProfile/AiProfileRuntimePanel.jsx");
+	history = await server.ssrLoadModule("/src/components/aiProfile/AiProfileHistoryPanel.jsx");
+});
+
+after(async () => {
+	await server?.close();
+});
+
+const html = (Component, props) => renderToStaticMarkup(createElement(Component, props));
+
+// Dạng AiModelDetailResponse (nhánh feat/g4-model-upload)
+function model(overrides) {
+	return {
+		id: "m-0",
+		name: "model",
+		format: "onnx",
+		sha256: "aaaaaaaabbbbbbbbccccccccdddddddd",
+		sizeBytes: 10 * 1024 * 1024,
+		status: "VALIDATED",
+		task: "detect",
+		classNames: ["person", "knife"],
+		imgsz: 640,
+		inferMs: 18.4,
+		rejectReason: null,
+		note: null,
+		sourceModelId: null,
+		convertedModelId: null,
+		rpcPending: false,
+		rpcEdgeId: null,
+		lastCheckStatus: null,
+		lastCheckMessage: null,
+		lastCheckEdgeId: null,
+		lastCheckAt: null,
+		versionCount: 0,
+		usedByActiveVersion: false,
+		...overrides,
+	};
+}
+
+const MODELS = [
+	model({ id: "m-built", name: "yolo26n", format: "pt", status: "BUILT_IN", sha256: "9b09cc8bf347f0fc", versionCount: 7, usedByActiveVersion: true, inferMs: null }),
+	model({ id: "m-up", name: "uploaded-one", status: "UPLOADED", imgsz: null, classNames: null, inferMs: null }),
+	model({ id: "m-conv", name: "converting-pt", format: "pt", status: "CONVERTING", rpcPending: true, rpcEdgeId: "edge-01", imgsz: null, classNames: null, inferMs: null }),
+	model({ id: "m-pt", name: "campus-pt", format: "pt", status: "CONVERTED", convertedModelId: "m-onnx", imgsz: null, classNames: null, inferMs: null }),
+	model({ id: "m-val", name: "validating-onnx", status: "VALIDATING", rpcPending: true, rpcEdgeId: "edge-02", imgsz: null, classNames: null, inferMs: null }),
+	model({ id: "m-onnx", name: "campus-onnx", status: "VALIDATED", sourceModelId: "m-pt", versionCount: 1, lastCheckStatus: "FAILED", lastCheckMessage: "Edge edge-01 không phản hồi sau 300 s", lastCheckEdgeId: "edge-01", lastCheckAt: "2026-12-11T01:00:00Z" }),
+	model({ id: "m-rej", name: "no-person", status: "REJECTED", rejectReason: "class_names không có person", lastCheckStatus: "FAILED", lastCheckMessage: "class_names không có person" }),
+	model({ id: "m-ret", name: "deleted-one", status: "RETIRED" }),
+];
+
+const noop = () => {};
+
+describe("Khối Model: danh sách", () => {
+	it("hiện đủ 8 trạng thái với badge, tên, định dạng, số lớp, imgsz, thời gian 1 khung, số version", () => {
+		const out = html(panel.AiModelList, { models: MODELS, onRevalidate: noop, onDelete: noop, onJump: noop });
+		["BUILT_IN", "UPLOADED", "CONVERTING", "CONVERTED", "VALIDATING", "VALIDATED", "REJECTED", "RETIRED"].forEach((s) =>
+			assert.match(out, new RegExp(`data-status="${s}"`), s),
+		);
+		assert.match(out, />Dựng sẵn</);
+		assert.match(out, />Đang chuyển sang \.onnx</);
+		assert.match(out, />Đang kiểm tra</);
+		assert.match(out, />Đạt</);
+		assert.match(out, />Bị từ chối</);
+		assert.match(out, /\.onnx/);
+		assert.match(out, /640 px/);
+		assert.match(out, /18\.4 ms/);
+		assert.match(out, />Đang chạy</);
+		assert.match(out, /9b09cc8b/);
+	});
+
+	it("hiện người và thời điểm tải lên", () => {
+		const uploaded = model({
+			uploadedByName: "Nguyễn Văn An",
+			createdAt: new Date(2026, 11, 11, 1, 2, 3).toISOString(),
+		});
+		const out = html(panel.AiModelList, { models: [uploaded] });
+		assert.match(out, />Người tải lên</);
+		assert.match(out, />Thời điểm tải lên</);
+		assert.match(out, />Nguyễn Văn An</);
+		assert.match(out, /01:02:03 11\/12\/2026/);
+	});
+
+	it("REJECTED hiện lý do; .pt CONVERTED có liên kết tới bản .onnx; kết quả kiểm tra FAILED là cảnh báo vàng", () => {
+		const out = html(panel.AiModelList, { models: MODELS, onRevalidate: noop, onDelete: noop, onJump: noop });
+		assert.match(out, /Lý do: class_names không có person/);
+		assert.match(out, /Bản \.onnx: campus-onnx/);
+		assert.match(out, /Chuyển từ campus-pt/);
+		assert.match(out, /data-tone="warning"[^>]*>|data-tone="warning"/);
+		assert.match(out, /Edge edge-01 không phản hồi sau 300 s/);
+		assert.match(out, /aim-check--warning/);
+	});
+
+	it("BUILT_IN không có nút Xoá / Kiểm tra lại; model đang chờ edge không có nút Kiểm tra lại", () => {
+		const built = html(panel.AiModelList, { models: [MODELS[0]], onRevalidate: noop, onDelete: noop });
+		assert.doesNotMatch(built, />Xoá</);
+		assert.doesNotMatch(built, />Kiểm tra lại</);
+		const converting = html(panel.AiModelList, { models: [MODELS[2]], onRevalidate: noop, onDelete: noop });
+		assert.doesNotMatch(converting, />Kiểm tra lại</);
+		assert.match(converting, />Xoá</);
+		const rejected = html(panel.AiModelList, { models: [MODELS[6]], onRevalidate: noop, onDelete: noop });
+		assert.match(rejected, />Kiểm tra lại</);
+		assert.match(rejected, />Xoá</);
+	});
+
+	it("khối Model có nút Tải model lên và ghi chú tự làm mới khi còn model đang chờ edge", () => {
+		const out = html(panel.default, { models: MODELS, maxUploadMb: 200, onReload: noop });
+		assert.match(out, /Tải model lên/);
+		assert.match(out, /2 model đang chờ thiết bị biên xử lý; danh sách tự làm mới trong thời gian theo dõi/);
+		const idle = html(panel.default, { models: [MODELS[0]], onReload: noop });
+		assert.doesNotMatch(idle, /tự làm mới/);
+	});
+});
+
+describe("Khối Model: tải lên", () => {
+	const ONNX_HINT = "Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). File .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.";
+
+	it("dòng khuyến nghị .onnx luôn hiện (chưa chọn file, chọn .onnx, chọn .pt, có lỗi)", () => {
+		const cases = [
+			{},
+			{ file: { name: "a.onnx", size: 1024 } },
+			{ file: { name: "a.pt", size: 1024 } },
+			{ errors: { file: "Chỉ nhận file model .onnx hoặc .pt", general: "x" } },
+		];
+		cases.forEach((extra) => {
+			const out = html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: 200, onClose: noop, ...extra });
+			assert.ok(out.includes(ONNX_HINT), JSON.stringify(extra));
+		});
+		const pt = html(panel.AiModelUploadDialog, { isOpen: true, file: { name: "a.pt", size: 1024 }, onClose: noop });
+		assert.match(pt, /sẽ được chuyển sang \.onnx/);
+	});
+
+	it("giới hạn dung lượng theo cấu hình (prop), không viết cứng; chấp nhận .onnx,.pt", () => {
+		assert.match(html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: 150, onClose: noop }), /Dung lượng tối đa: 150 MB/);
+		assert.match(html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: 300, onClose: noop }), /Dung lượng tối đa: 300 MB/);
+		const unknown = html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: null, onClose: noop });
+		assert.match(unknown, /Dung lượng tối đa theo cấu hình hệ thống/);
+		assert.match(unknown, /accept="\.onnx,\.pt"/);
+	});
+
+	it("AI_MODEL_DUPLICATE: 'Model đã tồn tại' + liên kết tới model cũ; lỗi theo ô name", () => {
+		const out = html(panel.AiModelUploadDialog, {
+			isOpen: true,
+			errors: { general: "Model đã tồn tại", name: "Tên model tối đa 100 ký tự" },
+			duplicate: { id: "m-onnx", name: "campus-onnx" },
+			onClose: noop,
+		});
+		assert.match(out, /Model đã tồn tại/);
+		assert.match(out, /Xem model cũ: campus-onnx/);
+		assert.match(out, /Tên model tối đa 100 ký tự/);
+	});
+
+	it("xoá có hộp thoại xác nhận; lỗi AI_MODEL_IN_USE hiện trong hộp thoại", () => {
+		const out = html(panel.AiModelDeleteDialog, {
+			model: MODELS[5],
+			error: "Model đang được 1 version AI Profile dùng, không xoá được",
+			onConfirm: noop,
+			onClose: noop,
+		});
+		assert.match(out, /Xoá model <strong>campus-onnx<\/strong>/);
+		assert.match(out, /Model đang được 1 version AI Profile dùng, không xoá được/);
+	});
+});
+
+describe("Đổi model khi lưu version", () => {
+	it("ô chọn Model chỉ có model VALIDATED / BUILT_IN, mặc định model đang chạy", () => {
+		const out = html(panel.AiModelSelect, { models: MODELS, activeModel: { id: "m-built", name: "yolo26n" }, value: "m-built", onChange: noop });
+		const options = [...out.matchAll(/<option[^>]*value="([^"]+)"/g)].map((m) => m[1]);
+		assert.deepEqual(options, ["m-built", "m-onnx"]);
+		assert.match(out, /<option value="m-built" selected="">/);
+	});
+
+	const PARAMS = [
+		{ key: "face_match_threshold", value: 0.55, groupCode: "A", label: "Ngưỡng trùng khớp danh tính", editable: true },
+		{ key: "identity_grace_seconds", value: 1.5, unit: "giây", groupCode: "A", label: "Thời gian chờ xác định danh tính", editable: true },
+		{ key: "detection_confidence", value: 0.4, groupCode: "B", label: "Ngưỡng phát hiện người", editable: true, minValue: 0.3, maxValue: 0.65 },
+		{ key: "imgsz", value: 640, unit: "px", groupCode: "B", label: "Kích thước ảnh đầu vào model", editable: false },
+	];
+	const EDITED = { face_match_threshold: "0.55", identity_grace_seconds: "1.5", detection_confidence: "0.4", imgsz: "640" };
+	const ACTIVE_MODEL = { id: "m-built", name: "yolo26n", sha256: "9b09cc8bf347f0fc", imgsz: 640 };
+	const NEW_MODEL = { id: "m-onnx", name: "campus-onnx", sha256: "aaaaaaaabbbb", imgsz: 960, classNames: ["person", "knife", "backpack"] };
+	const DRAFT = {
+		rows: [
+			{ className: "person", action: "EVALUATE_ACCESS", previousAction: "EVALUATE_ACCESS", locked: true, isNew: false },
+			{ className: "knife", action: "ALERT", previousAction: "ALERT", locked: false, isNew: false },
+			{ className: "backpack", action: "IGNORE", previousAction: null, locked: false, isNew: true },
+		],
+		removed: ["car"],
+		blocked: false,
+		blockMessage: null,
+	};
+
+	it("nhóm A chỉ hiển thị; nhóm B có 'Giữ giá trị cũ' (mặc định tích); imgsz theo model mới, có ghi chú khi khác", () => {
+		const out = html(switchDialog.default, {
+			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
+			keepB: { detection_confidence: true }, draft: DRAFT, onClose: noop,
+		});
+		const groupA = out.split('data-testid="aim-switch-group-a"')[1].split("</section>")[0];
+		assert.match(groupA, /Ngưỡng trùng khớp danh tính/);
+		assert.match(groupA, /1\.5 giây/);
+		assert.doesNotMatch(groupA, /<input/);
+		const groupB = out.split('data-testid="aim-switch-group-b"')[1].split("</section>")[0];
+		assert.match(groupB, /Giữ giá trị cũ \(0\.4\)/);
+		assert.match(groupB, /type="checkbox"[^>]*checked=""/);
+		assert.doesNotMatch(groupB, /name="switch-detection_confidence"/);
+		assert.match(groupB, /960 px · chỉ đọc, theo model mới/);
+		assert.match(groupB, /Model mới dùng imgsz 960 px \(model đang chạy 640 px\)/);
+		const unticked = html(switchDialog.default, {
+			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
+			keepB: { detection_confidence: false }, draft: DRAFT, onClose: noop,
+		});
+		assert.match(unticked, /name="switch-detection_confidence"/);
+	});
+
+	it("nhóm C: person cố định 'Xét quyền ra vào' (không có ô chọn); lớp mới mặc định Bỏ qua; lớp cũ giữ hành động", () => {
+		const out = html(switchDialog.default, {
+			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
+			keepB: {}, draft: DRAFT, onClose: noop,
+		});
+		assert.match(out, /Xét quyền ra vào \(cố định\)/);
+		assert.doesNotMatch(out, /name="class-person"/);
+		const backpack = out.match(/<select[^>]*name="class-backpack"[\s\S]*?<\/select>/)[0];
+		assert.match(backpack, /<option value="IGNORE" selected="">Bỏ qua<\/option>/);
+		assert.match(backpack, /Chỉ ghi log/);
+		assert.match(backpack, /Cảnh báo/);
+		const knife = out.match(/<select[^>]*name="class-knife"[\s\S]*?<\/select>/)[0];
+		assert.match(knife, /<option value="ALERT" selected="">/);
+		assert.match(out, /Lớp mới/);
+		assert.match(out, /Lớp không còn trong model mới \(bỏ chính sách\): car/);
+		assert.doesNotMatch(out, /data-testid="aim-switch-blocked"/);
+	});
+
+	it("model mới không có person → báo rõ và khoá nút Tiếp tục", () => {
+		const out = html(switchDialog.default, {
+			isOpen: true, activeModel: ACTIVE_MODEL, newModel: { ...NEW_MODEL, classNames: ["car"] }, params: PARAMS, edited: EDITED,
+			keepB: {},
+			draft: { rows: [{ className: "car", action: "IGNORE", previousAction: null, locked: false, isNew: true }], removed: [], blocked: true, blockMessage: 'Model mới không có lớp "person" nên không dùng để xét quyền ra vào được. Vui lòng chọn model khác.' },
+			onClose: noop,
+		});
+		assert.match(out, /data-testid="aim-switch-blocked"/);
+		assert.match(out, /Model mới không có lớp &quot;person&quot;/);
+		assert.match(out, /<button[^>]*disabled=""[^>]*>[\s\S]*?Tiếp tục/);
+	});
+
+	it("lỗi theo lớp từ backend (classPolicies.<lớp>) hiện đúng dòng lớp", () => {
+		const out = html(switchDialog.default, {
+			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
+			keepB: {}, draft: DRAFT, errors: { classes: { knife: 'Model campus-onnx không có lớp "knife"' } }, onClose: noop,
+		});
+		const knifeRow = out.match(/<tr data-class="knife"[\s\S]*?<\/tr>/)[0];
+		assert.match(knifeRow, /không có lớp &quot;knife&quot;/);
+	});
+});
+
+describe("Chỗ khác", () => {
+	it("bảng trạng thái áp dụng có cột model đang chạy (tên + 8 ký tự sha256)", () => {
+		const out = html(runtimePanel.AiProfileRuntimePanel, {
+			runtime: {
+				activeVersionNo: 8,
+				cameras: [{ cameraId: "c1", cameraCode: "CAM-01", status: "APPLIED", runningProfileVersion: 8, runningModelName: "campus-onnx", runningModelSha256: "aaaaaaaabbbbbbbb" }],
+			},
+			canManage: true,
+			onRepublish: noop,
+		});
+		assert.match(out, /Model đang chạy/);
+		assert.match(out, /campus-onnx \(aaaaaaaa\)/);
+		// Chỉ hiện 8 ký tự; sha256 đầy đủ nằm ở title (hover)
+		assert.doesNotMatch(out, />[^<]*aaaaaaaabb[^<]*</);
+	});
+
+	it("so SHA với version ACTIVE không phân biệt chữ hoa thường", () => {
+		const out = html(runtimePanel.AiProfileRuntimePanel, {
+			activeModel: { sha256: "AABBCCDD11223344" },
+			runtime: {
+				activeVersionNo: 8,
+				cameras: [
+					{ cameraId: "c1", cameraCode: "CAM-SAME", runningModelSha256: "aabbccdd11223344" },
+					{ cameraId: "c2", cameraCode: "CAM-DIFFERENT", runningModelSha256: "aabbccdd11223345" },
+					{ cameraId: "c3", cameraCode: "CAM-UNKNOWN", runningModelSha256: null },
+				],
+			},
+		});
+		const rows = out.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g);
+		const cameraRow = (code) => rows.find((row) => row.includes(code));
+		assert.doesNotMatch(cameraRow("CAM-SAME"), /Khác model ACTIVE/);
+		assert.match(cameraRow("CAM-DIFFERENT"), /Khác model ACTIVE/);
+		assert.doesNotMatch(cameraRow("CAM-UNKNOWN"), /Khác model ACTIVE/);
+	});
+
+	it("AI Profile chỉ được gắn trong tab AI Models & Versions", () => {
+		const page = readFileSync(path.join(ROOT, "src/pages/system/SystemConfigPage.jsx"), "utf8");
+		assert.equal((page.match(/<AiProfileSection\b/g) || []).length, 1);
+		assert.match(page, /\{aiModelsOpen && \(\s*<AiProfileSection\b/);
+		assert.doesNotMatch(page, /AI_PROFILE_FILTERS|aiProfileParts/);
+	});
+
+	it("lịch sử version hiện model của từng version", () => {
+		const out = html(history.AiProfileHistoryPanel, {
+			page: { content: [{ versionNo: 8, status: "ACTIVE", modelName: "campus-onnx" }, { versionNo: 7, status: "SUPERSEDED", modelName: "yolo26n" }], totalPages: 1 },
+			role: "ADMIN",
+			onDetail: noop,
+			onRollback: noop,
+		});
+		assert.match(out, />Model</);
+		assert.match(out, /campus-onnx/);
+		assert.match(out, /yolo26n/);
+	});
+
+	it("route /admin/system-configurations vẫn chỉ ADMIN", () => {
+		const app = readFileSync(path.join(ROOT, "src/App.jsx"), "utf8");
+		const route = app.match(/path="\/admin\/system-configurations"[\s\S]*?<\/ProtectedRoute>/)[0];
+		assert.match(route, /allowedRoles=\{\[ROLES\.ADMIN\]\}/);
+	});
+});

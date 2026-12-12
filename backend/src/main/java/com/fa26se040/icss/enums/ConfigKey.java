@@ -140,7 +140,16 @@ public enum ConfigKey {
     AI_TAILGATING_COOLDOWN_SECONDS("AI_TAILGATING_COOLDOWN_SECONDS", "30"),
     AI_TAILGATING_GAP_TOLERANCE_SECONDS("AI_TAILGATING_GAP_TOLERANCE_SECONDS", "0.5"),
     SUSPICION_TTL_MINUTES("SUSPICION_TTL_MINUTES", "10"),
-    SUSPICION_DEDUP_SECONDS("SUSPICION_DEDUP_SECONDS", "30");
+    SUSPICION_DEDUP_SECONDS("SUSPICION_DEDUP_SECONDS", "30"),
+    // V182 (G4 P2+P3): dung lượng tối đa file model tải lên (MB, đọc mỗi request) và thời gian chờ edge chuyển đổi / kiểm tra
+    AI_MODEL_MAX_UPLOAD_MB("AI_MODEL_MAX_UPLOAD_MB", "200"),
+    AI_MODEL_CONVERT_TIMEOUT_SECONDS("AI_MODEL_CONVERT_TIMEOUT_SECONDS", "300"),
+    // V182 (G4 P2+P3): gửi xuống edge (model_swap_max_wait_seconds); Backend cộng vào thời hạn PENDING khi version đổi model
+    AI_MODEL_SWAP_MAX_WAIT_SECONDS("AI_MODEL_SWAP_MAX_WAIT_SECONDS", "120"),
+    // G2: thời hạn bảo vệ đến nơi sau khi nhận sự cố vật thể ở khu Bảo mật cao; nửa cửa sổ đối chiếu camera khi xác nhận thủ công
+    ONSITE_ARRIVAL_DEADLINE_MINUTES("ONSITE_ARRIVAL_DEADLINE_MINUTES", "5"),
+    ONSITE_CROSSCHECK_SECONDS("ONSITE_CROSSCHECK_SECONDS", "60"),
+    ONSITE_IMAGE_MAX_MB("ONSITE_IMAGE_MAX_MB", "10");
 
     private final String key;
     private final String defaultValue;
