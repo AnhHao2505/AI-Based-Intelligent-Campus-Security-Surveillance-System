@@ -35,4 +35,6 @@ public interface IncidentRelatedEventRepository extends JpaRepository<IncidentRe
 
     /** Job dọn file mồ côi: object key ảnh còn được sự kiện gắn sự cố tham chiếu. */
     boolean existsBySnapshotKey(String snapshotKey);
+
+    boolean existsByEventId(String eventId);
 }

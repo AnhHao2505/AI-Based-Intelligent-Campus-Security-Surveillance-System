@@ -210,6 +210,12 @@ public class SecurityIncidentService {
                 log.info("Bỏ qua sự cố trùng event_id [{}]: đã có sự cố [{}]", eventDto.getEventId(), existing.get().getId());
                 return mapToDetailResponse(existing.get(), null);
             }
+            IncidentOnSiteService onSite = incidentOnSiteServiceProvider == null
+                    ? null : incidentOnSiteServiceProvider.getIfAvailable();
+            if (onSite != null && onSite.hasRelatedEvent(eventDto.getEventId())) {
+                log.info("[G2] Bỏ qua sự kiện đã gắn có event_id [{}]", eventDto.getEventId());
+                return null;
+            }
         }
 
         // V129: AI nhận ra mặt sau khi đã chốt cảnh báo người lạ -> cập nhật / tự đóng sự cố cũ, KHÔNG tạo sự cố mới
@@ -357,7 +363,7 @@ public class SecurityIncidentService {
                 .aiProfileVersion(eventDto.getAiProfileVersion())
                 .build();
         incident.setSeverity(resolveSeverity(normalizedEventType, effectiveAreaLevel, locationName, detectedAt));
-        // G2: sự cố vật thể ở khu HIGHLY_CONFIDENTIAL bắt buộc bảo vệ đến tận nơi trước khi kết luận
+        // G2: ở khu HIGHLY_CONFIDENTIAL, bảo vệ phải đến tận nơi trước khi kết luận.
         incident.setRequiresOnSite(IncidentOnSiteService.requiresOnSite(normalizedEventType, effectiveAreaLevel));
         // V93 (BR-DSP-02) + V156: luôn lưu mã và họ tên người bị nhận diện để phục vụ điều phối, gộp sự cố và tìm kiếm.
         incident.setSubjectUserCode(extractedSubjectCode);
@@ -957,7 +963,7 @@ public class SecurityIncidentService {
     }
 
     /**
-     * G2 (E3): cảnh báo người lạ (UNKNOWN_PERSON) ở khu có sự cố SUSPICIOUS_MOVING_OBJECT đang CLAIMED, lúc phát hiện còn
+     * G2 (E3): cảnh báo người lạ (UNKNOWN_PERSON) ở khu có sự cố G2 đang CLAIMED, lúc phát hiện còn
      * trong thời hạn quyền INCIDENT_RESPONSE của người giữ -> ghi incident_related_events (idempotent theo event_id),
      * ghi nhật ký ra vào như luồng thường, đẩy cập nhật realtime sau commit ("Có thể là bảo vệ đang kiểm tra"). Không tạo
      * sự cố mới, không gửi cảnh báo / lời mời / bản ghi leo thang. MQTT gửi lại cùng event_id: không ghi gì thêm.
@@ -978,8 +984,9 @@ public class SecurityIncidentService {
             return false;
         }
         SecurityIncident target = inspecting.get();
+        String snapshotKey = onSite.evidenceSnapshotKey(imageUrl);
         if (!onSite.recordRelatedEvent(target.getId(), eventDto.getEventId(), camera != null ? camera.getId() : null,
-                detectedAt, imageUrl, normalizedEventType)) {
+                detectedAt, snapshotKey, normalizedEventType)) {
             log.info("[G2] Bỏ qua cảnh báo người lạ trùng event_id [{}]: đã gắn vào sự cố [{}]", eventDto.getEventId(),
                     target.getId());
             return true;
@@ -995,7 +1002,7 @@ public class SecurityIncidentService {
                         .fullName("Người lạ / Chưa rõ mặt")
                         .allowed(false)
                         .source(AccessSource.NONE)
-                        .reason("Người lạ tại khu đang xử lý sự cố vật thể. " + IncidentOnSiteService.POSSIBLE_GUARD_NOTE)
+                        .reason("Người lạ tại khu đang xử lý sự cố G2. " + IncidentOnSiteService.POSSIBLE_GUARD_NOTE)
                         .build(), detectedAt);
             } catch (Exception ex) {
                 rethrowIfTransactionRollbackOnly(ex);
@@ -1012,16 +1019,16 @@ public class SecurityIncidentService {
         payload.put("strangerDetectedAt", detectedAt.toString());
         payload.put("strangerCameraCode", camCode);
         payload.put("strangerEventId", eventDto.getEventId());
-        if (imageUrl != null) {
-            payload.put("strangerImageUrl", imageUrl);
+        if (snapshotKey != null) {
+            payload.put("strangerSnapshotKey", snapshotKey);
         }
         sendIncidentUpdateAfterCommit(payload);
-        log.info("[G2] Gắn cảnh báo người lạ [{}] tại camera [{}] vào sự cố vật thể [{}] đang xử lý",
+        log.info("[G2] Gắn cảnh báo người lạ [{}] tại camera [{}] vào sự cố G2 [{}] đang xử lý",
                 eventDto.getEventId(), camCode, target.getId());
         return true;
     }
 
-    /** G2 (E3): sự kiện gắn vào sự cố vật thể; sự cố khác hoặc service chưa inject -> rỗng. */
+    /** G2 (E3): sự kiện gắn vào sự cố G2; sự cố khác hoặc service chưa inject -> rỗng. */
     private List<com.fa26se040.icss.dto.incident.IncidentRelatedEventResponse> relatedEventsOf(SecurityIncident incident) {
         if (incident.getId() == null || !IncidentOnSiteService.isG2(incident.getEventType())
                 || incidentOnSiteServiceProvider == null) {

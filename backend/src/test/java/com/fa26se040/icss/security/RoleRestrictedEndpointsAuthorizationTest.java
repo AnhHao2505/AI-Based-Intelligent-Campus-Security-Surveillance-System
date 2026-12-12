@@ -136,7 +136,13 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "POST /api/suspicions/{id}/dismiss"
     );
 
+    private static final Set<String> G2_ENDPOINTS = Set.of(
+            "POST /api/incidents/{id}/release",
+            "GET /api/dashboard/incident-onsite-stats"
+    );
+
     private static final Set<String> NO_BODY_ENDPOINTS = Set.of(
+            "POST /api/incidents/{id}/release",
             "POST /api/ai-profile/republish",
             "POST /api/suspicions/{id}/escalate"
     );
@@ -207,11 +213,29 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
                 .map(RoleRestrictedEndpointsAuthorizationTest::key)
                 .collect(Collectors.toSet());
         Set<String> expected = Stream.of(BE01_ENDPOINTS, BE02_MULTIPART_ENDPOINTS, BE03_ENDPOINTS, CAMERA_MUTATION_ENDPOINTS,
-                        INCIDENT_DEAD_LETTER_ENDPOINTS, AI_PROFILE_ENDPOINTS, SUSPICION_ENDPOINTS)
+                        INCIDENT_DEAD_LETTER_ENDPOINTS, AI_PROFILE_ENDPOINTS, SUSPICION_ENDPOINTS, G2_ENDPOINTS)
                 .flatMap(Set::stream).collect(Collectors.toSet());
         assertEquals(21, BE01_ENDPOINTS.size());
         assertEquals(expected, actual);
         assertEquals(RoleRestrictedEndpoints.RULES.size(), actual.size(), "Trùng dòng trong RoleRestrictedEndpoints");
+    }
+
+    @Test
+    void g2ReleaseAndDashboardAuthorizeRolesBeforeBindingInvalidArguments() throws Exception {
+        String release = "/api/incidents/not-a-uuid/release";
+        String stats = "/api/dashboard/incident-onsite-stats";
+        for (Role role : Arrays.stream(Role.values()).filter(role -> role != Role.GUARD).toList()) {
+            mockMvc.perform(MockMvcRequestBuilders.post(release).header("Authorization", bearer(role)))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(MockMvcRequestBuilders.post(release).header("Authorization", bearer(Role.GUARD)))
+                .andExpect(status().isBadRequest());
+
+        for (Role role : Role.values()) {
+            int expected = role == Role.ADMIN || role == Role.FACILITY_MANAGER ? 400 : 403;
+            mockMvc.perform(MockMvcRequestBuilders.get(stats).header("Authorization", bearer(role)))
+                    .andExpect(status().is(expected));
+        }
     }
 
     @ParameterizedTest(name = "{0} · {1} · body rỗng -> 403")

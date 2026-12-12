@@ -96,7 +96,9 @@ public final class RoleRestrictedEndpoints {
             rule(HttpMethod.POST, "/api/suspicions/{id}/escalate", ADMIN, GUARD),
             rule(HttpMethod.POST, "/api/suspicions/{id}/dismiss", ADMIN, GUARD),
             // IncidentOnSiteController (G2, multipart)
-            rule(HttpMethod.POST, "/api/incidents/{id}/on-site", GUARD)
+            rule(HttpMethod.POST, "/api/incidents/{id}/on-site", GUARD),
+            rule(HttpMethod.POST, "/api/incidents/{id}/release", GUARD),
+            rule(HttpMethod.GET, "/api/dashboard/incident-onsite-stats", FM, ADMIN)
     );
 
     private static Rule rule(HttpMethod method, String pattern, String... roles) {

@@ -31,7 +31,7 @@ public class IncidentOnSiteController {
 
     /**
      * multipart: image (bắt buộc, JPEG), reason (bắt buộc: BACKLIGHT / FACE_COVERED / TOO_FAR / OTHER).
-     * Người không giữ sự cố -> 403; sự cố không phải vật thể -> 400 INCIDENT_ONSITE_NOT_APPLICABLE;
+     * Người không giữ sự cố -> 403; sự cố ngoài luồng G2 -> 400 INCIDENT_ONSITE_NOT_APPLICABLE;
      * đã ghi nhận đến nơi -> 409 INCIDENT_ONSITE_ALREADY_RECORDED; thiếu / sai ảnh -> 400 VALIDATION_ERROR { image };
      * thiếu / sai lý do -> 400 VALIDATION_ERROR { reason }. Kiểm trong service để 403 / 409 vẫn đứng trước.
      */

@@ -25,7 +25,7 @@ public class IncidentOnSiteDashboardService {
             throw new IllegalArgumentException("Thời điểm bắt đầu phải trước thời điểm kết thúc");
         }
 
-        List<ResolutionCount> outcomes = stats.countResolvedByReason(from, to);
+        List<ResolutionCount> outcomes = stats.countResolvedByReason(from, to, IncidentOnSiteService.G2_EVENT_TYPES);
         long resolved = outcomes.stream().mapToLong(ResolutionCount::getTotal).sum();
         List<ResolutionCount> falseAlarms = outcomes.stream()
                 .filter(row -> row.getCategory() == IncidentResolutionCategory.FALSE_ALARM)

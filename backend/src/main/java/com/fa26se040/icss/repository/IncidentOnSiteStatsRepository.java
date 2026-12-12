@@ -35,12 +35,13 @@ public interface IncidentOnSiteStatsRepository extends Repository<SecurityIncide
     @Query("""
             SELECT i.resolutionCategory AS category, i.falseAlarmReason AS reason, COUNT(i) AS total
             FROM SecurityIncident i
-            WHERE i.eventType = 'SUSPICIOUS_MOVING_OBJECT' AND i.status IN ('RESOLVED_VERIFIED', 'RESOLVED_DISMISSED')
+            WHERE i.eventType IN :eventTypes AND i.status IN ('RESOLVED_VERIFIED', 'RESOLVED_DISMISSED')
                 AND i.detectedAt >= :from AND i.detectedAt < :to
             GROUP BY i.resolutionCategory, i.falseAlarmReason
             ORDER BY i.resolutionCategory, i.falseAlarmReason
             """)
-    List<ResolutionCount> countResolvedByReason(@Param("from") OffsetDateTime from, @Param("to") OffsetDateTime to);
+    List<ResolutionCount> countResolvedByReason(@Param("from") OffsetDateTime from, @Param("to") OffsetDateTime to,
+                                                @Param("eventTypes") List<String> eventTypes);
 
     /** Count completed actions from the audit trail across releases and reclaims of the same incident. */
     @Query(value = """

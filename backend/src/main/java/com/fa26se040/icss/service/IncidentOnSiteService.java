@@ -35,6 +35,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -47,8 +49,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * G2: xác minh tại chỗ cho sự cố vật thể chuyển động bất thường (SUSPICIOUS_MOVING_OBJECT, gồm lớp vật thể đặt
- * "Cảnh báo" trong AI Profile). Sự cố người giữ nguyên luồng cũ. Không chặn theo cấp khu ở bước sinh cảnh báo (cài đặt
+ * G2: xác minh tại chỗ cho sự cố vật thể chuyển động bất thường và động vật xâm nhập.
+ * Sự cố người giữ nguyên luồng cũ. Không chặn theo cấp khu ở bước sinh cảnh báo (cài đặt
  * phát hiện theo camera quyết định); khu PUBLIC / CONFIDENTIAL xử lý từ xa, khu HIGHLY_CONFIDENTIAL bắt buộc bảo vệ đến
  * tận nơi trước khi kết luận.
  */
@@ -57,7 +59,7 @@ import java.util.UUID;
 @Slf4j
 public class IncidentOnSiteService {
 
-    public static final String G2_EVENT_TYPE = "SUSPICIOUS_MOVING_OBJECT";
+    static final List<String> G2_EVENT_TYPES = List.of("SUSPICIOUS_MOVING_OBJECT", "ANIMAL_INTRUSION");
     static final String UPDATES_TOPIC = "/topic/incidents/updates";
 
     private final SecurityIncidentRepository incidentRepository;
@@ -73,7 +75,7 @@ public class IncidentOnSiteService {
 
     /** Sự cố đi theo luồng G2. */
     public static boolean isG2(String eventType) {
-        return G2_EVENT_TYPE.equals(eventType);
+        return eventType != null && G2_EVENT_TYPES.contains(eventType);
     }
 
     /** Lúc tạo sự cố: chỉ sự cố G2 ở khu HIGHLY_CONFIDENTIAL phải ghi nhận đến nơi trước khi đóng. */
@@ -117,7 +119,7 @@ public class IncidentOnSiteService {
         if (guardId == null || areaId == null) {
             return 0;
         }
-        List<SecurityIncident> pending = incidentRepository.findOnSitePendingByGuardInArea(guardId, areaId, G2_EVENT_TYPE);
+        List<SecurityIncident> pending = incidentRepository.findOnSitePendingByGuardInArea(guardId, areaId, G2_EVENT_TYPES);
         if (pending.isEmpty()) {
             return 0;
         }
@@ -149,8 +151,8 @@ public class IncidentOnSiteService {
     // ------------------------------------------------------------------ xác nhận thủ công kèm ảnh
 
     /**
-     * POST /api/incidents/{id}/on-site: bảo vệ đang giữ sự cố vật thể xác nhận đã đến nơi khi camera không nhận ra.
-     * Ảnh lưu bằng MinioStorageService.uploadSecurityEvidence (bucket bằng chứng), chỉ lưu object key, không trả link.
+     * POST /api/incidents/{id}/on-site: bảo vệ đang giữ sự cố G2 xác nhận đã đến nơi khi camera không nhận ra.
+     * Ảnh lưu trong bucket bằng chứng, chỉ lưu object key, không trả link.
      * Đối chiếu ngay phần cửa sổ đã qua; chưa thấy người và cửa sổ chưa hết thì để on_site_crosscheck NULL, job
      * {@link #completeDueCrosschecks} (đọc DB) tính lại khi hết cửa sổ, nên khởi động lại backend không làm mất kết quả.
      */
@@ -167,21 +169,19 @@ public class IncidentOnSiteService {
         }
         if (!isG2(incident.getEventType())) {
             throw new IncidentOnSiteException(HttpStatus.BAD_REQUEST, IncidentOnSiteException.ONSITE_NOT_APPLICABLE,
-                    "Chỉ sự cố vật thể chuyển động bất thường mới xác nhận đến nơi");
+                    "Chỉ sự cố vật thể chuyển động bất thường hoặc động vật xâm nhập mới xác nhận đến nơi");
         }
         if (incident.getOnSiteAt() != null) {
             throw alreadyRecorded();
         }
-        byte[] bytes = readJpeg(image);
+        byte[] bytes = readJpeg(image, systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_IMAGE_MAX_MB));
         OnSiteManualReason reason = parseReason(rawReason);
         IncidentOnSiteAuditSnapshot before = IncidentOnSiteAuditSnapshot.from(incident);
 
-        String imageKey = storeImage(bytes, incident.getCameraCode());
+        String imageKey = storeImage(bytes, incidentId);
         OffsetDateTime now = OffsetDateTime.now();
         if (incidentRepository.markOnSite(incidentId, guard.getId(), now, OnSiteMethod.MANUAL.name(),
                 reason.name(), imageKey) != 1) {
-            // Camera vừa ghi nhận trước (hoặc sự cố vừa đổi người giữ / đã đóng): bỏ ảnh vừa lưu
-            minioStorageService.deleteEvidenceObjectByUrl(imageKey);
             throw alreadyRecorded();
         }
 
@@ -287,9 +287,12 @@ public class IncidentOnSiteService {
         }
     }
 
-    private static byte[] readJpeg(MultipartFile image) {
+    static byte[] readJpeg(MultipartFile image, int maxMb) {
         if (image == null || image.isEmpty()) {
             throw IncidentOnSiteException.validation("image", "Cần chụp ảnh tại nơi xảy ra sự cố");
+        }
+        if (image.getSize() > maxMb * 1024L * 1024L) {
+            throw IncidentOnSiteException.validation("image", "Ảnh không được vượt quá " + maxMb + " MB");
         }
         byte[] bytes;
         try {
@@ -297,23 +300,34 @@ public class IncidentOnSiteService {
         } catch (IOException e) {
             throw IncidentOnSiteException.validation("image", "Không đọc được ảnh tải lên");
         }
-        boolean jpeg = bytes.length >= 3 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF;
+        boolean jpeg = bytes.length >= 5
+                && bytes[0] == (byte) 0xFF && bytes[1] == (byte) 0xD8 && bytes[2] == (byte) 0xFF
+                && bytes[bytes.length - 2] == (byte) 0xFF && bytes[bytes.length - 1] == (byte) 0xD9;
         if (!jpeg) {
             throw IncidentOnSiteException.validation("image", "Ảnh phải là JPEG");
         }
         return bytes;
     }
 
-    /** Lưu theo đường lưu bằng chứng sẵn có; trả object key trong bucket bằng chứng. */
-    private String storeImage(byte[] bytes, String cameraCode) {
-        String url = minioStorageService.uploadSecurityEvidence(bytes, cameraCode, "ONSITE_MANUAL", 0L);
+    private String storeImage(byte[] bytes, UUID incidentId) {
         String bucket = minioStorageService.getEvidenceBucket();
-        int idx = url != null && bucket != null ? url.indexOf("/" + bucket + "/") : -1;
-        if (idx < 0) {
+        String key = "onsite/" + incidentId + "/" + UUID.randomUUID() + ".jpg";
+        // Dọn object của lượt này cả khi lỗi phát sinh sau khi đã ghi thông tin đến nơi.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    minioStorageService.removeObjectSafely(bucket, key);
+                }
+            }
+        });
+        try {
+            minioStorageService.uploadStagingObject(bucket, key, bytes, "image/jpeg");
+        } catch (RuntimeException e) {
             throw new IncidentOnSiteException(HttpStatus.SERVICE_UNAVAILABLE, IncidentOnSiteException.ONSITE_STORAGE_ERROR,
                     "Không lưu được ảnh xác nhận, vui lòng thử lại");
         }
-        return url.substring(idx + bucket.length() + 2);
+        return key;
     }
 
     private static IncidentOnSiteException alreadyRecorded() {
@@ -338,9 +352,17 @@ public class IncidentOnSiteService {
             return Optional.empty();
         }
         int minutes = systemConfigService.getInt(ConfigKey.GUARD_INCIDENT_ACCESS_MINUTES);
-        return incidentRepository.findClaimedInAreaByEventType(areaId, G2_EVENT_TYPE).stream()
+        return incidentRepository.findClaimedInAreaByEventTypes(areaId, G2_EVENT_TYPES).stream()
                 .filter(i -> !detectedAt.isBefore(i.getClaimedAt()) && detectedAt.isBefore(i.getClaimedAt().plusMinutes(minutes)))
                 .findFirst();
+    }
+
+    boolean hasRelatedEvent(String eventId) {
+        return relatedEventRepository.existsByEventId(eventId.trim());
+    }
+
+    String evidenceSnapshotKey(String imageUrl) {
+        return MinioStorageService.extractBucketObjectKey(imageUrl, minioStorageService.getEvidenceBucket());
     }
 
     /**
@@ -349,10 +371,7 @@ public class IncidentOnSiteService {
      */
     @Transactional
     public boolean recordRelatedEvent(UUID incidentId, String eventId, UUID cameraId, OffsetDateTime occurredAt,
-                                      String imageUrl, String eventType) {
-        String snapshotKey = imageUrl != null && !imageUrl.isBlank()
-                ? MinioStorageService.extractBucketObjectKey(imageUrl, minioStorageService.getEvidenceBucket())
-                : null;
+                                      String snapshotKey, String eventType) {
         String cleanEventId = eventId != null && !eventId.isBlank() ? eventId.trim() : null;
         return relatedEventRepository.insertIgnoringDuplicateEventId(incidentId, cleanEventId, cameraId, occurredAt,
                 snapshotKey, eventType) == 1;

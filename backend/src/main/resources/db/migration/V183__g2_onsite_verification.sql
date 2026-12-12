@@ -1,6 +1,6 @@
 -- ============================================================================
--- V183 (G2): xác minh tại chỗ cho sự cố vật thể chuyển động bất thường (SUSPICIOUS_MOVING_OBJECT)
---   Chỉ sự cố SUSPICIOUS_MOVING_OBJECT (gồm lớp vật thể đặt "Cảnh báo" trong AI Profile) đi theo luồng này;
+-- V183 (G2): xác minh tại chỗ cho sự cố SUSPICIOUS_MOVING_OBJECT và ANIMAL_INTRUSION.
+--   Sự cố vật thể bao gồm lớp vật thể đặt "Cảnh báo" trong AI Profile;
 --   sự cố người giữ nguyên luồng cũ. Khu PUBLIC / CONFIDENTIAL xử lý từ xa; khu HIGHLY_CONFIDENTIAL bắt buộc
 --   bảo vệ đến tận nơi (requires_on_site = true) trước khi kết luận.
 --   1. security_incidents thêm cột:
@@ -10,10 +10,11 @@
 --      on_site_manual_reason     lý do camera không nhận ra (chỉ với MANUAL)
 --      on_site_manual_image_key  object key ảnh xác nhận trong bucket bằng chứng (không lưu link)
 --      on_site_crosscheck        đối chiếu camera của khu quanh lúc xác nhận thủ công; NULL = chưa có kết quả
---      false_alarm_reason        lý do bác bỏ dạng FALSE_ALARM của sự cố SUSPICIOUS_MOVING_OBJECT
---   2. Hai tham số nhóm INCIDENT (chỉ Backend đọc, không gửi xuống AI):
+--      false_alarm_reason        lý do bác bỏ dạng FALSE_ALARM của sự cố G2
+--   2. Ba tham số nhóm INCIDENT (chỉ Backend đọc, không gửi xuống AI):
 --      ONSITE_ARRIVAL_DEADLINE_MINUTES  thời hạn bảo vệ phải đến nơi sau khi nhận sự cố
 --      ONSITE_CROSSCHECK_SECONDS        nửa cửa sổ đối chiếu camera quanh lúc xác nhận thủ công
+--      ONSITE_IMAGE_MAX_MB             kích thước ảnh xác nhận tối đa
 --   3. Cặp audit SECURITY_INCIDENT / CONFIRM_ON_SITE (bảo vệ xác nhận thủ công) và ON_SITE_ARRIVED_CAMERA (camera ghi
 --      nhận bảo vệ đến nơi, actor SYSTEM).
 --   4. incident_related_events (E3): cảnh báo người lạ mới ở khu đang có sự cố vật thể CLAIMED (trong thời hạn quyền
@@ -36,6 +37,14 @@ ALTER TABLE security_incidents
     ADD COLUMN IF NOT EXISTS on_site_crosscheck       VARCHAR(20)  NULL,
     ADD COLUMN IF NOT EXISTS false_alarm_reason       VARCHAR(20)  NULL;
 
+UPDATE security_incidents AS i
+SET requires_on_site = true
+FROM areas AS a
+WHERE i.area_id = a.id
+  AND a.area_level = 'HIGHLY_CONFIDENTIAL'
+  AND i.status IN ('NEW', 'CLAIMED')
+  AND i.event_type IN ('SUSPICIOUS_MOVING_OBJECT', 'ANIMAL_INTRUSION');
+
 ALTER TABLE security_incidents
     ADD CONSTRAINT chk_security_incidents_on_site_method
         CHECK (on_site_method IS NULL OR on_site_method IN ('CAMERA', 'MANUAL')),
@@ -52,11 +61,14 @@ INSERT INTO system_configurations (
     config_key, config_value, data_type, min_value, max_value, unit, config_group, display_order, description, editable, tooltip
 ) VALUES
     ('ONSITE_ARRIVAL_DEADLINE_MINUTES', '5', 'INTEGER', 1, 60, 'phút', 'INCIDENT', 13,
-     'Minutes a guard has to arrive on site after claiming a moving-object incident in a highly confidential area', true,
-     'Moving-object incidents in highly confidential areas must be verified on site before they can be closed. The guard who claimed the incident should be recognised by an area camera, or confirm arrival manually with a photo, within this many minutes. Recommended: 5 minutes.'),
+     'Minutes a guard has to arrive on site after claiming an on-site verification incident in a highly confidential area', true,
+     'Moving-object and animal intrusion incidents in highly confidential areas must be verified on site before they can be closed. The guard who claimed the incident should be recognised by an area camera, or confirm arrival manually with a photo, within this many minutes. Recommended: 5 minutes.'),
     ('ONSITE_CROSSCHECK_SECONDS', '60', 'INTEGER', 10, 600, 'giây', 'INCIDENT', 14,
      'Seconds before and after a manual on-site confirmation in which the area cameras are checked for a detected person', true,
-     'When a guard confirms arrival manually, the system looks for a person detected by the cameras of the area within this many seconds before and after the confirmation, and records PERSON_SEEN, NO_PERSON or CAMERA_OFFLINE. Recommended: 60 seconds.')
+     'When a guard confirms arrival manually, the system looks for a person detected by the cameras of the area within this many seconds before and after the confirmation, and records PERSON_SEEN, NO_PERSON or CAMERA_OFFLINE. Recommended: 60 seconds.'),
+    ('ONSITE_IMAGE_MAX_MB', '10', 'INTEGER', 1, 50, 'MB', 'INCIDENT', 15,
+     'Maximum size in megabytes of a manual on-site confirmation photo', true,
+     'The maximum allowed size of a JPEG photo uploaded to confirm on-site arrival manually.')
 ON CONFLICT (config_key) DO NOTHING;
 
 INSERT INTO audit_event_types (target_type, action, module, description) VALUES

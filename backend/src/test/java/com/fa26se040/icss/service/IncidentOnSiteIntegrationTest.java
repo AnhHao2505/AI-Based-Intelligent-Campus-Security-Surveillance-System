@@ -19,6 +19,7 @@ import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.enums.CameraStatus;
+import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.FalseAlarmReason;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentResolutionCategory;
@@ -42,9 +43,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.core.io.ClassPathResource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,6 +58,9 @@ import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -60,14 +68,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -104,7 +117,8 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     @Autowired private AccessDecisionService accessDecisionService;
     @Autowired private IncidentOnSiteService onSiteService;
     @Autowired private CameraAccessLogRepository accessLogRepository;
-    @Autowired private SystemConfigService systemConfigService;
+    @SpyBean private SystemConfigService systemConfigService;
+    @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private RecordingRetentionService recordingRetentionService;
     @Autowired private com.fa26se040.icss.repository.GuardShiftRepository guardShiftRepository;
     @Autowired private com.fa26se040.icss.scheduler.IncidentOnSiteEscalationJob onSiteEscalationJob;
@@ -121,7 +135,8 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
 
     private static final String EVIDENCE_BUCKET = "security-evidence";
     private static final String ORIGINAL_NOTES = "Phát hiện vật thể chuyển động bất thường";
-    private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
+    private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0,
+            0, 16, 'J', 'F', 'I', 'F', (byte) 0xFF, (byte) 0xD9};
 
     private String suffix;
     private String eventIdPrefix;
@@ -143,9 +158,6 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         doReturn(null).when(auditService).record(eq(AuditTargetType.SECURITY_INCIDENT), any(), any(), any(), any(),
                 any(), any(), any(), nullable(AuditActor.class));
         when(minioStorageService.getEvidenceBucket()).thenReturn(EVIDENCE_BUCKET);
-        when(minioStorageService.uploadSecurityEvidence(any(), anyString(), eq("ONSITE_MANUAL"), any()))
-                .thenAnswer(inv -> "http://minio:9000/" + EVIDENCE_BUCKET + "/2026-12-11/" + inv.getArgument(1)
-                        + "/ONSITE_MANUAL_Track0_" + UUID.randomUUID() + ".jpg");
         Object target = AopTestUtils.getUltimateTargetObject(incidentService);
         originalAiServiceUrl = ReflectionTestUtils.getField(target, "aiServiceUrl");
         ReflectionTestUtils.setField(target, "aiServiceUrl", "");
@@ -184,13 +196,18 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V183 (G2) đã áp: cột requires_on_site, 2 khoá cấu hình nhóm INCIDENT (13, 14), audit CONFIRM_ON_SITE, ON_SITE_ARRIVED_CAMERA, REVOKE, bảng incident_related_events, phần G2-B (index, UNIQUE lời mời đang chờ)")
+    @DisplayName("V183 (G2) đã áp: cột requires_on_site, 3 khoá cấu hình nhóm INCIDENT (13–15), audit CONFIRM_ON_SITE, ON_SITE_ARRIVED_CAMERA, REVOKE, bảng incident_related_events, phần G2-B (index, UNIQUE lời mời đang chờ)")
     void migrationV183_applied() {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '183' "
                 + "AND script = 'V183__g2_onsite_verification.sql' AND success", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT config_key || ':' || display_order FROM system_configurations "
                 + "WHERE config_group = 'INCIDENT' AND config_key LIKE 'ONSITE_%' ORDER BY display_order", String.class))
-                .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:13", "ONSITE_CROSSCHECK_SECONDS:14");
+                .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:13", "ONSITE_CROSSCHECK_SECONDS:14", "ONSITE_IMAGE_MAX_MB:15");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM system_configurations
+                WHERE config_key = 'ONSITE_IMAGE_MAX_MB' AND config_value = '10' AND data_type = 'INTEGER'
+                    AND min_value = 1 AND max_value = 50 AND editable = true
+                """, Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_types WHERE target_type = 'SECURITY_INCIDENT' "
                 + "AND action IN ('CONFIRM_ON_SITE', 'ON_SITE_ARRIVED_CAMERA', 'REVOKE')", Integer.class)).isEqualTo(3);
         // G2-B gộp vào V183: không còn V185 / V186; index job quá hạn, UNIQUE một phần cho lời mời đang chờ
@@ -203,6 +220,35 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE indexname = 'idx_audit_logs_onsite_image_key'",
                 Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void migrationV183_backfillsOnlyOpenG2IncidentsInHighlyConfidentialAreas() throws Exception {
+        Camera high = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        Camera lower = camera(AreaLevel.CONFIDENTIAL);
+        User guard = guard("Backfill");
+        SecurityIncident openObject = claimedG2(high, guard, false);
+        SecurityIncident openAnimal = claimedIncident(high, guard, false, "ANIMAL_INTRUSION");
+        jdbc.update("UPDATE security_incidents SET status = 'NEW', claimed_by = NULL, claimed_at = NULL WHERE id = ?",
+                openAnimal.getId());
+        SecurityIncident lowAnimal = claimedIncident(lower, guard, false, "ANIMAL_INTRUSION");
+        SecurityIncident otherType = claimedIncident(high, guard, false, "UNKNOWN_PERSON");
+        SecurityIncident closedObject = claimedG2(high, guard, false);
+        assertThat(resolve(closedObject.getId(), guard, dismiss(FalseAlarmReason.OTHER)).getResponse().getStatus()).isEqualTo(200);
+
+        String migration = new ClassPathResource("db/migration/V183__g2_onsite_verification.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        var backfill = Pattern.compile("(?m)^UPDATE security_incidents\\b[^;]+;").matcher(migration);
+        assertThat(backfill.find()).isTrue();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            jdbc.execute(backfill.group());
+            assertThat(requiresOnSite(openObject.getEventId())).isTrue();
+            assertThat(requiresOnSite(openAnimal.getEventId())).isTrue();
+            assertThat(requiresOnSite(lowAnimal.getEventId())).isFalse();
+            assertThat(requiresOnSite(otherType.getEventId())).isFalse();
+            assertThat(requiresOnSite(closedObject.getEventId())).isFalse();
+            status.setRollbackOnly();
+        });
     }
 
     // ------------------------------------------------------------------ TC-G2-01..03
@@ -350,7 +396,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
             assertThat(noReason.getResponse().getStatus()).as(String.valueOf(badReason)).isEqualTo(400);
             assertThat(body(noReason)).contains("\"errorCode\":\"VALIDATION_ERROR\"").contains("\"reason\"");
         }
-        verify(minioStorageService, org.mockito.Mockito.never()).uploadSecurityEvidence(any(), any(), any(), any());
+        verify(minioStorageService, never()).uploadStagingObject(any(), any(), any(), any());
         assertThat(onSiteAt(seen.getId())).isNull();
 
         MvcResult ok = onSite(seen.getId(), guard, JPEG, "FACE_COVERED");
@@ -362,8 +408,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(row.get("on_site_by")).isEqualTo(guard.getId());
         assertThat(row.get("on_site_method")).isEqualTo("MANUAL");
         assertThat(row.get("on_site_manual_reason")).isEqualTo("FACE_COVERED");
-        assertThat((String) row.get("on_site_manual_image_key")).startsWith("2026-12-11/" + camera.getCameraCode() + "/ONSITE_MANUAL")
-                .doesNotContain("http");
+        assertThat((String) row.get("on_site_manual_image_key")).matches(onsiteKeyPattern(seen.getId()));
         assertThat(row.get("on_site_crosscheck")).isEqualTo("PERSON_SEEN");
         assertThat(row.get("resolution_notes")).isEqualTo(ORIGINAL_NOTES);
         IncidentDetailResponse manualDetail = detail(seen.getId());
@@ -497,7 +542,9 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM camera_access_logs WHERE camera_code = ? AND user_code = 'UNKNOWN'",
                 Integer.class, camera.getCameraCode())).isEqualTo(1);
         verify(messagingTemplate, org.mockito.Mockito.times(1)).convertAndSend(eq("/topic/incidents/updates"), argThat((Object p) -> p instanceof Map<?, ?> m
-                && g2.getId().equals(m.get("incidentId")) && Boolean.TRUE.equals(m.get("strangerAttached"))));
+                && g2.getId().equals(m.get("incidentId")) && Boolean.TRUE.equals(m.get("strangerAttached"))
+                && related.get("snapshot_key").equals(m.get("strangerSnapshotKey"))
+                && !m.containsKey("strangerImageUrl") && !m.containsValue(imageUrl)));
 
         // quá thời hạn quyền INCIDENT_RESPONSE (nhận sự cố từ 3 giờ trước) -> tạo sự cố người lạ như cũ
         jdbc.update("UPDATE security_incidents SET claimed_at = now() - interval '3 hours' WHERE id = ?", g2.getId());
@@ -555,7 +602,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         assertThat(confirmed.getResponse().getStatus()).as(body(confirmed)).isEqualTo(200);
         String imageKey = jdbc.queryForObject("SELECT on_site_manual_image_key FROM security_incidents WHERE id = ?",
                 String.class, incident.getId());
-        assertThat(imageKey).startsWith("2026-12-11/" + camera.getCameraCode() + "/ONSITE_MANUAL").doesNotContain("://");
+        assertThat(imageKey).matches(onsiteKeyPattern(incident.getId()));
         assertThat(objectMapper.readTree(body(confirmed)).path("data").path("onSiteManualImageKey").asText())
                 .isEqualTo(imageKey);
 
@@ -719,6 +766,134 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 .status(com.fa26se040.icss.enums.ShiftStatus.CHECKED_IN).build());
     }
 
+    @Test
+    void concurrentManualConfirmationsCleanUpOnlyTheLosingRequestsObject() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User holder = guard("Photo");
+        UUID incidentId = claimedG2(camera, holder, true).getId();
+        var keys = new ArrayList<String>();
+        var competingRequest = new TransactionTemplate(transactionManager);
+        competingRequest.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(call -> {
+            keys.add(call.getArgument(1));
+            if (keys.size() == 1) {
+                competingRequest.executeWithoutResult(status ->
+                        onSiteService.confirmManually(incidentId, new MockMultipartFile("image", JPEG), "OTHER", holder.getEmail()));
+            }
+            return null;
+        }).when(minioStorageService).uploadStagingObject(eq(EVIDENCE_BUCKET), anyString(), any(), eq("image/jpeg"));
+
+        MvcResult rejected = onSite(incidentId, holder, JPEG, "BACKLIGHT");
+
+        assertThat(rejected.getResponse().getStatus()).as(body(rejected)).isEqualTo(409);
+        assertThat(keys).hasSize(2).doesNotHaveDuplicates().allMatch(key -> key.matches(onsiteKeyPattern(incidentId)));
+        assertThat(detail(incidentId).getOnSiteManualImageKey()).isEqualTo(keys.get(1));
+        verify(minioStorageService).removeObjectSafely(EVIDENCE_BUCKET, keys.get(0));
+        verify(minioStorageService, never()).removeObjectSafely(EVIDENCE_BUCKET, keys.get(1));
+    }
+
+    @Test
+    void manualConfirmationRemovesItsPhotoIfAnAuditFailureRollsBackArrival() {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User holder = guard("Rollback");
+        UUID incidentId = claimedG2(camera, holder, true).getId();
+        doThrow(new IllegalStateException("Simulated audit write failure")).when(auditService)
+                .record(eq(AuditTargetType.SECURITY_INCIDENT), eq(AuditAction.CONFIRM_ON_SITE), eq(incidentId.toString()),
+                        any(), any(), any(), any(), any(), nullable(AuditActor.class));
+
+        assertThatThrownBy(() -> onSiteService.confirmManually(incidentId, new MockMultipartFile("image", JPEG),
+                "OTHER", holder.getEmail())).isInstanceOf(IllegalStateException.class);
+        assertThat(onSiteAt(incidentId)).isNull();
+
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(minioStorageService).uploadStagingObject(eq(EVIDENCE_BUCKET), key.capture(), any(), eq("image/jpeg"));
+        verify(minioStorageService).removeObjectSafely(EVIDENCE_BUCKET, key.getValue());
+    }
+
+    @Test
+    void manualConfirmationRejectsTruncatedAndOversizedJpeg() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User holder = guard("Image");
+        UUID incidentId = claimedG2(camera, holder, true).getId();
+        doReturn(1).when(systemConfigService).getIntWithinBounds(ConfigKey.ONSITE_IMAGE_MAX_MB);
+        byte[] truncated = java.util.Arrays.copyOf(JPEG, JPEG.length - 2);
+        byte[] oversized = java.util.Arrays.copyOf(JPEG, 1024 * 1024 + 1);
+        oversized[oversized.length - 2] = (byte) 0xFF;
+        oversized[oversized.length - 1] = (byte) 0xD9;
+
+        for (byte[] image : List.of(truncated, oversized)) {
+            MvcResult response = onSite(incidentId, holder, image, "OTHER");
+            assertThat(response.getResponse().getStatus()).as(body(response)).isEqualTo(400);
+            assertThat(objectMapper.readTree(body(response)).path("data").has("image")).isTrue();
+        }
+        assertThat(onSiteAt(incidentId)).isNull();
+        verify(minioStorageService, never()).uploadStagingObject(any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void attachedMqttEventIsIgnoredAfterReleaseOrResolve(boolean release) throws Exception {
+        Camera camera = camera(AreaLevel.CONFIDENTIAL);
+        User holder = guard("Replay");
+        SecurityIncident incident = claimedG2(camera, holder, false);
+        String eventId = eventIdPrefix + "-REPLAY";
+        MqttMessage message = new MqttMessage(objectMapper.writeValueAsBytes(Map.of(
+                "event_id", eventId, "camera_code", camera.getCameraCode(), "event_type", "UNKNOWN_PERSON")));
+        mqttConsumer.messageArrived("campus/alerts/incidents", message);
+        assertThat(detail(incident.getId()).getRelatedEvents()).singleElement()
+                .satisfies(event -> assertThat(event.eventId()).isEqualTo(eventId));
+
+        MvcResult ended = release ? release(incident.getId(), holder)
+                : resolve(incident.getId(), holder, dismiss(FalseAlarmReason.OTHER));
+        assertThat(ended.getResponse().getStatus()).as(body(ended)).isEqualTo(200);
+        mqttConsumer.messageArrived("campus/alerts/incidents", message);
+
+        assertThat(incidentRepository.findByEventId(eventId)).isEmpty();
+        assertThat(detail(incident.getId()).getRelatedEvents()).hasSize(1);
+    }
+
+    @Test
+    void animalIntrusionUsesArrivalEscalationRelatedEventsAndReleaseWorkflow() throws Exception {
+        Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
+        User holder = guard("Animal");
+        IncidentDetailResponse animal = incidentService.ingestIncident(event(camera, "ANIMAL", "ANIMAL_INTRUSION"));
+        UUID id = animal.getId();
+        assertThat(animal.isRequiresOnSite()).isTrue();
+
+        int deadline = systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_ARRIVAL_DEADLINE_MINUTES);
+        OffsetDateTime claimedAt = OffsetDateTime.now().minusSeconds(30);
+        jdbc.update("UPDATE security_incidents SET status = 'CLAIMED', claimed_by = ?, claimed_at = ? WHERE id = ?",
+                holder.getId(), claimedAt, id);
+        assertThat(resolve(id, holder, dismiss(FalseAlarmReason.ANIMAL)).getResponse().getStatus()).isEqualTo(409);
+        OffsetDateTime now = OffsetDateTime.now();
+        onSiteEscalationJob.runOnce(claimedAt.plusMinutes(deadline).plusSeconds(1));
+        assertThat(jdbc.queryForObject("SELECT fm_escalated_at FROM incident_escalations WHERE incident_id = ?",
+                OffsetDateTime.class, id)).isNotNull();
+
+        IncidentEventDto stranger = event(camera, "ANIMAL-STRANGER", "UNKNOWN_PERSON");
+        stranger.setDetectedAt(claimedAt.plusSeconds(1).toString());
+        assertThat(incidentService.ingestIncident(stranger)).isNull();
+        assertThat(detail(id).getRelatedEvents()).singleElement()
+                .satisfies(related -> assertThat(related.eventId()).isEqualTo(stranger.getEventId()));
+
+        assertThat(onSiteService.recordCameraArrival(holder.getId(), camera.getArea().getId(), camera.getCameraCode(), now))
+                .isEqualTo(1);
+        MvcResult missingReason = resolve(id, holder, dismiss(null));
+        assertThat(missingReason.getResponse().getStatus()).isEqualTo(400);
+        assertThat(body(missingReason)).contains("falseAlarmReason");
+        MvcResult released = release(id, holder);
+        assertThat(released.getResponse().getStatus()).as(body(released)).isEqualTo(200);
+        assertThat(dbStatus(id)).isEqualTo("NEW");
+        assertThat(onSiteAt(id)).isNull();
+        assertThat(detail(id).isRequiresOnSite()).isTrue();
+
+        jdbc.update("UPDATE security_incidents SET status = 'CLAIMED', claimed_by = ?, claimed_at = now() WHERE id = ?",
+                holder.getId(), id);
+        assertThat(onSite(id, holder, JPEG, "OTHER").getResponse().getStatus()).isEqualTo(200);
+        assertThat(resolve(id, holder, dismiss(FalseAlarmReason.ANIMAL)).getResponse().getStatus()).isEqualTo(200);
+        assertThat(detail(id).getFalseAlarmReason()).isEqualTo(FalseAlarmReason.ANIMAL);
+    }
+
     // ------------------------------------------------------------------ TC-G2-09
 
     @Test
@@ -734,8 +909,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         User fm = userRepository.findByEmail("manager.binh@fpt.edu.vn").orElseThrow();
         assertThat(onSite(incident.getId(), fm, JPEG, "OTHER").getResponse().getStatus()).isEqualTo(403);
         assertThat(onSiteAt(incident.getId())).isNull();
-        org.mockito.Mockito.verify(minioStorageService, org.mockito.Mockito.never())
-                .uploadSecurityEvidence(any(), anyString(), anyString(), any());
+        verify(minioStorageService, never()).uploadStagingObject(any(), any(), any(), any());
     }
 
     // ------------------------------------------------------------------ dựng dữ liệu
@@ -778,12 +952,16 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     }
 
     private SecurityIncident claimedG2(Camera camera, User guard, boolean requiresOnSite) {
+        return claimedIncident(camera, guard, requiresOnSite, "SUSPICIOUS_MOVING_OBJECT");
+    }
+
+    private SecurityIncident claimedIncident(Camera camera, User guard, boolean requiresOnSite, String eventType) {
         return incidentRepository.saveAndFlush(SecurityIncident.builder()
                 .eventId(eventIdPrefix + "-" + UUID.randomUUID().toString().substring(0, 8))
                 .cameraCode(camera.getCameraCode())
                 .area(camera.getArea())
                 .building("TOA_BETA")
-                .eventType(IncidentOnSiteService.G2_EVENT_TYPE)
+                .eventType(eventType)
                 .detectedAt(OffsetDateTime.now().minusMinutes(1))
                 .status(IncidentStatus.CLAIMED)
                 .claimedBy(guard)
@@ -810,6 +988,15 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 .resolutionNotes("Kiểm thử G2 báo động giả")
                 .falseAlarmReason(reason)
                 .build();
+    }
+
+    private static String onsiteKeyPattern(UUID incidentId) {
+        return "onsite/" + incidentId + "/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.jpg";
+    }
+
+    private MvcResult release(UUID id, User guard) throws Exception {
+        return mockMvc.perform(post("/api/incidents/" + id + "/release")
+                .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(guard))).andReturn();
     }
 
     private MvcResult resolve(UUID id, User guard, IncidentResolveRequest request) throws Exception {

@@ -66,7 +66,7 @@ public class IncidentDetailResponse {
     private OffsetDateTime mqttPublishedAt;
     private OffsetDateTime mqttReceivedAt;
     private OffsetDateTime wsPushedAt;
-    // G2: xác minh tại chỗ (sự cố SUSPICIOUS_MOVING_OBJECT). Ảnh xác nhận thủ công không trả link
+    // G2: xác minh tại chỗ (sự cố vật thể hoặc động vật xâm nhập). Ảnh xác nhận thủ công không trả link
     private boolean requiresOnSite;
     private OffsetDateTime onSiteAt;
     private String onSiteByName;

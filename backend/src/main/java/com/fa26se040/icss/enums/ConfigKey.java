@@ -143,7 +143,8 @@ public enum ConfigKey {
     SUSPICION_DEDUP_SECONDS("SUSPICION_DEDUP_SECONDS", "30"),
     // G2: thời hạn bảo vệ đến nơi sau khi nhận sự cố vật thể ở khu Bảo mật cao; nửa cửa sổ đối chiếu camera khi xác nhận thủ công
     ONSITE_ARRIVAL_DEADLINE_MINUTES("ONSITE_ARRIVAL_DEADLINE_MINUTES", "5"),
-    ONSITE_CROSSCHECK_SECONDS("ONSITE_CROSSCHECK_SECONDS", "60");
+    ONSITE_CROSSCHECK_SECONDS("ONSITE_CROSSCHECK_SECONDS", "60"),
+    ONSITE_IMAGE_MAX_MB("ONSITE_IMAGE_MAX_MB", "10");
 
     private final String key;
     private final String defaultValue;

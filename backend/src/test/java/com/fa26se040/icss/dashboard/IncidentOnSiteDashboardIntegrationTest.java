@@ -49,12 +49,12 @@ class IncidentOnSiteDashboardIntegrationTest extends AbstractIntegrationTest {
     @Autowired private MockMvc mvc;
 
     @Test
-    void aggregatesFalseAlarmReasonsAndHistoricalManualConfirmationsInTimeRange() {
+    void aggregatesBothG2TypesAndHistoricalManualConfirmationsInTimeRange() {
         User first = user(Role.GUARD);
         User second = user(Role.GUARD);
         String g2 = "SUSPICIOUS_MOVING_OBJECT";
         SecurityIncident alarm = incident(g2, IncidentStatus.RESOLVED_DISMISSED, FALSE_ALARM, FalseAlarmReason.ANIMAL, FROM);
-        incident(g2, IncidentStatus.RESOLVED_DISMISSED, FALSE_ALARM, FalseAlarmReason.ANIMAL, FROM.plusHours(1));
+        incident("ANIMAL_INTRUSION", IncidentStatus.RESOLVED_DISMISSED, FALSE_ALARM, FalseAlarmReason.ANIMAL, FROM.plusHours(1));
         incident(g2, IncidentStatus.RESOLVED_DISMISSED, FALSE_ALARM, null, FROM.plusHours(1));
         incident(g2, IncidentStatus.RESOLVED_VERIFIED, OTHER, null, FROM.plusHours(1));
         incident(g2, IncidentStatus.NEW, null, null, FROM.plusHours(1));

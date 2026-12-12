@@ -142,12 +142,12 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
 
         /** G2: sự cố loại eventType bảo vệ đang giữ (CLAIMED) ở khu, chưa ghi nhận đến nơi. */
         @Query("SELECT i FROM SecurityIncident i WHERE i.claimedBy.id = :guardId AND i.area.id = :areaId "
-                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType = :eventType "
+                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType IN :eventTypes "
                         + "AND i.onSiteAt IS NULL")
         List<SecurityIncident> findOnSitePendingByGuardInArea(
                         @Param("guardId") UUID guardId,
                         @Param("areaId") UUID areaId,
-                        @Param("eventType") String eventType);
+                        @Param("eventTypes") List<String> eventTypes);
 
         /**
          * G2: ghi nhận đến nơi một lần duy nhất (MF3-style conditional UPDATE): chỉ khi sự cố còn CLAIMED, đúng người giữ
@@ -189,9 +189,9 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
 
         /** G2 (E3): sự cố loại eventType đang CLAIMED ở khu, mới nhận trước. */
         @Query("SELECT i FROM SecurityIncident i WHERE i.area.id = :areaId "
-                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType = :eventType "
+                        + "AND i.status = com.fa26se040.icss.enums.IncidentStatus.CLAIMED AND i.eventType IN :eventTypes "
                         + "AND i.claimedAt IS NOT NULL ORDER BY i.claimedAt DESC")
-        List<SecurityIncident> findClaimedInAreaByEventType(
+        List<SecurityIncident> findClaimedInAreaByEventTypes(
                         @Param("areaId") UUID areaId,
-                        @Param("eventType") String eventType);
+                        @Param("eventTypes") List<String> eventTypes);
 }

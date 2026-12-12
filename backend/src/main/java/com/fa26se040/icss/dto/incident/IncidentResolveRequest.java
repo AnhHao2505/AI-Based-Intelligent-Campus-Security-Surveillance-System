@@ -24,6 +24,6 @@ public class IncidentResolveRequest {
     private String resolutionNotes;
     private String evidenceImageUrl;
 
-    // G2: bắt buộc khi bác bỏ dạng FALSE_ALARM sự cố SUSPICIOUS_MOVING_OBJECT (thiếu -> VALIDATION_ERROR)
+    // G2: bắt buộc khi bác bỏ dạng FALSE_ALARM sự cố G2 (thiếu -> VALIDATION_ERROR)
     private FalseAlarmReason falseAlarmReason;
 }
