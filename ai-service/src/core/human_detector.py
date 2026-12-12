@@ -140,9 +140,7 @@ class HumanDetector:
         self._model_generation = model_generation
         self.model_path = model_path
         self.conf_threshold = conf_threshold
-        self.animal_conf_threshold = (
-            animal_conf_threshold if animal_conf_threshold is not None else settings.ANIMAL_DETECTION_CONFIDENCE
-        )
+        self.animal_conf_threshold = animal_conf_threshold
         self.analysis_fps = analysis_fps if analysis_fps is not None else settings.ANALYSIS_MAX_FPS
         self.tracker_config = get_tracker_config_path(self.analysis_fps)
         self.track_buffer = compute_track_buffer(self.analysis_fps)
@@ -204,6 +202,17 @@ class HumanDetector:
         self._init_class_map(class_policies)
         if register_info:
             self._register_model_info()
+
+    @property
+    def animal_conf_threshold(self) -> float:
+        # Detector đang chạy và detector chờ thay model đều đọc ngưỡng runtime mới nhất.
+        if self._animal_conf_threshold is not None:
+            return self._animal_conf_threshold
+        return settings.ANIMAL_DETECTION_CONFIDENCE
+
+    @animal_conf_threshold.setter
+    def animal_conf_threshold(self, value: Optional[float]) -> None:
+        self._animal_conf_threshold = value
 
     def _init_class_map(self, class_policies: Optional[Dict[str, str]]) -> None:
         """Tìm chỉ số lớp person và các lớp cần đưa vào YOLO (person + lớp không IGNORE)."""

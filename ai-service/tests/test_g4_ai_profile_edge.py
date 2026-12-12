@@ -8,13 +8,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.config import settings
+from src.config import Settings, settings
 from src.core import ai_profile
 from src.core.entity import SecurityAlertEvent
 from src.core.frame_analysis_engine import FrameAnalysisEngine
+from src.core.human_detector import HumanDetector
 from src.integration.edge_agent import EdgeMqttAgent
 from src.integration.mqtt_client import SecurityMqttClient
+from src.pipeline import model_switcher, runtime_config
 from src.pipeline.runtime_config import RUNTIME_FIELDS
+from tests.test_animal_and_disguised_person import _FakeBox, _FakeYoloModel
 
 
 @pytest.fixture(autouse=True)
@@ -85,6 +88,61 @@ def test_valid_payload_applies_all_fields_and_sets_version():
     assert ai_profile.get_apply_error() is None
     # Không restart worker khi chỉ đổi tham số
     worker.stop.assert_not_called()
+
+
+def test_animal_profile_overrides_startup_threshold_without_switching_model(monkeypatch):
+    monkeypatch.setenv("ANIMAL_DETECTION_CONFIDENCE", "0.28")
+    startup_threshold = Settings(_env_file=None).ANIMAL_DETECTION_CONFIDENCE
+    monkeypatch.setattr(runtime_config, "_STARTUP_ANIMAL_DETECTION_CONFIDENCE", startup_threshold)
+    monkeypatch.setattr(settings, "ANIMAL_DETECTION_CONFIDENCE", startup_threshold)
+    boxes = [_FakeBox([10, 10, 40, 40], conf=0.40, cls_id=1)]
+    model = _FakeYoloModel(boxes, {0: "person", 1: "dog"})
+    monkeypatch.setattr(HumanDetector, "_load_yolo_model", lambda *_: model)
+    detector = HumanDetector(device="cpu", register_info=False)
+    pipeline = _pipeline()
+    pipeline.human_detector = detector
+    worker = MagicMock()
+    worker.pipeline = pipeline
+    agent, _ = _agent({"CAM-X": worker}, pipeline)
+    active = model_switcher.active_model()
+    model_spec = {"built_in": True, "class_policies": active["class_policies"]}
+    factory = MagicMock()
+    monkeypatch.setattr(model_switcher, "_default_detector_factory", factory)
+
+    # Cấu hình cũ thiếu khoá dùng đúng mặc định từ env.
+    agent._handle_system_config({"ai_profile_version": 7, "model": model_spec})
+    assert detector.animal_conf_threshold == 0.28
+    assert len(detector._parse_yolo_boxes(boxes, with_track_id=True)) == 1
+
+    agent._handle_system_config({
+        "ai_profile_version": 8,
+        "animal_detection_confidence": 0.55,
+        "model": model_spec,
+    })
+    assert ai_profile.get_running_profile_version() == 8
+    assert ai_profile.get_apply_error() is None
+    assert detector.animal_conf_threshold == 0.55
+    assert detector._base_confidence(detector.track_classes) == detector.conf_threshold
+    assert detector._parse_yolo_boxes(boxes, with_track_id=True) == []
+
+    agent._handle_system_config({"ai_profile_version": 9, "model": model_spec})
+    assert ai_profile.get_running_profile_version() == 9
+    assert detector.animal_conf_threshold == 0.28
+    assert pipeline.human_detector is detector
+    assert detector.model is model
+    factory.assert_not_called()
+    worker.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("threshold", [0.24, 0.66])
+def test_animal_profile_rejects_out_of_range_threshold(threshold):
+    agent, _ = _agent()
+    agent._handle_system_config({"ai_profile_version": 7, "animal_detection_confidence": 0.65})
+    agent._handle_system_config({"ai_profile_version": 8, "animal_detection_confidence": threshold})
+    applied_threshold = settings.ANIMAL_DETECTION_CONFIDENCE
+    assert applied_threshold == 0.65
+    assert ai_profile.get_running_profile_version() == 7
+    assert ai_profile.get_apply_error().startswith("animal_detection_confidence:")
 
 
 def test_identity_grace_and_hold_reach_engine_while_running():

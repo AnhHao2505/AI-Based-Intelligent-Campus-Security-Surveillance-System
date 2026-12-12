@@ -210,8 +210,9 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 """, Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_types WHERE target_type = 'SECURITY_INCIDENT' "
                 + "AND action IN ('CONFIRM_ON_SITE', 'ON_SITE_ARRIVED_CAMERA', 'REVOKE')", Integer.class)).isEqualTo(3);
-        // G2-B gộp vào V183: không còn V185 / V186; index job quá hạn, UNIQUE một phần cho lời mời đang chờ
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version IN ('184', '185', '186')",
+        // G2-B gộp vào V183: không còn bản G2-B riêng ở V185 / V186 (V184 là ngưỡng phát hiện động vật của AI Profile);
+        // index job quá hạn, UNIQUE một phần cho lời mời đang chờ
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version IN ('185', '186')",
                 Integer.class)).isZero();
         assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE indexname IN "
                 + "('idx_security_incidents_onsite_arrival_due', 'uq_incident_dispatch_offers_pending') ORDER BY indexname",

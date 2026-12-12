@@ -21,6 +21,8 @@ from ..core import ai_profile
 
 logger = logging.getLogger(__name__)
 
+_STARTUP_ANIMAL_DETECTION_CONFIDENCE = settings.ANIMAL_DETECTION_CONFIDENCE
+
 # V150: 6 nguồn quyền hợp lệ cho AI_NIGHT_ALLOWED_ACCESS_SOURCES (khớp AccessSource trừ NONE).
 VALID_NIGHT_ALLOWED_SOURCES: Tuple[str, ...] = (
     "ASSIGNED_PERSONNEL",
@@ -52,6 +54,7 @@ def _parse_bool(raw: Any) -> Optional[bool]:
 RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "face_match_threshold": ("FACE_MATCH_THRESHOLD", None),
     "detection_confidence": ("DEFAULT_DETECTION_CONFIDENCE", ("human_detector", "conf_threshold")),
+    "animal_detection_confidence": ("ANIMAL_DETECTION_CONFIDENCE", None),
     "face_confidence": ("DEFAULT_FACE_CONFIDENCE", ("face_detector", "score_threshold")),
     "max_inactive_seconds": ("DEFAULT_TRACK_MAX_INACTIVE_SECONDS", ("engine", "max_inactive_seconds")),
     "unknown_alert_cooldown": ("DEFAULT_UNKNOWN_ALERT_COOLDOWN_SECONDS", ("engine", "unknown_alert_cooldown")),
@@ -165,6 +168,9 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
         if key in ("detection_confidence", "face_confidence") and (val < 0.30 or val > 0.65):
             errors.append((key, f"{key}={raw} phải trong [0.30, 0.65]"))
             continue
+        if key == "animal_detection_confidence" and not 0.25 <= val <= 0.65:
+            errors.append((key, f"{key}={raw} phải trong [0.25, 0.65]"))
+            continue
         values[key] = val
 
     if "night_allowed_access_sources" in data and data.get("night_allowed_access_sources") is not None:
@@ -225,6 +231,9 @@ def apply_runtime_config(
     values, errors = parse_runtime_config(data)
     for err in errors:
         logger.warning(f"⚠️ [RuntimeConfig] {err}, bỏ qua")
+    # Version của backend cũ có thể thiếu ngưỡng. Dùng lại mặc định khởi động khi nhận version đó.
+    if data.get("ai_profile_version") is not None and data.get("animal_detection_confidence") is None:
+        values["animal_detection_confidence"] = _STARTUP_ANIMAL_DETECTION_CONFIDENCE
     if not values:
         return values, errors
 

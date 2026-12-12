@@ -51,6 +51,7 @@ const ACTIVE = {
 		{ key: "identity_grace_seconds", value: 1.5, dataType: "DECIMAL", minValue: 0.5, maxValue: 3, unit: "giây", groupCode: "A", displayOrder: 3, label: "Thời gian chờ xác định danh tính", tooltip: "Chờ nhận diện mặt", editable: true },
 		{ key: "detection_confidence", value: 0.4, dataType: "DECIMAL", minValue: 0.3, maxValue: 0.65, unit: null, groupCode: "B", displayOrder: 1, label: "Ngưỡng phát hiện người", tooltip: null, editable: true },
 		{ key: "imgsz", value: 640, dataType: "INTEGER", minValue: null, maxValue: null, unit: "px", groupCode: "B", displayOrder: 2, label: "Kích thước ảnh đầu vào model", tooltip: "Cố định theo model (chỉ xem)", editable: false },
+		{ key: "animal_detection_confidence", value: 0.25, dataType: "DECIMAL", minValue: 0.25, maxValue: 0.65, unit: null, groupCode: "B", displayOrder: 5, label: "Ngưỡng phát hiện động vật", editable: true },
 	],
 };
 
@@ -93,9 +94,24 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 		});
 		assert.doesNotMatch(out, /Lưu thành version mới/);
 		assert.doesNotMatch(out, /Hoàn tác/);
-		for (const name of ["face_match_threshold", "identity_grace_seconds", "detection_confidence", "imgsz"]) {
+		for (const name of ["face_match_threshold", "identity_grace_seconds", "detection_confidence", "imgsz", "animal_detection_confidence"]) {
 			assert.match(out.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`))[0], /disabled/);
 		}
+	});
+
+	it("ADMIN thấy ngưỡng phát hiện động vật trong nhóm phát hiện và sửa được", () => {
+		const out = html(params.AiProfileParamsForm, {
+			active: ACTIVE, edited: { animal_detection_confidence: "0.25" },
+			canManage: true, groupCodes: ["B"], onChange() {},
+		});
+		assert.match(out, />Phát hiện người và động vật<\/h3>/);
+		assert.match(out, /Ngưỡng phát hiện động vật/);
+		const input = out.match(/<input[^>]*name="animal_detection_confidence"[^>]*>/)?.[0];
+		assert.ok(input);
+		for (const attr of ['type="number"', 'min="0.25"', 'max="0.65"', 'value="0.25"']) {
+			assert.ok(input.includes(attr));
+		}
+		assert.doesNotMatch(input, /disabled|readOnly/i);
 	});
 
 	it("lỗi từng ô hiện dưới ô theo param_key; xung đột hiện câu + nút Tải lại", () => {
@@ -217,11 +233,15 @@ describe("Khối 3: lịch sử version", () => {
 		const detail = {
 			version: { versionNo: 8, model: ACTIVE.model, createdByName: "Quản trị viên", createdByCode: "AD-001", createdAt: "2026-12-10T01:00:00.000Z", changeReason: "Giảm báo nhầm" },
 			previousVersionNo: 7,
-			diff: [{ key: "face_match_threshold", label: "Ngưỡng trùng khớp danh tính", oldValue: 0.55, newValue: 0.6 }],
+			diff: [
+				{ key: "face_match_threshold", label: "Ngưỡng trùng khớp danh tính", oldValue: 0.55, newValue: 0.6 },
+				{ key: "animal_detection_confidence", label: "Ngưỡng phát hiện động vật", oldValue: 0.25, newValue: 0.6 },
+			],
 		};
 		const out = html(history.AiProfileVersionDetailModal, { isOpen: true, detail, onClose() {} });
 		assert.match(out, /Khác biệt so với v7/);
 		assert.match(out, /<td>Ngưỡng trùng khớp danh tính<\/td><td>0\.55<\/td><td class="aip-change-table__new">0\.6<\/td>/);
+		assert.match(out, /<td>Ngưỡng phát hiện động vật<\/td><td>0\.25<\/td><td class="aip-change-table__new">0\.6<\/td>/);
 		const first = html(history.AiProfileVersionDetailModal, { isOpen: true, detail: { ...detail, previousVersionNo: null, diff: [] }, onClose() {} });
 		assert.match(first, /Version đầu tiên/);
 	});

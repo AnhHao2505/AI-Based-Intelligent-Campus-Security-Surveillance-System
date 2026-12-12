@@ -47,6 +47,14 @@ def test_http_applies_all_new_keys_and_sets_version(_isolated_state):
     assert ai_profile.get_apply_error() is None
 
 
+def test_http_applies_animal_profile_threshold():
+    res = _post(ai_profile_version=12, animal_detection_confidence=0.35)
+    assert res["ai_profile_version"] == 12
+    assert res["animal_detection_confidence"] == 0.35
+    applied_threshold = settings.ANIMAL_DETECTION_CONFIDENCE
+    assert applied_threshold == 0.35
+
+
 def test_http_bad_key_applies_nothing_keeps_version_sets_apply_error(_isolated_state):
     _post(ai_profile_version=3, unknown_marker_seconds=4)
     with pytest.raises(HTTPException) as exc:

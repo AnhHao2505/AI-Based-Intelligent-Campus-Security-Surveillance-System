@@ -1,6 +1,8 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.dto.aiprofile.AiProfileCreateVersionRequest;
 import com.fa26se040.icss.entity.AiProfileParamSpec;
+import com.fa26se040.icss.entity.AiProfileVersion;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.CameraAiRuntimeStatus;
 import com.fa26se040.icss.entity.EdgeDeviceStatus;
@@ -162,6 +164,26 @@ class AiProfileRuntimeEvaluateTest {
         Map<String, Object> ok = service().validateParams(Map.of("face_match_threshold", 0.65, "unknown_marker_seconds", 10.0), specs());
         assertEquals(0, new BigDecimal("0.65").compareTo((BigDecimal) ok.get("face_match_threshold")));
         assertEquals(10, ok.get("unknown_marker_seconds"));
+    }
+
+    @Test
+    void animalConfidenceFromCreateRequestIsValidatedAndPublished() {
+        String key = AiProfileService.PARAM_ANIMAL_DETECTION_CONFIDENCE;
+        var specs = Map.of(key, spec(key, "DECIMAL", "0.25", "0.65", "B", 5, true));
+        for (double threshold : List.of(0.24, 0.66)) {
+            var request = new AiProfileCreateVersionRequest(ACTIVE, Map.of(key, threshold), null, null);
+            var error = assertThrows(AiProfileException.class, () -> service().validateParams(request.params(), specs));
+            assertEquals("Giá trị phải từ 0.25 đến 0.65", error.getData().get(key));
+        }
+        for (double threshold : List.of(0.25, 0.65)) {
+            var request = new AiProfileCreateVersionRequest(ACTIVE, Map.of(key, threshold), null, null);
+            var params = service().validateParams(request.params(), specs);
+            assertEquals(BigDecimal.valueOf(threshold), params.get(key));
+            var version = AiProfileVersion.builder().versionNo(ACTIVE + 1).params(params).build();
+            assertEquals(threshold, AiProfileService.runtimePartOf(version).get(key));
+        }
+        var legacyVersion = AiProfileVersion.builder().versionNo(ACTIVE).params(Map.of()).build();
+        assertEquals(0.25, AiProfileService.runtimePartOf(legacyVersion).get(key));
     }
 
     @Test

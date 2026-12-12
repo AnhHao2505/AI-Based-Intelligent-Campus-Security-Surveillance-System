@@ -537,6 +537,7 @@ class AIRuntimeConfigRequest(BaseModel):
     unknown_alert_cooldown: Optional[float] = None
     face_match_threshold: Optional[float] = None
     detection_confidence: Optional[float] = None
+    animal_detection_confidence: Optional[float] = None
     face_confidence: Optional[float] = None
     access_check_timeout_seconds: Optional[float] = None
     access_decision_cache_ttl: Optional[float] = None

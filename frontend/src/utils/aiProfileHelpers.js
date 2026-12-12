@@ -25,7 +25,7 @@ export const APPLY_STATUS = {
 /** Tiêu đề nhóm tham số theo group_code (A / B) của ai_profile_param_specs. */
 export const PARAM_GROUP_TITLES = {
   A: 'Nhận diện danh tính',
-  B: 'Phát hiện người',
+  B: 'Phát hiện người và động vật',
 };
 
 export const NO_CHANGE_MESSAGE = 'Không có thay đổi';
