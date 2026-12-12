@@ -13,5 +13,6 @@ public record IncidentRelatedEventResponse(
         String eventType,
         UUID cameraId,
         OffsetDateTime occurredAt,
-        String snapshotKey
+        String snapshotKey,
+        String cameraCode
 ) {}
