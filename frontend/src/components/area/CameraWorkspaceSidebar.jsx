@@ -19,7 +19,6 @@ export default function CameraWorkspaceSidebar({
 	selectedFloor = "ALL",
 	isAdmin = false,
 	onOpenCreateCamera,
-	cameraMapPlacements = {},
 }) {
 	const [search, setSearch] = useState("");
 	const [opStatusFilter, setOpStatusFilter] = useState("ALL");

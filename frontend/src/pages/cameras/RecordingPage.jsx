@@ -11,7 +11,6 @@ import {
 	Search,
 	Filter,
 	Calendar,
-	Clock,
 	Play,
 	Download,
 	AlertTriangle,
@@ -262,7 +261,7 @@ export default function RecordingPage() {
 	// Selected video for modal player
 	const [activeVideo, setActiveVideo] = useState(null);
 	const [videoError, setVideoError] = useState(false);
-	const [measuredDurationText, setMeasuredDurationText] = useState(null);
+	const [, setMeasuredDurationText] = useState(null);
 	const [playbackSpeed, setPlaybackSpeed] = useState(1);
 	const videoRef = useRef(null);
 	const requestSeqRef = useRef(0);
