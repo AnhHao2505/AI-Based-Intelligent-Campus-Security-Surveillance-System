@@ -260,13 +260,15 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(((Number) now.getParams().get("suspicious_motion_min_duration")).doubleValue(), sent.get("suspicious_motion_min_duration"));
         assertEquals(((Number) now.getParams().get("suspicious_motion_confirm_seconds")).doubleValue(), sent.get("suspicious_motion_confirm_seconds"));
         assertFalse(sent.containsKey("alert_target_seconds"), sent.toString());
+        // V184: ngưỡng phát hiện động vật gửi edge theo version ACTIVE
+        assertEquals(((Number) now.getParams().get("animal_detection_confidence")).doubleValue(), sent.get("animal_detection_confidence"));
         // V180: 8 tham số nghi ngờ người nấp đi kèm từ system_configurations, không thuộc AI Profile
         List<String> tailgatingKeys = sent.keySet().stream()
                 .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
         assertEquals(8, tailgatingKeys.size(), sent.toString());
         // G4 P2+P3: thêm khối model (id, sha256, format, imgsz, class_policies) của version ACTIVE và
         // model_swap_max_wait_seconds (V182)
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 7 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 8 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
         assertEquals(systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS),
                 sent.get("model_swap_max_wait_seconds"));
         @SuppressWarnings("unchecked")
@@ -312,6 +314,36 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertTrue(v1.get("cp").toString().contains("EVALUATE_ACCESS"));
         assertEquals("30", jdbc.queryForObject("SELECT config_value FROM system_configurations WHERE config_key = 'AI_PROFILE_APPLY_TIMEOUT_SECONDS'",
                 String.class));
+    }
+
+    @Test
+    @DisplayName("V184: ngưỡng động vật có spec và version SYSTEM kế tiếp sao chép profile trước đó")
+    void migration_animalConfidence() {
+        String key = "animal_detection_confidence";
+        Map<String, Object> spec = jdbc.queryForMap("""
+                SELECT data_type, min_value, max_value, group_code, label_vi, editable
+                FROM ai_profile_param_specs WHERE param_key = ?
+                """, key);
+        assertEquals("DECIMAL", spec.get("data_type"));
+        assertEquals(0, new BigDecimal("0.25").compareTo((BigDecimal) spec.get("min_value")));
+        assertEquals(0, new BigDecimal("0.65").compareTo((BigDecimal) spec.get("max_value")));
+        assertEquals("B", spec.get("group_code"));
+        assertEquals("Ngưỡng phát hiện động vật", spec.get("label_vi"));
+        assertEquals(true, spec.get("editable"));
+
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*)
+                FROM ai_profile_versions migrated
+                JOIN ai_profile_versions previous ON previous.version_no = migrated.based_on_version_no
+                WHERE migrated.change_reason = 'V184: add animal detection confidence'
+                  AND migrated.created_by IS NULL
+                  AND migrated.version_no = previous.version_no + 1
+                  AND previous.status = 'SUPERSEDED'
+                  AND migrated.model_id = previous.model_id
+                  AND migrated.class_policies = previous.class_policies
+                  AND previous.params -> 'animal_detection_confidence' IS NULL
+                  AND migrated.params = previous.params || '{"animal_detection_confidence": 0.25}'::jsonb
+                """, Integer.class));
     }
 
     @Test
@@ -467,6 +499,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("face_match_threshold", 0.9);
         params.put("detection_confidence", 0.1);
+        params.put("animal_detection_confidence", 0.24);
         params.put("foo", 1);
         params.put("imgsz", 320);
 
@@ -477,6 +510,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals("VALIDATION_ERROR", body.path("errorCode").asText());
         assertEquals("Giá trị phải từ 0.5 đến 0.65", body.path("data").path("face_match_threshold").asText());
         assertEquals("Giá trị phải từ 0.3 đến 0.65", body.path("data").path("detection_confidence").asText());
+        assertEquals("Giá trị phải từ 0.25 đến 0.65", body.path("data").path("animal_detection_confidence").asText());
         assertTrue(body.path("data").has("foo"));
         assertTrue(body.path("data").has("imgsz"));
 

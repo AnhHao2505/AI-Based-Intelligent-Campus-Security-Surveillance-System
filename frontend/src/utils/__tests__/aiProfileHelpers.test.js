@@ -30,6 +30,7 @@ const PARAMS = [
 	{ key: "unknown_marker_seconds", value: 3, dataType: "INTEGER", minValue: 1, maxValue: 10, unit: "giây", groupCode: "A", displayOrder: 5, label: "Thời gian hiển thị nhãn người lạ", tooltip: null, editable: true },
 	{ key: "detection_confidence", value: 0.4, dataType: "DECIMAL", minValue: 0.3, maxValue: 0.65, unit: null, groupCode: "B", displayOrder: 1, label: "Ngưỡng phát hiện người", tooltip: null, editable: true },
 	{ key: "imgsz", value: 640, dataType: "INTEGER", minValue: null, maxValue: null, unit: "px", groupCode: "B", displayOrder: 2, label: "Kích thước ảnh đầu vào model", tooltip: null, editable: false },
+	{ key: "animal_detection_confidence", value: 0.25, dataType: "DECIMAL", minValue: 0.25, maxValue: 0.65, unit: null, groupCode: "B", displayOrder: 5, label: "Ngưỡng phát hiện động vật", editable: true },
 ];
 
 describe("AI Profile: form theo param specs", () => {
@@ -37,7 +38,7 @@ describe("AI Profile: form theo param specs", () => {
 		const groups = groupParams(PARAMS);
 		assert.deepEqual(groups.map((g) => g.code), ["A", "B"]);
 		assert.deepEqual(groups[0].items.map((p) => p.key), ["face_match_threshold", "identity_grace_seconds", "unknown_marker_seconds"]);
-		assert.deepEqual(groups[1].items.map((p) => p.key), ["detection_confidence", "imgsz"]);
+		assert.deepEqual(groups[1].items.map((p) => p.key), ["detection_confidence", "imgsz", "animal_detection_confidence"]);
 	});
 
 	it("giá trị ban đầu của form là chuỗi theo version ACTIVE", () => {
@@ -77,6 +78,20 @@ describe("AI Profile: form theo param specs", () => {
 			buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited, reason: "Giảm báo nhầm", password: "pw" }),
 			{ baseVersionNo: 7, params: { face_match_threshold: 0.6, unknown_marker_seconds: 4 }, password: "pw", reason: "Giảm báo nhầm" },
 		);
+	});
+
+	it("kiểm khoảng điểm tin cậy động vật và lưu thay đổi dưới dạng số", () => {
+		const key = "animal_detection_confidence";
+		const initial = initialEditValues(PARAMS);
+		assert.equal(initial[key], "0.25");
+		for (const value of ["0.24", "0.66"]) {
+			assert.equal(validateParamInputs(PARAMS, { ...initial, [key]: value })[key], "Giá trị phải từ 0.25 đến 0.65");
+		}
+		const edited = { ...initial, [key]: "0,65" };
+		assert.deepEqual(validateParamInputs(PARAMS, edited), {});
+		const payload = buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited });
+		assert.deepEqual(payload.params, { [key]: 0.65 });
+		assert.equal(payload.modelId, undefined);
 	});
 });
 

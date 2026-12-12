@@ -282,7 +282,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150 + G4 P1 + G1 + V178 + V180 + V182: getAiRuntimeConfigMap gửi 27 khoá (17 khoá cấu hình + 10 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1 + G1 + V178 + V180 + V182 + V184: getAiRuntimeConfigMap gửi 28 khoá (17 khoá cấu hình + 11 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
@@ -290,8 +290,9 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(27, map.size());
+        assertEquals(28, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
+        assertEquals(0.25, map.get("animal_detection_confidence"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
         assertEquals(3, map.get("unknown_marker_seconds"));

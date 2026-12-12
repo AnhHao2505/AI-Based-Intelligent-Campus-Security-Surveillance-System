@@ -117,6 +117,7 @@ class Settings(BaseSettings):
         default=["person", "animal"],
         validation_alias="YOLO_OPEN_VOCAB_CLASSES"
     )
+    # Mặc định khởi động trước khi nhận ngưỡng từ AI Profile.
     ANIMAL_DETECTION_CONFIDENCE: float = Field(default=0.25, validation_alias="ANIMAL_DETECTION_CONFIDENCE")
     DISGUISED_PERSON_DETECTION_ENABLED: bool = Field(default=True, validation_alias="DISGUISED_PERSON_DETECTION_ENABLED")
     DISGUISED_PERSON_MIN_BOX_HEIGHT: int = Field(default=120, validation_alias="DISGUISED_PERSON_MIN_BOX_HEIGHT")

@@ -77,6 +77,7 @@ public class AiProfileService {
 
     public static final String PARAM_FACE_MATCH_THRESHOLD = "face_match_threshold";
     public static final String PARAM_DETECTION_CONFIDENCE = "detection_confidence";
+    public static final String PARAM_ANIMAL_DETECTION_CONFIDENCE = "animal_detection_confidence";
     public static final String PARAM_FACE_CONFIDENCE = "face_confidence";
     public static final String PARAM_IDENTITY_GRACE_SECONDS = "identity_grace_seconds";
     public static final String PARAM_IDENTITY_HOLD_SECONDS = "identity_hold_seconds";
@@ -112,6 +113,7 @@ public class AiProfileService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put(PARAM_FACE_MATCH_THRESHOLD, 0.50);
         m.put(PARAM_DETECTION_CONFIDENCE, 0.35);
+        m.put(PARAM_ANIMAL_DETECTION_CONFIDENCE, 0.25);
         m.put(PARAM_FACE_CONFIDENCE, 0.45);
         m.put(PARAM_IDENTITY_GRACE_SECONDS, 1.5);
         m.put(PARAM_IDENTITY_HOLD_SECONDS, 1.0);
@@ -176,8 +178,8 @@ public class AiProfileService {
     }
 
     /**
-     * Phần AI Profile của payload campus/edge/config/system: 3 ngưỡng (đúng tên khoá cũ), 3 tham số chốt danh tính và
-     * ai_profile_version. SystemConfigService ghép phần này vào map chung.
+     * Phần AI Profile của payload campus/edge/config/system: tham số runtime và ai_profile_version.
+     * SystemConfigService ghép phần này vào map chung.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> getRuntimeConfigPart() {
@@ -415,7 +417,10 @@ public class AiProfileService {
                     + status + " (bị từ chối hoặc đã xoá) nên không khôi phục được; tạo version mới với model khác");
         }
 
-        return activate(active, target.getModel(), new LinkedHashMap<>(target.getParams()),
+        Map<String, Object> restoredParams = new LinkedHashMap<>(target.getParams());
+        // Version trước V184 chưa lưu ngưỡng này. Đưa mặc định vào version rollback mới để form và edge cùng thấy giá trị.
+        restoredParams.putIfAbsent(PARAM_ANIMAL_DETECTION_CONFIDENCE, FALLBACK_PARAMS.get(PARAM_ANIMAL_DETECTION_CONFIDENCE));
+        return activate(active, target.getModel(), restoredParams,
                 copyPolicies(target.getClassPolicies()), request.reason().trim(), targetVersionNo, actor,
                 AuditAction.ROLLBACK, specs);
     }
