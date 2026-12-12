@@ -86,7 +86,7 @@ export default function IncidentOnSiteDetails({ incident }) {
 					<h5>Cảnh báo người lạ liên quan</h5>
 					<ul className="incident-onsite-events">
 						{events.map((event) => {
-							const label = cameraNames[event.cameraId] || event.cameraId || "Camera không xác định";
+							const label = event.cameraCode || cameraNames[event.cameraId] || event.cameraId || "Camera không xác định";
 							const path = securityEvidenceObjectPath(event.snapshotKey);
 							return (
 								<li key={event.id || event.eventId}>

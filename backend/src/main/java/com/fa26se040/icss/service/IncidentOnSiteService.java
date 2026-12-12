@@ -6,6 +6,7 @@ import com.fa26se040.icss.dto.incident.IncidentOnSiteResponse;
 import com.fa26se040.icss.dto.incident.IncidentRelatedEventResponse;
 import com.fa26se040.icss.dto.incident.IncidentResolveRequest;
 import com.fa26se040.icss.entity.Camera;
+import com.fa26se040.icss.entity.IncidentRelatedEvent;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AreaLevel;
@@ -45,8 +46,11 @@ import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * G2: xác minh tại chỗ cho sự cố vật thể chuyển động bất thường và động vật xâm nhập.
@@ -380,9 +384,18 @@ public class IncidentOnSiteService {
     /** Danh sách sự kiện gắn vào sự cố cho DTO chi tiết, cũ trước. */
     @Transactional(readOnly = true)
     public List<IncidentRelatedEventResponse> relatedEvents(UUID incidentId) {
-        return relatedEventRepository.findByIncidentIdOrderByOccurredAtAsc(incidentId).stream()
+        List<IncidentRelatedEvent> events = relatedEventRepository.findByIncidentIdOrderByOccurredAtAsc(incidentId);
+        Set<UUID> cameraIds = events.stream()
+                .map(IncidentRelatedEvent::getCameraId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, String> cameraCodes = new HashMap<>();
+        if (!cameraIds.isEmpty()) {
+            cameraRepository.findAllById(cameraIds).forEach(camera -> cameraCodes.put(camera.getId(), camera.getCameraCode()));
+        }
+        return events.stream()
                 .map(e -> new IncidentRelatedEventResponse(e.getId(), e.getEventId(), e.getEventType(), e.getCameraId(),
-                        e.getOccurredAt(), e.getSnapshotKey()))
+                        e.getOccurredAt(), e.getSnapshotKey(), cameraCodes.get(e.getCameraId())))
                 .toList();
     }
 
