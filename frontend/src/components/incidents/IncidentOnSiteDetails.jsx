@@ -3,18 +3,12 @@ import { fetchAllSimpleCameras } from "../../services/cameraService";
 import { formatDateTime } from "../../utils/formatDateTime";
 import {
 	FALSE_ALARM_REASONS,
-	isObjectIncident,
+	ONSITE_MANUAL_REASON_LABELS,
+	isG2IncidentType,
 	securityEvidenceObjectPath,
 } from "../../utils/incidentOnSite";
 import EvidenceImage from "./EvidenceImage";
 import "./IncidentOnSiteDetails.css";
-
-const MANUAL_REASONS = {
-	BACKLIGHT: "Ngược sáng",
-	FACE_COVERED: "Che mặt",
-	TOO_FAR: "Quá xa",
-	OTHER: "Khác",
-};
 
 const CROSSCHECKS = {
 	PERSON_SEEN: "Thấy người",
@@ -59,7 +53,7 @@ export default function IncidentOnSiteDetails({ incident }) {
 		return () => { cancelled = true; };
 	}, [hasRelatedCameras]);
 
-	if (!isObjectIncident(incident) && !incident.requiresOnSite && !incident.onSiteAt && !events.length) return null;
+	if (!isG2IncidentType(incident.eventType) && !incident.requiresOnSite && !incident.onSiteAt && !events.length) return null;
 	const manual = incident.onSiteMethod === "MANUAL";
 	const manualPath = securityEvidenceObjectPath(incident.onSiteManualImageKey);
 	const falseAlarm = FALSE_ALARM_REASONS.find(({ value }) => value === incident.falseAlarmReason);
@@ -75,7 +69,7 @@ export default function IncidentOnSiteDetails({ incident }) {
 						<div><dt>Cách xác nhận</dt><dd>{manual ? "Thủ công" : incident.onSiteMethod === "CAMERA" ? "Camera" : "—"}</dd></div>
 						{manual && (
 							<>
-								<div><dt>Lý do</dt><dd>{MANUAL_REASONS[incident.onSiteManualReason] || "—"}</dd></div>
+								<div><dt>Lý do</dt><dd>{ONSITE_MANUAL_REASON_LABELS[incident.onSiteManualReason] || "—"}</dd></div>
 								<div><dt>Đối chiếu</dt><dd aria-live="polite">{CROSSCHECKS[incident.onSiteCrosscheck] || "Đang chờ"}</dd></div>
 							</>
 						)}

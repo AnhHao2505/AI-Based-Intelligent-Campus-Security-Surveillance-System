@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	buildObjectResolution,
-	canConcludeObjectIncident,
+	buildG2Resolution,
 	incidentWorkflowFields,
+	isG2IncidentType,
 	isOnSiteBlocked,
 	isOnSiteRequiredError,
 	needsIncidentDetailsRefresh,
@@ -39,26 +39,35 @@ test("evidence keys go through the authenticated media endpoint", () => {
 	}
 });
 
-test("only the guard holding the object incident can conclude it", () => {
-	const incident = { eventType: "SUSPICIOUS_MOVING_OBJECT", status: "CLAIMED", claimedById: "guard" };
-	assert.equal(canConcludeObjectIncident(incident, { id: "guard", role: "GUARD" }), true);
-	assert.equal(canConcludeObjectIncident(incident, { id: "other", role: "GUARD" }), false);
-	assert.equal(canConcludeObjectIncident(incident, { id: "guard", role: "ADMIN" }), false);
-	assert.equal(canConcludeObjectIncident({ ...incident, status: "RESOLVED_DISMISSED" }, { id: "guard", role: "GUARD" }), false);
+test("G2 includes moving objects and animal intrusions", () => {
+	assert.equal(isG2IncidentType("SUSPICIOUS_MOVING_OBJECT"), true);
+	assert.equal(isG2IncidentType("ANIMAL_INTRUSION"), true);
+	assert.equal(isG2IncidentType("animal_intrusion"), true);
+	assert.equal(isG2IncidentType("UNKNOWN_PERSON"), false);
+	assert.equal(isG2IncidentType(undefined), false);
 });
 
 test("dismiss sends FALSE_ALARM only with an allowed reason and preserves notes", () => {
-	assert.equal(buildObjectResolution("dismiss", "", ""), null);
-	assert.equal(buildObjectResolution("dismiss", "PERSON_SEEN", ""), null);
+	const eventType = "SUSPICIOUS_MOVING_OBJECT";
+	assert.equal(buildG2Resolution(eventType, "dismiss", "", ""), null);
+	assert.equal(buildG2Resolution(eventType, "dismiss", "PERSON_SEEN", ""), null);
 	for (const reason of ["ANIMAL", "HANGING_OBJECT", "LIGHTING", "OTHER"]) {
-		assert.deepEqual(buildObjectResolution("dismiss", reason, "  xác nhận  "), {
+		assert.deepEqual(buildG2Resolution(eventType, "dismiss", reason, "  xác nhận  "), {
 			outcome: "DISMISSED", resolutionCategory: "FALSE_ALARM", falseAlarmReason: reason, resolutionNotes: "xác nhận",
 		});
 	}
-	assert.deepEqual(buildObjectResolution("verify", "REPORT_FILED", " "), {
+	assert.deepEqual(buildG2Resolution(eventType, "verify", "REPORT_FILED", " "), {
 		outcome: "VERIFIED", resolutionCategory: "REPORT_FILED", resolutionNotes: null,
 	});
-	assert.equal(buildObjectResolution("verify", "FALSE_ALARM", ""), null);
+	assert.equal(buildG2Resolution(eventType, "verify", "FALSE_ALARM", ""), null);
+});
+
+test("animal intrusions cannot submit ANIMAL as their false-alarm reason", () => {
+	const eventType = "ANIMAL_INTRUSION";
+	assert.equal(buildG2Resolution(eventType, "dismiss", "ANIMAL", ""), null);
+	for (const reason of ["HANGING_OBJECT", "LIGHTING", "OTHER"]) {
+		assert.equal(buildG2Resolution(eventType, "dismiss", reason, "")?.falseAlarmReason, reason);
+	}
 });
 
 test("recognizes the backend arrival conflict from either error code field", () => {

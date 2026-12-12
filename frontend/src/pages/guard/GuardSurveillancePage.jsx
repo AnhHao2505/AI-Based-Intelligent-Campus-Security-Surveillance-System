@@ -39,9 +39,9 @@ import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
 import WebRtcPlayer from "../../components/video/WebRtcPlayer";
 import EvidenceImage from "../../components/incidents/EvidenceImage";
-import { IncidentReleaseDialog, IncidentResolutionActions, IncidentResolutionDialog } from "../../components/incidents/IncidentResolutionActions";
+import { IncidentOnSiteDialog, IncidentReleaseDialog, IncidentResolutionActions, IncidentResolutionDialog } from "../../components/incidents/IncidentResolutionActions";
 import IncidentOnSiteDetails, { IncidentOnSiteBanner } from "../../components/incidents/IncidentOnSiteDetails";
-import { INCIDENT_UPDATES_TOPIC, incidentWorkflowFields, isObjectIncident, needsIncidentDetailsRefresh } from "../../utils/incidentOnSite";
+import { INCIDENT_UPDATES_TOPIC, incidentWorkflowFields, isG2IncidentType, needsIncidentDetailsRefresh } from "../../utils/incidentOnSite";
 import SuspicionPanel from "../../components/suspicions/SuspicionPanel";
 import usePendingSuspicions from "../../hooks/usePendingSuspicions";
 import { formatEvidenceImageUrl } from "../../utils/evidenceHelpers";
@@ -1374,13 +1374,19 @@ export function SecuritySurveillancePage() {
 
 	// Nạp danh sách sự cố chưa xử lý từ Backend REST API: khi tải trang và khi STOMP kết nối lại.
 	// silent: không bật trạng thái loading toàn trang, gộp vào danh sách đang có thay vì thay thế.
-	const reloadActiveIncidents = async ({ silent = false } = {}) => {
+	const reloadActiveIncidents = async ({ silent = false, conflictedIncidentId } = {}) => {
 		if (!silent) {
 			setIncidentsLoading(true);
 		}
 		try {
 			const active = await getActiveIncidents();
 			setIncidentsError(null);
+			if (conflictedIncidentId && Array.isArray(active) && !active.some((incident) => incident.id === conflictedIncidentId)) {
+				// The active endpoint omits resolved incidents. Drop only the pending copy that failed to confirm.
+				const isStale = (alert) => alert?.id === conflictedIncidentId && isAlertPending(alert.status);
+				setActiveAlerts((alerts) => alerts.filter((alert) => !isStale(alert)));
+				setEvidenceModalAlert((alert) => isStale(alert) ? null : alert);
+			}
 			if (Array.isArray(active) && active.length > 0) {
 				const ackSet = readSocStoredSet(SOC_ACK_STORAGE_KEY, guardUserId);
 				const clearedSet = readSocStoredSet(
@@ -2672,7 +2678,7 @@ export function SecuritySurveillancePage() {
 															);
 														})()}
 
-														{isObjectIncident(alert) && (
+														{isG2IncidentType(alert.eventType) && (
 															<button
 																type="button"
 																className="btn-soc-jump-cam"
@@ -3145,6 +3151,19 @@ export function SecuritySurveillancePage() {
 				</div>
 			)}
 
+			{evidenceModalAlert && resolutionMode === "onSite" && (
+				<IncidentOnSiteDialog
+					key={evidenceModalAlert.id}
+					incident={evidenceModalAlert}
+					user={user}
+					onClose={() => setResolutionMode(null)}
+					onChange={patchIncidentWorkflow}
+					onConflict={(id, message) => {
+						triggerNotification(message);
+						return reloadActiveIncidentsRef.current?.({ silent: true, conflictedIncidentId: id });
+					}}
+				/>
+			)}
 			{evidenceModalAlert && resolutionMode === "release" && (
 				<IncidentReleaseDialog
 					key={evidenceModalAlert.id}

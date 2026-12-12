@@ -20,7 +20,7 @@ import { useStompSubscription } from "../../hooks/useStompSubscription";
 import {
 	INCIDENT_UPDATES_TOPIC,
 	incidentWorkflowFields,
-	isObjectIncident,
+	isG2IncidentType,
 	needsIncidentDetailsRefresh,
 } from "../../utils/incidentOnSite";
 
@@ -231,10 +231,8 @@ export default function IncidentHistoryPage({
 			render: (v, record) => {
 				const placeholder = placeholderUserCodeLabel(v);
 				if (!v || placeholder) {
-					const isObjectIncident =
-						String(record.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
 					const fallbackText =
-						record.subjectFullName || placeholder || (isObjectIncident ? null : "Người lạ");
+						record.subjectFullName || placeholder || (isG2IncidentType(record.eventType) ? null : "Người lạ");
 					if (!fallbackText) {
 						return <span className="ahp-muted">—</span>;
 					}
@@ -326,7 +324,7 @@ export default function IncidentHistoryPage({
 			render: (_, record) => {
 				const hasImage = Boolean(record.imageUrl || record.evidenceImageUrl);
 				const canOpenVideo = canViewVideo && Boolean(record.cameraCode);
-				if (!hasImage && !canOpenVideo && isObjectIncident(record)) {
+				if (!hasImage && !canOpenVideo && isG2IncidentType(record.eventType)) {
 					return (
 						<Button variant="outline" size="sm" onClick={() => setEvidenceModal({ incident: record, tab: "image" })}>
 							Chi tiết

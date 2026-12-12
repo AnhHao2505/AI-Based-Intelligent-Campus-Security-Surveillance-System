@@ -34,6 +34,7 @@ import {
 } from "../../utils/accessHistoryHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { aiProfileVersionPath, describeIncidentAiProfile } from "../../utils/aiProfileHelpers";
+import { isG2IncidentType } from "../../utils/incidentOnSite";
 import "./IncidentEvidenceModal.css";
 
 const STATUS_BADGE_META = {
@@ -234,11 +235,9 @@ export default function IncidentEvidenceModal({
 		incident.building ||
 		"—";
 	const placeholderSubject = placeholderUserCodeLabel(incident.subjectUserCode);
-	const isObjectIncident =
-		String(incident.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
 	const subjectDisplay =
 		!incident.subjectUserCode || placeholderSubject
-			? incident.subjectFullName || placeholderSubject || (isObjectIncident ? "—" : "Người lạ")
+			? incident.subjectFullName || placeholderSubject || (isG2IncidentType(incident.eventType) ? "—" : "Người lạ")
 			: incident.subjectFullName
 				? `${incident.subjectUserCode} — ${incident.subjectFullName}`
 				: incident.subjectUserCode;

@@ -1,5 +1,7 @@
 export const INCIDENT_UPDATES_TOPIC = "/topic/incidents/updates";
 
+const G2_INCIDENT_TYPES = new Set(["SUSPICIOUS_MOVING_OBJECT", "ANIMAL_INTRUSION"]);
+
 export const FALSE_ALARM_REASONS = [
 	{ value: "ANIMAL", label: "Con vật" },
 	{ value: "HANGING_OBJECT", label: "Rèm–vật treo" },
@@ -7,8 +9,15 @@ export const FALSE_ALARM_REASONS = [
 	{ value: "OTHER", label: "Khác" },
 ];
 
-export function isObjectIncident(incident) {
-	return incident?.eventType === "SUSPICIOUS_MOVING_OBJECT";
+export const ONSITE_MANUAL_REASON_LABELS = {
+	BACKLIGHT: "Ngược sáng",
+	FACE_COVERED: "Che mặt",
+	TOO_FAR: "Quá xa",
+	OTHER: "Khác",
+};
+
+export function isG2IncidentType(eventType) {
+	return typeof eventType === "string" && G2_INCIDENT_TYPES.has(eventType.toUpperCase());
 }
 
 export function isOnSiteBlocked(incident) {
@@ -59,18 +68,20 @@ export function isOnSiteRequiredError(error) {
 	);
 }
 
-export function canReleaseIncident(incident, user) {
-	return incident?.status === "CLAIMED"
+export function isGuardHoldingG2Incident(incident, user) {
+	return isG2IncidentType(incident?.eventType) && incident.status === "CLAIMED"
 		&& user?.role === "GUARD" && Boolean(user.id) && incident.claimedById === user.id;
 }
 
-export function canConcludeObjectIncident(incident, user) {
-	return isObjectIncident(incident) && canReleaseIncident(incident, user);
+export function falseAlarmReasonsForIncident(eventType) {
+	return eventType?.toUpperCase() === "ANIMAL_INTRUSION"
+		? FALSE_ALARM_REASONS.filter(({ value }) => value !== "ANIMAL")
+		: FALSE_ALARM_REASONS;
 }
 
-export function buildObjectResolution(mode, selection, notes) {
+export function buildG2Resolution(eventType, mode, selection, notes) {
 	const resolutionNotes = notes.trim() || null;
-	if (mode === "dismiss" && FALSE_ALARM_REASONS.some(({ value }) => value === selection)) {
+	if (mode === "dismiss" && falseAlarmReasonsForIncident(eventType).some(({ value }) => value === selection)) {
 		return { outcome: "DISMISSED", resolutionCategory: "FALSE_ALARM", falseAlarmReason: selection, resolutionNotes };
 	}
 	if (mode === "verify" && VERIFIED_RESOLUTION_CATEGORIES.some(({ value }) => value === selection)) {

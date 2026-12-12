@@ -221,12 +221,12 @@ function IncidentOnSiteStatsPanel() {
 						<h3 className="dash-subblock-title">Tỉ lệ báo nhầm theo lý do</h3>
 						<p className="dash-onsite-summary">
 							{percentFormat.format(stats?.falseAlarmRate ?? 0)} báo nhầm
-							{" · "}{numberFormat.format(stats?.falseAlarms ?? 0)}/{numberFormat.format(stats?.resolvedIncidents ?? 0)} sự cố vật thể đã kết luận
+							{" · "}{numberFormat.format(stats?.falseAlarms ?? 0)}/{numberFormat.format(stats?.resolvedIncidents ?? 0)} sự cố đã kết luận
 						</p>
 						{reasons.length === 0 ? (
 							<p className="dash-card__subtitle">Không có báo nhầm trong khoảng ngày này.</p>
 						) : (
-							<ul className="area-type-bars" aria-label="Tỉ lệ từng lý do trên tổng số sự cố vật thể đã kết luận">
+							<ul className="area-type-bars" aria-label="Tỉ lệ từng lý do trên tổng số sự cố đã kết luận">
 								{reasons.map(({ reason, count, rateOfResolved }) => (
 									<li key={reason ?? ""}>
 										<div className="area-type-bar__meta">

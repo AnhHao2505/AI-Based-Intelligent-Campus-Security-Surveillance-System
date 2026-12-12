@@ -1,29 +1,32 @@
 import { useId, useState } from "react";
 import { incidentApi } from "../../api/incidentApi";
 import Button from "../ui/Button";
+import Input from "../ui/Input";
 import Select from "../ui/Select";
 import Modal from "../ui/Modal";
 import {
-	FALSE_ALARM_REASONS,
+	ONSITE_MANUAL_REASON_LABELS,
 	ONSITE_REQUIRED_MESSAGE,
 	VERIFIED_RESOLUTION_CATEGORIES,
-	buildObjectResolution,
-	canConcludeObjectIncident,
-	canReleaseIncident,
-	isObjectIncident,
+	buildG2Resolution,
+	falseAlarmReasonsForIncident,
+	isG2IncidentType,
+	isGuardHoldingG2Incident,
 	isOnSiteBlocked,
 	isOnSiteRequiredError,
 } from "../../utils/incidentOnSite";
 import "./IncidentResolutionActions.css";
 
+const MANUAL_REASON_OPTIONS = Object.entries(ONSITE_MANUAL_REASON_LABELS)
+	.map(([value, label]) => ({ value, label }));
+
 export function IncidentResolutionActions({ incident, user, onChange, onOpenResolution }) {
 	const [claiming, setClaiming] = useState(false);
 	const [error, setError] = useState("");
-	const showClaim = isObjectIncident(incident) && incident.status === "NEW" && user?.role === "GUARD";
-	const showRelease = canReleaseIncident(incident, user);
-	const showConclusion = canConcludeObjectIncident(incident, user);
+	const showClaim = isG2IncidentType(incident.eventType) && incident.status === "NEW" && user?.role === "GUARD";
+	const isHolding = isGuardHoldingG2Incident(incident, user);
 	const blocked = isOnSiteBlocked(incident);
-	if (!showClaim && !showRelease && !error) return null;
+	if (!showClaim && !isHolding && !error) return null;
 
 	const claim = async () => {
 		setClaiming(true);
@@ -47,9 +50,10 @@ export function IncidentResolutionActions({ incident, user, onChange, onOpenReso
 		<div className="incident-resolution-actions">
 			<div className="incident-resolution-buttons">
 				{showClaim && <Button size="sm" loading={claiming} onClick={claim}>Tiếp nhận</Button>}
-				{showRelease && <Button size="sm" variant="outline" onClick={() => onOpenResolution("release")}>Trả lại sự cố</Button>}
-				{showConclusion && (
+				{isHolding && (
 					<>
+						{!incident.onSiteAt && <Button size="sm" variant="outline" onClick={() => onOpenResolution("onSite")}>Xác nhận đến nơi</Button>}
+						<Button size="sm" variant="outline" onClick={() => onOpenResolution("release")}>Trả lại sự cố</Button>
 						<Button size="sm" variant="outline" disabled={blocked} onClick={() => onOpenResolution("dismiss")}>Bỏ qua</Button>
 						<Button size="sm" disabled={blocked} onClick={() => onOpenResolution("verify")}>Kết luận</Button>
 					</>
@@ -60,10 +64,111 @@ export function IncidentResolutionActions({ incident, user, onChange, onOpenReso
 	);
 }
 
+export async function submitOnSiteConfirmation({ incident, image, reason, onChange, onConflict, onClose }) {
+	if (image?.type !== "image/jpeg") {
+		return { fields: { image: "Vui lòng chọn ảnh định dạng JPEG." } };
+	}
+
+	let arrival;
+	try {
+		arrival = await incidentApi.confirmOnSite(incident.id, image, reason);
+	} catch (err) {
+		const message = err?.message || "Không thể xác nhận đến nơi.";
+		if (err?.status === 403 || err?.status === 409) {
+			await onConflict(incident.id, message);
+			onClose();
+			return null;
+		}
+		return { message, fields: err?.data?.data };
+	}
+
+	const { onSiteCrosscheck, ...confirmed } = arrival;
+	// A completed crosscheck may arrive over WebSocket before this response.
+	onChange(incident.id, {
+		...confirmed,
+		...(incident.claimedByName && { onSiteByName: incident.claimedByName }),
+		...(onSiteCrosscheck && { onSiteCrosscheck }),
+	}, incident);
+	onClose();
+	return null;
+}
+
+export function IncidentOnSiteDialog({ incident, user, onClose, onChange, onConflict }) {
+	const formId = useId();
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState(null);
+	const canConfirm = isGuardHoldingG2Incident(incident, user) && !incident.onSiteAt;
+
+	const submit = async (event) => {
+		event.preventDefault();
+		if (saving || !canConfirm) return;
+		const fields = new FormData(event.currentTarget);
+		setSaving(true);
+		setError(null);
+		try {
+			setError(await submitOnSiteConfirmation({
+				incident,
+				image: fields.get("image"),
+				reason: fields.get("reason"),
+				onChange,
+				onConflict,
+				onClose,
+			}));
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	return (
+		<div className="soc-incident-resolution-popup">
+			<Modal
+				isOpen
+				onClose={() => { if (!saving) onClose(); }}
+				title="Xác nhận đến nơi"
+				size="sm"
+				initialFocus="field"
+				footer={(
+					<>
+						<Button variant="secondary" disabled={saving} onClick={onClose}>Hủy</Button>
+						<Button type="submit" form={formId} loading={saving} disabled={!canConfirm}>Xác nhận</Button>
+					</>
+				)}
+			>
+				<form id={formId} className="incident-resolution-form" onSubmit={submit} onChange={() => setError(null)}>
+					<Select
+						name="reason"
+						label="Lý do camera không nhận ra"
+						options={MANUAL_REASON_OPTIONS}
+						placeholder="Chọn lý do"
+						defaultValue=""
+						error={error?.fields?.reason}
+						disabled={saving || !canConfirm}
+						required
+					/>
+					<Input
+						name="image"
+						type="file"
+						label="Ảnh tại hiện trường (JPEG)"
+						accept="image/jpeg,.jpg,.jpeg"
+						capture="environment"
+						error={error?.fields?.image}
+						disabled={saving || !canConfirm}
+						required
+					/>
+					{!canConfirm && <p role="status">Sự cố hiện không thể xác nhận đến nơi.</p>}
+					{error && !error.fields?.image && !error.fields?.reason && (
+						<p className="incident-resolution-error" role="alert">{error.message}</p>
+					)}
+				</form>
+			</Modal>
+		</div>
+	);
+}
+
 export function IncidentReleaseDialog({ incident, user, onClose, onReleased }) {
 	const [releasing, setReleasing] = useState(false);
 	const [error, setError] = useState("");
-	const canRelease = canReleaseIncident(incident, user);
+	const canRelease = isGuardHoldingG2Incident(incident, user);
 
 	const release = async () => {
 		if (releasing || !canRelease) return;
@@ -121,8 +226,8 @@ export function IncidentResolutionDialog({ incident, user, mode, onClose, onChan
 	const [error, setError] = useState(null);
 	const dismissing = mode === "dismiss";
 	const blocked = isOnSiteBlocked(incident);
-	const canSubmit = canConcludeObjectIncident(incident, user) && !blocked;
-	const payload = buildObjectResolution(mode, selection, notes);
+	const canSubmit = isGuardHoldingG2Incident(incident, user) && !blocked;
+	const payload = buildG2Resolution(incident.eventType, mode, selection, notes);
 
 	const submit = async (event) => {
 		event.preventDefault();
@@ -170,11 +275,11 @@ export function IncidentResolutionDialog({ incident, user, mode, onClose, onChan
 			>
 				<form id={formId} className="incident-resolution-form" onSubmit={submit}>
 					{dismissing && (
-						<p>Bạn có chắc đây là báo động giả? Vui lòng xem lại vật thể bất thường này nếu cần. Nếu chắc chắn, nhấn Bỏ qua.</p>
+						<p>Bạn có chắc đây là báo động giả? Hãy kiểm tra lại sự cố trước khi xác nhận bỏ qua.</p>
 					)}
 					<Select
 						label={dismissing ? "Lý do báo động giả" : "Biện pháp xử lý"}
-						options={dismissing ? FALSE_ALARM_REASONS : VERIFIED_RESOLUTION_CATEGORIES}
+						options={dismissing ? falseAlarmReasonsForIncident(incident.eventType) : VERIFIED_RESOLUTION_CATEGORIES}
 						placeholder={dismissing ? "Chọn lý do" : "Chọn biện pháp"}
 						value={selection}
 						onChange={(event) => { setSelection(event.target.value); setError(null); }}
