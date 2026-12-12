@@ -156,12 +156,11 @@ describe("AI Profile: map mã lỗi backend ra thông điệp", () => {
 });
 
 describe("AI Profile: trạng thái áp dụng trên camera", () => {
-	const activatedAt = "2026-12-10T01:00:00.000Z";
-	const ctx = { activeVersionNo: 7, activatedAt, now: new Date("2026-12-10T01:00:12.400Z").getTime() };
+	const ctx = { activeVersionNo: 7, applyTimeoutSeconds: 180 };
 
 	it("đủ 5 trạng thái: nhãn và tông màu", () => {
 		assert.deepEqual(runtimeStatusView({ status: "APPLIED", runningProfileVersion: 7 }, ctx), { tone: "success", label: "v7", detail: null });
-		assert.deepEqual(runtimeStatusView({ status: "PENDING" }, ctx), { tone: "warning", label: "Đang chờ v7 (12 s)", detail: null });
+		assert.deepEqual(runtimeStatusView({ status: "PENDING" }, ctx), { tone: "warning", label: "Đang chờ v7 (tối đa 180 s)", detail: null });
 		assert.deepEqual(runtimeStatusView({ status: "WAITING_CAMERA" }, ctx), { tone: "neutral", label: "Chờ camera trực tuyến", detail: null });
 		assert.deepEqual(runtimeStatusView({ status: "UNKNOWN_VERSION" }, ctx), { tone: "neutral", label: "Edge chưa báo version", detail: null });
 		assert.deepEqual(runtimeStatusView({ status: "FAILED", reason: "model không nạp được" }, ctx), { tone: "danger", label: "Lỗi áp dụng", detail: "model không nạp được" });
@@ -202,6 +201,6 @@ describe("AI Profile: lịch sử, quyền, chi tiết sự cố", () => {
 		assert.deepEqual(describeIncidentAiProfile(null), { text: "Không rõ", versionNo: null });
 		assert.deepEqual(describeIncidentAiProfile(undefined), { text: "Không rõ", versionNo: null });
 		assert.deepEqual(describeIncidentAiProfile(7), { text: "v7", versionNo: 7 });
-		assert.equal(aiProfileVersionPath(7), "/admin/system-configurations?aiProfileVersion=7");
+		assert.equal(aiProfileVersionPath(7), "/admin/system-configurations?tab=ai-models&aiProfileVersion=7");
 	});
 });

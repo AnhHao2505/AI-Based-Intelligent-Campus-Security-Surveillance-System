@@ -26,7 +26,7 @@ def test_ai_half_setting_default_and_yolo_parameter():
     # 1. Trường hợp mặc định AI_HALF=False
     with patch("src.core.human_detector.YOLO") as mock_yolo_cls, \
          patch("torch.cuda.is_available", return_value=True):
-        mock_model = MagicMock()
+        mock_model = MagicMock(names={0: "person"})
         mock_yolo_cls.return_value = mock_model
 
         detector = HumanDetector(model_path="dummy.pt", device=0)
@@ -47,7 +47,7 @@ def test_ai_half_setting_default_and_yolo_parameter():
     with patch("src.core.human_detector.YOLO") as mock_yolo_cls, \
          patch.object(settings, "AI_HALF", True), \
          patch("torch.cuda.is_available", return_value=True):
-        mock_model = MagicMock()
+        mock_model = MagicMock(names={0: "person"})
         mock_yolo_cls.return_value = mock_model
 
         detector_gpu = HumanDetector(model_path="dummy.pt", device=0)
@@ -62,7 +62,7 @@ def test_ai_half_setting_default_and_yolo_parameter():
     with patch("src.core.human_detector.YOLO") as mock_yolo_cls, \
          patch.object(settings, "AI_HALF", True), \
          patch("torch.cuda.is_available", return_value=False):
-        mock_model = MagicMock()
+        mock_model = MagicMock(names={0: "person"})
         mock_yolo_cls.return_value = mock_model
 
         detector_cpu = HumanDetector(model_path="dummy.pt", device="cpu")

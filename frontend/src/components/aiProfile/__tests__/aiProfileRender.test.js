@@ -140,7 +140,7 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 const RUNTIME = {
 	activeVersionNo: 7,
 	activatedAt: "2026-12-10T01:00:00.000Z",
-	applyTimeoutSeconds: 60,
+	applyTimeoutSeconds: 180,
 	cameras: [
 		{ cameraId: "c1", cameraCode: "CAM-001", status: "APPLIED", runningProfileVersion: 7, reportedAt: "2026-12-10T01:00:05.000Z", reason: null },
 		{ cameraId: "c2", cameraCode: "CAM-002", status: "PENDING", runningProfileVersion: 6, reportedAt: null, reason: null },
@@ -151,13 +151,11 @@ const RUNTIME = {
 };
 
 describe("Khối 2: trạng thái áp dụng", () => {
-	const now = new Date("2026-12-10T01:00:12.000Z").getTime();
-
 	it("bảng hiện đủ 5 trạng thái, cột mã camera / version / trạng thái / báo lúc / lỗi", () => {
-		const out = html(runtimePanel.AiProfileRuntimePanel, { runtime: RUNTIME, canManage: true, now, onRepublish() {} });
+		const out = html(runtimePanel.AiProfileRuntimePanel, { runtime: RUNTIME, canManage: true, onRepublish() {} });
 		for (const title of ["Mã camera", "Version đang chạy", "Trạng thái", "Báo lúc", "Lỗi"]) assert.match(out, new RegExp(`>${title}<`));
 		assert.match(out, /data-status="APPLIED"[^>]*>.*?<span class="ui-badge__label">v7</);
-		assert.match(out, /Đang chờ v7 \(12 s\)/);
+		assert.match(out, /Đang chờ v7 \(tối đa 180 s\)/);
 		assert.match(out, /Chờ camera trực tuyến/);
 		assert.match(out, /Edge chưa báo version/);
 		assert.match(out, /Lỗi áp dụng/);
@@ -168,9 +166,16 @@ describe("Khối 2: trạng thái áp dụng", () => {
 		assert.match(out, /ui-badge--neutral/);
 	});
 
+	it("hiển thị giới hạn chờ do backend trả về cho từng version", () => {
+		const out = html(runtimePanel.AiProfileRuntimePanel, {
+			runtime: { ...RUNTIME, applyTimeoutSeconds: 60 },
+		});
+		assert.match(out, /data-status="PENDING"[^>]*>.*?Đang chờ v7 \(tối đa 60 s\)/);
+	});
+
 	it("nút Gửi lại chỉ ADMIN thấy", () => {
-		assert.match(html(runtimePanel.AiProfileRuntimePanel, { runtime: RUNTIME, canManage: true, now }), />Gửi lại</);
-		assert.doesNotMatch(html(runtimePanel.AiProfileRuntimePanel, { runtime: RUNTIME, canManage: false, now }), />Gửi lại</);
+		assert.match(html(runtimePanel.AiProfileRuntimePanel, { runtime: RUNTIME, canManage: true }), />Gửi lại</);
+		assert.doesNotMatch(html(runtimePanel.AiProfileRuntimePanel, { runtime: RUNTIME, canManage: false }), />Gửi lại</);
 	});
 
 	it("banner x/y camera chưa áp dụng khi có FAILED; không có thì không hiện", () => {

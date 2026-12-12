@@ -400,6 +400,7 @@ async def startup_event():
             camera_code=default_cam_code,
             conf_threshold=settings.DEFAULT_DETECTION_CONFIDENCE
         )
+        default_pipeline._model_swap_immediate = True   # G4 PA3: chỉ phân tích ảnh lẻ (persist=False), thay model ngay
     except Exception as e:
         print(f"[!] Cảnh báo khi khởi tạo pipeline: {e}")
 
@@ -563,6 +564,10 @@ class AIRuntimeConfigRequest(BaseModel):
     unknown_marker_seconds: Optional[float] = None
     # G4: phiên bản AI Profile; Any để kiểu sai (chuỗi, bool) đi tới validate_system_config và thành apply_error như MQTT
     ai_profile_version: Optional[Any] = None
+    # G4 P2+P3: khối model (Backend gửi trong mọi lần cấu hình); Any để khối sai đi tới validate_system_config như MQTT
+    model: Optional[Any] = None
+    # G4 PA3: chờ khung trống người trước khi thay model (AI_MODEL_SWAP_MAX_WAIT_SECONDS)
+    model_swap_max_wait_seconds: Optional[float] = None
 
 @app.post("/api/v1/system-config/ai-runtime", dependencies=[Depends(require_service_key)])
 async def update_ai_runtime_config(req: AIRuntimeConfigRequest):
@@ -570,6 +575,7 @@ async def update_ai_runtime_config(req: AIRuntimeConfigRequest):
     # sai một khoá thì không áp khoá nào, cập nhật running_profile_version / apply_error. Khoảng min/max do Backend kiểm
     # khi admin lưu; ở đây chỉ chặn giá trị vô nghĩa.
     from .pipeline.runtime_config import apply_runtime_config, apply_system_config_atomic, current_runtime_config
+    from .pipeline import model_switcher
     payload = req.model_dump(exclude_none=True)
 
     def _apply() -> None:
@@ -579,8 +585,16 @@ async def update_ai_runtime_config(req: AIRuntimeConfigRequest):
         if "face_confidence" in values and face_detector is not None:
             face_detector.score_threshold = values["face_confidence"]
 
+    def _prepare_model(spec):
+        # G4 P3: như MQTT (EdgeMqttAgent._prepare_model_switch): nạp model mới cho mọi pipeline trước khi áp khoá nào
+        with active_workers_lock:
+            workers = list(active_workers.values())
+        pipelines = [default_pipeline] + [getattr(w, "pipeline", None) for w in workers]
+        return model_switcher.prepare(spec, [p for p in pipelines if p is not None])
+
     try:
-        check = apply_system_config_atomic(payload, _apply)
+        # Nạp model có thể mất vài giây: chạy ngoài event loop
+        check = await asyncio.to_thread(apply_system_config_atomic, payload, _apply, _prepare_model)
     finally:
         # Như MQTT: báo ngay version / apply_error trong heartbeat nếu đang chạy chế độ edge
         if edge_agent is not None and hasattr(edge_agent, "_publish_status_after_apply"):

@@ -59,7 +59,11 @@ class EdgeMqttAgent:
     - Nhận cấu hình Retained (Camera Streams, ROI Polygons, System Config) để tự khôi phục trạng thái khi khởi động.
     - Xử lý lệnh điều khiển (Incident Stop, On-Demand Cloud Stream Relay qua FFmpeg -c copy).
     - Xử lý các yêu cầu RPC đồng bộ (TEST_CONNECTION, CAPTURE_SNAPSHOT, EXTRACT_FACE_EMBEDDING) có correlationId.
+    - G4 P2: RPC VALIDATE_MODEL / CONVERT_MODEL (chạy lâu, executor riêng). RPC có target_edge_id khác edge này bị bỏ qua.
     """
+
+    # G4 P2: lệnh chạy lâu (tải file, docker, tiến trình con) không chiếm luồng của executor MQTT chung
+    MODEL_RPC_ACTIONS = ("VALIDATE_MODEL", "CONVERT_MODEL")
 
     TOPICS = [
         "campus/edge/config/cameras/+",
@@ -98,8 +102,17 @@ class EdgeMqttAgent:
         self._latest_roi: Dict[str, List[Any]] = {}
         self._latest_roi_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="edge-mqtt-rpc")
+        # G4 P2: một job model một lúc (convert dùng tới 2 CPU / 4 GB RAM trong container)
+        self._model_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="edge-model-job")
+        # G4 PA3: model mới chạy thật trên mọi camera (thay ở khung trống người) -> gửi heartbeat ngay
+        from ..pipeline import model_switcher
+        model_switcher.set_model_report_listener(self._publish_status_after_apply)
+        # G4 H3: worker mất kết nối (heartbeat báo connected=false) không giữ heartbeat ở SHA cũ
+        model_switcher.set_pipeline_offline_checker(self._pipeline_offline)
         # G4: executor có 4 luồng, hai bản cấu hình hệ thống tới sát nhau không được áp xen kẽ
         self._system_config_lock = threading.Lock()
+        # G4: dựng payload heartbeat và publish dưới cùng một lock -> payload cũ không bao giờ gửi sau payload mới
+        self._publish_lock = threading.RLock()
         # M4: Luồng heartbeat định kỳ
         self._heartbeat_stop = threading.Event()
         self._heartbeat_thread: Optional[threading.Thread] = None
@@ -127,6 +140,7 @@ class EdgeMqttAgent:
                 self._terminate_process(proc)
             self._relay_processes.clear()
         self._executor.shutdown(wait=False)
+        self._model_executor.shutdown(wait=False)
 
     @staticmethod
     def _is_worker_connected(worker: Any, now_ts: float) -> bool:
@@ -137,6 +151,16 @@ class EdgeMqttAgent:
         if isinstance(stream_flag, bool) and isinstance(last_ts, (int, float)):
             return bool(is_running and stream_flag and last_ts > 0.0 and (now_ts - float(last_ts)) <= 15.0)
         return is_running
+
+    def _pipeline_offline(self, pipeline: Any) -> bool:
+        """G4 H3: pipeline thuộc worker đang mất kết nối (cùng tiêu chí connected của heartbeat)."""
+        now_ts = time.time()
+        with self._lock:
+            workers = list(self.active_workers.values())
+        for worker in workers:
+            if getattr(worker, "pipeline", None) is pipeline:
+                return not self._is_worker_connected(worker, now_ts)
+        return False
 
     def collect_edge_status(self, status: str = "ONLINE") -> Dict[str, Any]:
         """Thu thập trạng thái sức khỏe và danh sách camera của thiết bị biên."""
@@ -166,10 +190,21 @@ class EdgeMqttAgent:
             "version": "1.0.0",
             "ai_profile_version": ai_profile.get_running_profile_version(),
             "apply_error": ai_profile.get_apply_error(),
-            "model": ai_profile.get_model_info(),
+            "model": self._model_info_for_heartbeat(),
         }
 
+    def _model_info_for_heartbeat(self) -> Dict[str, Any]:
+        """G4 PA3: camera còn chờ thay model có thể đã dừng -> không giữ heartbeat ở sha cũ."""
+        from ..pipeline import model_switcher
+        model_switcher.refresh_model_report()
+        return ai_profile.get_model_info()
+
     def publish_status(self, status: str = "ONLINE"):
+        """Heartbeat (định kỳ, đổi kết nối, sau khi áp cấu hình, khi model mới đã chạy thật) gửi tuần tự từng cái."""
+        with self._publish_lock:
+            self._publish_status_unlocked(status)
+
+    def _publish_status_unlocked(self, status: str = "ONLINE"):
         payload = self.collect_edge_status(status=status)
         edge_id = payload["edge_id"]
         topic = f"campus/edge/status/{edge_id}"
@@ -442,7 +477,9 @@ class EdgeMqttAgent:
             # Áp NGUYÊN KHỐI: kiểm hết mọi khoá trước, một khoá sai -> không áp khoá nào, giữ cấu hình + version cũ
             # Cùng hàm với đường HTTP (main.update_ai_runtime_config)
             try:
-                check = rc.apply_system_config_atomic(data, lambda: self._apply_system_config(data))
+                check = rc.apply_system_config_atomic(
+                    data, lambda: self._apply_system_config(data), model_prepare=self._prepare_model_switch
+                )
             finally:
                 self._publish_status_after_apply()
             if not check.ok:
@@ -450,6 +487,28 @@ class EdgeMqttAgent:
                     f"⚠️ [EdgeAgent] Cấu hình hệ thống AI qua MQTT bị từ chối ({ai_profile.get_apply_error()}); "
                     "giữ nguyên cấu hình cũ."
                 )
+
+    def _all_pipelines(self) -> List[Any]:
+        """Pipeline mặc định + pipeline của mọi worker (không trùng)."""
+        pipelines: List[Any] = []
+        default_pipe = self.default_pipeline_getter() if self.default_pipeline_getter else None
+        if default_pipe is not None:
+            # G4 PA3: pipeline mặc định chỉ phân tích ảnh lẻ (persist=False, không giữ track ID): thay model ngay,
+            # không vào tập chờ khung trống người của heartbeat
+            default_pipe._model_swap_immediate = True
+            pipelines.append(default_pipe)
+        with self._lock:
+            workers = list(self.active_workers.values())
+        for worker in workers:
+            pipe = getattr(worker, "pipeline", None)
+            if pipe is not None and all(pipe is not p for p in pipelines):
+                pipelines.append(pipe)
+        return pipelines
+
+    def _prepare_model_switch(self, spec: Dict[str, Any]):
+        """G4 P3: tải + nạp model mới cho mọi pipeline (luồng này, không phải luồng frame). Trả hàm commit hoặc None."""
+        from ..pipeline import model_switcher
+        return model_switcher.prepare(spec, self._all_pipelines())
 
     def _apply_system_config(self, data: Dict[str, Any]):
         ah_start = data.get("after_hour_start")
@@ -584,8 +643,24 @@ class EdgeMqttAgent:
         if not corr_id:
             return
 
+        # Model RPC yêu cầu đích trong payload; RPC cũ vẫn nhận đích cấp ngoài nếu có.
+        is_model_rpc = action in self.MODEL_RPC_ACTIONS
+        target_edge = None if is_model_rpc else req.get("target_edge_id")
+        if target_edge is None and isinstance(payload, dict):
+            target_edge = payload.get("target_edge_id")
+        if is_model_rpc and target_edge in (None, ""):
+            return
+        my_edge_id = settings.MQTT_CLIENT_ID
+        if target_edge not in (None, "") and str(target_edge) != str(my_edge_id):
+            logger.debug(f"[EdgeAgent] Bỏ qua RPC {action} ({corr_id}) gửi cho edge {target_edge}")
+            return
+
         reply_topic = f"campus/edge/rpc/reply/{corr_id}"
-        t0 = time.time()
+        t0 = time.monotonic() if is_model_rpc else time.time()
+
+        if is_model_rpc:
+            self._model_executor.submit(self._run_model_rpc, corr_id, action, payload, reply_topic, t0)
+            return
 
         try:
             if action == "TEST_CONNECTION":
@@ -610,6 +685,100 @@ class EdgeMqttAgent:
             }
 
         self.mqtt.publish_json(reply_topic, reply, qos=1, retain=False)
+
+    def _run_model_rpc(self, corr_id: str, action: str, payload: Dict[str, Any], reply_topic: str, t0: float):
+        try:
+            if action == "VALIDATE_MODEL":
+                reply = self._rpc_validate_model(corr_id, payload, t0)
+            else:
+                reply = self._rpc_convert_model(corr_id, payload, t0)
+        except Exception as e:
+            logger.error(f"❌ [EdgeAgent] RPC {action} ({corr_id}) lỗi: {e}", exc_info=True)
+            reply = self._model_rpc_error(corr_id, "ERR_EDGE_INTERNAL", str(e), t0)
+        self.mqtt.publish_json(reply_topic, reply, qos=1, retain=False)
+
+    @staticmethod
+    def _model_rpc_error(corr_id: str, code: str, message: str, t0: float) -> Dict[str, Any]:
+        return {
+            "correlationId": corr_id,
+            "success": False,
+            "errorCode": code,
+            "errorMessage": message,
+            "latencyMs": int((time.monotonic() - t0) * 1000),
+            "data": {"edge_id": settings.MQTT_CLIENT_ID},
+        }
+
+    @staticmethod
+    def _model_rpc_ok(corr_id: str, data: Dict[str, Any], t0: float) -> Dict[str, Any]:
+        return {
+            "correlationId": corr_id,
+            "success": True,
+            "latencyMs": int((time.monotonic() - t0) * 1000),
+            "data": {"edge_id": settings.MQTT_CLIENT_ID, **data},
+        }
+
+    @staticmethod
+    def _payload_timeout(payload: Dict[str, Any], default: float) -> float:
+        raw = payload.get("timeout_s")
+        try:
+            val = float(raw) if raw is not None and not isinstance(raw, bool) else float(default)
+        except (TypeError, ValueError):
+            val = float(default)
+        return val if val > 0 else float(default)
+
+    def _rpc_validate_model(self, corr_id: str, payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
+        """
+        G4 P2: payload {target_edge_id, model_id, sha256, object_key, format, required_task, required_class, timeout_s}.
+        Tải ONNX qua link mới, kiểm sha256, chạy thử trong tiến trình con. Kiểm lại model đang chạy cũng trả như thường.
+        Reply data: {edge_id, task, class_names, imgsz (số nguyên), infer_ms, ultralytics_version, sha256}.
+        """
+        from . import model_artifacts as ma
+        model_id = str(payload.get("model_id") or "").strip()
+        sha256 = str(payload.get("sha256") or "").strip().lower()
+        timeout_s = self._payload_timeout(payload, settings.MODEL_VALIDATE_TIMEOUT_SECONDS)
+        if not model_id:
+            return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, "Thiếu model_id", t0)
+        try:
+            remaining = ma.remaining_model_time(t0 + timeout_s, "bắt đầu kiểm tra model")
+            data = ma.validate_uploaded_model(model_id, sha256, remaining, payload.get("format"))
+        except ma.ModelJobError as err:
+            logger.warning(f"⚠️ [EdgeAgent] VALIDATE_MODEL {model_id} thất bại: {err.code} {err.message}")
+            return self._model_rpc_error(corr_id, err.code, err.message, t0)
+        required_class = payload.get("required_class")
+        if required_class and required_class not in data["class_names"]:
+            # Backend tự quyết REJECTED (BR-AIM-07); edge chỉ ghi log
+            logger.info(f"ℹ️ [EdgeAgent] VALIDATE_MODEL {model_id}: model không có lớp {required_class!r}")
+        logger.info(f"✅ [EdgeAgent] VALIDATE_MODEL {model_id} xong ({len(data['class_names'])} lớp, imgsz {data['imgsz']})")
+        return self._model_rpc_ok(corr_id, data, t0)
+
+    def _rpc_convert_model(self, corr_id: str, payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
+        """
+        G4 P2: payload {target_edge_id, model_id, sha256 (.pt), source_object_key, source_format, output_object_key,
+        timeout_s}. .pt -> .onnx trong Docker sandbox, PUT .onnx lên link Backend cấp (converted-upload-url).
+        Reply data: {edge_id, object_key, sha256, size_bytes} (sha256 / size của file .onnx).
+        """
+        from . import model_artifacts as ma
+        model_id = str(payload.get("model_id") or "").strip()
+        pt_sha256 = str(payload.get("sha256") or "").strip().lower() or None
+        # Hạn do ADMIN cấu hình (AI_MODEL_CONVERT_TIMEOUT_SECONDS) đi trong payload; env chỉ là dự phòng
+        timeout_s = self._payload_timeout(payload, settings.MODEL_CONVERT_TIMEOUT_SECONDS)
+        output_key = str(payload.get("output_object_key") or "").strip() or None
+        try:
+            imgsz = int(payload.get("imgsz") or 640)
+        except (TypeError, ValueError):
+            imgsz = 640
+        if not model_id:
+            return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, "Thiếu model_id", t0)
+        if pt_sha256 is not None and not ma.is_sha256_hex(pt_sha256):
+            return self._model_rpc_error(corr_id, ma.ERR_MODEL_BAD_REQUEST, f"sha256 không hợp lệ: {pt_sha256!r}", t0)
+        try:
+            remaining = ma.remaining_model_time(t0 + timeout_s, "bắt đầu chuyển model")
+            data = ma.convert_pt_model(model_id, pt_sha256, remaining, imgsz, corr_id, output_key)
+        except ma.ModelJobError as err:
+            logger.warning(f"⚠️ [EdgeAgent] CONVERT_MODEL {model_id} thất bại: {err.code} {err.message}")
+            return self._model_rpc_error(corr_id, err.code, err.message, t0)
+        logger.info(f"✅ [EdgeAgent] CONVERT_MODEL {model_id} OK -> {data['object_key']}")
+        return self._model_rpc_ok(corr_id, data, t0)
 
     def _rpc_test_connection(self, corr_id: str, camera_code: Optional[str], payload: Dict[str, Any], t0: float) -> Dict[str, Any]:
         rtsp_url = decrypt_mqtt_secret(str(payload.get("rtsp_url") or "").strip()).strip()
