@@ -16,6 +16,7 @@ import { Badge } from "../ui";
 import AccessResultBadge from "../accessHistory/AccessResultBadge";
 import WebRtcPlayer from "../video/WebRtcPlayer";
 import EvidenceImage from "./EvidenceImage";
+import IncidentOnSiteDetails from "./IncidentOnSiteDetails";
 import {
 	findMatchingRecording,
 	formatEvidenceImageUrl,
@@ -33,6 +34,7 @@ import {
 } from "../../utils/accessHistoryHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { aiProfileVersionPath, describeIncidentAiProfile } from "../../utils/aiProfileHelpers";
+import { isG2IncidentType } from "../../utils/incidentOnSite";
 import "./IncidentEvidenceModal.css";
 
 const STATUS_BADGE_META = {
@@ -56,28 +58,28 @@ export default function IncidentEvidenceModal({
 	const navigate = useNavigate();
 	const playerRef = useRef(null);
 
+	const { imageUrl, evidenceImageUrl } = incident ?? {};
 	const imageCandidates = useMemo(() => {
-		if (!incident) return [];
 		const list = [];
-		if (incident.imageUrl) {
+		if (imageUrl) {
 			list.push({
 				key: "ai",
 				label: "Ảnh phát hiện AI",
-				url: incident.imageUrl,
+				url: imageUrl,
 			});
 		}
 		if (
-			incident.evidenceImageUrl &&
-			incident.evidenceImageUrl !== incident.imageUrl
+			evidenceImageUrl &&
+			evidenceImageUrl !== imageUrl
 		) {
 			list.push({
 				key: "guard",
 				label: "Ảnh xác minh",
-				url: incident.evidenceImageUrl,
+				url: evidenceImageUrl,
 			});
 		}
 		return list;
-	}, [incident]);
+	}, [imageUrl, evidenceImageUrl]);
 
 	const hasImage = imageCandidates.length > 0;
 	const hasCameraVideo = canViewVideo && Boolean(incident?.cameraCode);
@@ -233,11 +235,9 @@ export default function IncidentEvidenceModal({
 		incident.building ||
 		"—";
 	const placeholderSubject = placeholderUserCodeLabel(incident.subjectUserCode);
-	const isObjectIncident =
-		String(incident.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
 	const subjectDisplay =
 		!incident.subjectUserCode || placeholderSubject
-			? incident.subjectFullName || placeholderSubject || (isObjectIncident ? "—" : "Người lạ")
+			? incident.subjectFullName || placeholderSubject || (isG2IncidentType(incident.eventType) ? "—" : "Người lạ")
 			: incident.subjectFullName
 				? `${incident.subjectUserCode} — ${incident.subjectFullName}`
 				: incident.subjectUserCode;
@@ -549,6 +549,7 @@ export default function IncidentEvidenceModal({
 								</div>
 							)}
 						</div>
+						<IncidentOnSiteDetails incident={incident} />
 					</div>
 
 					<div className="inc-evidence-modal-footer">
