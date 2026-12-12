@@ -262,7 +262,10 @@ public class RecordingRetentionService {
         }
     }
 
-    /** Object còn được giữ: dòng chưa DELETED, dòng của sự cố NEW / CLAIMED (kể cả đã DELETED), hoặc ảnh sự cố trỏ tới. */
+    /**
+     * Object còn được giữ: dòng chưa DELETED, dòng của sự cố NEW / CLAIMED (kể cả đã DELETED), ảnh sự cố trỏ tới, hoặc ảnh
+     * G2 (xác nhận đến nơi, sự kiện gắn sự cố).
+     */
     private boolean isReferenced(String bucket, String key) {
         Set<String> keys = new LinkedHashSet<>();
         keys.add(key);
@@ -275,7 +278,8 @@ public class RecordingRetentionService {
                 return true;
             }
         }
-        return bucket.equals(minioStorageService.getEvidenceBucket()) && recordingRepository.existsIncidentImageReference(key);
+        return bucket.equals(minioStorageService.getEvidenceBucket()) && (recordingRepository.existsIncidentImageReference(key)
+                || recordingRepository.existsOnSiteImageReference(key));
     }
 
     // ------------------------------------------------------------------ tiện ích

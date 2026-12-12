@@ -66,5 +66,9 @@ public enum AuditAction {
     DISMISS,
     // V182 (G4 P2+P3): model AI (REJECT / DELETE dùng lại hằng có sẵn)
     UPLOAD,
-    VALIDATE
+    VALIDATE,
+    // G2: bảo vệ xác nhận đã đến nơi xử lý sự cố (thủ công, kèm ảnh)
+    CONFIRM_ON_SITE,
+    // G2: camera nhận ra bảo vệ đang giữ sự cố đi vào khu (actor SYSTEM)
+    ON_SITE_ARRIVED_CAMERA
 }

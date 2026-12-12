@@ -70,7 +70,9 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "POST /api/users/staff-accounts",
             "POST /api/guest-visits/{visitId}/guests/{guestId}/photo",
             "POST /api/guest-visits",
-            "POST /api/guard-chat/messages/image"
+            "POST /api/guard-chat/messages/image",
+            // G2: bảo vệ xác nhận đến nơi kèm ảnh
+            "POST /api/incidents/{id}/on-site"
     );
 
     private static final Set<String> BE03_ENDPOINTS = Set.of("POST /api/cameras/recordings/stream-token");
@@ -142,8 +144,14 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
     /** G4 P2+P3: tải model lên là multipart -> ADMIN gửi JSON {} nhận 415. */
     private static final Set<String> AI_MODEL_MULTIPART_ENDPOINTS = Set.of("POST /api/ai-profile/models");
 
+    private static final Set<String> G2_ENDPOINTS = Set.of(
+            "POST /api/incidents/{id}/release",
+            "GET /api/dashboard/incident-onsite-stats"
+    );
+
     /** Không có body: vai trò hợp lệ với id ngẫu nhiên nhận 200 / 404. */
     private static final Set<String> NO_BODY_ENDPOINTS = Set.of(
+            "POST /api/incidents/{id}/release",
             "POST /api/ai-profile/republish",
             "POST /api/suspicions/{id}/escalate",
             "GET /api/ai-profile/models",
@@ -218,11 +226,29 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
                 .map(RoleRestrictedEndpointsAuthorizationTest::key)
                 .collect(Collectors.toSet());
         Set<String> expected = Stream.of(BE01_ENDPOINTS, BE02_MULTIPART_ENDPOINTS, BE03_ENDPOINTS, CAMERA_MUTATION_ENDPOINTS,
-                        INCIDENT_DEAD_LETTER_ENDPOINTS, AI_PROFILE_ENDPOINTS, SUSPICION_ENDPOINTS)
+                        INCIDENT_DEAD_LETTER_ENDPOINTS, AI_PROFILE_ENDPOINTS, SUSPICION_ENDPOINTS, G2_ENDPOINTS)
                 .flatMap(Set::stream).collect(Collectors.toSet());
         assertEquals(21, BE01_ENDPOINTS.size());
         assertEquals(expected, actual);
         assertEquals(RoleRestrictedEndpoints.RULES.size(), actual.size(), "Trùng dòng trong RoleRestrictedEndpoints");
+    }
+
+    @Test
+    void g2ReleaseAndDashboardAuthorizeRolesBeforeBindingInvalidArguments() throws Exception {
+        String release = "/api/incidents/not-a-uuid/release";
+        String stats = "/api/dashboard/incident-onsite-stats";
+        for (Role role : Arrays.stream(Role.values()).filter(role -> role != Role.GUARD).toList()) {
+            mockMvc.perform(MockMvcRequestBuilders.post(release).header("Authorization", bearer(role)))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(MockMvcRequestBuilders.post(release).header("Authorization", bearer(Role.GUARD)))
+                .andExpect(status().isBadRequest());
+
+        for (Role role : Role.values()) {
+            int expected = role == Role.ADMIN || role == Role.FACILITY_MANAGER ? 400 : 403;
+            mockMvc.perform(MockMvcRequestBuilders.get(stats).header("Authorization", bearer(role)))
+                    .andExpect(status().is(expected));
+        }
     }
 
     @ParameterizedTest(name = "{0} · {1} · body rỗng -> 403")

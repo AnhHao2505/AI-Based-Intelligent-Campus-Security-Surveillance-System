@@ -177,6 +177,8 @@ icss:
     # G4 P2+P3: model đang chờ edge chuyển đổi / kiểm tra quá AI_MODEL_CONVERT_TIMEOUT_SECONDS -> REJECTED
     # (kiểm lại model version ACTIVE đang dùng: chỉ ghi last_check FAILED)
     ai-model-rpc-timeout-cron: ${AI_MODEL_RPC_TIMEOUT_CRON:*/30 * * * * *}
+    # G2: đối chiếu camera cho xác nhận đến nơi thủ công khi cửa sổ ONSITE_CROSSCHECK_SECONDS đã qua (đọc DB)
+    onsite-crosscheck-cron: ${ONSITE_CROSSCHECK_CRON:*/15 * * * * *}
   internal:
     # Khoá dùng chung AI service ↔ backend (header X-Service-Key) cho check-entry và /api/internal/**.
     # Bắt buộc, tối thiểu 32 ký tự: thiếu thì backend không khởi động. Giá trị chỉ đặt trong .env, không commit.

@@ -39,6 +39,9 @@ public interface CameraAccessLogRepository extends JpaRepository<CameraAccessLog
 
     long countByCameraCodeAndLoggedAtBetween(String cameraCode, OffsetDateTime from, OffsetDateTime to);
 
+    /** G2: số lượt camera ghi nhận người (nhật ký ra vào) của các camera trong khoảng thời gian, dùng đối chiếu đến nơi. */
+    long countByCameraCodeInAndLoggedAtBetween(java.util.Collection<String> cameraCodes, OffsetDateTime from, OffsetDateTime to);
+
     long countByCameraCodeAndLoggedAtBetweenAndAccessResult(
             String cameraCode,
             OffsetDateTime from,

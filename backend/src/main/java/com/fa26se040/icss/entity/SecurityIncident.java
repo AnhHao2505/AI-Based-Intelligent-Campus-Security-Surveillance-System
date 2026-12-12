@@ -1,10 +1,14 @@
 package com.fa26se040.icss.entity;
 
+import com.fa26se040.icss.enums.FalseAlarmReason;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentResolutionCategory;
 import com.fa26se040.icss.enums.IncidentDispatchStage;
 import com.fa26se040.icss.enums.IncidentSeverity;
 import com.fa26se040.icss.enums.IncidentStatus;
+import com.fa26se040.icss.enums.OnSiteCrosscheck;
+import com.fa26se040.icss.enums.OnSiteManualReason;
+import com.fa26se040.icss.enums.OnSiteMethod;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -134,6 +138,39 @@ public class SecurityIncident {
     // V172 (G4 P1): version AI Profile edge báo kèm cảnh báo; null với sự cố cũ / edge chưa gửi
     @Column(name = "ai_profile_version")
     private Integer aiProfileVersion;
+
+    // G2: sự cố SUSPICIOUS_MOVING_OBJECT ở khu HIGHLY_CONFIDENTIAL phải ghi nhận đến nơi trước khi đóng
+    @Column(name = "requires_on_site", nullable = false)
+    @Builder.Default
+    private boolean requiresOnSite = false;
+
+    @Column(name = "on_site_at")
+    private OffsetDateTime onSiteAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "on_site_by")
+    private User onSiteBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "on_site_method", length = 10)
+    private OnSiteMethod onSiteMethod;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "on_site_manual_reason", length = 20)
+    private OnSiteManualReason onSiteManualReason;
+
+    // Object key trong bucket bằng chứng, không phải link
+    @Column(name = "on_site_manual_image_key", length = 512)
+    private String onSiteManualImageKey;
+
+    // NULL = chưa có kết quả đối chiếu
+    @Enumerated(EnumType.STRING)
+    @Column(name = "on_site_crosscheck", length = 20)
+    private OnSiteCrosscheck onSiteCrosscheck;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "false_alarm_reason", length = 20)
+    private FalseAlarmReason falseAlarmReason;
 
     @Version
     @Column(name = "version", nullable = false)

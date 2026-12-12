@@ -100,7 +100,11 @@ public final class RoleRestrictedEndpoints {
             rule(HttpMethod.POST, "/api/ai-profile/models", ADMIN),
             rule(HttpMethod.GET, "/api/ai-profile/models/{id}", ADMIN),
             rule(HttpMethod.DELETE, "/api/ai-profile/models/{id}", ADMIN),
-            rule(HttpMethod.POST, "/api/ai-profile/models/{id}/revalidate", ADMIN)
+            rule(HttpMethod.POST, "/api/ai-profile/models/{id}/revalidate", ADMIN),
+            // IncidentOnSiteController (G2, multipart)
+            rule(HttpMethod.POST, "/api/incidents/{id}/on-site", GUARD),
+            rule(HttpMethod.POST, "/api/incidents/{id}/release", GUARD),
+            rule(HttpMethod.GET, "/api/dashboard/incident-onsite-stats", FM, ADMIN)
     );
 
     private static Rule rule(HttpMethod method, String pattern, String... roles) {

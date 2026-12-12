@@ -92,6 +92,10 @@ public class AccessDecisionService {
     @Autowired(required = false)
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
+    /** G2: ghi nhận bảo vệ đến nơi qua camera. ObjectProvider: tránh vòng phụ thuộc bean, null khi test dựng tay. */
+    @Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<IncidentOnSiteService> incidentOnSiteServiceProvider;
+
     /** Lịch đang chờ / đang kích hoạt nền: nhiều lượt vào cùng lúc chỉ xếp một tác vụ. Chống trùng thật nằm ở DB (khoá khu). */
     private final java.util.Set<UUID> activationsInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -582,7 +586,29 @@ public class AccessDecisionService {
         if (eval.shouldRecordLog()) {
             recordAccessLogSafely(eval.response(), effectiveAt);
         }
+        recordIncidentArrivalIfAny(eval.response(), effectiveAt);
         return eval.response();
+    }
+
+    /**
+     * G2: chỉ khi đã quyết định cho vào với nguồn INCIDENT_RESPONSE -> ghi bảo vệ đã đến nơi cho sự cố vật thể đang giữ ở
+     * khu (IncidentOnSiteService, transaction riêng). Lỗi chỉ ghi log, không đổi quyết định vào khu.
+     */
+    private void recordIncidentArrivalIfAny(CheckCameraEntryResponse response, OffsetDateTime at) {
+        if (response == null || !response.isAllowed() || response.getSource() != AccessSource.INCIDENT_RESPONSE
+                || incidentOnSiteServiceProvider == null) {
+            return;
+        }
+        IncidentOnSiteService onSite = incidentOnSiteServiceProvider.getIfAvailable();
+        if (onSite == null) {
+            return;
+        }
+        try {
+            onSite.recordCameraArrival(response.getUserId(), response.getAreaId(), response.getCameraCode(), at);
+        } catch (Exception e) {
+            log.warn("[G2] Không ghi được bảo vệ đến nơi (camera {}, user {}): {}", response.getCameraCode(),
+                    response.getUserCode(), e.getMessage());
+        }
     }
 
     private CameraEntryEvaluation evaluateCameraEntryReadOnly(
