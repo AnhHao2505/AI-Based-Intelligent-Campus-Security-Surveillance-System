@@ -37,4 +37,29 @@ void main() {
       expect(_incident('SUSPICIOUS_MOTION').eventTypeDisplay, equals(_incident('SUSPICIOUS_MOVING_OBJECT').eventTypeDisplay));
     });
   });
+
+  group('ANIMAL_INTRUSION', () {
+    test('hiển thị nhãn tiếng Việt cùng web', () {
+      expect(
+        _incident('ANIMAL_INTRUSION').eventTypeDisplay,
+        'Động vật xâm nhập khu vực',
+      );
+    });
+
+    test('dùng severity từ backend và dự phòng MEDIUM khi thiếu', () {
+      for (final (severity, weight) in [
+        ('CRITICAL', 3),
+        ('HIGH', 2),
+        ('MEDIUM', 1),
+        (null, 1),
+      ]) {
+        final incident = IncidentModel.fromJson({
+          'eventType': 'ANIMAL_INTRUSION',
+          'severity': severity,
+        });
+        expect(incident.severityWeight, weight, reason: 'severity=$severity');
+        expect(incident.severityLevel, weight, reason: 'severity=$severity');
+      }
+    });
+  });
 }

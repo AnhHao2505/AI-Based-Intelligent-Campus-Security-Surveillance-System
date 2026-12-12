@@ -1,6 +1,11 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_client.dart';
 import '../models/incident_model.dart';
+import '../models/incident_on_site.dart';
 
 class IncidentService {
   final ApiClient _apiClient;
@@ -54,6 +59,30 @@ class IncidentService {
     await _apiClient.dio.post(ApiEndpoints.declineOffer(incidentId));
   }
 
+  Future<IncidentOnSiteResponse> confirmOnSite(
+    String incidentId, {
+    required Uint8List photo,
+    required String reason,
+  }) async {
+    final response = await _apiClient.dio.post(
+      ApiEndpoints.confirmIncidentOnSite(incidentId),
+      data: FormData.fromMap({
+        'image': MultipartFile.fromBytes(
+          photo,
+          filename: 'on-site.jpg',
+          contentType: DioMediaType('image', 'jpeg'),
+        ),
+        'reason': reason,
+      }),
+    );
+    return IncidentOnSiteResponse.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<IncidentModel> releaseIncident(String incidentId) async {
+    final response = await _apiClient.dio.post(ApiEndpoints.releaseIncident(incidentId));
+    return IncidentModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
   /// Báo cáo giải quyết sự cố (Resolve)
   Future<IncidentModel> resolveIncident(
     String incidentId, {
@@ -61,14 +90,18 @@ class IncidentService {
     required String resolutionCategory,
     String? resolutionNotes,
     String? evidenceImageUrl,
+    String? falseAlarmReason,
   }) async {
     final response = await _apiClient.dio.post(
       ApiEndpoints.resolveIncident(incidentId),
       data: {
         'outcome': outcome,
         'resolutionCategory': resolutionCategory,
-        'resolutionNotes': resolutionNotes ?? 'Bảo vệ đã kiểm tra và xử lý tại hiện trường',
+        'resolutionNotes': falseAlarmReason != null
+            ? resolutionNotes
+            : resolutionNotes ?? 'Bảo vệ đã kiểm tra và xử lý tại hiện trường',
         'evidenceImageUrl': evidenceImageUrl,
+        'falseAlarmReason': ?falseAlarmReason,
       },
     );
 
