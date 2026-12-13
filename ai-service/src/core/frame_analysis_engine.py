@@ -178,13 +178,29 @@ class FrameAnalysisEngine:
                 return (idx, edge) if edge is not None else None
         return None
 
+    @staticmethod
+    def _is_established_person_track(track: TrackedPerson) -> bool:
+        """True nếu track đã được xác nhận ổn định là con người (không để lật sang animal khi cúi/nằm)."""
+        if getattr(track, "object_type", "person") != "person":
+            return False
+        if track.face_detected:
+            return True
+        if getattr(track, "person_seen_frames", 0) >= 2:
+            return True
+        if (track.last_seen_time - track.first_seen_time) >= 0.25:
+            return True
+        return getattr(track, "security_display_state", "NEUTRAL") in (
+            "AUTHORIZED", "UNAUTHORIZED", "UNKNOWN", "INTRUSION", "DISGUISED", "SPOOF"
+        )
+
     def find_matching_parent_track(
         self,
         bbox: BoundingBox,
         current_time: float,
         exclude_tids: Optional[Set[int]] = None,
         user_code: Optional[str] = None,
-        frame_size: Optional[Tuple[int, int]] = None
+        frame_size: Optional[Tuple[int, int]] = None,
+        target_object_type: Optional[str] = None,
     ) -> Optional[Tuple[int, TrackedPerson]]:
         """
         Tìm kiếm track cha gần đây để kế thừa danh tính và vòng đời trạng thái (Sticky Security State):
@@ -217,6 +233,16 @@ class FrameAnalysisEngine:
 
         # Ưu tiên 2: Không gian (IoU / IoM)
         for tid, p in spatial_candidates:
+            p_type = getattr(p, "object_type", "person")
+            if target_object_type is not None and p_type != target_object_type:
+                # Chỉ cho phép ghép chéo khi box animal mới đè đúng chỗ một track người đã xác lập
+                # (người vừa cúi/nằm xuống bị nhận nhầm). Động vật thật không được kế thừa từ track người khác loại.
+                if not (
+                    target_object_type == "animal"
+                    and self._is_established_person_track(p)
+                    and getattr(bbox, "confidence", 0.0) < 0.70
+                ):
+                    continue
             iou_val = bbox.iou(p.bbox)
             iom_val = bbox.intersection_ratio(p.bbox)
             score = max(iou_val, iom_val)
@@ -227,12 +253,16 @@ class FrameAnalysisEngine:
         if best_tid is not None:
             return best_tid, self.active_tracks[best_tid]
 
-        # Ưu tiên 3: Single Person Scene Continuity / Fast Movement Continuity
-        if spatial_candidates:
+        # Ưu tiên 3: Single Person Scene Continuity / Fast Movement Continuity (cùng loại đối tượng)
+        same_type_candidates = [
+            (tid, p) for tid, p in spatial_candidates
+            if target_object_type is None or getattr(p, "object_type", "person") == target_object_type
+        ]
+        if same_type_candidates:
             c1_x, c1_y = (bbox.x1 + bbox.x2) / 2.0, (bbox.y1 + bbox.y2) / 2.0
             best_candidate = None
             min_dist = float('inf')
-            for tid, p in spatial_candidates:
+            for tid, p in same_type_candidates:
                 c2_x, c2_y = (p.bbox.x1 + p.bbox.x2) / 2.0, (p.bbox.y1 + p.bbox.y2) / 2.0
                 dist = ((c1_x - c2_x)**2 + (c1_y - c2_y)**2)**0.5
                 if dist < min_dist:
@@ -1312,12 +1342,23 @@ class FrameAnalysisEngine:
                     current_time=current_time,
                     exclude_tids=detected_tids,
                     user_code=person.face_info.matched_code if (person.face_detected and person.face_info and getattr(person.face_info, "matched_code", None)) else None,
-                    frame_size=frame_size
+                    frame_size=frame_size,
+                    target_object_type=getattr(bbox, "object_type", "person"),
                 )
                 best_match_tid = parent_match[0] if parent_match else None
 
                 if best_match_tid is not None:
                     old_p = self.active_tracks[best_match_tid]
+                    if (
+                        getattr(old_p, "object_type", "person") == "person"
+                        and getattr(person, "object_type", "person") == "animal"
+                    ):
+                        # Người cũ vừa cúi/nằm xuống bị YOLO gắn track mới dạng animal đè đúng vị trí -> giữ nguyên là người
+                        person.object_type = "person"
+                        person.class_id = getattr(old_p, "class_id", 0)
+                        person.class_name = "person"
+                        person.person_seen_frames = getattr(old_p, "person_seen_frames", 1)
+                        person.animal_seen_frames = 0
                     both_identified = (
                         person.face_detected and person.face_info and person.face_info.matched_code and
                         old_p.face_detected and old_p.face_info and old_p.face_info.matched_code
@@ -1387,9 +1428,29 @@ class FrameAnalysisEngine:
                 if track_id in self._prev_frame_track_ids:
                     prev_bc = person.bbox.bottom_center
                 person.update_position(bbox, current_time)
-                person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
-                person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "person"))
-                person.object_type = getattr(bbox, "object_type", getattr(person, "object_type", "person"))
+                incoming_type = getattr(bbox, "object_type", getattr(person, "object_type", "person"))
+                if incoming_type == "person":
+                    person.person_seen_frames = getattr(person, "person_seen_frames", 0) + 1
+                    person.animal_seen_frames = 0
+                    person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
+                    person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "person"))
+                    person.object_type = "person"
+                elif incoming_type == "animal":
+                    if self._is_established_person_track(person):
+                        # Track đã xác nhận là người: khi người cúi/nằm xuống tuyệt đối không lật thành animal
+                        person.animal_seen_frames = 0
+                    else:
+                        person.animal_seen_frames = getattr(person, "animal_seen_frames", 0) + 1
+                        if getattr(person, "object_type", "person") == "animal" or person.animal_seen_frames >= 3:
+                            if getattr(person, "object_type", "person") != "animal":
+                                person.roi_enter_time = current_time if person.is_in_roi else None
+                            person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
+                            person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "animal"))
+                            person.object_type = "animal"
+                else:
+                    person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
+                    person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "person"))
+                    person.object_type = incoming_type
                 person.is_currently_visible = True
                 if track_id in self.pending_faces:
                     person.face_detected = True
