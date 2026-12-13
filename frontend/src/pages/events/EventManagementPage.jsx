@@ -16,12 +16,21 @@ import {
 	PageHeader,
 	Pagination,
 	Select,
+	StatusTabs,
 } from "../../components/ui";
+import ReasonCatalogPage from "../system/ReasonCatalogPage";
 import EventScheduleFormModal from "../../components/event/EventScheduleFormModal";
 import EventStopModal from "../../components/event/EventStopModal";
 import "../../styles/EventManagementPage.css";
 
 const PAGE_SIZE = 10;
+
+const TAB_SCHEDULES = "schedules";
+const TAB_REASONS = "reasons";
+const TAB_ITEMS = [
+	{ key: TAB_SCHEDULES, label: "Lịch sự kiện" },
+	{ key: TAB_REASONS, label: "Danh mục lý do" },
+];
 
 const STATUS_FILTER_OPTIONS = [
 	{ value: "", label: "Tất cả trạng thái" },
@@ -32,11 +41,21 @@ const STATUS_FILTER_OPTIONS = [
  * Quản lý sự kiện (Q1): một màn, một bảng, mọi trạng thái; lọc trạng thái / tìm kiếm / khu vực / khoảng ngày.
  * FACILITY_MANAGER: tạo, sửa + huỷ (SCHEDULED), dừng (STARTED). ADMIN: chỉ xem (F8).
  * Lịch sử thay đổi xem ở Nhật ký kiểm toán (Q9).
+ * ADMIN còn có tab "Danh mục lý do" (lý do chuẩn hoá cho thao tác lịch sự kiện), mở bằng ?tab=reasons.
  */
 export default function EventManagementPage() {
 	const { user } = useAuth();
 	const canManage = user?.role === ROLES.FACILITY_MANAGER;
-	const [searchParams] = useSearchParams();
+	const canManageReasons = user?.role === ROLES.ADMIN;
+	const [searchParams, setSearchParams] = useSearchParams();
+	const activeTab = canManageReasons && searchParams.get("tab") === TAB_REASONS ? TAB_REASONS : TAB_SCHEDULES;
+
+	const handleTabChange = (nextKey) => {
+		const next = new URLSearchParams(searchParams);
+		if (nextKey === TAB_SCHEDULES) next.delete("tab");
+		else next.set("tab", nextKey);
+		setSearchParams(next, { replace: true });
+	};
 
 	const [searchInput, setSearchInput] = useState("");
 	const [keyword, setKeyword] = useState("");
@@ -291,7 +310,7 @@ export default function EventManagementPage() {
 				description={
 					canManage
 						? "Đặt lịch mở khu Bảo mật cho sự kiện, theo dõi và dừng sự kiện đang diễn ra. Lịch sử thay đổi xem ở Nhật ký kiểm toán."
-						: "Xem lịch sự kiện của các khu Bảo mật. Lịch sử thay đổi xem ở Nhật ký kiểm toán."
+						: "Xem lịch sự kiện của các khu Bảo mật và quản lý danh mục lý do. Lịch sử thay đổi xem ở Nhật ký kiểm toán."
 				}
 				actions={
 					canManage ? (
@@ -302,108 +321,127 @@ export default function EventManagementPage() {
 				}
 			/>
 
-			<div className="evm-card">
-				<div className="evm-toolbar">
-					<div className="evm-search">
-						<Search size={16} className="evm-search__icon" />
-						<input
-							type="text"
-							className="evm-search__input"
-							value={searchInput}
-							onChange={(e) => setSearchInput(e.target.value)}
-							placeholder="Tìm theo tên sự kiện hoặc tên khu..."
-							aria-label="Tìm theo tên sự kiện hoặc tên khu"
-						/>
-					</div>
-					<Select
-						className="ui-select-group--filter"
-						aria-label="Lọc theo trạng thái"
-						value={status}
-						onChange={onFilter(setStatus)}
-						options={STATUS_FILTER_OPTIONS}
+			{canManageReasons && (
+				<div className="evm-tabs-bar">
+					<StatusTabs
+						items={TAB_ITEMS}
+						value={activeTab}
+						onChange={handleTabChange}
+						ariaLabel="Lịch sự kiện và danh mục lý do"
 					/>
-					<Select
-						className="ui-select-group--filter"
-						aria-label="Lọc theo khu vực"
-						value={areaId}
-						onChange={onFilter(setAreaId)}
-						options={areaFilterOptions}
-					/>
-					<div className="evm-date-range">
-						<label className="evm-date-label" htmlFor="evm-from">
-							Từ
-						</label>
-						<input id="evm-from" type="date" className="evm-date-input" value={from} onChange={onFilter(setFrom)} />
-						<label className="evm-date-label" htmlFor="evm-to">
-							Đến
-						</label>
-						<input id="evm-to" type="date" className="evm-date-input" value={to} onChange={onFilter(setTo)} />
-					</div>
-					<div className="evm-toolbar__actions">
-						<button
-							type="button"
-							className="evm-clear-btn"
-							onClick={resetFilters}
-							disabled={!hasActiveFilters}
-							title={hasActiveFilters ? "Xóa tất cả bộ lọc đang chọn" : "Chưa có bộ lọc nào"}
-						>
-							<X size={16} />
-							<span>Xóa bộ lọc</span>
-						</button>
-						<button
-							type="button"
-							className="evm-refresh-btn"
-							onClick={loadSchedules}
-							disabled={loading}
-							title="Làm mới"
-							aria-label="Làm mới"
-						>
-							<RotateCcw size={16} className={loading ? "animate-spin" : ""} />
-						</button>
-					</div>
 				</div>
-				{rangeError && (
-					<div className="evm-range-error" role="alert">
-						{rangeError}
+			)}
+
+			{activeTab === TAB_REASONS ? (
+				<div role="tabpanel">
+					<ReasonCatalogPage embedded />
+				</div>
+			) : (
+				<>
+				<div className="evm-card">
+					<div className="evm-toolbar">
+						<div className="evm-search">
+							<Search size={16} className="evm-search__icon" />
+							<input
+								type="text"
+								className="evm-search__input"
+								value={searchInput}
+								onChange={(e) => setSearchInput(e.target.value)}
+								placeholder="Tìm theo tên sự kiện hoặc tên khu..."
+								aria-label="Tìm theo tên sự kiện hoặc tên khu"
+							/>
+						</div>
+						<Select
+							className="ui-select-group--filter"
+							aria-label="Lọc theo trạng thái"
+							value={status}
+							onChange={onFilter(setStatus)}
+							options={STATUS_FILTER_OPTIONS}
+						/>
+						<Select
+							className="ui-select-group--filter"
+							aria-label="Lọc theo khu vực"
+							value={areaId}
+							onChange={onFilter(setAreaId)}
+							options={areaFilterOptions}
+						/>
+						<div className="evm-date-range">
+							<label className="evm-date-label" htmlFor="evm-from">
+								Từ
+							</label>
+							<input id="evm-from" type="date" className="evm-date-input" value={from} onChange={onFilter(setFrom)} />
+							<label className="evm-date-label" htmlFor="evm-to">
+								Đến
+							</label>
+							<input id="evm-to" type="date" className="evm-date-input" value={to} onChange={onFilter(setTo)} />
+						</div>
+						<div className="evm-toolbar__actions">
+							<button
+								type="button"
+								className="evm-clear-btn"
+								onClick={resetFilters}
+								disabled={!hasActiveFilters}
+								title={hasActiveFilters ? "Xóa tất cả bộ lọc đang chọn" : "Chưa có bộ lọc nào"}
+							>
+								<X size={16} />
+								<span>Xóa bộ lọc</span>
+							</button>
+							<button
+								type="button"
+								className="evm-refresh-btn"
+								onClick={loadSchedules}
+								disabled={loading}
+								title="Làm mới"
+								aria-label="Làm mới"
+							>
+								<RotateCcw size={16} className={loading ? "animate-spin" : ""} />
+							</button>
+						</div>
 					</div>
-				)}
-				<div className="evm-body">{renderBody()}</div>
-			</div>
+					{rangeError && (
+						<div className="evm-range-error" role="alert">
+							{rangeError}
+						</div>
+					)}
+					<div className="evm-body">{renderBody()}</div>
+				</div>
 
-			<EventScheduleFormModal
-				mode={formState.mode}
-				schedule={formState.schedule}
-				areas={areas}
-				onClose={closeForm}
-				onSaved={handleSaved}
-			/>
+				<EventScheduleFormModal
+					mode={formState.mode}
+					schedule={formState.schedule}
+					areas={areas}
+					onClose={closeForm}
+					onSaved={handleSaved}
+				/>
 
-			<EventStopModal schedule={stopTarget} onClose={() => setStopTarget(null)} onStopped={handleStopped} />
+				<EventStopModal schedule={stopTarget} onClose={() => setStopTarget(null)} onStopped={handleStopped} />
 
-			<Modal
-				isOpen={Boolean(detail)}
-				onClose={() => setDetail(null)}
-				title="Chi tiết sự kiện"
-				closeOnBackdrop
-				icon={CalendarDays}
-				size="md"
-				footer={
-					<Button variant="secondary" onClick={() => setDetail(null)}>
-						Đóng
-					</Button>
-				}
-			>
-				{detail && (
-					<dl className="evm-detail">
-						{detailRows(detail).map(([k, v]) => (
-							<div key={k} className="evm-detail__row">
-								<dt>{k}</dt>
-								<dd>{v}</dd>
-							</div>
-						))}
-					</dl>
-				)}
-			</Modal>
+				<Modal
+					isOpen={Boolean(detail)}
+					onClose={() => setDetail(null)}
+					title="Chi tiết sự kiện"
+					closeOnBackdrop
+					icon={CalendarDays}
+					size="md"
+					footer={
+						<Button variant="secondary" onClick={() => setDetail(null)}>
+							Đóng
+						</Button>
+					}
+				>
+					{detail && (
+						<dl className="evm-detail">
+							{detailRows(detail).map(([k, v]) => (
+								<div key={k} className="evm-detail__row">
+									<dt>{k}</dt>
+									<dd>{v}</dd>
+								</div>
+							))}
+						</dl>
+					)}
+				</Modal>
+				</>
+			)}
 		</div>
 	);
 }

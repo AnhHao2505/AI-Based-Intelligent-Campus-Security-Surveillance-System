@@ -18,7 +18,6 @@ import {
 	CalendarDays,
 	Sliders,
 	ShieldCheck,
-	Tag,
 	UserPlus,
 	Camera,
 	Film,
@@ -242,7 +241,6 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 					label: "Cấu hình hệ thống",
 					Icon: Sliders,
 				},
-				{ to: "/admin/reason-catalogs", label: "Danh mục lý do", Icon: Tag },
 				{ to: "/admin/audit-logs", label: "Nhật ký kiểm toán", Icon: History },
 			);
 		}

@@ -52,7 +52,11 @@ const ACTIVE_FILTER_OPTIONS = [
 	{ value: "false", label: "Ngừng dùng" },
 ];
 
-export default function ReasonCatalogPage() {
+/**
+ * Danh mục lý do chuẩn hoá cho thao tác lịch sự kiện (chỉ ADMIN).
+ * Hiển thị như một tab của màn Quản lý sự kiện (embedded); không còn là màn riêng ở menu.
+ */
+export default function ReasonCatalogPage({ embedded = false }) {
 	const [reasons, setReasons] = useState([]);
 	const [loading, setLoading] = useState(true);
 	const [filterAction, setFilterAction] = useState("");
@@ -247,22 +251,29 @@ export default function ReasonCatalogPage() {
 		return found ? found.label : type;
 	};
 
+	const addReasonButton = (
+		<Button variant="primary" icon={Plus} onClick={handleOpenCreate}>
+			Thêm lý do
+		</Button>
+	);
+
 	return (
-		<div className="syscfg-container">
+		<div className={`syscfg-container ${embedded ? "syscfg-container--embedded" : ""}`}>
 			{/* Header */}
-			<PageHeader
-				title="Danh mục lý do"
-				description="Quản lý các lý do chuẩn hóa cho thao tác bật, tắt và điều chỉnh giờ kết thúc sự kiện khu vực. Mọi thay đổi đều được ghi vết kiểm toán."
-				actions={
-					<Button
-						variant="primary"
-						icon={Plus}
-						onClick={handleOpenCreate}
-					>
-						Thêm lý do
-					</Button>
-				}
-			/>
+			{embedded ? (
+				<div className="syscfg-embedded-head">
+					<p className="syscfg-embedded-head__desc">
+						Các lý do chuẩn hóa khi đặt, sửa và huỷ lịch sự kiện. Mọi thay đổi đều được ghi vết kiểm toán.
+					</p>
+					{addReasonButton}
+				</div>
+			) : (
+				<PageHeader
+					title="Danh mục lý do"
+					description="Quản lý các lý do chuẩn hóa cho thao tác đặt, sửa và huỷ lịch sự kiện khu vực. Mọi thay đổi đều được ghi vết kiểm toán."
+					actions={addReasonButton}
+				/>
+			)}
 
 			{/* Alerts */}
 			{successMsg && (

@@ -17,7 +17,8 @@ import { formatLocation } from "../../utils/formatLocation";
 import {
 	resolveCameraTypeConfig,
 } from "../../utils/campusCameraHelpers";
-import { fetchDetectionSettings } from "../../services/cameraService";
+import useDetectionSettings from "../../hooks/useDetectionSettings";
+import { summarizeDetection } from "../../utils/detectionStatus";
 
 export default function CameraGeneralTab({
 	camera,
@@ -39,7 +40,7 @@ export default function CameraGeneralTab({
 }) {
 	const navigate = useNavigate();
 	const [internalIsEditing, setInternalIsEditing] = useState(false);
-	const [detectionSummary, setDetectionSummary] = useState(null);
+	const { settings: detectionSettings, error: detectionError, now: detectionNow } = useDetectionSettings(camera?.id);
 
 	const isEditing =
 		controlledIsEditing !== undefined ? controlledIsEditing : internalIsEditing;
@@ -56,24 +57,6 @@ export default function CameraGeneralTab({
 	// Tự động trở về Read Mode khi đổi sang camera khác
 	useEffect(() => {
 		setInternalIsEditing(false);
-	}, [camera?.id]);
-
-	useEffect(() => {
-		let cancelled = false;
-		if (!camera?.id) {
-			setDetectionSummary(null);
-			return undefined;
-		}
-		fetchDetectionSettings(camera.id)
-			.then((data) => {
-				if (!cancelled) setDetectionSummary(data || null);
-			})
-			.catch(() => {
-				if (!cancelled) setDetectionSummary(null);
-			});
-		return () => {
-			cancelled = true;
-		};
 	}, [camera?.id]);
 
 	const activeCameraType =
@@ -144,32 +127,11 @@ export default function CameraGeneralTab({
 		resolvedFloorLabel,
 	);
 
-	const detectionScheduleText = useMemo(() => {
-		if (!detectionSummary) return null;
-		const {
-			dayEnabled,
-			nightEnabled,
-			unknownAlertEnabled,
-			unauthorizedAlertEnabled,
-			intrusionAlertEnabled,
-			suspiciousMotionEnabled,
-		} = detectionSummary;
-		const period =
-			dayEnabled && nightEnabled
-				? "Ban ngày + Ban đêm"
-				: dayEnabled
-					? "Chỉ ban ngày"
-					: nightEnabled
-						? "Chỉ ban đêm"
-						: "Chưa bật khung giờ";
-		const enabledAlerts = [
-			unknownAlertEnabled,
-			unauthorizedAlertEnabled,
-			intrusionAlertEnabled,
-			suspiciousMotionEnabled,
-		].filter(Boolean).length;
-		return `${period} · ${enabledAlerts}/4 cảnh báo`;
-	}, [detectionSummary]);
+	// Trạng thái phát hiện AI bám theo cài đặt hiện tại và giờ hiện tại (hook tự làm mới), không phải ảnh chụp lúc mở trang
+	const detectionStatus = useMemo(
+		() => summarizeDetection(detectionSettings, detectionNow),
+		[detectionSettings, detectionNow],
+	);
 
 	const renderPinBadge = () => {
 		if (!onPickLocationOnMap && !mapPlacement) return null;
@@ -273,9 +235,25 @@ export default function CameraGeneralTab({
 					<div className="cam-general-read__item">
 						<span className="cam-general-read__label">Trạng thái phát hiện AI</span>
 						<div className="cam-general-read__value-row cam-general-read__value-row--between">
-							<span className="cam-general-read__subtext">
-								{detectionScheduleText || "Đang đọc cấu hình..."}
-							</span>
+							{detectionStatus ? (
+								<span
+									className="cam-general-read__ai-status"
+									title="Theo cài đặt phát hiện và giờ hiện tại. Không phản ánh trạng thái kết nối của camera."
+								>
+									<span className="cam-general-read__ai-headline">
+										<span
+											className={`cam-general-read__ai-dot cam-general-read__ai-dot--${detectionStatus.state}`}
+											aria-hidden="true"
+										/>
+										{detectionStatus.headline}
+									</span>
+									<span className="cam-general-read__subtext">{detectionStatus.detail}</span>
+								</span>
+							) : (
+								<span className="cam-general-read__subtext">
+									{detectionError ? "Không đọc được cấu hình" : "Đang đọc cấu hình..."}
+								</span>
+							)}
 							{onNavigateTab && (
 								<button
 									type="button"

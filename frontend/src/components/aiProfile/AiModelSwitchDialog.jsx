@@ -177,6 +177,10 @@ export default function AiModelSwitchDialog({
 							))}
 						</tbody>
 					</table>
+					<p className="aim-muted" data-testid="aim-switch-class-note">
+						"Cảnh báo" chỉ phát ở camera đang bật công tắc "Chuyển động lạ" (tab Cài đặt phát hiện của camera).
+						"Chỉ ghi log" chỉ ghi vào nhật ký của thiết bị biên, không tạo cảnh báo.
+					</p>
 					{draft.removed.length > 0 && (
 						<p className="aim-muted">Lớp không còn trong model mới (bỏ chính sách): {draft.removed.join(", ")}</p>
 					)}
