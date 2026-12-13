@@ -59,7 +59,7 @@ class PoseOrientationChecker:
         Phân tích mảng keypoints COCO (17, 3) gồm (x, y, conf):
         - 0: nose, 1: left_eye, 2: right_eye
         - 3: left_ear, 4: right_ear, 5: left_shoulder, 6: right_shoulder
-        Trả về True nếu hướng mặt về phía camera, False nếu quay lưng, None nếu không đủ dữ liệu.
+        Trả về True nếu hướng mặt về phía camera, False nếu quay lưng / nhìn ngang khi bò, None nếu không đủ dữ liệu.
         """
         if kps is None or len(kps) < 7:
             return None
@@ -67,16 +67,21 @@ class PoseOrientationChecker:
         nose_c = float(kps[0][2])
         l_eye_c = float(kps[1][2])
         r_eye_c = float(kps[2][2])
-        front_conf = max(nose_c, l_eye_c, r_eye_c)
-
-        if front_conf >= front_conf_thresh:
-            return True
-
-        # Nếu không thấy điểm mặt nhưng thấy tai hoặc vai rõ -> người đang quay lưng
         l_ear_c = float(kps[3][2])
         r_ear_c = float(kps[4][2])
-        l_sh_c = float(kps[5][2])
-        r_sh_c = float(kps[6][2])
+        l_sh_x, l_sh_c = float(kps[5][0]), float(kps[5][2])
+        r_sh_x, r_sh_c = float(kps[6][0]), float(kps[6][2])
+
+        # Nếu thấy rõ cả 2 vai và vai trái nằm bên trái vai phải trên ảnh (l_sh_x < r_sh_x) -> đang quay lưng
+        if l_sh_c >= 0.40 and r_sh_c >= 0.40 and l_sh_x < r_sh_x:
+            return False
+
+        # Đếm số điểm mặt phía trước rõ ràng (cần >= 2 điểm mặt hoặc mũi >= 0.50 để tránh góc nghiêng/bò chỉ lộ 1 mắt)
+        visible_front = sum(1 for c in (nose_c, l_eye_c, r_eye_c) if c >= front_conf_thresh)
+        if visible_front >= 2 or nose_c >= 0.50:
+            return True
+
+        # Không đủ điểm mặt phía trước nhưng thấy tai hoặc vai rõ -> quay lưng / nhìn ngang
         if max(l_ear_c, r_ear_c, l_sh_c, r_sh_c) >= 0.40:
             return False
 

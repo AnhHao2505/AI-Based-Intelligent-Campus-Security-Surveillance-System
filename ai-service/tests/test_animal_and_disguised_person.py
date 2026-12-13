@@ -320,6 +320,16 @@ def test_pose_orientation_distinguishes_masked_facing_vs_back_turned():
     kps_back[6] = [423, 310, 0.95]
     assert PoseOrientationChecker.is_facing_from_keypoints(kps_back) is False
 
+    # Crawling person seen from behind/profile: only 1 side eye (0.45), l_sh.x < r_sh.x -> False
+    kps_crawl = np.zeros((17, 3), dtype=np.float32)
+    kps_crawl[0] = [38.9, 18.6, 0.234]
+    kps_crawl[1] = [39.0, 14.7, 0.452]
+    kps_crawl[2] = [42.9, 15.5, 0.006]
+    kps_crawl[3] = [44.6, 16.1, 0.993]
+    kps_crawl[5] = [48.5, 38.3, 0.993]
+    kps_crawl[6] = [71.7, 37.7, 0.985]
+    assert PoseOrientationChecker.is_facing_from_keypoints(kps_crawl) is False
+
 
 def test_engine_back_turned_person_is_unknown_not_disguised():
     engine = FrameAnalysisEngine(
