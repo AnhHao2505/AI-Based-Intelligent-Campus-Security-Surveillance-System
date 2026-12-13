@@ -1,5 +1,7 @@
 """
 Phase 3: Tối ưu AI Service cho Camera PUBLIC_AREA & CORRIDOR.
+V186: lịch chạy không còn suy từ loại camera. Backend gán preset khi tạo camera (công cộng / hành lang: tắt ban ngày)
+và gửi xuống trong cài đặt phát hiện; test dựng đúng preset đó qua apply_detection_settings.
 - Ban ngày (trong giờ hoạt động): Camera Công cộng / Hành lang ngủ 100% ngay đầu process_frame:
   tắt MOG2 MotionDetector, YOLO26 HumanDetector, SCRFD FaceDetector, ArcFace FaceMatcher,
   không phát SUSPICIOUS_MOVING_OBJECT, không gọi check-entry, không ghi CameraAccessLog.
@@ -18,15 +20,13 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.core.entity import BoundingBox, FaceDetectionResult, Point, MotionResult
 from src.core.shared_face_cache import SharedFaceCache, reset_shared_face_cache
-import pytest
+from src.pipeline.detection_settings import DetectionSettings
 from src.pipeline.video_pipeline import VideoPipeline
 
 
-@pytest.fixture(autouse=True)
-def _enable_suspicious_motion(monkeypatch):
-    """V174: cảnh báo chuyển động lạ mặc định TẮT; test của tính năng này bật công tắc."""
-    from src.config import settings
-    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", True)
+def _preset(is_public: bool, **overrides) -> DetectionSettings:
+    """Preset Backend gán khi tạo camera (CameraDetectionSettingsService.defaultsFor)."""
+    return DetectionSettings(day_enabled=not is_public, area_public=is_public, **overrides)
 
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -62,6 +62,7 @@ def _make_mocked_pipeline(camera_code: str, is_public: bool) -> VideoPipeline:
     )
     pipeline.human_detector.detect_and_track = MagicMock(return_value=[])
     pipeline.face_detector.detect_best_face_in_crop = MagicMock(return_value=None)
+    pipeline.apply_detection_settings(_preset(is_public))
     return pipeline
 
 
@@ -187,11 +188,10 @@ def test_shared_face_cache_db_fallback_queries_left_join_for_corridor():
     assert "CORRIDOR" in executed_sqls
 
 
-def test_camera_switches_between_restricted_and_corridor_during_daytime():
+def test_camera_switches_between_day_on_and_day_off_during_daytime():
     """
-    Khi camera đổi từ RESTRICTED_AREA -> CORRIDOR/PUBLIC_AREA trong giờ ban ngày,
-    pipeline phải ngủ đông ngay khi cache cập nhật is_camera_public=True;
-    và khi đổi ngược lại về RESTRICTED_AREA (is_camera_public=False), cờ _is_daytime_sleeping phải reset về False.
+    V186: lịch chạy theo cài đặt phát hiện, không theo loại camera. Tắt ban ngày giữa giờ -> ngủ ngay;
+    bật lại -> cờ _is_daytime_sleeping reset về False và AI chạy tiếp.
     """
     pipeline = _make_mocked_pipeline("CAM-006", is_public=False)
     frame = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -201,8 +201,8 @@ def test_camera_switches_between_restricted_and_corridor_during_daytime():
     assert pipeline._is_daytime_sleeping is False
     assert pipeline.motion_detector.detect.call_count == 1
 
-    # Đổi sang CORRIDOR / PUBLIC_AREA sau khi refresh cache
-    pipeline.face_matcher.is_camera_public.return_value = True
+    # ADMIN tắt ban ngày
+    pipeline.apply_detection_settings(_preset(is_public=True))
     out_frame, persons, alerts = pipeline.process_frame(frame, current_time=day_ts + 1.0, need_annotated=True)
     assert pipeline._is_daytime_sleeping is True
     assert persons == []
@@ -210,8 +210,8 @@ def test_camera_switches_between_restricted_and_corridor_during_daytime():
     assert out_frame is not None
     assert pipeline.motion_detector.detect.call_count == 1
 
-    # Đổi ngược lại về RESTRICTED_AREA -> đánh thức AI & reset _is_daytime_sleeping
-    pipeline.face_matcher.is_camera_public.return_value = False
+    # Bật lại ban ngày -> đánh thức AI & reset _is_daytime_sleeping
+    pipeline.apply_detection_settings(_preset(is_public=False))
     pipeline.process_frame(frame, current_time=day_ts + 2.0)
     assert pipeline._is_daytime_sleeping is False
     assert pipeline.motion_detector.detect.call_count == 2
@@ -220,12 +220,12 @@ def test_camera_switches_between_restricted_and_corridor_during_daytime():
 def _suspicious_alerts_on_restricted_camera(enabled: bool):
     from src.config import settings
     pipeline = _make_mocked_pipeline("CAM-MOTION-TOGGLE-TEST", is_public=False)
+    pipeline.apply_detection_settings(_preset(is_public=False, suspicious_motion_enabled=enabled))
     pipeline.roi_polygon = [Point(50, 50), Point(600, 50), Point(600, 450), Point(50, 450)]
     pipeline.io_executor = MagicMock()  # không gửi cảnh báo / lưu ảnh thật
     frame = np.full((480, 640, 3), 120, dtype=np.uint8)
     t0 = _ts(14)
-    with patch.object(settings, "SUSPICIOUS_MOTION_ENABLED", enabled), \
-            patch("src.pipeline.video_pipeline.incident_recording_manager"):
+    with patch("src.pipeline.video_pipeline.incident_recording_manager"):
         pipeline.process_frame(frame, current_time=t0)
         # G1 (TH4): đủ 0.5s -> chờ xác nhận SUSPICIOUS_MOTION_CONFIRM_SECONDS rồi mới phát
         alerts = []
@@ -235,6 +235,6 @@ def _suspicious_alerts_on_restricted_camera(enabled: bool):
 
 
 def test_suspicious_motion_toggle_off_suppresses_alert():
-    """V174: admin tắt AI_SUSPICIOUS_MOTION_ENABLED -> không phát SUSPICIOUS_MOVING_OBJECT; bật -> phát như cũ."""
+    """Công tắc "vật thể / chuyển động lạ" của camera tắt -> không phát SUSPICIOUS_MOVING_OBJECT; bật -> phát như cũ."""
     assert _suspicious_alerts_on_restricted_camera(enabled=True)
     assert _suspicious_alerts_on_restricted_camera(enabled=False) == []

@@ -33,6 +33,10 @@ public class CameraDetectionSettings {
     @Column(name = "camera_id", nullable = false)
     private UUID cameraId;
 
+    /** V186: công tắc tổng. Tắt -> AI nghỉ ở mọi khung giờ (luồng xem / ghi hình vẫn chạy). */
+    @Column(name = "ai_enabled", nullable = false)
+    private boolean aiEnabled;
+
     /** Chạy AI trong giờ hành chính (ngoài khung AI_AFTER_HOUR_START..END). */
     @Column(name = "day_enabled", nullable = false)
     private boolean dayEnabled;

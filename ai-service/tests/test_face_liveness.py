@@ -481,7 +481,6 @@ def test_enforce_spoof_emits_face_spoof_event_even_in_public_area(*_mocks):
             unknown_alert_enabled=False,
             liveness_mode="enforce",
             area_public=True,
-            from_backend=True,
         )
     )
     all_alerts = []

@@ -57,7 +57,7 @@ describe("cameraGridHelpers", () => {
 		);
 	});
 
-	it("tính đúng lưới Tự vừa (auto) và số ô trống", () => {
+	it("tính đúng lưới Tự bố cục (auto) và số ô trống", () => {
 		assert.deepEqual(resolveGridConfig("auto", 5), {
 			mode: "auto",
 			cols: 3,

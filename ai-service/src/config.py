@@ -205,8 +205,6 @@ class Settings(BaseSettings):
     INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS")
     INCIDENT_RECORDING_MAX_DURATION_SECONDS: float = Field(default=300.0, validation_alias="INCIDENT_RECORDING_MAX_DURATION_SECONDS")
     # V125 / V151: khoảng cách tối thiểu giữa 2 cảnh báo vật chuyển động lạ trên cùng camera (mặc định 30s, sửa được trên màn Cấu hình)
-    # Chuyển động lạ khi edge CHƯA nhận cài đặt phát hiện của camera từ Backend (V178: công tắc chỉ còn theo camera)
-    SUSPICIOUS_MOTION_ENABLED: bool = Field(default=True, validation_alias="SUSPICIOUS_MOTION_ENABLED")
     SUSPICIOUS_MOTION_COOLDOWN_SECONDS: float = Field(default=30.0, validation_alias="SUSPICIOUS_MOTION_COOLDOWN_SECONDS")
     SUSPICIOUS_MOTION_MIN_DURATION: float = Field(default=0.5, validation_alias="SUSPICIOUS_MOTION_MIN_DURATION")
     SUSPICIOUS_MOTION_GAP_TOLERANCE: float = Field(default=0.6, validation_alias="SUSPICIOUS_MOTION_GAP_TOLERANCE")

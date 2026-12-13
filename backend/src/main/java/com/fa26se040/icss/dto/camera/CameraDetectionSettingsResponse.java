@@ -13,6 +13,7 @@ import java.util.UUID;
 public record CameraDetectionSettingsResponse(
         UUID cameraId,
         String cameraCode,
+        boolean aiEnabled,
         boolean dayEnabled,
         boolean nightEnabled,
         boolean unknownAlertEnabled,

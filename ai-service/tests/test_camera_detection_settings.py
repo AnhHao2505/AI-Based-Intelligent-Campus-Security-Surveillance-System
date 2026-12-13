@@ -10,7 +10,8 @@ import numpy as np
 
 from src.core.entity import BoundingBox, MotionResult, Point, RoiPolygonConfig
 from src.core.frame_analysis_engine import FrameAnalysisEngine
-from src.pipeline.detection_settings import AlertPolicy, DetectionSettings, parse_detection_settings
+from src.core.alert_gate import AlertGate
+from src.pipeline.detection_settings import DetectionSettings, parse_detection_settings
 from src.pipeline.video_pipeline import VideoPipeline
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -31,9 +32,9 @@ def test_parse_full_payload():
         "suspicious_motion_enabled": False, "liveness_mode": "ENFORCE", "area_public": True,
     })
     assert errors == []
-    assert d.from_backend and not d.day_enabled and not d.suspicious_motion_enabled
+    assert not d.day_enabled and not d.suspicious_motion_enabled
     assert d.liveness_mode == "enforce" and d.area_public is True
-    assert d.alert_policy() == AlertPolicy(unknown=False, unauthorized=True, intrusion=True)
+    assert d.alert_gate() == AlertGate(unknown=False, unauthorized=True, intrusion=True, suspicious_motion=False)
 
 
 def test_parse_bad_values_are_skipped_not_fatal():
@@ -63,8 +64,11 @@ def test_missing_or_invalid_section():
     assert d is None and errors
 
 
-def test_legacy_has_no_alert_policy():
-    assert DetectionSettings.legacy().alert_policy() is None
+def test_default_before_backend_runs_always_and_alerts_all_but_tailgating():
+    """V186: chưa nhận cài đặt -> chạy cả ngày lẫn đêm, bật mọi loại cảnh báo trừ tailgating."""
+    d = DetectionSettings()
+    assert d.always_on
+    assert d.alert_gate() == AlertGate(tailgating=False)
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +89,7 @@ def _stranger_alerts(engine):
 def test_unknown_alert_disabled_for_camera():
     engine = FrameAnalysisEngine(unknown_alert_cooldown=30.0)
     engine.is_after_hours = lambda *_: False
-    engine.alert_policy = AlertPolicy(unknown=False)
+    engine.alert_gate = AlertGate(unknown=False)
     person, alerts = _stranger_alerts(engine)
     assert alerts == []
     assert person.security_display_state != "UNKNOWN"
@@ -94,20 +98,20 @@ def test_unknown_alert_disabled_for_camera():
 def test_unknown_alert_enabled_still_alerts():
     engine = FrameAnalysisEngine(unknown_alert_cooldown=30.0)
     engine.is_after_hours = lambda *_: False
-    engine.alert_policy = AlertPolicy()
+    engine.alert_gate = AlertGate()
     _, alerts = _stranger_alerts(engine)
     assert [a.event_type for a in alerts] == ["UNKNOWN_PERSON"]
 
 
-def test_policy_overrides_public_area_rule():
-    """Có cài đặt từ Backend: cảnh báo người lạ theo công tắc, không theo 'khu công cộng ban ngày'."""
+def test_stranger_alert_follows_switch_only():
+    """V186: cảnh báo người lạ chỉ theo công tắc của camera, khu công cộng không còn được miễn."""
     engine = FrameAnalysisEngine(unknown_alert_cooldown=30.0)
     engine.is_after_hours = lambda *_: False
-    assert engine._stranger_alert_allowed(is_public_area=True, after_hours=False) is False  # luật cũ
-    engine.alert_policy = AlertPolicy(unknown=True)
-    assert engine._stranger_alert_allowed(is_public_area=True, after_hours=False) is True
-    engine.alert_policy = AlertPolicy(intrusion=False)
-    assert engine._stranger_alert_allowed(is_public_area=False, after_hours=True) is False
+    assert engine._stranger_alert_allowed(after_hours=False) is True
+    engine.alert_gate = AlertGate(unknown=False)
+    assert engine._stranger_alert_allowed(after_hours=False) is False
+    engine.alert_gate = AlertGate(intrusion=False)
+    assert engine._stranger_alert_allowed(after_hours=True) is False
     assert engine._violation_alert_allowed(after_hours=True) is False
     assert engine._violation_alert_allowed(after_hours=False) is True
 
@@ -166,11 +170,12 @@ def test_public_camera_with_day_enabled_runs_in_daytime():
     p.motion_detector.detect.assert_called_once()
 
 
-def test_legacy_public_camera_still_sleeps_in_daytime():
+def test_public_camera_without_settings_runs_in_daytime():
+    """V186: loại camera / khu công cộng không còn quyết định lịch; chưa có cài đặt thì AI chạy."""
     p = _pipeline(is_public=True)
     with patch("src.pipeline.video_pipeline.incident_recording_manager"):
         p.process_frame(FRAME, current_time=_ts(14))
-    p.motion_detector.detect.assert_not_called()
+    p.motion_detector.detect.assert_called_once()
 
 
 def _suspicious(p):
@@ -248,3 +253,35 @@ def test_edge_agent_applies_detection_to_worker():
         agent.handle_message("campus/edge/config/cameras/CAM-D1", json.dumps(cfg).encode("utf-8"))
     assert len(workers) == 1
     assert workers[0].pipeline.apply_detection_settings.call_args[0][0].day_enabled is True
+
+
+# ---------------------------------------------------------------------------
+# V186: công tắc tổng "Chạy AI"
+# ---------------------------------------------------------------------------
+
+def test_ai_switch_off_sleeps_day_and_night():
+    p = _pipeline(is_public=False)
+    d, errors = parse_detection_settings({"ai_enabled": False, "day_enabled": True, "night_enabled": True})
+    assert errors == []
+    p.apply_detection_settings(d)
+    with patch("src.pipeline.video_pipeline.incident_recording_manager"):
+        p.process_frame(FRAME, current_time=_ts(14))
+        p.process_frame(FRAME, current_time=_ts(23))
+    p.motion_detector.detect.assert_not_called()
+    assert p._is_daytime_sleeping is True
+
+
+def test_ai_switch_off_allows_both_periods_off():
+    d, errors = parse_detection_settings({"ai_enabled": False, "day_enabled": False, "night_enabled": False})
+    assert errors == [] and not d.night_enabled and not d.always_on
+
+
+def test_ai_switch_back_on_wakes_pipeline():
+    p = _pipeline(is_public=False)
+    p.apply_detection_settings(parse_detection_settings({"ai_enabled": False})[0])
+    with patch("src.pipeline.video_pipeline.incident_recording_manager"):
+        p.process_frame(FRAME, current_time=_ts(14))
+        p.apply_detection_settings(parse_detection_settings({"ai_enabled": True})[0])
+        p.process_frame(FRAME, current_time=_ts(14) + 1)
+    p.motion_detector.detect.assert_called_once()
+    assert p._is_daytime_sleeping is False

@@ -9,6 +9,7 @@ import "../../styles/CameraDetectionTab.css";
 
 /** Các trường gửi lên API (khớp CameraDetectionSettingsRequest). */
 const FIELDS = [
+	"aiEnabled",
 	"dayEnabled",
 	"nightEnabled",
 	"unknownAlertEnabled",
@@ -67,12 +68,21 @@ const ALERT_TOGGLES = [
 ];
 
 const LIVENESS_OPTIONS = [
-	{ value: "OFF", label: "Tắt" },
-	{ value: "ENFORCE", label: "Chặn" },
+	{
+		value: "OFF",
+		label: "Tắt",
+		hint: "Không kiểm tra khuôn mặt thật hay giả. Ảnh in hoặc màn hình có mặt người vẫn có thể được nhận danh tính.",
+	},
+	{
+		value: "ENFORCE",
+		label: "Bật",
+		hint: "Khuôn mặt từ ảnh in hoặc màn hình sẽ không được nhận danh tính và được ghi thành sự cố riêng (Giả mạo khuôn mặt).",
+	},
 ];
 
+// Backend trước V186 không trả aiEnabled: coi như đang chạy AI
 const pick = (s) =>
-	s ? Object.fromEntries(FIELDS.map((k) => [k, s[k]])) : null;
+	s ? { ...Object.fromEntries(FIELDS.map((k) => [k, s[k]])), aiEnabled: s.aiEnabled ?? true } : null;
 
 function Toggle({ checked, disabled, onChange, label }) {
 	return (
@@ -126,8 +136,11 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 			FIELDS.some((k) => form[k] !== server[k]),
 		[form, server],
 	);
-	const noPeriod = form && !form.dayEnabled && !form.nightEnabled;
+	const aiOff = Boolean(form) && !form.aiEnabled;
+	const noPeriod = form && !aiOff && !form.dayEnabled && !form.nightEnabled;
 	const readOnly = !isAdmin;
+	// "Chạy AI" tắt: các mục còn lại giữ giá trị nhưng khoá, không có tác dụng cho tới khi bật lại
+	const locked = readOnly || aiOff;
 
 	const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -179,6 +192,24 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 			)}
 
 			<section className="cdt-section">
+				<label className={`cdt-row cdt-row--master ${form.aiEnabled ? "" : "cdt-row--muted"}`}>
+					<span className="cdt-row__text">
+						<strong>Chạy AI</strong>
+						<small>
+							Tắt thì camera chỉ còn xem trực tiếp và ghi hình, AI không phân tích và không
+							phát cảnh báo ở mọi khung giờ. Các cài đặt bên dưới được giữ nguyên.
+						</small>
+					</span>
+					<Toggle
+						label="Chạy AI"
+						checked={form.aiEnabled}
+						disabled={readOnly}
+						onChange={(v) => set("aiEnabled", v)}
+					/>
+				</label>
+			</section>
+
+			<section className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
 				<h4 className="cdt-section__title">Lịch hoạt động</h4>
 				<div className="cdt-period">
 					<label className={`cdt-period__card ${form.dayEnabled ? "cdt-period__card--on" : ""}`}>
@@ -190,7 +221,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 						<Toggle
 							label="Chạy AI ban ngày"
 							checked={form.dayEnabled}
-							disabled={readOnly}
+							disabled={locked}
 							onChange={(v) => set("dayEnabled", v)}
 						/>
 					</label>
@@ -203,7 +234,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 						<Toggle
 							label="Chạy AI ban đêm"
 							checked={form.nightEnabled}
-							disabled={readOnly}
+							disabled={locked}
 							onChange={(v) => set("nightEnabled", v)}
 						/>
 					</label>
@@ -214,12 +245,12 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 				</p>
 				{noPeriod && (
 					<p className="cdt-error" role="alert">
-						Phải bật ít nhất một khung giờ. Muốn tắt hẳn AI thì ngắt stream ở tab Stream.
+						Phải bật ít nhất một khung giờ. Muốn camera không chạy AI thì tắt "Chạy AI" ở trên.
 					</p>
 				)}
 			</section>
 
-			<section className="cdt-section">
+			<section className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
 				<h4 className="cdt-section__title">Loại cảnh báo</h4>
 				<ul className="cdt-list">
 					{ALERT_TOGGLES.map((t) => {
@@ -240,7 +271,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 								<Toggle
 									label={t.label}
 									checked={form[t.key]}
-									disabled={readOnly}
+									disabled={locked}
 									onChange={(v) => set(t.key, v)}
 								/>
 							</li>
@@ -249,7 +280,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 				</ul>
 			</section>
 
-			<section className="cdt-section">
+			<section className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
 				<h4 className="cdt-section__title">
 					<ShieldAlert size={15} /> Chống giả mạo danh tính (ảnh in)
 				</h4>
@@ -260,7 +291,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 							type="button"
 							role="radio"
 							aria-checked={form.livenessMode === o.value}
-							disabled={readOnly}
+							disabled={locked}
 							className={`cdt-segment__btn ${form.livenessMode === o.value ? "cdt-segment__btn--on" : ""}`}
 							onClick={() => set("livenessMode", o.value)}
 						>
@@ -269,8 +300,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 					))}
 				</div>
 				<p className="cdt-hint">
-					Khi bật Chặn, trường hợp dùng ảnh in hoặc màn hình giả mạo khuôn mặt sẽ không
-					được nhận danh tính và được ghi nhận thành sự cố riêng (Giả mạo khuôn mặt).
+					{LIVENESS_OPTIONS.find((o) => o.value === form.livenessMode)?.hint}
 				</p>
 			</section>
 

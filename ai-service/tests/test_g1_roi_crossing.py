@@ -150,6 +150,9 @@ def test_crossing_identified_person_is_not_fast_pass():
 
 
 def test_crossing_public_area_daytime_no_alert():
+    """V186: khu công cộng không còn tự miễn; camera công cộng tắt cảnh báo người lạ ban ngày thì không báo."""
+    from src.core.alert_gate import AlertGate
     engine = _engine()
+    engine.alert_gate = AlertGate(unknown=False, unauthorized=False)
     _step(engine, 0.0, [(1, LEFT)], is_public_area=True)
     assert _step(engine, 0.1, [(1, RIGHT)], is_public_area=True) == []

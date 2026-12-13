@@ -5,7 +5,7 @@ G1 (TH4): chờ xác nhận cảnh báo chuyển động lạ (SUSPICIOUS_MOVING
 - Hết giờ chờ -> phát 1 cảnh báo: detected_at = lúc bắt đầu chuyển động, ảnh = frame có tổng diện tích chuyển động
   lớn nhất (không phải frame lúc phát).
 - Người biến mất khỏi khung trong lúc PENDING không làm huỷ.
-- Tắt SUSPICIOUS_MOTION_ENABLED -> 0 cảnh báo.
+- Tắt công tắc chuyển động lạ của camera -> 0 cảnh báo.
 """
 from unittest.mock import MagicMock, patch
 
@@ -24,7 +24,6 @@ BIG = BoundingBox(100, 100, 300, 300)
 
 @pytest.fixture(autouse=True)
 def _settings(monkeypatch):
-    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", True)
     monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_CONFIRM_SECONDS", 1.0)
     with patch("src.pipeline.video_pipeline.incident_recording_manager"):
         yield
@@ -104,9 +103,11 @@ def test_person_disappearing_during_pending_does_not_cancel():
     assert len(alerts) == 1
 
 
-def test_disabled_gives_no_alert(monkeypatch):
-    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", False)
+def test_disabled_gives_no_alert():
+    """Công tắc "vật thể / chuyển động lạ" của camera tắt -> 0 cảnh báo."""
+    from src.pipeline.detection_settings import DetectionSettings
     pipe = _pipeline()
+    pipe.apply_detection_settings(DetectionSettings(suspicious_motion_enabled=False))
     timeline = [(dt / 10.0, [SMALL], [], 10) for dt in range(0, 30, 3)]
     _, alerts, _ = _run(pipe, timeline)
     assert alerts == []
