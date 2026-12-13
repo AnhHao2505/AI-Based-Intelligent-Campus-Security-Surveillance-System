@@ -268,7 +268,10 @@ def test_track_reappearing_after_vanish_alert_inherits_verdict():
 
 
 def test_vanish_in_public_area_during_daytime_is_not_alerted():
+    """V186: camera công cộng tắt cảnh báo người lạ ban ngày -> biến mất trong ROI không bị báo."""
+    from src.core.alert_gate import AlertGate
     engine = _engine()
+    engine.alert_gate = AlertGate(unknown=False)
     _frames(engine, (0.0, 0.5), [(1, BBOX)], is_public_area=True)
     assert _frames(engine, (2.1, 3.0), [], is_public_area=True) == []
 

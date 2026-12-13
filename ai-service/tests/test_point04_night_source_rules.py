@@ -126,8 +126,11 @@ def test_daytime_public_area_denied_user_no_alert():
     """
     Điểm 4, bước C: Ban ngày tại khu vực công cộng, người chưa cấp quyền (is_authorized=False)
     vẫn được đi lại bình thường -> KHÔNG cảnh báo UNAUTHORIZED_PERSON.
+    V186: do camera công cộng tắt cảnh báo "không có quyền" ban ngày (không còn tự miễn theo cờ khu công cộng).
     """
+    from src.core.alert_gate import AlertGate
     engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
+    engine.alert_gate = AlertGate(unauthorized=False)
     t_day = datetime(2026, 11, 4, 14, 0, 0, tzinfo=timezone(timedelta(hours=7))).timestamp()
     bbox = BoundingBox(10, 10, 50, 100)
 
