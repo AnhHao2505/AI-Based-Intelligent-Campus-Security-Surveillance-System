@@ -739,6 +739,30 @@
   margin-bottom: 0;
 }
 
+/* Nhúng trong màn khác (tab "Danh mục lý do" của Quản lý sự kiện): màn cha đã có lề và khung trang */
+.syscfg-container--embedded {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  gap: 16px;
+}
+
+.syscfg-embedded-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.syscfg-embedded-head__desc {
+  margin: 0;
+  flex: 1;
+  min-width: 240px;
+  font-size: 13px;
+  color: var(--theme-text-secondary);
+}
+
 /* Card Container for Data Tables & Content */
 .syscfg-card {
   background: var(--theme-bg-surface);

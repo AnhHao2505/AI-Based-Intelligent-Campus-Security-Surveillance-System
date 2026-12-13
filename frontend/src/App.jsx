@@ -30,7 +30,6 @@ import NotificationsPage from "./pages/notifications/NotificationsPage";
 import ManageAccountPage from "./pages/accounts/ManageAccountPage";
 import SystemConfigPage from "./pages/system/SystemConfigPage";
 import GuardTeamManagementPage from "./pages/guardTeams/GuardTeamManagementPage";
-import ReasonCatalogPage from "./pages/system/ReasonCatalogPage";
 import IncidentPolicyPage from "./pages/system/IncidentPolicyPage";
 import UserAccessLevelPage from "./pages/accessControl/UserAccessLevelPage";
 import AuditLogPage from "./pages/accessControl/AuditLogPage";
@@ -69,7 +68,6 @@ const ROUTE_TITLES = {
 	"/admin/audit-logs": "Nhật ký Kiểm toán",
 	"/admin/system-configurations": "Cấu hình Hệ thống",
 	"/login": "Đăng nhập",
-	"/admin/reason-catalogs": "Danh mục lý do",
 	"/admin/incident-policies": "Chính sách sự cố",
 	"/admin/reports": "Báo cáo an ninh",
 	"/unauthorized": "Không có quyền truy cập",
@@ -526,11 +524,12 @@ function App() {
 									</ProtectedRoute>
 								}
 							/>
+							{/* Danh mục lý do đã gộp thành tab của Quản lý sự kiện; giữ đường dẫn cũ cho liên kết / dấu trang */}
 							<Route
 								path="/admin/reason-catalogs"
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.ADMIN]}>
-										<ReasonCatalogPage />
+										<Navigate to="/admin/events?tab=reasons" replace />
 									</ProtectedRoute>
 								}
 							/>

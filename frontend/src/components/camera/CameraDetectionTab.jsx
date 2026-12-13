@@ -5,6 +5,11 @@ import {
 	fetchDetectionSettings,
 	updateDetectionSettings,
 } from "../../services/cameraService";
+import {
+	DETECTION_ALERTS,
+	alertInactiveReason,
+	alertPeriodsText,
+} from "../../utils/detectionStatus";
 import "../../styles/CameraDetectionTab.css";
 
 /** Các trường gửi lên API (khớp CameraDetectionSettingsRequest). */
@@ -20,51 +25,6 @@ const FIELDS = [
 	"animalAlertEnabled",
 	"disguisedAlertEnabled",
 	"livenessMode",
-];
-
-const ALERT_TOGGLES = [
-	{
-		key: "unknownAlertEnabled",
-		label: "Cảnh báo người lạ",
-		code: "UNKNOWN_PERSON",
-		hint: "Người không khớp khuôn mặt nào trong hệ thống đi vào vùng giám sát.",
-	},
-	{
-		key: "unauthorizedAlertEnabled",
-		label: "Cảnh báo không có quyền",
-		code: "UNAUTHORIZED_PERSON",
-		hint: "Người đã nhận diện được nhưng không có quyền vào khu vực này.",
-	},
-	{
-		key: "intrusionAlertEnabled",
-		label: "Đột nhập ngoài giờ",
-		code: "PERSON_INTRUSION",
-		hint: "Người không được miễn giờ giới nghiêm xuất hiện trong khung ban đêm.",
-	},
-	{
-		key: "suspiciousMotionEnabled",
-		label: "Chuyển động lạ",
-		code: "SUSPICIOUS_MOVING_OBJECT",
-		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang, vật thể lạ).",
-	},
-	{
-		key: "tailgatingAlertEnabled",
-		label: "Nghi ngờ người nấp",
-		code: "TAILGATING_SUSPECTED",
-		hint: "Chỉ bật ở camera mà mọi người đi qua đều phải nhận diện mặt.",
-	},
-	{
-		key: "animalAlertEnabled",
-		label: "Động vật xâm nhập",
-		code: "ANIMAL_INTRUSION",
-		hint: "Chó, mèo, chim... đi vào vùng giám sát.",
-	},
-	{
-		key: "disguisedAlertEnabled",
-		label: "Người hoá trang / che mặt",
-		code: "DISGUISED_PERSON",
-		hint: "Người ở gần camera nhưng không thấy mặt, hoặc mặc đồ thú. Tắt thì người che mặt được xét như người lạ.",
-	},
 ];
 
 const LIVENESS_OPTIONS = [
@@ -191,117 +151,136 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 				</p>
 			)}
 
-			<section className="cdt-section">
-				<label className={`cdt-row cdt-row--master ${form.aiEnabled ? "" : "cdt-row--muted"}`}>
-					<span className="cdt-row__text">
-						<strong>Chạy AI</strong>
-						<small>
-							Tắt thì camera chỉ còn xem trực tiếp và ghi hình, AI không phân tích và không
-							phát cảnh báo ở mọi khung giờ. Các cài đặt bên dưới được giữ nguyên.
-						</small>
-					</span>
-					<Toggle
-						label="Chạy AI"
-						checked={form.aiEnabled}
-						disabled={readOnly}
-						onChange={(v) => set("aiEnabled", v)}
-					/>
-				</label>
-			</section>
+			<section className="cdt-group" aria-labelledby="cdt-group-operate">
+				<header className="cdt-group__head">
+					<h3 id="cdt-group-operate" className="cdt-group__title">Hoạt động</h3>
+					<p className="cdt-group__desc">AI của camera có chạy không và chạy vào lúc nào.</p>
+				</header>
 
-			<section className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
-				<h4 className="cdt-section__title">Lịch hoạt động</h4>
-				<div className="cdt-period">
-					<label className={`cdt-period__card ${form.dayEnabled ? "cdt-period__card--on" : ""}`}>
-						<Sun size={18} />
-						<span className="cdt-period__text">
-							<strong>Ban ngày</strong>
-							<small>{day}</small>
+				<div className="cdt-section">
+					<label className={`cdt-row cdt-row--master ${form.aiEnabled ? "" : "cdt-row--muted"}`}>
+						<span className="cdt-row__text">
+							<strong>Chạy AI</strong>
+							<small>
+								Tắt thì camera chỉ còn xem trực tiếp và ghi hình, AI không phân tích và không
+								phát cảnh báo ở mọi khung giờ. Các cài đặt khác được giữ nguyên.
+							</small>
 						</span>
 						<Toggle
-							label="Chạy AI ban ngày"
-							checked={form.dayEnabled}
-							disabled={locked}
-							onChange={(v) => set("dayEnabled", v)}
-						/>
-					</label>
-					<label className={`cdt-period__card ${form.nightEnabled ? "cdt-period__card--on" : ""}`}>
-						<Moon size={18} />
-						<span className="cdt-period__text">
-							<strong>Ban đêm</strong>
-							<small>{night}</small>
-						</span>
-						<Toggle
-							label="Chạy AI ban đêm"
-							checked={form.nightEnabled}
-							disabled={locked}
-							onChange={(v) => set("nightEnabled", v)}
+							label="Chạy AI"
+							checked={form.aiEnabled}
+							disabled={readOnly}
+							onChange={(v) => set("aiEnabled", v)}
 						/>
 					</label>
 				</div>
-				<p className="cdt-hint">
-					Giờ theo Cấu hình hệ thống (giờ ngoài giờ). Ngoài khung được bật, AI của camera
-					tạm nghỉ.
-				</p>
-				{noPeriod && (
-					<p className="cdt-error" role="alert">
-						Phải bật ít nhất một khung giờ. Muốn camera không chạy AI thì tắt "Chạy AI" ở trên.
+
+				<div className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
+					<h4 className="cdt-section__title">Khung giờ chạy</h4>
+					<div className="cdt-period">
+						<label className={`cdt-period__card ${form.dayEnabled ? "cdt-period__card--on" : ""}`}>
+							<Sun size={18} />
+							<span className="cdt-period__text">
+								<strong>Ban ngày</strong>
+								<small>{day}</small>
+							</span>
+							<Toggle
+								label="Chạy AI ban ngày"
+								checked={form.dayEnabled}
+								disabled={locked}
+								onChange={(v) => set("dayEnabled", v)}
+							/>
+						</label>
+						<label className={`cdt-period__card ${form.nightEnabled ? "cdt-period__card--on" : ""}`}>
+							<Moon size={18} />
+							<span className="cdt-period__text">
+								<strong>Ban đêm</strong>
+								<small>{night}</small>
+							</span>
+							<Toggle
+								label="Chạy AI ban đêm"
+								checked={form.nightEnabled}
+								disabled={locked}
+								onChange={(v) => set("nightEnabled", v)}
+							/>
+						</label>
+					</div>
+					<p className="cdt-hint">
+						Ban đêm là khung ngoài giờ trong Cấu hình hệ thống, ban ngày là phần còn lại. Ngoài
+						khung được bật, AI của camera tạm nghỉ.
 					</p>
-				)}
-			</section>
-
-			<section className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
-				<h4 className="cdt-section__title">Loại cảnh báo</h4>
-				<ul className="cdt-list">
-					{ALERT_TOGGLES.map((t) => {
-						const needsNight = t.key === "intrusionAlertEnabled" && !form.nightEnabled;
-						return (
-							<li key={t.key} className={`cdt-row ${needsNight ? "cdt-row--muted" : ""}`}>
-								<span className="cdt-row__text">
-									<span className="cdt-row__title-line">
-										<strong>{t.label}</strong>
-										{needsNight && (
-											<span className="cdt-row__dep-badge">
-												Chỉ hiệu lực khi bật Ban đêm
-											</span>
-										)}
-									</span>
-									<small>{t.hint}</small>
-								</span>
-								<Toggle
-									label={t.label}
-									checked={form[t.key]}
-									disabled={locked}
-									onChange={(v) => set(t.key, v)}
-								/>
-							</li>
-						);
-					})}
-				</ul>
-			</section>
-
-			<section className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
-				<h4 className="cdt-section__title">
-					<ShieldAlert size={15} /> Chống giả mạo danh tính (ảnh in)
-				</h4>
-				<div className="cdt-segment" role="radiogroup" aria-label="Chế độ chống giả mạo">
-					{LIVENESS_OPTIONS.map((o) => (
-						<button
-							key={o.value}
-							type="button"
-							role="radio"
-							aria-checked={form.livenessMode === o.value}
-							disabled={locked}
-							className={`cdt-segment__btn ${form.livenessMode === o.value ? "cdt-segment__btn--on" : ""}`}
-							onClick={() => set("livenessMode", o.value)}
-						>
-							{o.label}
-						</button>
-					))}
+					{noPeriod && (
+						<p className="cdt-error" role="alert">
+							Phải bật ít nhất một khung giờ. Muốn camera không chạy AI thì tắt "Chạy AI" ở trên.
+						</p>
+					)}
 				</div>
-				<p className="cdt-hint">
-					{LIVENESS_OPTIONS.find((o) => o.value === form.livenessMode)?.hint}
-				</p>
+			</section>
+
+			<section className="cdt-group" aria-labelledby="cdt-group-alert">
+				<header className="cdt-group__head">
+					<h3 id="cdt-group-alert" className="cdt-group__title">Cảnh báo</h3>
+					<p className="cdt-group__desc">
+						Khi AI đang chạy, loại nào được phát thành cảnh báo. Mỗi công tắc ghi rõ áp dụng
+						vào khung giờ nào.
+					</p>
+					{aiOff && (
+						<p className="cdt-group__notice">
+							Đang tắt "Chạy AI" nên các mục dưới đây tạm không có tác dụng.
+						</p>
+					)}
+				</header>
+
+				<div className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
+					<h4 className="cdt-section__title">Loại cảnh báo</h4>
+					<ul className="cdt-list">
+						{DETECTION_ALERTS.map((t) => {
+							const inactive = aiOff ? null : alertInactiveReason(t, form);
+							return (
+								<li key={t.key} className={`cdt-row ${inactive ? "cdt-row--muted" : ""}`}>
+									<span className="cdt-row__text">
+										<span className="cdt-row__title-line">
+											<strong>{t.label}</strong>
+											<span className="cdt-row__scope">{alertPeriodsText(t.periods)}</span>
+											{inactive && <span className="cdt-row__dep-badge">{inactive}</span>}
+										</span>
+										<small>{t.hint}</small>
+									</span>
+									<Toggle
+										label={t.label}
+										checked={form[t.key]}
+										disabled={locked}
+										onChange={(v) => set(t.key, v)}
+									/>
+								</li>
+							);
+						})}
+					</ul>
+				</div>
+
+				<div className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
+					<h4 className="cdt-section__title">
+						<ShieldAlert size={15} /> Chống giả mạo danh tính (ảnh in)
+					</h4>
+					<div className="cdt-segment" role="radiogroup" aria-label="Chế độ chống giả mạo">
+						{LIVENESS_OPTIONS.map((o) => (
+							<button
+								key={o.value}
+								type="button"
+								role="radio"
+								aria-checked={form.livenessMode === o.value}
+								disabled={locked}
+								className={`cdt-segment__btn ${form.livenessMode === o.value ? "cdt-segment__btn--on" : ""}`}
+								onClick={() => set("livenessMode", o.value)}
+							>
+								{o.label}
+							</button>
+						))}
+					</div>
+					<p className="cdt-hint">
+						{LIVENESS_OPTIONS.find((o) => o.value === form.livenessMode)?.hint}
+					</p>
+				</div>
 			</section>
 
 			<div className={`cdt-footer ${dirty ? "cdt-footer--sticky" : ""}`}>
