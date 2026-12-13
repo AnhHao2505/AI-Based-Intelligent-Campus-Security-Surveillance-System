@@ -1765,13 +1765,28 @@ class FrameAnalysisEngine:
                 else:
                     last_track_ts = self.track_last_unknown_alert_time.get(person.track_id)
                     track_cooldown_ok = (last_track_ts is None) or (not getattr(person, "alert_unknown_sent", False)) or ((current_time - last_track_ts) >= self.unknown_alert_cooldown)
+                    is_spoof = bool(getattr(person, "liveness_flagged", False))
+                    roi_start_pre = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
+                    is_disguised = (not after_hours) and (not is_spoof) and self._disguised_alert_candidate(person, elapsed_in_roi=(current_time - roi_start_pre))
+                    # Trong stream thật (~10 FPS), UNKNOWN_PERSON thường chốt ở ~1.5-2.0s trước ngưỡng 4.0s của
+                    # DISGUISED_PERSON; chỉ nâng cấp sang DISGUISED_PERSON khi có bằng chứng hoá trang/che mặt rõ
+                    # (pose xác nhận đang quay mặt vào cam mà không thấy mặt, hoặc đã phát hiện khẩu trang/đồ thú).
+                    has_disguise_evidence = bool(
+                        getattr(person, "is_facing_camera", None) is True
+                        or getattr(person, "is_face_masked", False)
+                        or (person.face_info is not None and getattr(person.face_info, "is_masked", False))
+                        or getattr(person, "class_name", "").strip().lower() in ("bear", "teddy bear")
+                    )
+                    disguised_upgrade = bool(
+                        is_disguised
+                        and has_disguise_evidence
+                        and getattr(person, "alert_unknown_sent", False)
+                        and not getattr(person, "alert_disguised_sent", False)
+                    )
 
-                    if track_cooldown_ok:
+                    if track_cooldown_ok or disguised_upgrade:
                         # Có phát hay không do cổng cảnh báo quyết định (công tắc người lạ ban ngày / đột nhập ban đêm của
                         # camera). Khu công cộng không còn được miễn (V186).
-                        is_spoof = bool(getattr(person, "liveness_flagged", False))
-                        roi_start_pre = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
-                        is_disguised = (not after_hours) and (not is_spoof) and self._disguised_alert_candidate(person, elapsed_in_roi=(current_time - roi_start_pre))
                         should_alert_stranger = is_spoof or is_disguised or self._stranger_alert_allowed(after_hours)
                         if should_alert_stranger:
                             roi_start = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
@@ -1813,11 +1828,11 @@ class FrameAnalysisEngine:
                                 continue
 
                             zone_key_label = person.entered_roi_label or matched_label or "Vùng giám sát"
-                            if not is_spoof and self._apply_zone_unknown_cooldown_if_matched(person, camera_code, zone_key_label, after_hours, current_time):
+                            if not is_spoof and not disguised_upgrade and self._apply_zone_unknown_cooldown_if_matched(person, camera_code, zone_key_label, after_hours, current_time):
                                 continue
 
                             last_camera_ts = self.last_unknown_alert_time.get(camera_code)
-                            camera_interval_ok = is_spoof or (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
+                            camera_interval_ok = is_spoof or disguised_upgrade or (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
                             if camera_interval_ok:
                                 is_identity_resolved = person.face_detected and person.face_info and bool(getattr(person.face_info, "matched_code", None))
                                 if is_spoof:
