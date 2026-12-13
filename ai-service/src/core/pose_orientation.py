@@ -21,7 +21,12 @@ class PoseOrientationChecker:
         mask_world_model_path: Optional[str] = None,
     ):
         self.model_path = model_path
-        self.device = device
+        # Ultralytics không chấp nhận device="auto" hoặc "intel:*"; chỉ truyền cuda/mps/cpu hợp lệ
+        dev_str = str(device).strip() if device is not None else ""
+        if not dev_str or dev_str.lower() == "auto" or dev_str.lower().startswith("intel:"):
+            self.device = None
+        else:
+            self.device = dev_str
         self.model = None
         self.mask_model = None
         if model_path and os.path.exists(model_path):
@@ -81,8 +86,9 @@ class PoseOrientationChecker:
         if visible_front >= 2 or nose_c >= 0.50:
             return True
 
-        # Không đủ điểm mặt phía trước nhưng thấy tai hoặc vai rõ -> quay lưng / nhìn ngang
-        if max(l_ear_c, r_ear_c, l_sh_c, r_sh_c) >= 0.40:
+        # Không đủ điểm mặt phía trước nhưng thấy tai, vai hoặc thân/chân rõ -> quay lưng / cúi đầu / nhìn ngang
+        max_body_c = max(float(kp[2]) for kp in kps[3:]) if len(kps) > 3 else max(l_ear_c, r_ear_c, l_sh_c, r_sh_c)
+        if max_body_c >= 0.40:
             return False
 
         return None
