@@ -122,6 +122,32 @@ class CameraDetectionSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("V185: động vật / hoá trang mặc định bật; gửi false thì lưu và xuống edge; bỏ trống thì giữ giá trị đang lưu")
+    void animalAndDisguisedSwitches() {
+        Camera cam = camera(CameraType.RESTRICTED_AREA, AreaLevel.CONFIDENTIAL);
+        CameraDetectionSettingsResponse def = service.get(cam.getId());
+        assertTrue(def.animalAlertEnabled());
+        assertTrue(def.disguisedAlertEnabled());
+
+        CameraDetectionSettingsResponse off = service.update(cam.getId(), new CameraDetectionSettingsRequest(
+                true, true, true, true, true, true, LivenessMode.ENFORCE, false, false, false));
+        assertFalse(off.animalAlertEnabled());
+        assertFalse(off.disguisedAlertEnabled());
+
+        CameraDetectionSettings saved = CameraDetectionSettingsService.defaultsFor(cam);
+        saved.setAnimalAlertEnabled(false);
+        saved.setDisguisedAlertEnabled(false);
+        when(settingsRepository.findById(cam.getId())).thenReturn(Optional.of(saved));
+        assertEquals(false, service.edgePayload("CAM-T1").get("animal_alert_enabled"));
+        assertEquals(false, service.edgePayload("CAM-T1").get("disguised_alert_enabled"));
+
+        CameraDetectionSettingsResponse kept = service.update(cam.getId(),
+                new CameraDetectionSettingsRequest(true, true, true, true, true, true, LivenessMode.ENFORCE, null));
+        assertFalse(kept.animalAlertEnabled());
+        assertFalse(kept.disguisedAlertEnabled());
+    }
+
+    @Test
     @DisplayName("Không cho tắt cả ban ngày lẫn ban đêm")
     void rejectsNoActivePeriod() {
         Camera cam = camera(CameraType.RESTRICTED_AREA, null);
@@ -153,7 +179,9 @@ class CameraDetectionSettingsServiceTest {
         assertEquals("enforce", p.get("liveness_mode"));
         assertEquals(false, p.get("area_public"));
         assertEquals(false, p.get("tailgating_alert_enabled"));
-        assertEquals(9, p.size());
+        assertEquals(true, p.get("animal_alert_enabled"));
+        assertEquals(true, p.get("disguised_alert_enabled"));
+        assertEquals(11, p.size());
         assertNull(service.edgePayload("CAM-KHONG-CO"));
     }
 }

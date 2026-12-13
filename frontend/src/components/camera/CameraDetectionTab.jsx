@@ -16,6 +16,8 @@ const FIELDS = [
 	"intrusionAlertEnabled",
 	"suspiciousMotionEnabled",
 	"tailgatingAlertEnabled",
+	"animalAlertEnabled",
+	"disguisedAlertEnabled",
 	"livenessMode",
 ];
 
@@ -49,6 +51,18 @@ const ALERT_TOGGLES = [
 		label: "Nghi ngờ người nấp",
 		code: "TAILGATING_SUSPECTED",
 		hint: "Chỉ bật ở camera mà mọi người đi qua đều phải nhận diện mặt.",
+	},
+	{
+		key: "animalAlertEnabled",
+		label: "Động vật xâm nhập",
+		code: "ANIMAL_INTRUSION",
+		hint: "Chó, mèo, chim... đi vào vùng giám sát.",
+	},
+	{
+		key: "disguisedAlertEnabled",
+		label: "Người hoá trang / che mặt",
+		code: "DISGUISED_PERSON",
+		hint: "Người ở gần camera nhưng không thấy mặt, hoặc mặc đồ thú. Tắt thì người che mặt được xét như người lạ.",
 	},
 ];
 

@@ -5,7 +5,8 @@ import jakarta.validation.constraints.NotNull;
 
 /**
  * V178: ADMIN cập nhật cài đặt phát hiện của một camera (gửi đủ mọi trường).
- * tailgatingAlertEnabled (V180) được phép thiếu: giữ giá trị hiện tại, để client cũ không bị lỗi.
+ * tailgatingAlertEnabled (V180), animalAlertEnabled / disguisedAlertEnabled (V185) được phép thiếu: giữ giá trị hiện
+ * tại, để client cũ không bị lỗi.
  */
 public record CameraDetectionSettingsRequest(
         @NotNull Boolean dayEnabled,
@@ -15,6 +16,17 @@ public record CameraDetectionSettingsRequest(
         @NotNull Boolean intrusionAlertEnabled,
         @NotNull Boolean suspiciousMotionEnabled,
         @NotNull LivenessMode livenessMode,
-        Boolean tailgatingAlertEnabled
+        Boolean tailgatingAlertEnabled,
+        Boolean animalAlertEnabled,
+        Boolean disguisedAlertEnabled
 ) {
+    /** Client trước V185 (không có hai công tắc động vật / hoá trang). */
+    public CameraDetectionSettingsRequest(Boolean dayEnabled, Boolean nightEnabled, Boolean unknownAlertEnabled,
+                                          Boolean unauthorizedAlertEnabled, Boolean intrusionAlertEnabled,
+                                          Boolean suspiciousMotionEnabled, LivenessMode livenessMode,
+                                          Boolean tailgatingAlertEnabled) {
+        this(dayEnabled, nightEnabled, unknownAlertEnabled, unauthorizedAlertEnabled, intrusionAlertEnabled,
+                suspiciousMotionEnabled, livenessMode, tailgatingAlertEnabled, null, null);
+    }
+
 }

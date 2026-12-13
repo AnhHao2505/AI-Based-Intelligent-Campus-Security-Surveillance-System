@@ -135,6 +135,21 @@ class FrameAnalysisEngine:
             return (not is_public_area) or after_hours
         return policy.stranger_allowed(after_hours)
 
+    def _animal_alert_allowed(self) -> bool:
+        """V185: có phát ANIMAL_INTRUSION không (cài đặt phát hiện của camera)."""
+        policy = self.alert_policy
+        return True if policy is None else policy.animal
+
+    def _disguised_alert_candidate(self, person: TrackedPerson, elapsed_in_roi: float = 0.0) -> bool:
+        """
+        V185: nghi vấn hoá trang VÀ camera cho phép DISGUISED_PERSON. Camera tắt loại này -> False: người che mặt đi
+        theo luật người lạ, người mặc đồ thú đi theo luật động vật.
+        """
+        policy = self.alert_policy
+        if policy is not None and not policy.disguised:
+            return False
+        return self._is_disguised_candidate(person, elapsed_in_roi=elapsed_in_roi)
+
     def _violation_alert_allowed(self, after_hours: bool) -> bool:
         """Có phát cảnh báo cho người ĐÃ nhận diện mà không có quyền (UNAUTHORIZED_PERSON / PERSON_INTRUSION) không."""
         policy = self.alert_policy
@@ -761,7 +776,7 @@ class FrameAnalysisEngine:
             self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
             evt_type = "PERSON_INTRUSION"
             det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
-        elif self._is_disguised_candidate(person, elapsed_in_roi=(current_time - (person.roi_enter_time or current_time))):
+        elif self._disguised_alert_candidate(person, elapsed_in_roi=(current_time - (person.roi_enter_time or current_time))):
             self._set_security_display_state(person, "DISGUISED", camera_code, "Nghi vấn người hoá trang / che mặt")
             evt_type = "DISGUISED_PERSON"
             det_msg = (
@@ -1457,7 +1472,7 @@ class FrameAnalysisEngine:
                 if getattr(person, "security_display_state", "NEUTRAL") == "VERIFYING" and exit_code == "UNKNOWN" and (
                     duration >= ROI_MIN_DWELL_SECONDS or passed_through
                 ):
-                    is_disguised_exit = (not after_hours) and self._is_disguised_candidate(person, elapsed_in_roi=duration)
+                    is_disguised_exit = (not after_hours) and self._disguised_alert_candidate(person, elapsed_in_roi=duration)
                     should_alert = bool(getattr(person, "liveness_flagged", False)) or is_disguised_exit or self._stranger_alert_allowed(is_public_area, after_hours)
                     if should_alert:
                         self._emit_identityless_alert(
@@ -1559,14 +1574,16 @@ class FrameAnalysisEngine:
                 if getattr(person, "object_type", "person") == "animal":
                     roi_start = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
                     elapsed_in_roi = current_time - roi_start
-                    is_costume_mascot = self._is_disguised_candidate(person, elapsed_in_roi=elapsed_in_roi)
+                    is_costume_mascot = self._disguised_alert_candidate(person, elapsed_in_roi=elapsed_in_roi)
                     if is_costume_mascot:
                         self._set_security_display_state(person, "DISGUISED", camera_code, "Nghi vấn người hoá trang")
                     else:
                         self._set_security_display_state(person, "ANIMAL", camera_code, "Phát hiện động vật")
                     last_track_ts = self.track_last_unknown_alert_time.get(person.track_id)
                     track_cooldown_ok = (last_track_ts is None) or (not getattr(person, "alert_animal_sent", False)) or ((current_time - last_track_ts) >= self.unknown_alert_cooldown)
-                    if track_cooldown_ok and elapsed_in_roi >= ROI_MIN_DWELL_SECONDS:
+                    # V185: camera tắt loại cảnh báo tương ứng -> vẫn vẽ trạng thái, không phát
+                    kind_allowed = is_costume_mascot or self._animal_alert_allowed()
+                    if kind_allowed and track_cooldown_ok and elapsed_in_roi >= ROI_MIN_DWELL_SECONDS:
                         last_camera_ts = self.last_unknown_alert_time.get(camera_code)
                         camera_interval_ok = (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
                         if camera_interval_ok:
@@ -1705,7 +1722,7 @@ class FrameAnalysisEngine:
                         # - Khu vực công cộng (is_public_area=True) ban ngày: Cho phép người lạ tự do đi lại (0 cảnh báo UNKNOWN_PERSON).
                         is_spoof = bool(getattr(person, "liveness_flagged", False))
                         roi_start_pre = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
-                        is_disguised = (not after_hours) and (not is_spoof) and self._is_disguised_candidate(person, elapsed_in_roi=(current_time - roi_start_pre))
+                        is_disguised = (not after_hours) and (not is_spoof) and self._disguised_alert_candidate(person, elapsed_in_roi=(current_time - roi_start_pre))
                         should_alert_stranger = is_spoof or is_disguised or self._stranger_alert_allowed(is_public_area, after_hours)
                         if should_alert_stranger:
                             roi_start = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
