@@ -8,6 +8,7 @@ from itertools import combinations
 from zoneinfo import ZoneInfo
 from typing import Dict, List, Optional, Tuple, Any, Set
 from ..config import settings
+from .alert_gate import AlertGate
 from .entity import (
     TrackedPerson, BoundingBox, Point, SecurityAlertEvent,
     FaceDetectionResult, RoiPolygonConfig, format_utc_iso_ms
@@ -124,36 +125,30 @@ class FrameAnalysisEngine:
         # G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View: roi_session_id -> {bbox, time, track_id}.
         # Giữ UNKNOWN_MARKER_SECONDS (đọc settings mỗi lần); IDENTITY_UPDATE AUTHORIZED của phiên đó -> xoá sớm.
         self.fast_pass_markers: Dict[str, Dict[str, Any]] = {}
-        # V178: loại cảnh báo được phát theo cài đặt phát hiện của camera (pipeline.detection_settings).
-        # None: chưa có cài đặt từ Backend -> luật cũ (khu công cộng ban ngày không cảnh báo người lạ).
-        self.alert_policy = None
+        # Cổng cảnh báo (core/alert_gate.py): nơi DUY NHẤT quyết định loại cảnh báo được phát. Engine chỉ hỏi cổng,
+        # không tự đọc công tắc / cờ khu công cộng. Mặc định: cổng dự phòng (chưa có cài đặt từ Backend).
+        self.alert_gate: AlertGate = AlertGate.for_legacy(suspicious_motion=True)
 
     def _stranger_alert_allowed(self, is_public_area: bool, after_hours: bool) -> bool:
         """Có phát cảnh báo KHÔNG danh tính (UNKNOWN_PERSON ban ngày / PERSON_INTRUSION ban đêm) không."""
-        policy = self.alert_policy
-        if policy is None:
-            return (not is_public_area) or after_hours
-        return policy.stranger_allowed(after_hours)
+        return self.alert_gate.stranger_allowed(is_public_area, after_hours)
 
     def _animal_alert_allowed(self) -> bool:
-        """V185: có phát ANIMAL_INTRUSION không (cài đặt phát hiện của camera)."""
-        policy = self.alert_policy
-        return True if policy is None else policy.animal
+        """Có phát ANIMAL_INTRUSION không."""
+        return self.alert_gate.animal
 
     def _disguised_alert_candidate(self, person: TrackedPerson, elapsed_in_roi: float = 0.0) -> bool:
         """
         V185: nghi vấn hoá trang VÀ camera cho phép DISGUISED_PERSON. Camera tắt loại này -> False: người che mặt đi
         theo luật người lạ, người mặc đồ thú đi theo luật động vật.
         """
-        policy = self.alert_policy
-        if policy is not None and not policy.disguised:
+        if not self.alert_gate.disguised:
             return False
         return self._is_disguised_candidate(person, elapsed_in_roi=elapsed_in_roi)
 
     def _violation_alert_allowed(self, after_hours: bool) -> bool:
         """Có phát cảnh báo cho người ĐÃ nhận diện mà không có quyền (UNAUTHORIZED_PERSON / PERSON_INTRUSION) không."""
-        policy = self.alert_policy
-        return True if policy is None else policy.violation_allowed(after_hours)
+        return self.alert_gate.violation_allowed(after_hours)
 
     @staticmethod
     def _bbox_with_bottom_center_at(bbox: BoundingBox, point: Point) -> BoundingBox:
@@ -856,7 +851,7 @@ class FrameAnalysisEngine:
             "force_recheck": True,
         })
         person.roi_entry_logged = True
-        if is_public_area and not after_hours:
+        if self.alert_gate.public_daytime_exempt(is_public_area, after_hours):
             self._set_security_display_state(person, "AUTHORIZED", camera_code, "Khu công khai trong giờ")
             return
         if getattr(person, "security_display_state", "NEUTRAL") not in ("UNAUTHORIZED", "INTRUSION"):
@@ -1639,8 +1634,9 @@ class FrameAnalysisEngine:
                         self._set_security_display_state(person, "AUTHORIZED", camera_code, "Có thẩm quyền hợp lệ")
                         # Đã lỡ chốt cảnh báo người lạ trước khi nhận ra mặt -> báo Backend tự đóng sự cố đó
                         self._emit_authorized_identity_update(person, camera_code, generated_alerts, loc_info)
-                    elif is_public_area and not after_hours:
-                        # Khu vực Cấp 1 (Công khai - PUBLIC): Ban ngày tất cả mọi người vẫn vào bình thường -> KHÔNG cảnh báo UNAUTHORIZED_PERSON!
+                    elif self.alert_gate.public_daytime_exempt(is_public_area, after_hours):
+                        # Luật cũ (chỉ cổng dự phòng): khu công cộng ban ngày ai cũng vào -> KHÔNG cảnh báo UNAUTHORIZED_PERSON.
+                        # Có cài đặt từ Backend thì đi tiếp xuống công tắc unauthorized của cổng.
                         self._set_security_display_state(person, "AUTHORIZED", camera_code, "Có thẩm quyền hợp lệ")
                     elif not getattr(person.face_info, "access_checked", False) and (
                         (current_time - (person.roi_enter_time if person.roi_enter_time is not None else current_time)) < self.access_grace_period
@@ -1719,7 +1715,8 @@ class FrameAnalysisEngine:
                         # Quy định an ninh:
                         # - Khu vực thông thường (is_public_area=False): Bất kỳ người lạ nào cũng bị cảnh báo UNKNOWN_PERSON (hoặc PERSON_INTRUSION ngoài giờ).
                         # - Ngoài giờ (after_hours=True): Mọi đối tượng lạ hoặc không được duyệt đều là PERSON_INTRUSION.
-                        # - Khu vực công cộng (is_public_area=True) ban ngày: Cho phép người lạ tự do đi lại (0 cảnh báo UNKNOWN_PERSON).
+                        # - Khu vực công cộng ban ngày: chỉ cổng dự phòng (chưa có cài đặt từ Backend) miễn cảnh báo;
+                        #   có cài đặt thì theo công tắc người lạ của camera (AlertGate).
                         is_spoof = bool(getattr(person, "liveness_flagged", False))
                         roi_start_pre = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
                         is_disguised = (not after_hours) and (not is_spoof) and self._disguised_alert_candidate(person, elapsed_in_roi=(current_time - roi_start_pre))

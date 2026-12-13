@@ -381,11 +381,12 @@ def _run_twice(engine, track_id, bbox, camera_code, is_public_area, t0, dt):
 
 
 def test_parse_animal_and_disguised_switches():
-    from src.pipeline.detection_settings import AlertPolicy, DetectionSettings, parse_detection_settings
+    from src.core.alert_gate import AlertGate
+    from src.pipeline.detection_settings import DetectionSettings, parse_detection_settings
 
     d, errors = parse_detection_settings({"animal_alert_enabled": False, "disguised_alert_enabled": False})
     assert errors == []
-    assert d.alert_policy() == AlertPolicy(animal=False, disguised=False)
+    assert d.alert_gate() == AlertGate(animal=False, disguised=False)
     # Backend cũ chưa gửi hai khoá -> bật như trước V185
     d_old, _ = parse_detection_settings({"day_enabled": True})
     assert d_old.animal_alert_enabled and d_old.disguised_alert_enabled
@@ -393,43 +394,43 @@ def test_parse_animal_and_disguised_switches():
 
 
 def test_animal_alert_disabled_for_camera_draws_but_does_not_alert():
-    from src.pipeline.detection_settings import AlertPolicy
+    from src.core.alert_gate import AlertGate
 
     engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
-    engine.alert_policy = AlertPolicy(animal=False)
+    engine.alert_gate = AlertGate(animal=False)
     dog = BoundingBox(x1=100, y1=100, x2=180, y2=160, confidence=0.8, class_id=16, class_name="dog", object_type="animal")
     assert _run_twice(engine, 10, dog, "CAM-A", False, 1000.0, 0.5) == []
     assert engine.active_tracks[10].security_display_state == "ANIMAL"
 
 
 def test_mascot_falls_back_to_animal_when_disguised_disabled():
-    from src.pipeline.detection_settings import AlertPolicy
+    from src.core.alert_gate import AlertGate
 
     engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
-    engine.alert_policy = AlertPolicy(disguised=False)
+    engine.alert_gate = AlertGate(disguised=False)
     mascot = BoundingBox(x1=100, y1=40, x2=160, y2=180, confidence=0.75,
                          class_id=3, class_name="teddy bear", object_type="animal")
     alerts = _run_twice(engine, 15, mascot, "CAM-B", True, 1500.0, 0.4)
     assert [a.event_type for a in alerts] == ["ANIMAL_INTRUSION"]
 
     engine2 = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
-    engine2.alert_policy = AlertPolicy(animal=False, disguised=False)
+    engine2.alert_gate = AlertGate(animal=False, disguised=False)
     assert _run_twice(engine2, 15, mascot, "CAM-B", True, 1500.0, 0.4) == []
 
 
 def test_disguised_disabled_close_faceless_person_follows_stranger_rule():
-    from src.pipeline.detection_settings import AlertPolicy
+    from src.core.alert_gate import AlertGate
 
     person = BoundingBox(x1=100, y1=40, x2=170, y2=180, confidence=0.88,
                          class_id=0, class_name="person", object_type="person")
     # Daytime (FrameAnalysisEngine mặc định 22:00-06:00; t0 rơi vào giờ nào cũng được vì ép is_after_hours)
     engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00", access_grace_period=1.0)
     engine.is_after_hours = lambda *_: False
-    engine.alert_policy = AlertPolicy(unknown=False, disguised=False)
+    engine.alert_gate = AlertGate(unknown=False, disguised=False)
     assert _run_twice(engine, 20, person, "CAM-C", True, 2000.0, 4.5) == []
 
     engine2 = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00", access_grace_period=1.0)
     engine2.is_after_hours = lambda *_: False
-    engine2.alert_policy = AlertPolicy(unknown=True, disguised=False)
+    engine2.alert_gate = AlertGate(unknown=True, disguised=False)
     alerts = _run_twice(engine2, 20, person, "CAM-C", False, 2000.0, 4.5)
     assert [a.event_type for a in alerts] == ["UNKNOWN_PERSON"]

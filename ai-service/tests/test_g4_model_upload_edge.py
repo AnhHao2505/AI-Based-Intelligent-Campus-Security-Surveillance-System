@@ -991,22 +991,26 @@ def test_log_only_and_ignored_classes_do_not_alert(_motion_settings, caplog):
 DOG = BoundingBox(300, 260, 380, 330, confidence=0.77)
 
 
-def test_alert_class_ignores_suspicious_motion_switch(_motion_settings, monkeypatch):
+def test_alert_class_follows_camera_suspicious_motion_switch(_motion_settings, monkeypatch):
     """
-    ADMIN đã chọn ALERT cho knife: camera tắt chuyển động lạ (cài đặt phát hiện #382) và tắt cả 3 loại cảnh báo người
-    (AlertPolicy) vẫn cảnh báo knife (qua chờ xác nhận). Edge không có cài đặt từ Backend: cờ SUSPICIOUS_MOTION_ENABLED.
+    Cổng cảnh báo: lớp ALERT (knife) phát SUSPICIOUS_MOVING_OBJECT nên theo công tắc chuyển động lạ của camera.
+    Camera bật -> cảnh báo (qua chờ xác nhận) dù 3 loại cảnh báo người đều tắt và cờ .env tắt; camera tắt -> không.
     """
     from src.pipeline.detection_settings import DetectionSettings
     monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", False)
     pipe = _policy_pipeline()
     pipe.apply_detection_settings(DetectionSettings(
-        suspicious_motion_enabled=False, unknown_alert_enabled=False, unauthorized_alert_enabled=False,
+        suspicious_motion_enabled=True, unknown_alert_enabled=False, unauthorized_alert_enabled=False,
         intrusion_alert_enabled=False, from_backend=True))
-    assert pipe._suspicious_motion_enabled() is False
     early = _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(0.0, 0.3, 0.6))
     assert early == []                                       # chưa đủ min_duration + confirm
     alerts = _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(1.0, 1.4, 1.8))
     assert len(alerts) == 1 and "Phát hiện knife" in alerts[0].details
+
+    off = _policy_pipeline()
+    off.apply_detection_settings(DetectionSettings(suspicious_motion_enabled=False, from_backend=True))
+    assert off._suspicious_motion_enabled() is False
+    assert _run_objects(off, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(0.0, 0.3, 0.6, 1.0, 1.4, 1.8)) == []
 
 
 def test_alert_class_not_suppressed_by_person_next_to_it(_motion_settings):
@@ -1332,7 +1336,8 @@ def test_pa3_new_model_reusing_track_id_does_not_read_old_person_records(monkeyp
     pipe, agent, mqtt, created, sha, onnx, clock, frame, t0 = _pa3_setup(monkeypatch, tmp_path, 0)
     person_b = BoundingBox(470, 160, 540, 410, confidence=0.9)     # người khác, ở xa người A
     import dataclasses
-    pipe.detection_settings = dataclasses.replace(pipe.detection_settings, tailgating_alert_enabled=True)
+    # Đổi cài đặt qua cửa duy nhất apply_detection_settings (cổng cảnh báo được dựng lại từ đó)
+    pipe.apply_detection_settings(dataclasses.replace(pipe.detection_settings, tailgating_alert_enabled=True))
     pipe.human_detector.detect_and_track = MagicMock(return_value=[(1, PERSON)])
     pipe.process_frame(frame, current_time=t0)
     old_person = pipe.analysis_engine.active_tracks[1]

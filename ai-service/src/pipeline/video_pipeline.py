@@ -26,6 +26,7 @@ from ..core.access_reasons import is_identity_gone_reason
 from .detection_settings import DetectionSettings
 from .track_context import FaceScanJob, TrackContext, new_identify_stats
 from ..core.frame_analysis_engine import FrameAnalysisEngine
+from ..core.alert_gate import AlertGate
 from ..core.tailgating_detector import TailgatingDetector, TailgatingSuspicion, TRIGGER_OCCLUSION
 from ..integration.mqtt_client import get_security_mqtt_client
 from ..integration.storage_service import StorageService
@@ -150,6 +151,7 @@ class VideoPipeline:
         # Mặc định legacy: chưa nhận từ Backend -> giữ hành vi cũ (camera công cộng ngủ ban ngày).
         self.detection_settings = DetectionSettings.legacy()
         self.analysis_engine = FrameAnalysisEngine(after_hour_start=ah_start, after_hour_end=ah_end)
+        self.analysis_engine.alert_gate = self.detection_settings.alert_gate()
         self.pose_checker = PoseOrientationChecker(
             model_path=getattr(settings, "MODEL_POSE_PATH", "yolo11n-pose.pt"),
             device=hd_device,
@@ -954,7 +956,7 @@ class VideoPipeline:
             return
         old = self.detection_settings
         self.detection_settings = detection
-        self.analysis_engine.alert_policy = detection.alert_policy()
+        self.analysis_engine.alert_gate = detection.alert_gate()
         if self.face_matcher is not None and hasattr(self.face_matcher, "set_camera_public"):
             self.face_matcher.set_camera_public(self.camera_code, detection.area_public)
         if detection.liveness_mode is not None:
@@ -981,11 +983,34 @@ class VideoPipeline:
                 logger.error(f"❌ [VideoPipeline:{self.camera_code}] Không bật được chống giả mạo ({mode}): {e}")
                 self.face_liveness_mode = LIVENESS_MODE_OFF
 
+    @property
+    def alert_gate(self) -> AlertGate:
+        """Cổng cảnh báo của camera (core/alert_gate.py): nơi duy nhất quyết định loại cảnh báo được phát."""
+        return self.analysis_engine.alert_gate
+
     def _suspicious_motion_enabled(self) -> bool:
-        """Cài đặt của camera; chưa có cài đặt từ Backend thì theo SUSPICIOUS_MOTION_ENABLED của edge."""
-        if self.detection_settings.from_backend:
-            return self.detection_settings.suspicious_motion_enabled
-        return bool(settings.SUSPICIOUS_MOTION_ENABLED)
+        """SUSPICIOUS_MOVING_OBJECT (chuyển động lạ và lớp vật thể ALERT) có được phát không."""
+        return self.alert_gate.suspicious_motion
+
+    def _gate_alerts(self, alerts: List[SecurityAlertEvent], current_time: float) -> List[SecurityAlertEvent]:
+        """
+        Lưới cuối trước khi ghi hình / gửi Backend: bỏ mọi cảnh báo cổng không cho phát. Engine đã hỏi cổng từ sớm (để
+        không vẽ đỏ / mở phiên cho cảnh báo bị tắt); lưới này bảo đảm không loại cảnh báo nào lọt qua công tắc.
+        """
+        if not alerts:
+            return alerts
+        gate = self.alert_gate
+        after_hours = bool(self.analysis_engine.is_after_hours(current_time)) if hasattr(
+            self.analysis_engine, "is_after_hours") else False
+        is_public = self._is_area_public()
+        kept = []
+        for alert in alerts:
+            if gate.allows(alert.event_type, after_hours, is_public):
+                kept.append(alert)
+            else:
+                logger.debug(f"🔕 [VideoPipeline:{self.camera_code}] Cổng cảnh báo bỏ {alert.event_type} "
+                             f"(track #{alert.track_id}) theo cài đặt phát hiện của camera")
+        return kept
 
     def _is_area_public(self) -> bool:
         """Khu công cộng (chỉ cho phân quyền): ưu tiên cờ Backend gửi kèm cài đặt phát hiện, không có thì danh sách DB."""
@@ -1235,8 +1260,8 @@ class VideoPipeline:
         G4 P3: lớp có chính sách ALERT trong ROI -> SUSPICIOUS_MOVING_OBJECT "Phát hiện <tên lớp>".
         Cùng các bước của cảnh báo chuyển động lạ nhưng theo từng lớp: thấy liên tục >= suspicious_motion_min_duration
         (khoảng hở <= suspicious_motion_gap_tolerance) -> chờ xác nhận suspicious_motion_confirm_seconds (vật thể vẫn còn
-        thấy) -> phát; sau đó cooldown _suspicious_motion_cooldown cho lớp đó. KHÔNG xét SUSPICIOUS_MOTION_ENABLED và
-        KHÔNG huỷ khi có người ở gần: ADMIN đã chủ động chọn cảnh báo cho lớp này.
+        thấy) -> phát; sau đó cooldown _suspicious_motion_cooldown cho lớp đó. KHÔNG huỷ khi có người ở gần. Có phát hay
+        không do cổng cảnh báo quyết định (cùng công tắc chuyển động lạ của camera, nơi gọi đã lọc).
         """
         episodes = getattr(self, "_object_alert_episodes", None)
         if episodes is None:
@@ -1357,7 +1382,7 @@ class VideoPipeline:
         """PENDING: người trùng vùng chuyển động -> huỷ; hết suspicious_motion_confirm_seconds -> phát SUSPICIOUS_MOVING_OBJECT."""
         if self._suspicious_pending_since is None:
             return
-        if not bool(settings.SUSPICIOUS_MOTION_ENABLED):
+        if not self._suspicious_motion_enabled():
             self._reset_suspicious_episode()
             return
         if self._person_overlaps_suspicious_region(detected_tracks):
@@ -1418,7 +1443,7 @@ class VideoPipeline:
 
     def _detect_tailgating(self, frame, detected_tracks, w: int, h: int, current_time: float) -> List[SecurityAlertEvent]:
         """Chỉ chạy khi camera bật; ngoài khung giờ được bật thì process_frame đã dừng từ _apply_schedule."""
-        if not self.detection_settings.tailgating_alert_enabled:
+        if not self.alert_gate.tailgating:
             return []
         suspicions = self.tailgating_detector.update(
             frame,
@@ -1598,8 +1623,11 @@ class VideoPipeline:
                 obj.policy != "ALERT" or obj.class_name.lower() not in ANIMAL_CLASS_NAMES for obj in _objs
             )
         # G4 P3: lớp khác person ở khung YOLO vừa chạy: LOG_ONLY -> log; ALERT trong ROI -> cảnh báo riêng từng lớp
-        # (không theo công tắc chuyển động lạ của camera, không bị nén khi có người ở gần)
-        self._update_object_alerts(self._handle_detected_objects(w, h), current_time, frame, early_alerts)
+        # (không bị nén khi có người ở gần). Cùng loại SUSPICIOUS_MOVING_OBJECT nên theo cùng công tắc của cổng cảnh báo.
+        object_alerts = self._handle_detected_objects(w, h)
+        if not self._suspicious_motion_enabled():
+            object_alerts = []
+        self._update_object_alerts(object_alerts, current_time, frame, early_alerts)
 
         # 3. Khuôn mặt (SCRFD + ArcFace + chống giả mạo)
         submitted_access_checks_this_frame = self._scan_faces(
@@ -1630,6 +1658,8 @@ class VideoPipeline:
 
         if early_alerts:
             alerts = early_alerts + alerts
+        alerts = self._gate_alerts(alerts, current_time)
+        suspicion_alerts = self._gate_alerts(suspicion_alerts, current_time)
 
         if (alerts or suspicion_alerts) and frame_captured_at is not None:
             from ..utils.clock_sync import to_synced_epoch
@@ -1771,6 +1801,7 @@ class VideoPipeline:
                     )
                 # G1 (TH4): phòng đã yên (không chạy YOLO) mà cảnh báo chuyển động đang chờ xác nhận hết giờ -> phát
                 self._flush_suspicious_pending(current_time, [], early_alerts)
+                early_alerts[:] = self._gate_alerts(early_alerts, current_time)
                 if early_alerts:
                     annotated_frame = self._render_overlay(frame, [], early_alerts, motion_boxes=[], current_time=current_time)
                     for alert in early_alerts:

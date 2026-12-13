@@ -16,11 +16,16 @@ từ loại camera / cấp khu vực (truy vấn DB trong SharedFaceCache):
   nhận diện trong khu công cộng ban ngày là hợp lệ), không quyết định AI có chạy / có cảnh báo hay không.
 
 Chưa nhận được mục "detection" (Backend cũ, worker bật thẳng qua API) -> DetectionSettings.legacy(): giữ hành vi cũ.
+
+Tách hai việc: day_enabled / night_enabled quyết định AI CÓ CHẠY (VideoPipeline._apply_schedule); các công tắc *_enabled
+còn lại quyết định loại cảnh báo ĐƯỢC PHÁT, chỉ đọc qua core/alert_gate.AlertGate ([DetectionSettings.alert_gate]).
 """
 import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..config import settings
+from ..core.alert_gate import AlertGate
 from ..core.face_liveness import normalize_liveness_mode
 
 logger = logging.getLogger(__name__)
@@ -36,24 +41,6 @@ _BOOL_KEYS: Tuple[str, ...] = (
     "animal_alert_enabled",
     "disguised_alert_enabled",
 )
-
-
-@dataclass(frozen=True)
-class AlertPolicy:
-    """Loại cảnh báo được phát (FrameAnalysisEngine.alert_policy). Ban đêm, mọi vi phạm là PERSON_INTRUSION."""
-    unknown: bool = True
-    unauthorized: bool = True
-    intrusion: bool = True
-    animal: bool = True
-    disguised: bool = True
-
-    def stranger_allowed(self, after_hours: bool) -> bool:
-        """Cảnh báo không danh tính: UNKNOWN_PERSON (ban ngày) / PERSON_INTRUSION (ban đêm)."""
-        return self.intrusion if after_hours else self.unknown
-
-    def violation_allowed(self, after_hours: bool) -> bool:
-        """Người đã nhận diện nhưng không có quyền: UNAUTHORIZED_PERSON (ban ngày) / PERSON_INTRUSION (ban đêm)."""
-        return self.intrusion if after_hours else self.unauthorized
 
 
 @dataclass(frozen=True)
@@ -80,16 +67,18 @@ class DetectionSettings:
     def legacy() -> "DetectionSettings":
         return DetectionSettings()
 
-    def alert_policy(self) -> Optional[AlertPolicy]:
-        """None khi chưa có cài đặt từ Backend: engine giữ luật cũ theo khu công cộng."""
-        if not self.from_backend:
-            return None
-        return AlertPolicy(
-            self.unknown_alert_enabled,
-            self.unauthorized_alert_enabled,
-            self.intrusion_alert_enabled,
-            self.animal_alert_enabled,
-            self.disguised_alert_enabled,
+    def alert_gate(self) -> AlertGate:
+        """Cổng cảnh báo của camera. Chưa có cài đặt từ Backend: cổng dự phòng (luật cũ khu công cộng, cờ .env)."""
+        legacy = not self.from_backend
+        return AlertGate(
+            unknown=self.unknown_alert_enabled,
+            unauthorized=self.unauthorized_alert_enabled,
+            intrusion=self.intrusion_alert_enabled,
+            animal=self.animal_alert_enabled,
+            disguised=self.disguised_alert_enabled,
+            suspicious_motion=bool(settings.SUSPICIOUS_MOTION_ENABLED) if legacy else self.suspicious_motion_enabled,
+            tailgating=self.tailgating_alert_enabled,
+            legacy=legacy,
         )
 
     def period_enabled(self, after_hours: bool) -> bool:
