@@ -1655,13 +1655,13 @@ export function SecuritySurveillancePage() {
 		}
 	};
 
-	// 5 TÙY CHỌN BỐ CỤC LƯỚI CAMERA: 1, 2x2, 3x3, 4x4, Tự vừa (N)
+	// 5 TÙY CHỌN BỐ CỤC LƯỚI CAMERA: 1, 2x2, 3x3, 4x4, Tự bố cục (N)
 	const cameraLayoutOptions = [
 		{ value: 1, label: "1" },
 		{ value: 4, label: "2x2" },
 		{ value: 9, label: "3x3" },
 		{ value: 16, label: "4x4" },
-		{ value: "auto", label: `Tự vừa (${filteredGridCameras.length})` },
+		{ value: "auto", label: `Tự bố cục (${filteredGridCameras.length})` },
 	];
 
 	// Danh sách camera hiển thị trên lưới theo layout, lọc Tòa/Tầng/Khu vực & phân trang hiện tại
@@ -2096,7 +2096,7 @@ export function SecuritySurveillancePage() {
 						</div>
 					</div>
 
-					{/* Lưới Khung Hình Video (1, 2x2, 3x3, 4x4, Tự vừa) */}
+					{/* Lưới Khung Hình Video (1, 2x2, 3x3, 4x4, Tự bố cục) */}
 					<div
 						className={`camera-grid camera-grid--${gridConfig.mode}`}
 						style={{

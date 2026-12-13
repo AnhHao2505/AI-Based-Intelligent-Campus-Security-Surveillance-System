@@ -67,8 +67,16 @@ const ALERT_TOGGLES = [
 ];
 
 const LIVENESS_OPTIONS = [
-	{ value: "OFF", label: "Tắt" },
-	{ value: "ENFORCE", label: "Chặn" },
+	{
+		value: "OFF",
+		label: "Tắt",
+		hint: "Không kiểm tra khuôn mặt thật hay giả. Ảnh in hoặc màn hình có mặt người vẫn có thể được nhận danh tính.",
+	},
+	{
+		value: "ENFORCE",
+		label: "Bật",
+		hint: "Khuôn mặt từ ảnh in hoặc màn hình sẽ không được nhận danh tính và được ghi thành sự cố riêng (Giả mạo khuôn mặt).",
+	},
 ];
 
 const pick = (s) =>
@@ -269,8 +277,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 					))}
 				</div>
 				<p className="cdt-hint">
-					Khi bật Chặn, trường hợp dùng ảnh in hoặc màn hình giả mạo khuôn mặt sẽ không
-					được nhận danh tính và được ghi nhận thành sự cố riêng (Giả mạo khuôn mặt).
+					{LIVENESS_OPTIONS.find((o) => o.value === form.livenessMode)?.hint}
 				</p>
 			</section>
 
