@@ -1,6 +1,5 @@
 import { getAccessToken } from "./authService";
 import { buildRoiUpdatePayload } from "../utils/roiUtils";
-import { DETECTION_SETTINGS_EVENT } from "../utils/detectionStatus";
 
 const API_BASE_URL =
 	import.meta.env.VITE_API_BASE_URL || "http://localhost:8080";
@@ -288,14 +287,9 @@ export function fetchDetectionSettings(cameraId) {
 }
 
 /** V178: ADMIN lưu cài đặt phát hiện (gửi đủ mọi trường). */
-export async function updateDetectionSettings(cameraId, data) {
-	const saved = await request(`/api/cameras/${cameraId}/detection-settings`, {
+export function updateDetectionSettings(cameraId, data) {
+	return request(`/api/cameras/${cameraId}/detection-settings`, {
 		method: "PUT",
 		body: JSON.stringify(data),
 	});
-	// Báo cho mọi nơi đang hiển thị cài đặt này (vd thẻ "Trạng thái phát hiện AI") cập nhật ngay, không chờ tải lại
-	if (typeof window !== "undefined" && saved) {
-		window.dispatchEvent(new CustomEvent(DETECTION_SETTINGS_EVENT, { detail: saved }));
-	}
-	return saved;
 }

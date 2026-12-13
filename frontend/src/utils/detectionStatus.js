@@ -7,12 +7,6 @@
  * - Cảnh báo: AI thấy rồi thì phát loại cảnh báo nào (các công tắc bên dưới).
  */
 
-/** Sự kiện cửa sổ: phát ngay sau khi ADMIN lưu, để thẻ tóm tắt cập nhật tức thì. detail = phản hồi của API. */
-export const DETECTION_SETTINGS_EVENT = "icss:camera-detection-settings";
-
-/** Múi giờ của khung "ban đêm" (AI_AFTER_HOUR_START..END), khớp ai-service. */
-export const SYSTEM_TIME_ZONE = "Asia/Ho_Chi_Minh";
-
 export const PERIOD_DAY = "day";
 export const PERIOD_NIGHT = "night";
 const PERIOD_LABELS = { [PERIOD_DAY]: "Ban ngày", [PERIOD_NIGHT]: "Ban đêm" };
@@ -48,7 +42,7 @@ export const DETECTION_ALERTS = [
 		label: "Chuyển động lạ",
 		code: "SUSPICIOUS_MOVING_OBJECT",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang, vật thể lạ), hoặc vật thể được AI Profile đặt là Cảnh báo.",
+		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang, vật thể lạ).",
 	},
 	{
 		key: "tailgatingAlertEnabled",
@@ -91,35 +85,6 @@ export function alertInactiveReason(alert, settings) {
 	return `Chỉ hiệu lực khi bật ${alert.periods.map((p) => PERIOD_LABELS[p]).join(" hoặc ")}`;
 }
 
-function toMinutes(clock) {
-	const m = /^(\d{1,2}):(\d{2})/.exec(String(clock || ""));
-	if (!m) return null;
-	return Number(m[1]) * 60 + Number(m[2]);
-}
-
-/** Số phút trong ngày (0..1439) của `now` theo múi giờ hệ thống. */
-export function minutesOfDay(now = new Date(), timeZone = SYSTEM_TIME_ZONE) {
-	const parts = new Intl.DateTimeFormat("en-GB", {
-		timeZone,
-		hour: "2-digit",
-		minute: "2-digit",
-		hourCycle: "h23",
-	}).formatToParts(now);
-	const hour = Number(parts.find((p) => p.type === "hour")?.value);
-	const minute = Number(parts.find((p) => p.type === "minute")?.value);
-	return hour * 60 + minute;
-}
-
-/** `now` có nằm trong khung ban đêm [nightStart, nightEnd) không. null = không đọc được giờ cấu hình. */
-export function isNightNow(nightStart, nightEnd, now = new Date()) {
-	const start = toMinutes(nightStart);
-	const end = toMinutes(nightEnd);
-	if (start === null || end === null) return null;
-	if (start === end) return false;
-	const current = minutesOfDay(now);
-	return start < end ? current >= start && current < end : current >= start || current < end;
-}
-
 function scheduleText(settings) {
 	if (settings.dayEnabled && settings.nightEnabled) return "Ban ngày + Ban đêm";
 	if (settings.dayEnabled) return "Chỉ ban ngày";
@@ -128,25 +93,15 @@ function scheduleText(settings) {
 }
 
 /**
- * Tóm tắt trạng thái phát hiện AI của camera theo cài đặt và giờ hiện tại.
- * state: "running" (đang trong khung chạy AI) | "idle" (ngoài khung được bật) | "off" (tắt Chạy AI) | "unknown".
+ * Tóm tắt trạng thái phát hiện AI theo CÀI ĐẶT ĐÃ LƯU của camera (không suy đoán theo giờ hiện tại).
+ * state: "on" (Chạy AI bật) | "off" (tắt Chạy AI).
  */
-export function summarizeDetection(settings, now = new Date()) {
+export function summarizeDetection(settings) {
 	if (!settings) return null;
 	const enabled = DETECTION_ALERTS.filter((a) => settings[a.key]).length;
 	const alertText = `${enabled}/${DETECTION_ALERTS.length} cảnh báo`;
-	const detail = `${scheduleText(settings)} · ${alertText}`;
-
 	if (settings.aiEnabled === false) {
 		return { state: "off", headline: "Đã tắt Chạy AI", detail: "Chỉ xem trực tiếp và ghi hình, không phân tích", alertText };
 	}
-	const night = isNightNow(settings.nightStart, settings.nightEnd, now);
-	if (night === null) {
-		return { state: "unknown", headline: scheduleText(settings), detail: alertText, alertText };
-	}
-	const periodName = night ? "ban đêm" : "ban ngày";
-	const periodOn = night ? settings.nightEnabled : settings.dayEnabled;
-	return periodOn
-		? { state: "running", headline: `Đang chạy AI · ${periodName}`, detail, alertText }
-		: { state: "idle", headline: `Đang nghỉ · ${periodName} không chạy AI`, detail, alertText };
+	return { state: "on", headline: "Chạy AI đang bật", detail: `${scheduleText(settings)} · ${alertText}`, alertText };
 }

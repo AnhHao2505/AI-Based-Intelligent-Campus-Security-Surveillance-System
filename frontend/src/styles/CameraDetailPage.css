@@ -2093,13 +2093,9 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   background: var(--theme-text-muted, #94a3b8);
 }
 
-.cam-general-read__ai-dot--running {
+.cam-general-read__ai-dot--on {
   background: var(--theme-success-text, #16a34a);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-success-text, #16a34a) 22%, transparent);
-}
-
-.cam-general-read__ai-dot--idle {
-  background: var(--theme-warning-text, #d97706);
 }
 
 .cam-general-read__ai-dot--off {

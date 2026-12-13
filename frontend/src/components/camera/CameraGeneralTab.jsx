@@ -17,7 +17,7 @@ import { formatLocation } from "../../utils/formatLocation";
 import {
 	resolveCameraTypeConfig,
 } from "../../utils/campusCameraHelpers";
-import useDetectionSettings from "../../hooks/useDetectionSettings";
+import { fetchDetectionSettings } from "../../services/cameraService";
 import { summarizeDetection } from "../../utils/detectionStatus";
 
 export default function CameraGeneralTab({
@@ -40,7 +40,8 @@ export default function CameraGeneralTab({
 }) {
 	const navigate = useNavigate();
 	const [internalIsEditing, setInternalIsEditing] = useState(false);
-	const { settings: detectionSettings, error: detectionError, now: detectionNow } = useDetectionSettings(camera?.id);
+	const [detectionSettings, setDetectionSettings] = useState(null);
+	const [detectionError, setDetectionError] = useState(false);
 
 	const isEditing =
 		controlledIsEditing !== undefined ? controlledIsEditing : internalIsEditing;
@@ -57,6 +58,25 @@ export default function CameraGeneralTab({
 	// Tự động trở về Read Mode khi đổi sang camera khác
 	useEffect(() => {
 		setInternalIsEditing(false);
+	}, [camera?.id]);
+
+	// Đọc cài đặt phát hiện đã lưu mỗi lần mở tab / đổi camera. Các tab của camera được dựng lại khi chuyển qua lại,
+	// nên sau khi sửa ở "Cài đặt phát hiện" quay về đây luôn thấy bản mới.
+	useEffect(() => {
+		let cancelled = false;
+		setDetectionSettings(null);
+		setDetectionError(false);
+		if (!camera?.id) return undefined;
+		fetchDetectionSettings(camera.id)
+			.then((data) => {
+				if (!cancelled) setDetectionSettings(data || null);
+			})
+			.catch(() => {
+				if (!cancelled) setDetectionError(true);
+			});
+		return () => {
+			cancelled = true;
+		};
 	}, [camera?.id]);
 
 	const activeCameraType =
@@ -127,11 +147,7 @@ export default function CameraGeneralTab({
 		resolvedFloorLabel,
 	);
 
-	// Trạng thái phát hiện AI bám theo cài đặt hiện tại và giờ hiện tại (hook tự làm mới), không phải ảnh chụp lúc mở trang
-	const detectionStatus = useMemo(
-		() => summarizeDetection(detectionSettings, detectionNow),
-		[detectionSettings, detectionNow],
-	);
+	const detectionStatus = useMemo(() => summarizeDetection(detectionSettings), [detectionSettings]);
 
 	const renderPinBadge = () => {
 		if (!onPickLocationOnMap && !mapPlacement) return null;
@@ -238,7 +254,7 @@ export default function CameraGeneralTab({
 							{detectionStatus ? (
 								<span
 									className="cam-general-read__ai-status"
-									title="Theo cài đặt phát hiện và giờ hiện tại. Không phản ánh trạng thái kết nối của camera."
+									title="Theo cài đặt phát hiện đã lưu của camera."
 								>
 									<span className="cam-general-read__ai-headline">
 										<span
