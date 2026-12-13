@@ -16,6 +16,10 @@
 .cdt-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--theme-border); border-radius: 10px; overflow: hidden; }
 .cdt-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--theme-surface); }
 .cdt-row--muted { opacity: 0.72; }
+.cdt-row--master { border: 1px solid var(--brand-subtle-border, var(--theme-border)); border-radius: 10px; cursor: pointer; }
+.cdt-row--master strong { font-size: 14px; }
+/* "Chạy AI" tắt: các mục còn lại giữ giá trị nhưng mờ đi và bị khoá */
+.cdt-section--off { opacity: 0.5; }
 .cdt-row + .cdt-row { border-top: 1px solid var(--theme-border); }
 .cdt-row__text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .cdt-row__title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

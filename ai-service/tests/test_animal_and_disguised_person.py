@@ -390,7 +390,7 @@ def test_parse_animal_and_disguised_switches():
     # Backend cũ chưa gửi hai khoá -> bật như trước V185
     d_old, _ = parse_detection_settings({"day_enabled": True})
     assert d_old.animal_alert_enabled and d_old.disguised_alert_enabled
-    assert DetectionSettings.legacy().animal_alert_enabled
+    assert DetectionSettings().animal_alert_enabled
 
 
 def test_animal_alert_disabled_for_camera_draws_but_does_not_alert():

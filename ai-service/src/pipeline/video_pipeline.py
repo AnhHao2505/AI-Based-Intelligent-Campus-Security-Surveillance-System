@@ -148,8 +148,8 @@ class VideoPipeline:
         self.face_liveness = create_face_liveness_checker(device_id=onnx_device_id)
         self._onnx_device_id = onnx_device_id
         # V178: cài đặt phát hiện của camera do Backend gửi (EdgeMqttAgent -> apply_detection_settings).
-        # Mặc định legacy: chưa nhận từ Backend -> giữ hành vi cũ (camera công cộng ngủ ban ngày).
-        self.detection_settings = DetectionSettings.legacy()
+        # Chưa nhận: mặc định chạy cả ngày lẫn đêm, bật mọi loại cảnh báo trừ tailgating (V186, không còn luật theo loại camera).
+        self.detection_settings = DetectionSettings()
         self.analysis_engine = FrameAnalysisEngine(after_hour_start=ah_start, after_hour_end=ah_end)
         self.analysis_engine.alert_gate = self.detection_settings.alert_gate()
         self.pose_checker = PoseOrientationChecker(
@@ -1002,10 +1002,9 @@ class VideoPipeline:
         gate = self.alert_gate
         after_hours = bool(self.analysis_engine.is_after_hours(current_time)) if hasattr(
             self.analysis_engine, "is_after_hours") else False
-        is_public = self._is_area_public()
         kept = []
         for alert in alerts:
-            if gate.allows(alert.event_type, after_hours, is_public):
+            if gate.allows(alert.event_type, after_hours):
                 kept.append(alert)
             else:
                 logger.debug(f"🔕 [VideoPipeline:{self.camera_code}] Cổng cảnh báo bỏ {alert.event_type} "
@@ -1701,17 +1700,13 @@ class VideoPipeline:
 
     def _apply_schedule(self, frame: np.ndarray, current_time: float, need_annotated: Optional[bool]):
         """Lịch hoạt động: ngoài khung giờ được bật -> AI nghỉ, trả kết quả rỗng; trong khung -> None (chạy tiếp)."""
-        # Lịch hoạt động (V178): AI chỉ chạy trong khung ban ngày / ban đêm được bật trong cài đặt phát hiện của camera.
-        # Chưa có cài đặt từ Backend: luật cũ (Phase 3) - camera PUBLIC_AREA / CORRIDOR ngủ trong giờ hành chính.
+        # Lịch hoạt động: AI chỉ chạy khi camera bật "Chạy AI" (V186) và đang ở khung ban ngày / ban đêm được bật.
+        # Chỉ cài đặt phát hiện của camera quyết định; loại camera / khu công cộng không còn tác dụng.
         detection = self.detection_settings
-        if detection.from_backend:
-            can_sleep = not (detection.day_enabled and detection.night_enabled)
-        else:
-            can_sleep = self._is_area_public()
-        is_public = can_sleep  # giữ tên biến cũ cho nhánh đánh thức bên dưới
+        can_sleep = not detection.always_on
         if can_sleep and hasattr(self.analysis_engine, "is_after_hours"):
             after_hours = self.analysis_engine.is_after_hours(current_time)
-            period_on = detection.period_enabled(after_hours) if detection.from_backend else after_hours
+            period_on = detection.period_enabled(after_hours)
             if not period_on:
                 if not getattr(self, "_is_daytime_sleeping", False):
                     self._reset_state_on_daytime_sleep()
@@ -1729,7 +1724,7 @@ class VideoPipeline:
                     f"⏰ [VideoPipeline:{self.camera_code}] Vào khung giờ được bật "
                     f"({'ban đêm' if after_hours else 'ban ngày'}) -> Đánh thức toàn bộ pipeline AI"
                 )
-        elif not is_public and getattr(self, "_is_daytime_sleeping", False):
+        elif not can_sleep and getattr(self, "_is_daytime_sleeping", False):
             self._is_daytime_sleeping = False
             self._last_heartbeat_time = current_time
             logger.info(

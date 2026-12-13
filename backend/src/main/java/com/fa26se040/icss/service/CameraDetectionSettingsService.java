@@ -67,10 +67,14 @@ public class CameraDetectionSettingsService {
                 || (area.getAreaAccessLevel() != null && area.getAreaAccessLevel() <= 1));
     }
 
-    /** Mặc định cho camera chưa có dòng cài đặt: giữ hành vi cũ (khu công cộng chỉ chạy ban đêm). */
+    /**
+     * Preset gán MỘT LẦN khi tạo camera ({@link #createForNewCamera}) và khi V186 tạo bù dòng cài đặt: khu công cộng chỉ
+     * chạy ban đêm. Sau đó đổi loại camera / cấp khu vực không làm đổi cài đặt; chỉ ADMIN sửa ở tab "Cài đặt phát hiện".
+     */
     public static CameraDetectionSettings defaultsFor(Camera camera) {
         return CameraDetectionSettings.builder()
                 .cameraId(camera.getId())
+                .aiEnabled(true)
                 .dayEnabled(!isPublicCamera(camera))
                 .nightEnabled(true)
                 .unknownAlertEnabled(true)
@@ -84,6 +88,20 @@ public class CameraDetectionSettingsService {
                 .build();
     }
 
+    /**
+     * V186: tạo dòng cài đặt theo preset ngay khi tạo camera (cùng transaction). Đã có dòng thì giữ nguyên.
+     * Không gửi lại xuống edge: camera mới chưa bật stream, payload sẽ có mục "detection" khi bật.
+     */
+    @Transactional
+    public void createForNewCamera(Camera camera) {
+        if (camera == null || camera.getId() == null || settingsRepository.existsById(camera.getId())) {
+            return;
+        }
+        CameraDetectionSettings s = defaultsFor(camera);
+        s.setUpdatedAt(OffsetDateTime.now());
+        settingsRepository.save(s);
+    }
+
     @Transactional(readOnly = true)
     public CameraDetectionSettingsResponse get(UUID cameraId) {
         Camera camera = findActiveCamera(cameraId);
@@ -94,16 +112,18 @@ public class CameraDetectionSettingsService {
 
     @Transactional
     public CameraDetectionSettingsResponse update(UUID cameraId, CameraDetectionSettingsRequest req) {
-        if (!Boolean.TRUE.equals(req.dayEnabled()) && !Boolean.TRUE.equals(req.nightEnabled())) {
-            throw new IllegalArgumentException("Phải bật ít nhất một khung giờ (ban ngày hoặc ban đêm). "
-                    + "Muốn tắt hẳn AI của camera thì ngắt stream.");
-        }
         Camera camera = findActiveCamera(cameraId);
         CameraDetectionSettings current = settingsRepository.findById(camera.getId()).orElse(null);
+        boolean aiEnabled = req.aiEnabled() != null ? req.aiEnabled() : (current == null || current.isAiEnabled());
+        if (aiEnabled && !Boolean.TRUE.equals(req.dayEnabled()) && !Boolean.TRUE.equals(req.nightEnabled())) {
+            throw new IllegalArgumentException("Phải bật ít nhất một khung giờ (ban ngày hoặc ban đêm). "
+                    + "Muốn camera không chạy AI thì tắt \"Chạy AI\".");
+        }
         CameraDetectionSettingsAuditSnapshot oldSnap = CameraDetectionSettingsAuditSnapshot.from(
                 camera.getCameraCode(), current != null ? current : defaultsFor(camera));
 
         CameraDetectionSettings s = current != null ? current : defaultsFor(camera);
+        s.setAiEnabled(aiEnabled);
         s.setDayEnabled(req.dayEnabled());
         s.setNightEnabled(req.nightEnabled());
         s.setUnknownAlertEnabled(req.unknownAlertEnabled());
@@ -158,6 +178,7 @@ public class CameraDetectionSettingsService {
         }
         CameraDetectionSettings s = settingsRepository.findById(camera.getId()).orElseGet(() -> defaultsFor(camera));
         Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ai_enabled", s.isAiEnabled());
         m.put("day_enabled", s.isDayEnabled());
         m.put("night_enabled", s.isNightEnabled());
         m.put("unknown_alert_enabled", s.isUnknownAlertEnabled());
@@ -204,6 +225,7 @@ public class CameraDetectionSettingsService {
         return new CameraDetectionSettingsResponse(
                 camera.getId(),
                 camera.getCameraCode(),
+                s.isAiEnabled(),
                 s.isDayEnabled(),
                 s.isNightEnabled(),
                 s.isUnknownAlertEnabled(),

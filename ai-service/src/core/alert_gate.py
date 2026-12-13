@@ -7,8 +7,8 @@ Ba khái niệm tách riêng:
 - Cảnh báo (được phát loại nào): các công tắc loại cảnh báo của camera -> AlertGate (module này).
 
 Engine và pipeline chỉ hỏi cổng này, không tự đọc công tắc hay cờ khu công cộng. Cờ khu công cộng (area_public) chỉ dùng
-cho phân quyền (FaceMatcher cho qua khi Backend không phản hồi), trừ chế độ dự phòng [AlertGate.legacy] khi edge chưa
-nhận cài đặt phát hiện từ Backend.
+cho phân quyền (FaceMatcher cho qua khi Backend không phản hồi), KHÔNG miễn cảnh báo.
+Edge chưa nhận cài đặt từ Backend: dùng cài đặt mặc định (bật mọi loại trừ tailgating), không có luật riêng.
 
 Bảng loại cảnh báo -> công tắc:
   UNKNOWN_PERSON            unknown (ban ngày)
@@ -42,24 +42,12 @@ class AlertGate:
     disguised: bool = True
     suspicious_motion: bool = True
     tailgating: bool = False
-    # True: edge chưa nhận cài đặt phát hiện từ Backend -> luật cũ "khu công cộng ban ngày không cảnh báo người"
-    legacy: bool = False
-
-    @staticmethod
-    def for_legacy(suspicious_motion: bool) -> "AlertGate":
-        return AlertGate(suspicious_motion=suspicious_motion, legacy=True)
 
     # ------------------------------------------------------------------
     # Câu hỏi engine dùng TRƯỚC khi chốt trạng thái (tránh vẽ đỏ / ghi hình / mở phiên cho cảnh báo sẽ bị bỏ)
     # ------------------------------------------------------------------
-    def public_daytime_exempt(self, is_public_area: bool, after_hours: bool) -> bool:
-        """Luật cũ: khu công cộng ban ngày ai cũng được vào. Chỉ áp ở chế độ dự phòng."""
-        return self.legacy and is_public_area and not after_hours
-
-    def stranger_allowed(self, is_public_area: bool, after_hours: bool) -> bool:
+    def stranger_allowed(self, after_hours: bool) -> bool:
         """Người chưa xác thực: UNKNOWN_PERSON (ban ngày) / PERSON_INTRUSION (ban đêm)."""
-        if self.public_daytime_exempt(is_public_area, after_hours):
-            return False
         return self.intrusion if after_hours else self.unknown
 
     def violation_allowed(self, after_hours: bool) -> bool:
@@ -69,10 +57,10 @@ class AlertGate:
     # ------------------------------------------------------------------
     # Lưới cuối: mọi cảnh báo đều qua đây trước khi ghi hình / gửi Backend
     # ------------------------------------------------------------------
-    def resolve(self, event_type: str, after_hours: bool, is_public_area: bool = False) -> Optional[str]:
+    def resolve(self, event_type: str, after_hours: bool) -> Optional[str]:
         """Loại cảnh báo được phát cho event_type (có thể đổi loại), None = bỏ."""
         if event_type == UNKNOWN_PERSON:
-            return event_type if self.stranger_allowed(is_public_area, False) else None
+            return event_type if self.unknown else None
         if event_type == UNAUTHORIZED_PERSON:
             return event_type if self.unauthorized else None
         if event_type == PERSON_INTRUSION:
@@ -80,7 +68,7 @@ class AlertGate:
         if event_type == DISGUISED_PERSON:
             if self.disguised:
                 return event_type
-            if self.stranger_allowed(is_public_area, after_hours):
+            if self.stranger_allowed(after_hours):
                 return PERSON_INTRUSION if after_hours else UNKNOWN_PERSON
             return None
         if event_type == ANIMAL_INTRUSION:
@@ -91,5 +79,5 @@ class AlertGate:
             return event_type if self.tailgating else None
         return event_type
 
-    def allows(self, event_type: str, after_hours: bool, is_public_area: bool = False) -> bool:
-        return self.resolve(event_type, after_hours, is_public_area) == event_type
+    def allows(self, event_type: str, after_hours: bool) -> bool:
+        return self.resolve(event_type, after_hours) == event_type

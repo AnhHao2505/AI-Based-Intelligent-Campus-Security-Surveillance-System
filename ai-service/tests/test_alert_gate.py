@@ -42,23 +42,19 @@ def test_disguised_off_falls_back_to_stranger():
     assert not AlertGate(disguised=False).allows("DISGUISED_PERSON", False)
 
 
-def test_public_flag_only_matters_for_fallback_gate():
-    backend = AlertGate()
-    assert not backend.public_daytime_exempt(is_public_area=True, after_hours=False)
-    assert backend.allows("UNKNOWN_PERSON", False, is_public_area=True)
-
-    fallback = AlertGate.for_legacy(suspicious_motion=True)
-    assert fallback.public_daytime_exempt(is_public_area=True, after_hours=False)
-    assert not fallback.allows("UNKNOWN_PERSON", False, is_public_area=True)
-    assert fallback.allows("PERSON_INTRUSION", True, is_public_area=True)
-    assert not fallback.public_daytime_exempt(is_public_area=False, after_hours=False)
+def test_gate_has_no_public_area_input():
+    """V186: cổng không nhận cờ khu công cộng; người lạ ban ngày chỉ theo công tắc unknown."""
+    import inspect
+    assert "is_public_area" not in inspect.signature(AlertGate.allows).parameters
+    assert AlertGate().allows("UNKNOWN_PERSON", False)
+    assert not AlertGate(unknown=False).allows("UNKNOWN_PERSON", False)
 
 
-def test_engine_has_no_public_rule_once_backend_settings_arrive():
+def test_engine_stranger_and_violation_follow_gate():
     engine = FrameAnalysisEngine()
-    assert engine._stranger_alert_allowed(is_public_area=True, after_hours=False) is False   # cổng dự phòng
-    engine.alert_gate = AlertGate(unknown=True)
-    assert engine._stranger_alert_allowed(is_public_area=True, after_hours=False) is True
+    assert engine._stranger_alert_allowed(after_hours=False) is True
+    engine.alert_gate = AlertGate(unknown=False)
+    assert engine._stranger_alert_allowed(after_hours=False) is False
     engine.alert_gate = AlertGate(unauthorized=True)
     assert engine._violation_alert_allowed(after_hours=False) is True
 
@@ -69,7 +65,6 @@ def test_pipeline_final_net_drops_disallowed_alerts():
     pipe = MagicMock()
     pipe.alert_gate = AlertGate(animal=False, disguised=False)
     pipe.analysis_engine.is_after_hours = MagicMock(return_value=False)
-    pipe._is_area_public = MagicMock(return_value=False)
     pipe.camera_code = "CAM-G"
     alerts = [_alert("ANIMAL_INTRUSION"), _alert("DISGUISED_PERSON"), _alert("UNKNOWN_PERSON"), _alert("FACE_SPOOF")]
     kept = VideoPipeline._gate_alerts(pipe, alerts, current_time=0.0)

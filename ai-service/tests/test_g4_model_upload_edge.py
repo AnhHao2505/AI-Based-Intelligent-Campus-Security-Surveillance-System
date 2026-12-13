@@ -942,7 +942,6 @@ def _run_objects(pipe, objects, steps=(0.0, 0.3, 0.6, 1.0, 1.4, 1.8)):
 
 @pytest.fixture
 def _motion_settings(monkeypatch):
-    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", True)
     monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_CONFIRM_SECONDS", 1.0)
     with patch("src.pipeline.video_pipeline.incident_recording_manager"):
         yield
@@ -994,21 +993,20 @@ DOG = BoundingBox(300, 260, 380, 330, confidence=0.77)
 def test_alert_class_follows_camera_suspicious_motion_switch(_motion_settings, monkeypatch):
     """
     Cổng cảnh báo: lớp ALERT (knife) phát SUSPICIOUS_MOVING_OBJECT nên theo công tắc chuyển động lạ của camera.
-    Camera bật -> cảnh báo (qua chờ xác nhận) dù 3 loại cảnh báo người đều tắt và cờ .env tắt; camera tắt -> không.
+    Camera bật -> cảnh báo (qua chờ xác nhận) dù 3 loại cảnh báo người đều tắt; camera tắt -> không.
     """
     from src.pipeline.detection_settings import DetectionSettings
-    monkeypatch.setattr(settings, "SUSPICIOUS_MOTION_ENABLED", False)
     pipe = _policy_pipeline()
     pipe.apply_detection_settings(DetectionSettings(
         suspicious_motion_enabled=True, unknown_alert_enabled=False, unauthorized_alert_enabled=False,
-        intrusion_alert_enabled=False, from_backend=True))
+        intrusion_alert_enabled=False))
     early = _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(0.0, 0.3, 0.6))
     assert early == []                                       # chưa đủ min_duration + confirm
     alerts = _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(1.0, 1.4, 1.8))
     assert len(alerts) == 1 and "Phát hiện knife" in alerts[0].details
 
     off = _policy_pipeline()
-    off.apply_detection_settings(DetectionSettings(suspicious_motion_enabled=False, from_backend=True))
+    off.apply_detection_settings(DetectionSettings(suspicious_motion_enabled=False))
     assert off._suspicious_motion_enabled() is False
     assert _run_objects(off, [DetectedObject("knife", "ALERT", 3, KNIFE)], steps=(0.0, 0.3, 0.6, 1.0, 1.4, 1.8)) == []
 
@@ -1031,7 +1029,7 @@ def test_alert_class_not_counted_while_camera_sleeps(_motion_settings):
     """Camera tắt ban ngày (day_enabled=false, 14:00): không chạy YOLO, không tính lớp ALERT."""
     from src.pipeline.detection_settings import DetectionSettings
     pipe = _policy_pipeline()
-    pipe.apply_detection_settings(DetectionSettings(day_enabled=False, night_enabled=True, from_backend=True))
+    pipe.apply_detection_settings(DetectionSettings(day_enabled=False, night_enabled=True))
     assert _run_objects(pipe, [DetectedObject("knife", "ALERT", 3, KNIFE)]) == []
     pipe.human_detector.detect_and_track.assert_not_called()
     assert pipe._object_alert_episodes == {}
@@ -1081,7 +1079,7 @@ def test_switch_model_while_camera_sleeps_uses_new_model_on_wake(monkeypatch, tm
 
     monkeypatch.setattr(model_switcher, "_default_detector_factory", _factory)
     pipe = _policy_pipeline()
-    pipe.apply_detection_settings(DetectionSettings(day_enabled=False, night_enabled=True, from_backend=True))
+    pipe.apply_detection_settings(DetectionSettings(day_enabled=False, night_enabled=True))
     frame = np.full((480, 640, 3), 10, dtype=np.uint8)
     pipe.process_frame(frame, current_time=_ts(14))                       # ngủ ban ngày
     assert pipe._is_daytime_sleeping is True
@@ -1096,7 +1094,7 @@ def test_switch_model_while_camera_sleeps_uses_new_model_on_wake(monkeypatch, tm
     assert pipe.human_detector is created[0] and created[0].reset_calls == 1 and created[0].track_calls == 0
     assert mqtt.publish_json.call_args[0][1]["model"]["sha256"] == sha     # heartbeat báo sha mới ngay khi thay
 
-    pipe.apply_detection_settings(DetectionSettings(day_enabled=True, night_enabled=True, from_backend=True))
+    pipe.apply_detection_settings(DetectionSettings(day_enabled=True, night_enabled=True))
     pipe.process_frame(frame, current_time=_ts(14) + 2)                   # thức dậy
     assert created[0].track_calls == 1 and len(created) == 1               # chạy model mới, không nạp lại
 

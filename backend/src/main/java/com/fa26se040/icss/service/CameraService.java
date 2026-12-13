@@ -68,6 +68,11 @@ public class CameraService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AiFaceCacheRefreshNotifier aiFaceCacheRefreshNotifier;
 
+    // V186: mỗi camera có dòng cài đặt phát hiện ngay khi tạo (preset theo loại camera, sau đó độc lập)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private CameraDetectionSettingsService cameraDetectionSettingsService;
+
     private void notifyAiCacheRefreshAfterCommit() {
         if (aiFaceCacheRefreshNotifier != null) {
             aiFaceCacheRefreshNotifier.notifyAfterCommit();
@@ -140,6 +145,9 @@ public class CameraService {
         );
 
         Camera saved = cameraRepository.save(camera);
+        if (cameraDetectionSettingsService != null) {
+            cameraDetectionSettingsService.createForNewCamera(saved);
+        }
         notifyAiCacheRefreshAfterCommit();
         return mapToDetailResponse(saved);
     }

@@ -1,7 +1,7 @@
 """
 G1 - khoá cấu hình mới và tương thích:
 - suspicious_motion_confirm_seconds -> settings.SUSPICIOUS_MOTION_CONFIRM_SECONDS (mặc định 1.0), áp lên pipeline đang chạy.
-- SUSPICIOUS_MOTION_ENABLED mặc định True.
+- SUSPICIOUS_MOTION_ENABLED đã bỏ (V186), chỉ còn công tắc theo camera.
 - validate_system_config: khoá lạ bị bỏ qua + log debug, không làm cả bộ bị từ chối.
 """
 import logging
@@ -26,7 +26,7 @@ class TestG1ConfigKeys(unittest.TestCase):
 
     def test_defaults(self):
         fields = Settings.model_fields
-        self.assertIs(fields["SUSPICIOUS_MOTION_ENABLED"].default, True)
+        self.assertNotIn("SUSPICIOUS_MOTION_ENABLED", fields)   # V186: chỉ còn công tắc theo camera
         self.assertEqual(fields["SUSPICIOUS_MOTION_CONFIRM_SECONDS"].default, 1.0)
 
     def test_confirm_seconds_is_runtime_field_for_pipeline(self):

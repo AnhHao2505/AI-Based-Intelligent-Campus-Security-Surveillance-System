@@ -24,12 +24,14 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -148,6 +150,51 @@ class CameraDetectionSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("V186: tắt \"Chạy AI\" thì được tắt cả ngày lẫn đêm; gửi xuống edge ai_enabled=false")
+    void aiSwitchOffAllowsBothPeriodsOff() {
+        Camera cam = camera(CameraType.RESTRICTED_AREA, AreaLevel.CONFIDENTIAL);
+        assertTrue(service.get(cam.getId()).aiEnabled());
+
+        CameraDetectionSettingsResponse off = service.update(cam.getId(), new CameraDetectionSettingsRequest(
+                false, false, true, true, true, true, LivenessMode.ENFORCE, false, true, true, false));
+        assertFalse(off.aiEnabled());
+        assertFalse(off.dayEnabled());
+        assertFalse(off.nightEnabled());
+
+        CameraDetectionSettings saved = CameraDetectionSettingsService.defaultsFor(cam);
+        saved.setAiEnabled(false);
+        when(settingsRepository.findById(cam.getId())).thenReturn(Optional.of(saved));
+        assertEquals(false, service.edgePayload("CAM-T1").get("ai_enabled"));
+
+        // Client V185 không gửi aiEnabled -> giữ giá trị đang lưu (tắt), nên tắt cả hai khung vẫn hợp lệ
+        CameraDetectionSettingsResponse kept = service.update(cam.getId(), new CameraDetectionSettingsRequest(
+                false, false, true, true, true, true, LivenessMode.ENFORCE, false, true, true));
+        assertFalse(kept.aiEnabled());
+    }
+
+    @Test
+    @DisplayName("V186: tạo camera -> tạo dòng cài đặt theo preset; đã có dòng thì giữ nguyên")
+    void createForNewCameraSeedsPresetOnce() {
+        Camera pub = camera(CameraType.PUBLIC_AREA, AreaLevel.PUBLIC);
+        when(settingsRepository.existsById(pub.getId())).thenReturn(false);
+        service.createForNewCamera(pub);
+        org.mockito.ArgumentCaptor<CameraDetectionSettings> captor =
+                org.mockito.ArgumentCaptor.forClass(CameraDetectionSettings.class);
+        verify(settingsRepository).save(captor.capture());
+        CameraDetectionSettings seeded = captor.getValue();
+        assertTrue(seeded.isAiEnabled());
+        assertFalse(seeded.isDayEnabled());           // preset khu công cộng: chỉ chạy ban đêm
+        assertTrue(seeded.isNightEnabled());
+        assertFalse(seeded.isTailgatingAlertEnabled());
+        assertNotNull(seeded.getUpdatedAt());
+
+        Camera existing = camera(CameraType.RESTRICTED_AREA, AreaLevel.CONFIDENTIAL);
+        when(settingsRepository.existsById(existing.getId())).thenReturn(true);
+        service.createForNewCamera(existing);
+        verify(settingsRepository, times(1)).save(any());
+    }
+
+    @Test
     @DisplayName("Không cho tắt cả ban ngày lẫn ban đêm")
     void rejectsNoActivePeriod() {
         Camera cam = camera(CameraType.RESTRICTED_AREA, null);
@@ -181,7 +228,8 @@ class CameraDetectionSettingsServiceTest {
         assertEquals(false, p.get("tailgating_alert_enabled"));
         assertEquals(true, p.get("animal_alert_enabled"));
         assertEquals(true, p.get("disguised_alert_enabled"));
-        assertEquals(11, p.size());
+        assertEquals(true, p.get("ai_enabled"));
+        assertEquals(12, p.size());
         assertNull(service.edgePayload("CAM-KHONG-CO"));
     }
 }
