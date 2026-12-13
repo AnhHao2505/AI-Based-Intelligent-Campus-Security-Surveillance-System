@@ -703,30 +703,6 @@ class _GuardMapScreenState extends State<GuardMapScreen>
         ),
         enableInteraction: false,
       );
-      // Cầu thang / thang máy: trên khối 3D, dưới tên phòng / tuyến đường / ghim (CampusMapView.jsx:1447-1485).
-      // Không đặt symbol-height-offset: MapLibre Android chưa hỗ trợ (maplibre_gl 0.28, layer_properties.dart:925-937).
-      await map.addGeoJsonSource(_portalsSource, empty);
-      await map.addSymbolLayer(
-        _portalsSource,
-        'campus-portals-layer',
-        const ml.SymbolLayerProperties(
-          iconImage: ['get', 'iconImage'],
-          iconSize: [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            15.5,
-            0.52,
-            19.5,
-            0.88,
-          ],
-          iconAllowOverlap: true,
-          iconIgnorePlacement: false,
-          iconOpacity: 0.96,
-        ),
-        minzoom: 15.5,
-        enableInteraction: false,
-      );
       await map.addGeoJsonSource(_routeSource, empty);
       await map.addLineLayer(
         _routeSource,
@@ -764,6 +740,31 @@ class _GuardMapScreenState extends State<GuardMapScreen>
           lineDasharray: [1.5, 1.5],
         ),
         filter: _routeDirectFilter,
+        enableInteraction: false,
+      );
+      // Cầu thang / thang máy: TRÊN tuyến đường để badge đặc che đoạn cuối, đường dẫn dừng ở viền icon thay vì đè lên
+      // icon; vẫn dưới tên tòa / ghim / tên phòng (CampusMapView.jsx:1447-1485).
+      // Không đặt symbol-height-offset: MapLibre Android chưa hỗ trợ (maplibre_gl 0.28, layer_properties.dart:925-937).
+      await map.addGeoJsonSource(_portalsSource, empty);
+      await map.addSymbolLayer(
+        _portalsSource,
+        'campus-portals-layer',
+        const ml.SymbolLayerProperties(
+          iconImage: ['get', 'iconImage'],
+          iconSize: [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            15.5,
+            0.52,
+            19.5,
+            0.88,
+          ],
+          iconAllowOverlap: true,
+          iconIgnorePlacement: false,
+          iconOpacity: 1.0,
+        ),
+        minzoom: 15.5,
         enableInteraction: false,
       );
       // Tên tòa nhà khi zoom ra xa (< roomLabelMinZoom): ẩn tên phòng, hiện tên tòa ở tâm tòa.

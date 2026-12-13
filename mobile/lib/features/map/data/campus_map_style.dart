@@ -41,7 +41,7 @@ const String campusIncidentPinLayerId = 'campus-incident-pin-layer';
 const String campusIncidentHaloLayerId = 'campus-incident-halo-layer';
 
 /// Thứ tự các lớp bản đồ do app thêm, từ dưới lên (guard_map_screen.dart _onStyleLoaded thêm đúng thứ tự này và ghi
-/// log đối chiếu): khối 2D → cửa → viền phòng đang chọn / sự cố → cầu thang → tuyến đường → ghim ngoài trời →
+/// log đối chiếu): khối 2D → cửa → viền phòng đang chọn / sự cố → tuyến đường → cầu thang (che đầu tuyến) → ghim ngoài trời →
 /// QUẦNG SỰ CỐ → TÊN PHÒNG → GHIM SỰ CỐ → vị trí bảo vệ.
 const List<String> campusLayerOrder = [
   'campus-slab-layer',
@@ -54,10 +54,10 @@ const List<String> campusLayerOrder = [
   'campus-selected-room-outline',
   'campus-incident-room-halo',
   'campus-incident-room-outline',
-  'campus-portals-layer',
   'campus-route-outline',
   'campus-route-line',
   'campus-route-direct',
+  'campus-portals-layer',
   campusBuildingLabelsLayerId,
   campusPinsLayerId,
   campusIncidentHaloLayerId,
