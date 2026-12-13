@@ -289,13 +289,24 @@ class HumanDetector:
         if boxes is None or len(boxes) == 0:
             return detected
 
+        # Lưu các vùng YOLO nghi là người trong cùng khung hình (kể cả conf trung bình >= 0.25)
+        # để tránh nhận nhầm người đang cúi/nằm thành động vật ở cùng vị trí.
+        person_candidates: List[Tuple[BoundingBox, float]] = []
+        raw_items = []
         for idx, box in enumerate(boxes):
-            xyxy = box.xyxy[0].cpu().numpy()
-            conf = float(box.conf[0].cpu().numpy()) if box.conf is not None else 1.0
             if getattr(box, "cls", None) is None:
                 continue
+            xyxy = box.xyxy[0].cpu().numpy()
+            conf = float(box.conf[0].cpu().numpy()) if box.conf is not None else 1.0
             cls_id = int(box.cls[0].cpu().numpy())
             class_name = self.class_names.get(cls_id, "")
+            x1, y1, x2, y2 = float(xyxy[0]), float(xyxy[1]), float(xyxy[2]), float(xyxy[3])
+            w, h = x2 - x1, y2 - y1
+            if class_name == PERSON_CLASS_NAME and w >= 12 and h >= 16 and conf >= min(self.conf_threshold, 0.25):
+                person_candidates.append((BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2, confidence=conf), conf))
+            raw_items.append((idx, box, cls_id, class_name, x1, y1, x2, y2, w, h, conf))
+
+        for idx, box, cls_id, class_name, x1, y1, x2, y2, w, h, conf in raw_items:
             if class_name == PERSON_CLASS_NAME:
                 object_type = "person"
             elif self.policy_for_class_id(cls_id) == CLASS_POLICY_IGNORE:
@@ -303,23 +314,25 @@ class HumanDetector:
             else:
                 object_type = "animal" if class_name in ANIMAL_CLASS_NAMES else "object"
 
-            x1, y1, x2, y2 = float(xyxy[0]), float(xyxy[1]), float(xyxy[2]), float(xyxy[3])
-            w, h = x2 - x1, y2 - y1
-
             if object_type == "person":
                 if conf < self.conf_threshold:
                     continue
-                if h < 25 or w < 12:
+                if h < 16 or w < 12:
                     continue
                 aspect_ratio = h / max(1.0, w)
-                min_ar = 0.15 if conf >= 0.60 else 0.20
-                if aspect_ratio < min_ar or aspect_ratio > 7.0:
+                if aspect_ratio < 0.08 or aspect_ratio > 7.0:
                     continue
             elif object_type == "animal":
                 if conf < self.animal_conf_threshold:
                     continue
                 # Động vật có thể nhỏ hơn người (mèo/chim) và chiều ngang lớn hơn chiều cao
                 if h < 16 or w < 16:
+                    continue
+                cand_box = BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2, confidence=conf)
+                if any(
+                    cand_box.iou(p_box) >= 0.30 and (p_conf >= self.conf_threshold or conf < p_conf + 0.20)
+                    for p_box, p_conf in person_candidates
+                ):
                     continue
             elif conf < self.conf_threshold:
                 continue

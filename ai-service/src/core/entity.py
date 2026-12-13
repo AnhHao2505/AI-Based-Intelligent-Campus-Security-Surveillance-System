@@ -226,10 +226,17 @@ class TrackedPerson:
     # Bộ đếm hiệu năng và độ trễ nhận diện (Task 1)
     first_matched_time: Optional[float] = None
     access_checked_time: Optional[float] = None
+    # Bộ đếm ổn định loại đối tượng: tránh 1-2 frame YOLO nhận nhầm khi người cúi/nằm làm lật sang "animal"
+    person_seen_frames: int = 0
+    animal_seen_frames: int = 0
 
     def __post_init__(self):
         if self.yolo_last_seen_time is None:
             self.yolo_last_seen_time = self.first_seen_time
+        if self.object_type == "person" and self.person_seen_frames == 0:
+            self.person_seen_frames = 1
+        elif self.object_type == "animal" and self.animal_seen_frames == 0:
+            self.animal_seen_frames = 1
 
     def update_position(self, new_bbox: BoundingBox, current_time: float):
         self.bbox = new_bbox

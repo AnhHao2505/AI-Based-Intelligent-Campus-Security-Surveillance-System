@@ -154,7 +154,7 @@ class VideoPipeline:
         self.analysis_engine.alert_gate = self.detection_settings.alert_gate()
         self.pose_checker = PoseOrientationChecker(
             model_path=getattr(settings, "MODEL_POSE_PATH", "yolo11n-pose.pt"),
-            device=hd_device,
+            device=yolo_device,
             mask_world_model_path=getattr(settings, "MODEL_MASK_WORLD_PATH", None),
         )
         self._track_pose_scan_times: dict = {}
