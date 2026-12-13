@@ -366,6 +366,12 @@ def test_masked_face_detected_by_scrfd_triggers_disguised_person():
     normal_crop = np.full((100, 100, 3), [150, 175, 210], dtype=np.uint8)
     assert PoseOrientationChecker.is_face_masked(normal_crop) is False
 
+    # Medium-distance masked face crop (e.g. 64x36, >= 24px and < 40px) -> True
+    small_masked = np.zeros((64, 36, 3), dtype=np.uint8)
+    small_masked[:32, :] = [150, 175, 210]
+    small_masked[32:, :] = [20, 20, 200]
+    assert PoseOrientationChecker.is_face_masked(small_masked) is True
+
     engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00", access_grace_period=1.0)
     person_bbox = BoundingBox(50, 20, 250, 420, confidence=0.92, class_id=0, class_name="person", object_type="person")
     t0 = 4000.0
@@ -444,3 +450,94 @@ def test_disguised_disabled_close_faceless_person_follows_stranger_rule():
     engine2.alert_gate = AlertGate(unknown=True, disguised=False)
     alerts = _run_twice(engine2, 20, person, "CAM-C", False, 2000.0, 4.5)
     assert [a.event_type for a in alerts] == ["UNKNOWN_PERSON"]
+
+
+def test_lying_person_and_overlapping_animal_false_positive_stay_person():
+    # 1. Lying human with wide horizontal box (w=300, h=40 -> ar=0.133) must stay person
+    # 2. Overlapping low-conf dog false positive on same region must be suppressed
+    boxes = [
+        _FakeBox([100, 300, 400, 340], conf=0.45, cls_id=0, track_id=1),
+        _FakeBox([110, 295, 390, 345], conf=0.35, cls_id=16, track_id=2),
+    ]
+    detector = _detector_with(boxes, {0: "person", 15: "cat", 16: "dog"})
+    parsed = detector._parse_yolo_boxes(boxes, with_track_id=True)
+    assert len(parsed) == 1
+    assert parsed[0][1].object_type == "person"
+
+
+def test_established_person_ducking_never_flips_to_animal_intrusion():
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
+    standing = BoundingBox(
+        x1=100, y1=50, x2=200, y2=320, confidence=0.88,
+        class_id=0, class_name="person", object_type="person"
+    )
+    ducking_misclassified = BoundingBox(
+        x1=100, y1=180, x2=240, y2=325, confidence=0.38,
+        class_id=16, class_name="dog", object_type="animal"
+    )
+    t0 = 1000.0
+    engine.process_frame([(1, standing)], camera_code="CAM-001", is_public_area=False, current_time=t0)
+    engine.process_frame([(1, standing)], camera_code="CAM-001", is_public_area=False, current_time=t0 + 0.3)
+
+    # Same track ID misclassified as dog when person ducks/lies down -> must stay person
+    _, alerts_same, _ = engine.process_frame(
+        [(1, ducking_misclassified)], camera_code="CAM-001", is_public_area=False, current_time=t0 + 0.6
+    )
+    assert engine.active_tracks[1].object_type == "person"
+    assert all(a.event_type != "ANIMAL_INTRUSION" for a in alerts_same)
+
+    # New track ID at overlapping spot when person drops down -> inherits person, no ANIMAL_INTRUSION
+    _, alerts_new_tid, _ = engine.process_frame(
+        [(2, ducking_misclassified)], camera_code="CAM-001", is_public_area=False, current_time=t0 + 0.9
+    )
+    assert engine.active_tracks[2].object_type == "person"
+    assert all(a.event_type != "ANIMAL_INTRUSION" for a in alerts_new_tid)
+
+
+def test_pose_checker_auto_device_normalized_and_low_conf_not_disguised():
+    from src.core.pose_orientation import PoseOrientationChecker
+
+    checker = PoseOrientationChecker(model_path="", device="auto")
+    assert checker.device is None
+
+    # Overhead body keypoints only (no front face visible, hips/legs >= 0.40) -> False
+    kps_overhead = np.zeros((17, 3), dtype=np.float32)
+    kps_overhead[11] = [100, 120, 0.90]
+    kps_overhead[12] = [140, 120, 0.88]
+    assert PoseOrientationChecker.is_facing_from_keypoints(kps_overhead) is False
+
+    # Low-confidence faceless person box (0.38 < 0.55) must not escalate to DISGUISED_PERSON
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00", access_grace_period=1.0)
+    low_conf_box = BoundingBox(
+        x1=400, y1=230, x2=600, y2=530, confidence=0.38,
+        class_id=0, class_name="person", object_type="person"
+    )
+    engine.process_frame([(3, low_conf_box)], camera_code="CAM-001", is_public_area=True, current_time=1000.0)
+    _, alerts, _ = engine.process_frame(
+        [(3, low_conf_box)], camera_code="CAM-001", is_public_area=True, current_time=1005.0
+    )
+    assert all(a.event_type != "DISGUISED_PERSON" for a in alerts)
+
+
+def test_live_cadence_upgrades_unknown_to_disguised_after_dwell():
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00", access_grace_period=1.5)
+    engine.is_after_hours = lambda *_: False
+    masked_intruder = BoundingBox(
+        x1=180, y1=60, x2=420, y2=480, confidence=0.70,
+        class_id=0, class_name="person", object_type="person"
+    )
+    t0 = 3000.0
+    engine.process_frame([(1, masked_intruder)], camera_code="CAM-LIVE", is_public_area=False, current_time=t0)
+    engine.active_tracks[1].is_facing_camera = True
+    # At 2.0s UNKNOWN_PERSON fires first; at 4.5s it must still upgrade once to DISGUISED_PERSON
+    _, alerts_2s, _ = engine.process_frame([(1, masked_intruder)], camera_code="CAM-LIVE", is_public_area=False, current_time=t0 + 2.0)
+    assert [a.event_type for a in alerts_2s] == ["UNKNOWN_PERSON"]
+
+    _, alerts_45s, _ = engine.process_frame([(1, masked_intruder)], camera_code="CAM-LIVE", is_public_area=False, current_time=t0 + 4.5)
+    assert [a.event_type for a in alerts_45s] == ["DISGUISED_PERSON"]
+    assert engine.active_tracks[1].security_display_state == "DISGUISED"
+
+    # Must not spam duplicate DISGUISED_PERSON on next frame
+    _, alerts_5s, _ = engine.process_frame([(1, masked_intruder)], camera_code="CAM-LIVE", is_public_area=False, current_time=t0 + 5.0)
+    assert alerts_5s == []
+
