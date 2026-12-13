@@ -13,12 +13,15 @@ public record CameraDetectionSettingsAuditSnapshot(
         boolean intrusionAlertEnabled,
         boolean suspiciousMotionEnabled,
         boolean tailgatingAlertEnabled,
+        boolean animalAlertEnabled,
+        boolean disguisedAlertEnabled,
         LivenessMode livenessMode
 ) implements AuditSnapshot {
 
     public static CameraDetectionSettingsAuditSnapshot from(String cameraCode, CameraDetectionSettings s) {
         return new CameraDetectionSettingsAuditSnapshot(cameraCode, s.isDayEnabled(), s.isNightEnabled(),
                 s.isUnknownAlertEnabled(), s.isUnauthorizedAlertEnabled(), s.isIntrusionAlertEnabled(),
-                s.isSuspiciousMotionEnabled(), s.isTailgatingAlertEnabled(), s.getLivenessMode());
+                s.isSuspiciousMotionEnabled(), s.isTailgatingAlertEnabled(), s.isAnimalAlertEnabled(),
+                s.isDisguisedAlertEnabled(), s.getLivenessMode());
     }
 }

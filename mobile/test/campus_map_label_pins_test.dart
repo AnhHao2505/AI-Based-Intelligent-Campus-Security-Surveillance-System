@@ -117,7 +117,7 @@ void main() {
       expect(at('campus-room-labels-layer'), lessThan(at('campus-guard-dot')));
     });
 
-    test('sàn → phòng → tường → cửa → viền halo → cầu thang → tuyến đường → ghim khu; không trùng id', () {
+    test('sàn → phòng → tường → cửa → viền halo → tuyến đường → cầu thang → ghim khu; không trùng id', () {
       expect(campusLayerOrder.take(11), [
         'campus-slab-layer',
         'campus-room-layer',
@@ -129,12 +129,13 @@ void main() {
         'campus-selected-room-outline',
         'campus-incident-room-halo',
         'campus-incident-room-outline',
-        'campus-portals-layer',
+        'campus-route-outline',
       ]);
       for (final route in ['campus-route-outline', 'campus-route-line', 'campus-route-direct']) {
-        expect(at(route), greaterThan(at('campus-portals-layer')), reason: route);
-        expect(at(route), lessThan(at('campus-pins-layer')), reason: route);
+        // Icon cầu thang / thang máy che đầu tuyến: đường dẫn dừng ở viền icon.
+        expect(at(route), lessThan(at('campus-portals-layer')), reason: route);
       }
+      expect(at('campus-portals-layer'), lessThan(at('campus-pins-layer')));
       expect(campusLayerOrder.last, 'campus-guard-dot');
       expect(campusLayerOrder.toSet().length, campusLayerOrder.length);
     });

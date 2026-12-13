@@ -78,6 +78,8 @@ public class CameraDetectionSettingsService {
                 .intrusionAlertEnabled(true)
                 .suspiciousMotionEnabled(true)
                 .tailgatingAlertEnabled(false)
+                .animalAlertEnabled(true)
+                .disguisedAlertEnabled(true)
                 .livenessMode(LivenessMode.ENFORCE)
                 .build();
     }
@@ -110,6 +112,12 @@ public class CameraDetectionSettingsService {
         s.setSuspiciousMotionEnabled(req.suspiciousMotionEnabled());
         if (req.tailgatingAlertEnabled() != null) {
             s.setTailgatingAlertEnabled(req.tailgatingAlertEnabled());
+        }
+        if (req.animalAlertEnabled() != null) {
+            s.setAnimalAlertEnabled(req.animalAlertEnabled());
+        }
+        if (req.disguisedAlertEnabled() != null) {
+            s.setDisguisedAlertEnabled(req.disguisedAlertEnabled());
         }
         s.setLivenessMode(req.livenessMode());
         s.setUpdatedAt(OffsetDateTime.now());
@@ -157,6 +165,8 @@ public class CameraDetectionSettingsService {
         m.put("intrusion_alert_enabled", s.isIntrusionAlertEnabled());
         m.put("suspicious_motion_enabled", s.isSuspiciousMotionEnabled());
         m.put("tailgating_alert_enabled", s.isTailgatingAlertEnabled());
+        m.put("animal_alert_enabled", s.isAnimalAlertEnabled());
+        m.put("disguised_alert_enabled", s.isDisguisedAlertEnabled());
         m.put("liveness_mode", s.getLivenessMode().name().toLowerCase());
         m.put("area_public", isPublicCamera(camera));
         return m;
@@ -201,6 +211,8 @@ public class CameraDetectionSettingsService {
                 s.isIntrusionAlertEnabled(),
                 s.isSuspiciousMotionEnabled(),
                 s.isTailgatingAlertEnabled(),
+                s.isAnimalAlertEnabled(),
+                s.isDisguisedAlertEnabled(),
                 s.getLivenessMode(),
                 saved,
                 systemConfigService.getString(ConfigKey.AI_AFTER_HOUR_START),
