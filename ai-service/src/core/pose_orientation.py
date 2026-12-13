@@ -38,7 +38,7 @@ class PoseOrientationChecker:
         if mask_world_model_path and os.path.exists(mask_world_model_path):
             try:
                 wm = YOLOWorld(mask_world_model_path)
-                wm.set_classes(["mask", "ski mask", "halloween mask"])
+                wm.set_classes(["mask", "ski mask", "halloween mask", "animal mask"])
                 self.mask_model = wm
                 logger.info(f"🎭 [PoseOrientationChecker] Đã nạp YOLOWorld nhận diện mặt nạ: {mask_world_model_path}")
             except Exception as e:
@@ -102,7 +102,7 @@ class PoseOrientationChecker:
         if face_crop is None or face_crop.size == 0:
             return False
         fh, fw = face_crop.shape[:2]
-        if fh < 40 or fw < 40:
+        if fh < 24 or fw < 24:
             return False
         try:
             import cv2

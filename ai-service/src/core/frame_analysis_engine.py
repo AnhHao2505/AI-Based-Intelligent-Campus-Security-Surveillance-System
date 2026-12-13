@@ -748,8 +748,11 @@ class FrameAnalysisEngine:
             if is_masked and not has_identity:
                 return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
             return False
-        # Nếu Pose xác nhận người đang quay lưng (is_facing_camera is False) -> không phải che mặt/hoá trang
+        # Nếu Pose xác nhận người đang quay lưng / cúi đầu (is_facing_camera is False) -> không phải che mặt/hoá trang
         if getattr(person, "is_facing_camera", None) is False:
+            return False
+        # Tránh suy đoán DISGUISED_PERSON từ box person tin cậy thấp (< 0.55) không có mặt hay mask
+        if float(getattr(person.bbox, "confidence", 1.0) or 0.0) < 0.55:
             return False
         return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
 
