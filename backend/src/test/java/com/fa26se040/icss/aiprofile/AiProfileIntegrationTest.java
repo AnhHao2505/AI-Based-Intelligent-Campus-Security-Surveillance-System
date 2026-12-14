@@ -717,4 +717,18 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(1, notificationCount(admin, NotificationType.AI_PROFILE_APPLY_FAILED, activeVersion.getId()));
         assertEquals(auditAfterFirst, auditCount("APPLY_FAILED", activeNo));
     }
+
+    @Test
+    @DisplayName("V190: identity_grace_seconds cho phép min_value = 0.0 và tạo được version với giá trị 0")
+    void migration_identityGraceMinZero() throws Exception {
+        BigDecimal minVal = jdbc.queryForObject(
+                "SELECT min_value FROM ai_profile_param_specs WHERE param_key = 'identity_grace_seconds'",
+                BigDecimal.class);
+        assertEquals(0, BigDecimal.ZERO.compareTo(minVal));
+
+        AiProfileVersion before = active();
+        int created = createVersion(Map.of("identity_grace_seconds", 0));
+        assertEquals(before.getVersionNo() + 1, created);
+        assertEquals(0, BigDecimal.ZERO.compareTo(new BigDecimal(active().getParams().get("identity_grace_seconds").toString())));
+    }
 }
