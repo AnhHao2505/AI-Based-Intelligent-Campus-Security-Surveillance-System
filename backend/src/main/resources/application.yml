@@ -211,6 +211,8 @@ icss:
     guest-purpose-min-length: ${GUEST_PURPOSE_MIN_LENGTH:10}
     guest-purpose-max-length: ${GUEST_PURPOSE_MAX_LENGTH:500}
     guest-consent-notice-version: ${GUEST_CONSENT_NOTICE_VERSION:v1}
+    access-check-timeout-seconds: ${ACCESS_CHECK_TIMEOUT_SECONDS:1.5}
+    alert-target-seconds: ${ALERT_TARGET_SECONDS:4.0}
 
 recording:
   storage:

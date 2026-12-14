@@ -116,8 +116,14 @@ public class SystemConfigService {
     );
 
     /** Khoá cấu hình runtime của AI (trừ giờ ngoài giờ): đổi khoá nào trong tập này thì đồng bộ ngay xuống AI. */
-    // V171 (G4 P1): 3 ngưỡng AI chuyển sang AI Profile (AiProfileService), không còn là khoá cấu hình hệ thống
     static final Set<String> AI_RUNTIME_KEYS = Set.of(
+            ConfigKey.AI_FACE_CONFIDENCE.getKey(),
+            ConfigKey.AI_FACE_MATCH_THRESHOLD.getKey(),
+            ConfigKey.AI_IDENTITY_GRACE_SECONDS.getKey(),
+            ConfigKey.AI_IDENTITY_HOLD_SECONDS.getKey(),
+            ConfigKey.AI_UNKNOWN_MARKER_SECONDS.getKey(),
+            ConfigKey.AI_SUSPICIOUS_MOTION_MIN_DURATION.getKey(),
+            ConfigKey.AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS.getKey(),
             ConfigKey.AI_NIGHT_ALLOWED_ACCESS_SOURCES.getKey(),
             ConfigKey.AI_UNKNOWN_ALERT_COOLDOWN_SECONDS.getKey(),
             ConfigKey.AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS.getKey(),
@@ -160,6 +166,9 @@ public class SystemConfigService {
 
     @Value("${icss.technical.notification-pending-overdue-scan-minutes:60}")
     private int pendingOverdueScanMinutes = TechnicalDefaults.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES;
+
+    @Value("${icss.technical.access-check-timeout-seconds:1.5}")
+    private double accessCheckTimeoutSeconds = TechnicalDefaults.ACCESS_CHECK_TIMEOUT_SECONDS;
 
     private volatile Map<String, String> cache = new ConcurrentHashMap<>();
 
@@ -524,9 +533,17 @@ public class SystemConfigService {
 
     public Map<String, Object> getAiRuntimeConfigMap() {
         Map<String, Object> map = new HashMap<>();
-        // G4 P1 (V171): face_match_threshold, detection_confidence, face_confidence (giữ tên khoá cũ) cùng
-        // identity_grace_seconds, identity_hold_seconds, unknown_marker_seconds, ai_profile_version lấy từ AI Profile ACTIVE
+        // V192: AI Profile giữ các tham số của mô hình (detection_confidence, animal_detection_confidence, model, ai_profile_version)
         map.putAll(aiProfileRuntimePart());
+        // V192: 7 tham số hành vi AI đọc từ system_configurations và 1 tham số kỹ thuật (access_check_timeout_seconds) từ code/env
+        map.put("face_confidence", getDoubleWithinBounds(ConfigKey.AI_FACE_CONFIDENCE));
+        map.put("face_match_threshold", getDoubleWithinBounds(ConfigKey.AI_FACE_MATCH_THRESHOLD));
+        map.put("identity_grace_seconds", getDoubleWithinBounds(ConfigKey.AI_IDENTITY_GRACE_SECONDS));
+        map.put("identity_hold_seconds", getDoubleWithinBounds(ConfigKey.AI_IDENTITY_HOLD_SECONDS));
+        map.put("unknown_marker_seconds", getIntWithinBounds(ConfigKey.AI_UNKNOWN_MARKER_SECONDS));
+        map.put("suspicious_motion_min_duration", getDoubleWithinBounds(ConfigKey.AI_SUSPICIOUS_MOTION_MIN_DURATION));
+        map.put("suspicious_motion_confirm_seconds", getDoubleWithinBounds(ConfigKey.AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS));
+        map.put("access_check_timeout_seconds", accessCheckTimeoutSeconds);
         map.put("after_hour_start", getString(ConfigKey.AI_AFTER_HOUR_START));
         map.put("after_hour_end", getString(ConfigKey.AI_AFTER_HOUR_END));
         map.put("night_allowed_access_sources", getNightAllowedAccessSources());
@@ -534,8 +551,6 @@ public class SystemConfigService {
         map.put("unauthorized_alert_cooldown", getInt(ConfigKey.AI_UNAUTHORIZED_ALERT_COOLDOWN_SECONDS));
         map.put("suspicious_motion_cooldown", getInt(ConfigKey.AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS));
         map.put("recording_retention_hours", getDouble(ConfigKey.RECORDING_RETENTION_HOURS));
-        // V142: các tham số kỹ thuật (max_inactive_seconds, identity_grace/hold, cache TTL, timeout check-entry,
-        // camera_unknown_min_interval, recording_segment_seconds, incident_start_delay) AI đọc từ .env, không gửi nữa
         map.put("incident_no_detection_timeout_seconds", getDouble(ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS));
         // V191: 7 tham số thuật toán tailgating đọc mặc định ở ai-service (.env / config.py); chỉ gửi cooldown
         map.put("tailgating_cooldown_seconds", getInt(ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS));

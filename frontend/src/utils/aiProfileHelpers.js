@@ -175,6 +175,7 @@ function exceedsTimingLimit(values, limit) {
 export function timingBudget(params, edited = {}) {
   if (!params?.length) return null;
   const specs = new Map(params.map((spec) => [spec.key, spec]));
+  if (!waits.some((key) => specs.has(key))) return null;
   const touched = (key) => Object.hasOwn(edited, key) && isParamModified(specs.get(key), edited[key]);
   const effectiveValue = (key, fallback) => {
     if (touched(key)) return toNumber(edited[key]);
@@ -389,7 +390,7 @@ export function describeIncidentAiProfile(version) {
   return { text: `v${version}`, versionNo: Number(version) };
 }
 
-/** Đường dẫn mở lịch sử version trong màn Cấu hình hệ thống (tab AI & Camera). */
+/** Đường dẫn mở lịch sử version trong màn Quản lý model AI. */
 export function aiProfileVersionPath(versionNo) {
-  return `/admin/system-configurations?tab=ai-models&aiProfileVersion=${encodeURIComponent(versionNo)}`;
+  return `/admin/ai-models?aiProfileVersion=${encodeURIComponent(versionNo)}`;
 }

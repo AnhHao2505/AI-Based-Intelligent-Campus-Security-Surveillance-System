@@ -26,8 +26,14 @@ public enum ConfigKey {
     // V83 (BR-AL-24): FM và ADMIN tạo mới mặc định cấp 3; tài khoản đang có không đổi
     ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER("ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER", "3"),
     ACCESS_LEVEL_DEFAULT_ADMIN("ACCESS_LEVEL_DEFAULT_ADMIN", "3"),
-    // V171 (G4 P1): AI_FACE_MATCH_THRESHOLD, AI_DETECTION_CONFIDENCE, AI_FACE_CONFIDENCE chuyển sang AI Profile có version
-    // (ai_profile_versions.params), đọc qua AiProfileService. Khoá đã xoá khỏi system_configurations.
+    // V171 -> V192: chuyển 7 tham số hành vi AI (nhận diện, chốt người lạ, chuyển động lạ) từ AI Profile sang system_configurations
+    AI_FACE_CONFIDENCE("AI_FACE_CONFIDENCE", "0.45"),
+    AI_FACE_MATCH_THRESHOLD("AI_FACE_MATCH_THRESHOLD", "0.50"),
+    AI_IDENTITY_GRACE_SECONDS("AI_IDENTITY_GRACE_SECONDS", "1.5"),
+    AI_IDENTITY_HOLD_SECONDS("AI_IDENTITY_HOLD_SECONDS", "1.0"),
+    AI_UNKNOWN_MARKER_SECONDS("AI_UNKNOWN_MARKER_SECONDS", "3"),
+    AI_SUSPICIOUS_MOTION_MIN_DURATION("AI_SUSPICIOUS_MOTION_MIN_DURATION", "0.5"),
+    AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS("AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS", "1.0"),
     // V173 (G4 P1): thời gian chờ camera xác nhận đã áp dụng AI Profile mới
     AI_PROFILE_APPLY_TIMEOUT_SECONDS("AI_PROFILE_APPLY_TIMEOUT_SECONDS", "30"),
     AI_AFTER_HOUR_START("AI_AFTER_HOUR_START", "22:00"),

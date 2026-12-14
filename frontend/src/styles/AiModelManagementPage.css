@@ -1,0 +1,96 @@
+/* ==============================================================================
+   Trang Quản lý model AI (AiModelManagementPage.css)
+   Prefix: aimp-. Tuân thủ hoàn toàn token trong theme.css.
+   ============================================================================== */
+
+.aimp-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+  padding: var(--page-padding-y) var(--page-padding-x);
+  box-sizing: border-box;
+}
+
+.aimp-ops-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--theme-border);
+}
+
+.aimp-ops-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.aimp-ops-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.aimp-ops-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--theme-info-bg);
+  color: var(--theme-info-text);
+  border: 1px solid var(--theme-info-border);
+  flex-shrink: 0;
+}
+
+.aimp-ops-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}
+
+.aimp-ops-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  color: var(--theme-text-secondary);
+}
+
+.aimp-ops-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--theme-bg-subtle);
+  color: var(--theme-text-secondary);
+  border: 1px solid var(--theme-border);
+}
+
+.aimp-nav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--theme-text-primary);
+  background: var(--theme-bg-surface);
+  border: 1px solid var(--theme-border);
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.aimp-nav-chip:hover {
+  background: var(--theme-bg-subtle);
+  border-color: var(--theme-border-strong, var(--theme-border));
+}

@@ -16,6 +16,7 @@ import {
 	PinOff,
 	CalendarClock,
 	CalendarDays,
+	Cpu,
 	Sliders,
 	ShieldCheck,
 	UserPlus,
@@ -232,6 +233,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 				{ to: "/admin/reason-catalogs", label: "Danh mục lý do", Icon: ClipboardCheck },
+				{ to: "/admin/ai-models", label: "Quản lý model AI", Icon: Cpu },
 				{
 					to: "/admin/system-configurations",
 					label: "Cấu hình hệ thống",

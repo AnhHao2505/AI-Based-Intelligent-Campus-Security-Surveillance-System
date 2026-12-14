@@ -43,4 +43,7 @@ public final class TechnicalDefaults {
     public static final int GUEST_PURPOSE_MIN_LENGTH = 10;
     public static final int GUEST_PURPOSE_MAX_LENGTH = 500;
     public static final String GUEST_CONSENT_NOTICE_VERSION = "v1";
+
+    public static final double ACCESS_CHECK_TIMEOUT_SECONDS = 1.5;
+    public static final double ALERT_TARGET_SECONDS = 4.0;
 }

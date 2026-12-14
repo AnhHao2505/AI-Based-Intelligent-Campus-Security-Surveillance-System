@@ -105,32 +105,17 @@ public class AiProfileService {
     public static final String REF_TYPE_AI_PROFILE = "AI_PROFILE";
 
     /**
-     * Giá trị dự phòng khi DB không có version ACTIVE (thiếu seed V171): trùng v1 / mặc định cũ của ConfigKey, chỉ để hệ
-     * thống không sập; có log WARN. Giá trị thật luôn đọc từ ai_profile_versions.
+     * Giá trị dự phòng khi DB không có version ACTIVE: chỉ giữ các tham số thuộc mô hình AI (V192).
+     * Các tham số hành vi (khuôn mặt, thời gian chờ danh tính, chuyển động lạ) đã chuyển sang SystemConfigService.
      */
     private static final Map<String, Object> FALLBACK_PARAMS;
 
     static {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put(PARAM_FACE_MATCH_THRESHOLD, 0.50);
         m.put(PARAM_DETECTION_CONFIDENCE, 0.35);
         m.put(PARAM_ANIMAL_DETECTION_CONFIDENCE, 0.25);
-        m.put(PARAM_FACE_CONFIDENCE, 0.45);
-        m.put(PARAM_IDENTITY_GRACE_SECONDS, 1.5);
-        m.put(PARAM_IDENTITY_HOLD_SECONDS, 1.0);
-        m.put(PARAM_UNKNOWN_MARKER_SECONDS, 3);
-        // G1 (V175): mặc định trùng ai-service (config.py) và seed V175
-        m.put(PARAM_ACCESS_CHECK_TIMEOUT_SECONDS, 1.5);
-        m.put(PARAM_SUSPICIOUS_MOTION_MIN_DURATION, 0.5);
-        m.put(PARAM_SUSPICIOUS_MOTION_CONFIRM_SECONDS, 1.0);
         FALLBACK_PARAMS = Collections.unmodifiableMap(m);
     }
-
-    /** Ba thời gian chờ cộng lại phải &lt;= alert_target_seconds (luật tổng G1). */
-    private static final List<String> TIMING_BUDGET_KEYS = List.of(
-            PARAM_IDENTITY_GRACE_SECONDS, PARAM_IDENTITY_HOLD_SECONDS, PARAM_ACCESS_CHECK_TIMEOUT_SECONDS);
-    /** Giá trị dùng khi version đang chạy thiếu khoá (version cũ trước V175): chỉ để kiểm luật tổng; trùng seed V175. */
-    private static final BigDecimal DEFAULT_ALERT_TARGET_SECONDS = new BigDecimal("4.0");
 
     private final AiProfileVersionRepository versionRepository;
     private final AiProfileParamSpecRepository specRepository;
@@ -288,9 +273,15 @@ public class AiProfileService {
         AiProfileVersion active = requireActiveMatches(request.baseVersionNo());
         Map<String, AiProfileParamSpec> specs = specsByKey();
 
-        Map<String, Object> newParams = new LinkedHashMap<>(active.getParams() != null ? active.getParams() : Map.of());
+        Map<String, Object> newParams = new LinkedHashMap<>();
+        if (active.getParams() != null) {
+            for (String specKey : specs.keySet()) {
+                if (active.getParams().containsKey(specKey)) {
+                    newParams.put(specKey, active.getParams().get(specKey));
+                }
+            }
+        }
         newParams.putAll(validateParams(requested, specs));
-        validateTimingBudget(requested.keySet(), newParams);
 
         AiModel model = modelRequested ? resolveVersionModel(request.modelId()) : active.getModel();
         boolean modelChanged = !Objects.equals(model.getId(), active.getModel().getId());
@@ -419,7 +410,14 @@ public class AiProfileService {
                     + status + " (bị từ chối hoặc đã xoá) nên không khôi phục được; tạo version mới với model khác");
         }
 
-        Map<String, Object> restoredParams = new LinkedHashMap<>(target.getParams());
+        Map<String, Object> restoredParams = new LinkedHashMap<>();
+        if (target.getParams() != null) {
+            for (String specKey : specs.keySet()) {
+                if (target.getParams().containsKey(specKey)) {
+                    restoredParams.put(specKey, target.getParams().get(specKey));
+                }
+            }
+        }
         // Version trước V184 chưa lưu ngưỡng này. Đưa mặc định vào version rollback mới để form và edge cùng thấy giá trị.
         restoredParams.putIfAbsent(PARAM_ANIMAL_DETECTION_CONFIDENCE, FALLBACK_PARAMS.get(PARAM_ANIMAL_DETECTION_CONFIDENCE));
         return activate(active, target.getModel(), restoredParams,
@@ -589,53 +587,7 @@ public class AiProfileService {
         return normalized;
     }
 
-    /**
-     * G1: identity_grace_seconds + identity_hold_seconds + access_check_timeout_seconds &lt;= alert_target_seconds, tính trên
-     * tham số SAU KHI gộp (khoá không gửi lấy theo version ACTIVE, thiếu thì lấy mặc định). Chỉ kiểm khi yêu cầu có đổi ít
-     * nhất một trong bốn khoá này: sửa ngưỡng khớp mặt không bị chặn vì tổng thời gian của version đang chạy. Rollback không
-     * kiểm (chép lại tham số của version đã từng chạy). Vượt -> 400 VALIDATION_ERROR, data gắn vào ba khoá cộng dồn (và
-     * alert_target_seconds nếu yêu cầu có đổi khoá này).
-     */
-    void validateTimingBudget(Set<String> requestedKeys, Map<String, Object> mergedParams) {
-        boolean touched = requestedKeys.contains(PARAM_ALERT_TARGET_SECONDS)
-                || TIMING_BUDGET_KEYS.stream().anyMatch(requestedKeys::contains);
-        if (!touched) {
-            return;
-        }
-        BigDecimal sum = BigDecimal.ZERO;
-        List<String> parts = new ArrayList<>();
-        for (String key : TIMING_BUDGET_KEYS) {
-            BigDecimal v = effectiveDecimal(mergedParams, key);
-            sum = sum.add(v);
-            parts.add(key + " " + plain(v));
-        }
-        BigDecimal target = mergedParams.get(PARAM_ALERT_TARGET_SECONDS) != null
-                ? effectiveDecimal(mergedParams, PARAM_ALERT_TARGET_SECONDS) : DEFAULT_ALERT_TARGET_SECONDS;
-        if (sum.compareTo(target) <= 0) {
-            return;
-        }
-        String message = "Tổng thời gian chờ hiện tại là " + plain(sum) + " s (" + String.join(" + ", parts)
-                + ") vượt giới hạn " + PARAM_ALERT_TARGET_SECONDS + " = " + plain(target)
-                + " s. Giảm các thời gian chờ hoặc tăng " + PARAM_ALERT_TARGET_SECONDS + ".";
-        Map<String, String> errors = new LinkedHashMap<>();
-        for (String key : TIMING_BUDGET_KEYS) {
-            errors.put(key, message);
-        }
-        if (requestedKeys.contains(PARAM_ALERT_TARGET_SECONDS)) {
-            errors.put(PARAM_ALERT_TARGET_SECONDS, message);
-        }
-        throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.VALIDATION_ERROR, message, errors);
-    }
-
-    /** Giá trị số của khoá trong params; thiếu / sai kiểu -> mặc định (FALLBACK_PARAMS). */
-    private static BigDecimal effectiveDecimal(Map<String, Object> params, String key) {
-        BigDecimal value = toDecimal(params.get(key));
-        if (value != null) {
-            return value;
-        }
-        BigDecimal fallback = toDecimal(FALLBACK_PARAMS.get(key));
-        return fallback != null ? fallback : BigDecimal.ZERO;
-    }
+    // (V192: validateTimingBudget đã gỡ vì các tham số thời gian chờ đã chuyển sang Cấu hình hệ thống / TechnicalDefaults)
 
     // ------------------------------------------------------------------ mapping / tiện ích
 
@@ -731,13 +683,6 @@ public class AiProfileService {
                     spec.getMaxValue(), spec.getUnit(), spec.getGroupCode(), spec.getDisplayOrder(), spec.getLabelVi(),
                     spec.getTooltipVi(), Boolean.TRUE.equals(spec.getEditable())));
             listed.add(spec.getParamKey());
-        }
-        // Tham số có trong params mà không còn spec (dữ liệu cũ): vẫn hiển thị, không sửa được
-        for (Map.Entry<String, Object> e : params.entrySet()) {
-            if (!listed.contains(e.getKey())) {
-                paramResponses.add(new AiProfileParamResponse(e.getKey(), e.getValue(), null, null, null, null, null,
-                        null, e.getKey(), null, false));
-            }
         }
         User by = v.getCreatedBy();
         return new AiProfileVersionResponse(v.getVersionNo(), v.getStatus(), toModelResponse(model), paramResponses,
