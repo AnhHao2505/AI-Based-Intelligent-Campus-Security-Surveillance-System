@@ -18,7 +18,7 @@ Bảng loại cảnh báo -> công tắc:
   ANIMAL_INTRUSION          animal
   SUSPICIOUS_MOVING_OBJECT  suspicious_motion (chuyển động lạ và lớp vật thể AI Profile đặt ALERT)
   TAILGATING_SUSPECTED      tailgating
-  Loại khác (FACE_SPOOF theo liveness_mode, IDENTITY_UPDATE, AUTHORIZED_PERSON...) không qua công tắc.
+  Loại khác (FACE_SPOOF theo liveness_mode, IDENTITY_UPDATE, TAILGATING_RESOLVED, AUTHORIZED_PERSON...) không qua công tắc.
 """
 from dataclasses import dataclass
 from typing import Optional
@@ -31,6 +31,7 @@ ANIMAL_INTRUSION = "ANIMAL_INTRUSION"
 SUSPICIOUS_MOVING_OBJECT = "SUSPICIOUS_MOVING_OBJECT"
 SUSPICIOUS_MOTION = "SUSPICIOUS_MOTION"
 TAILGATING_SUSPECTED = "TAILGATING_SUSPECTED"
+TAILGATING_RESOLVED = "TAILGATING_RESOLVED"
 
 
 @dataclass(frozen=True)

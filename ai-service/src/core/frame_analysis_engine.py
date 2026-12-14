@@ -172,6 +172,8 @@ class FrameAnalysisEngine:
         # Cổng cảnh báo (core/alert_gate.py): nơi DUY NHẤT quyết định loại cảnh báo được phát. Engine chỉ hỏi cổng,
         # không tự đọc công tắc / cờ khu công cộng. Pipeline gán lại khi nhận cài đặt phát hiện của camera.
         self.alert_gate: AlertGate = AlertGate()
+        # Cặp (old_tid, new_tid) cùng một người vừa được gộp/chuyển tiếp trong frame gần nhất (đồng bộ sang TailgatingDetector)
+        self.last_merged_tracks: List[Tuple[int, int]] = []
 
     def _stranger_alert_allowed(self, after_hours: bool) -> bool:
         """Có phát cảnh báo KHÔNG danh tính (UNKNOWN_PERSON ban ngày / PERSON_INTRUSION ban đêm) không."""
@@ -977,6 +979,7 @@ class FrameAnalysisEngine:
         self._roi_pass_by_track.clear()
         self._visible_roi_boxes.clear()
         self._prev_frame_track_ids.clear()
+        self.last_merged_tracks.clear()
 
     def queue_roi_access_result(self, pass_id: str, face: FaceDetectionResult) -> None:
         self._roi_access_results.put((pass_id, face))
@@ -1289,6 +1292,7 @@ class FrameAnalysisEngine:
                               and other not in roi_pass.distinct_tracks
                               and not self.is_distinct_person_over_time(person, box, now, other)]
                 if len(candidates) == 1 and candidates[0] in self.active_tracks:
+                    self.last_merged_tracks.append((tid, candidates[0]))
                     self._transfer_roi_pass(tid, self.active_tracks[candidates[0]], now)
             if roi_pass.requested_at is not None:
                 self._resolve_roi_pass_access(roi_pass, after_hours, area_name, now, alerts, access_fallback)
@@ -1705,6 +1709,7 @@ class FrameAnalysisEngine:
 
         generated_alerts: List[SecurityAlertEvent] = []
         roi_access_events: List[Dict[str, Any]] = []
+        self.last_merged_tracks = []
         current_frame_track_ids = set()
         self._visible_roi_boxes = {tid: box for tid, box in detected_tracks if tid >= 0}
         self._drain_roi_access_results()
@@ -1883,6 +1888,8 @@ class FrameAnalysisEngine:
                         old_p.is_currently_visible = False
                         del self.active_tracks[best_match_tid]
                         self._forget_shared_frames({best_match_tid})
+                        if identity_safe:
+                            self.last_merged_tracks.append((best_match_tid, track_id))
 
                 self.active_tracks[track_id] = person
             else:

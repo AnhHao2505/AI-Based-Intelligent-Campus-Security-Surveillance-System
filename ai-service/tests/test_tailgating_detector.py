@@ -1,5 +1,7 @@
 """
-V180: nghi ngờ người nấp sau người có quyền (TAILGATING_SUSPECTED). Khung người giả lập, không cần model.
+Co-Moving Wake & Shadow Tracking (TAILGATING_SUSPECTED & TAILGATING_RESOLVED).
+Kiểm thử toàn bộ 3 mẫu phát hiện (TRAILING, SWALLOWED, PEEL_OFF), lọc báo giả,
+bắc cầu cụm nhóm, cửa sổ gom đoàn, đối soát thu hồi và tích hợp VideoPipeline.
 """
 import json
 from datetime import datetime, timedelta, timezone
@@ -12,7 +14,15 @@ from src.config import settings
 from src.core.entity import (
     BoundingBox, FaceDetectionResult, MotionResult, Point, SecurityAlertEvent, TrackedPerson,
 )
-from src.core.tailgating_detector import TailgatingDetector, TailgatingSuspicion
+from src.core.tailgating_detector import (
+    REASON_AUTHORIZED_LATE,
+    REASON_SUPERSEDED_BY_INCIDENT,
+    TRIGGER_PEEL_OFF,
+    TRIGGER_SWALLOWED,
+    TRIGGER_TRAILING,
+    TailgatingDetector,
+    TailgatingSuspicion,
+)
 from src.pipeline.detection_settings import parse_detection_settings
 from src.pipeline.runtime_config import apply_runtime_config
 from src.pipeline.video_pipeline import VideoPipeline
@@ -23,16 +33,25 @@ FRAME = np.full((H, W, 3), 120, dtype=np.uint8)
 ROI = [Point(20, 20), Point(620, 20), Point(620, 460), Point(20, 460)]
 
 DEFAULTS = {
-    "AI_TAILGATING_OCCLUSION_RATIO": 0.5,
+    "AI_TAILGATING_OCCLUSION_RATIO": 0.25,
     "AI_TAILGATING_MIN_DURATION_SECONDS": 1.0,
     "AI_TAILGATING_MIN_FRAMES": 5,
-    "AI_TAILGATING_EDGE_MARGIN_RATIO": 0.3,
     "AI_TAILGATING_REAPPEAR_SECONDS": 2.0,
     "AI_TAILGATING_REAPPEAR_RADIUS_RATIO": 0.5,
     "AI_TAILGATING_COOLDOWN_SECONDS": 30.0,
     "AI_TAILGATING_GAP_TOLERANCE_SECONDS": 0.5,
+    "AI_TAILGATING_MOTION_WINDOW_SECONDS": 1.2,
+    "AI_TAILGATING_MIN_MOVE_RATIO": 0.20,
+    "AI_TAILGATING_MIN_COSINE": 0.60,
+    "AI_TAILGATING_TRAILING_RADIUS_RATIO": 0.95,
+    "AI_TAILGATING_TRAILING_BEHIND_RATIO": 0.15,
+    "AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO": 0.90,
+    "AI_TAILGATING_PEEL_OFF_RADIUS_RATIO": 0.65,
+    "AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS": 1.5,
+    "AI_TAILGATING_SWALLOW_WINDOW_SECONDS": 1.5,
+    "AI_TAILGATING_SWALLOW_CREDIT_SECONDS": 5.0,
+    "AI_TAILGATING_GROUP_BURST_SECONDS": 5.0,
     "AI_TAILGATING_BUFFER_MAX_IMAGES": 8,
-    "AI_TAILGATING_BUFFER_TTL_SECONDS": 30.0,
     "AI_TRACK_DEDUP_FOOT_TOLERANCE": 0.15,
 }
 
@@ -43,300 +62,352 @@ def default_parameters(monkeypatch):
         monkeypatch.setattr(settings, name, value)
 
 
-def _box(x1, y1, x2, y2):
-    return BoundingBox(x1, y1, x2, y2, confidence=0.9)
+def _box(x1, y1, x2, y2, *, object_type="person"):
+    return BoundingBox(x1, y1, x2, y2, confidence=0.9, object_type=object_type)
 
 
-def _person(tid, bbox, code=None, state="NEUTRAL", inherited=False):
-    person = TrackedPerson(track_id=tid, bbox=bbox)
+def _shift(bbox: BoundingBox, dx: float, dy: float = 0.0) -> BoundingBox:
+    return BoundingBox(
+        bbox.x1 + dx, bbox.y1 + dy, bbox.x2 + dx, bbox.y2 + dy,
+        confidence=bbox.confidence, class_id=bbox.class_id,
+        class_name=bbox.class_name, object_type=bbox.object_type,
+    )
+
+
+def _person(tid, bbox, code=None, state="NEUTRAL", inherited=False, object_type="person", is_authorized=True):
+    person = TrackedPerson(track_id=tid, bbox=bbox, object_type=object_type)
     if code:
         person.face_detected = True
-        person.face_info = FaceDetectionResult(bbox=bbox, score=0.9, matched_code=code, is_authorized=True)
+        person.face_info = FaceDetectionResult(
+            bbox=bbox, score=0.9, matched_code=code, is_authorized=is_authorized,
+            access_checked=is_authorized, is_inherited=inherited,
+        )
     person.security_display_state = state
     person.is_inherited_identity = inherited
     return person
 
 
-def _run(detector, tracks, persons=None, frames=8, start=100.0, step=0.25, polygons=(ROI,), frame=FRAME):
-    persons = persons or {}
+def _step(detector, tracks, persons=None, t=100.0, polygons=(ROI,), frame=FRAME):
+    return detector.update(
+        frame, tracks, persons or {},
+        in_roi=lambda b: not polygons or any(is_point_in_polygon(b.bottom_center, p) for p in polygons),
+        roi_polygons=list(polygons),
+        current_time=t,
+    )
+
+
+def _walk_pair(
+    detector, lead_start, back_start, *,
+    dx_per_frame=20.0, dy_per_frame=0.0, frames=10, step=0.25, start=100.0,
+    lead_code="SE0001", lead_state="AUTHORIZED", back_code=None, back_state="VERIFYING",
+    lead_inherited=False, back_inherited=False, back_object_type="person", polygons=(ROI,),
+):
     found = []
     for i in range(frames):
-        found += detector.update(
-            frame, tracks, persons,
-            in_roi=lambda b: not polygons or any(is_point_in_polygon(b.bottom_center, p) for p in polygons),
-            roi_polygons=list(polygons),
-            current_time=start + i * step,
-        )
+        lb = _shift(lead_start, dx_per_frame * i, dy_per_frame * i)
+        bb = _shift(back_start, dx_per_frame * i, dy_per_frame * i)
+        persons = {
+            1: _person(1, lb, code=lead_code, state=lead_state, inherited=lead_inherited),
+            2: _person(2, bb, code=back_code, state=back_state, inherited=back_inherited, object_type=back_object_type),
+        }
+        found.extend(_step(detector, [(1, lb), (2, bb)], persons, t=start + i * step, polygons=polygons))
     return found
 
 
 # ---------------------------------------------------------------------------
-# A. OCCLUSION
+# 1. TRAILING (Góc cao không đè box + góc thấp đè box + chống báo giả)
 # ---------------------------------------------------------------------------
 
-FRONT = _box(200, 100, 320, 440)
-BACK = _box(230, 90, 330, 360)  # chân cao hơn 80px, bị khung trước phủ 87%
+# Cao 200px; hai người đi sang phải cách chân 80px (< 0.95*200) nhưng hai box gần như KHÔNG đè nhau (x: 160..220 vs 80..140)
+HIGH_LEAD = _box(160, 150, 220, 350)
+HIGH_BACK = _box(80, 150, 140, 350)
 
 
-def _occlusion_persons(front=None, back=None):
-    return {
-        1: front or _person(1, FRONT, code="SE0001", state="AUTHORIZED"),
-        2: back or _person(2, BACK, state="VERIFYING"),
-    }
-
-
-def test_occlusion_reported_when_all_conditions_hold():
-    found = _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], _occlusion_persons())
+def test_trailing_detects_high_camera_tailgater_without_box_overlap():
+    detector = TailgatingDetector()
+    found = _walk_pair(detector, HIGH_LEAD, HIGH_BACK, dx_per_frame=18.0, frames=10)
 
     assert len(found) == 1
     s = found[0]
-    assert s.trigger == "OCCLUSION"
+    assert s.trigger == TRIGGER_TRAILING
     assert s.track_ids == [1, 2] and s.suspect_track_id == 2
     assert s.front_identity_code == "SE0001"
-    assert s.occlusion_ratio == pytest.approx(0.8667, abs=0.001)
-    assert s.duration_seconds == pytest.approx(1.0)
-    assert s.snapshot.shape == FRAME.shape and s.crop.shape == (270, 100, 3)
+    assert s.occlusion_ratio == pytest.approx(0.0)
 
 
-@pytest.mark.parametrize("front", [
-    _person(1, FRONT, code="SE0001", state="VERIFYING"),
-    _person(1, FRONT, code="SE0001", state="UNAUTHORIZED"),
-    _person(1, FRONT, code="SE0001", state="AUTHORIZED", inherited=True),
-    _person(1, FRONT, state="AUTHORIZED"),
-], ids=["not-authorized", "unauthorized", "inherited-identity", "no-face"])
-def test_a1_front_must_be_authorized_by_own_face(front):
-    assert _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], _occlusion_persons(front=front)) == []
-
-
-@pytest.mark.parametrize("back", [
-    _box(230, 100, 330, 470),  # chân thấp hơn người "trước": không phải đứng sau
-    _box(230, 95, 330, 430),   # chân và chiều cao gần như nhau: không phải hai người trước sau
-], ids=["feet-lower", "same-foot-position"])
-def test_a2_back_person_must_stand_behind(back):
-    persons = _occlusion_persons(back=_person(2, back))
-    assert _run(TailgatingDetector(), [(1, FRONT), (2, back)], persons, polygons=()) == []
-
-
-def test_a3_overlap_below_ratio_is_ignored():
-    back = _box(290, 90, 390, 360)  # chỉ bị phủ 29%
-    persons = _occlusion_persons(back=_person(2, back))
-    assert _run(TailgatingDetector(), [(1, FRONT), (2, back)], persons) == []
-
-
-def test_a4_back_person_with_own_face_is_ignored():
-    persons = _occlusion_persons(back=_person(2, BACK, code="SE0002", state="AUTHORIZED"))
-    assert _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], persons) == []
-
-
-def test_a4_inherited_identity_is_not_an_own_face_match():
-    persons = _occlusion_persons(back=_person(2, BACK, code="SE0001", state="VERIFYING", inherited=True))
-    assert len(_run(TailgatingDetector(), [(1, FRONT), (2, BACK)], persons)) == 1
-
-
-def test_a4_needs_minimum_duration():
-    # 8 frame nhưng chỉ 0.7 giây
-    assert _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], _occlusion_persons(), frames=8, step=0.1) == []
-
-
-def test_a4_needs_minimum_frames():
-    # 4 giây nhưng chỉ 4 frame
-    assert _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], _occlusion_persons(), frames=4, step=1.33) == []
-
-
-BOTH = [(1, FRONT), (2, BACK)]
-
-
-def test_a4_one_missed_frame_within_gap_still_reports():
-    detector = TailgatingDetector()
-    assert _run(detector, BOTH, _occlusion_persons(), frames=3, start=100.0) == []
-    assert _run(detector, [(1, FRONT)], _occlusion_persons(), frames=1, start=100.75) == []
-    # Frame hở không được cộng: tới 101.0 mới có 4 frame đủ điều kiện
-    assert _run(detector, BOTH, _occlusion_persons(), frames=1, start=101.0) == []
-
-    found = _run(detector, BOTH, _occlusion_persons(), frames=1, start=101.25)
+def test_trailing_detects_walking_away_from_camera():
+    lead = _box(260, 210, 340, 410)
+    back = _box(265, 250, 335, 440)  # đi lên phía xa camera (dy < 0): chân B lớn hơn chân A (440 > 410)
+    found = _walk_pair(TailgatingDetector(), lead, back, dx_per_frame=0.0, dy_per_frame=-15.0, frames=10)
 
     assert len(found) == 1
-    # Thời gian vẫn tính từ lúc bắt đầu, không tính lại sau chỗ hở
-    assert found[0].started_at == pytest.approx(100.0)
-    assert found[0].duration_seconds == pytest.approx(1.25)
+    assert found[0].trigger == TRIGGER_TRAILING
 
 
-def test_a4_gap_longer_than_tolerance_restarts_counting():
-    detector = TailgatingDetector()
-    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=100.0) == []
-    # Hở 3 frame: frame cuối cách lần đủ điều kiện gần nhất 0.75 giây > 0.5
-    assert _run(detector, [(1, FRONT)], _occlusion_persons(), frames=3, start=101.0) == []
-    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=101.75) == []
+def test_trailing_detects_low_angle_dynamic_occlusion_at_25_percent():
+    lead = _box(200, 120, 300, 420)
+    back = _box(260, 100, 340, 350)  # giao x: 260..300 (40px), y: 120..350 (230px) -> 9200 / (80*250=20000) = 46% (>= 25%)
+    found = _walk_pair(TailgatingDetector(), lead, back, dx_per_frame=16.0, frames=10)
 
-    found = _run(detector, BOTH, _occlusion_persons(), frames=1, start=102.75)
-
-    assert [s.started_at for s in found] == [pytest.approx(101.75)]
-
-
-def test_a4_zero_tolerance_requires_every_frame(monkeypatch):
-    monkeypatch.setattr(settings, "AI_TAILGATING_GAP_TOLERANCE_SECONDS", 0.0)
-    detector = TailgatingDetector()
-    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=100.0) == []
-    assert _run(detector, [(1, FRONT)], _occlusion_persons(), frames=1, start=101.0) == []
-    assert _run(detector, BOTH, _occlusion_persons(), frames=4, start=101.25) == []
-
-
-def test_back_person_outside_roi_is_ignored():
-    roi = [Point(20, 400), Point(620, 400), Point(620, 460), Point(20, 460)]  # chỉ chân người trước ở trong
-    assert _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], _occlusion_persons(), polygons=(roi,)) == []
-
-
-def test_occlusion_pair_reported_only_once_even_after_cooldown():
-    found = _run(TailgatingDetector(), [(1, FRONT), (2, BACK)], _occlusion_persons(), frames=100, step=0.5)
     assert len(found) == 1
+    assert found[0].trigger == TRIGGER_TRAILING
+    assert found[0].occlusion_ratio >= 0.25
 
 
-def test_cooldown_blocks_second_pair_until_it_expires():
+def test_stationary_people_chatting_do_not_trigger():
+    # Hai người đứng yên đè nhau 87% -> không phải đang di chuyển đi qua vùng giám sát
+    lead = _box(200, 100, 320, 440)
+    back = _box(230, 90, 330, 360)
+    found = _walk_pair(TailgatingDetector(), lead, back, dx_per_frame=0.0, dy_per_frame=0.0, frames=12)
+    assert found == []
+
+
+def test_opposite_direction_passersby_do_not_trigger():
     detector = TailgatingDetector()
-    assert len(_run(detector, [(1, FRONT), (2, BACK)], _occlusion_persons(), start=100.0)) == 1
+    found = []
+    for i in range(12):
+        lb = _shift(_box(100, 150, 160, 350), 22.0 * i)
+        bb = _shift(_box(360, 150, 420, 350), -22.0 * i)
+        persons = {
+            1: _person(1, lb, code="SE0001", state="AUTHORIZED"),
+            2: _person(2, bb, state="VERIFYING"),
+        }
+        found.extend(_step(detector, [(1, lb), (2, bb)], persons, t=100.0 + i * 0.25))
+    assert found == []
 
-    persons = {1: _occlusion_persons()[1], 5: _person(5, BACK)}
-    assert _run(detector, [(1, FRONT), (5, BACK)], persons, start=105.0) == []
 
-    later = _run(detector, [(1, FRONT), (5, BACK)], persons, start=140.0)
-    assert [s.track_ids for s in later] == [[1, 5]]
+def test_animal_track_is_filtered_out():
+    detector = TailgatingDetector()
+    found = _walk_pair(
+        detector, HIGH_LEAD, HIGH_BACK, dx_per_frame=18.0, frames=10,
+        back_object_type="animal",
+    )
+    assert found == []
+
+
+def test_double_box_glitch_is_ignored():
+    lead = _box(200, 150, 260, 350)
+    glitch = _box(203, 152, 262, 352)
+    found = _walk_pair(TailgatingDetector(), lead, glitch, dx_per_frame=18.0, frames=10)
+    assert found == []
+
+
+def test_inherited_identity_cannot_be_seed_and_does_not_protect_suspect():
+    # Seed phải khớp mặt thật; người bị nghi ngờ mang danh tính kế thừa vẫn bị bắt
+    found_no_seed = _walk_pair(
+        TailgatingDetector(), HIGH_LEAD, HIGH_BACK, dx_per_frame=18.0, frames=10,
+        lead_inherited=True,
+    )
+    assert found_no_seed == []
+
+    found_inherited_suspect = _walk_pair(
+        TailgatingDetector(), HIGH_LEAD, HIGH_BACK, dx_per_frame=18.0, frames=10,
+        back_code="SE0001", back_state="AUTHORIZED", back_inherited=True,
+    )
+    assert len(found_inherited_suspect) == 1
+    assert found_inherited_suspect[0].trigger == TRIGGER_TRAILING
+
+
+def test_group_bridging_catches_tailgater_behind_unverified_middle_person():
+    """
+    Nhóm 3 người đi sang phải:
+      1 (AUTHORIZED đi đầu) -> 2 (VERIFYING đi giữa cách #1 100px) -> 3 (lạ bám sau #2 100px).
+    Khoảng cách #1 -> #3 là 200px (> 0.95*200=190px), nhưng qua cầu nối #2, cả #2 và #3 đều nối được với cụm #1!
+    """
+    detector = TailgatingDetector()
+    p1_0 = _box(260, 150, 320, 350)
+    p2_0 = _box(160, 150, 220, 350)
+    p3_0 = _box(60, 150, 120, 350)
+    found = []
+    for i in range(12):
+        b1 = _shift(p1_0, 18.0 * i)
+        b2 = _shift(p2_0, 18.0 * i)
+        b3 = _shift(p3_0, 18.0 * i)
+        persons = {
+            1: _person(1, b1, code="SE0001", state="AUTHORIZED"),
+            2: _person(2, b2, code="SE0002", state="AUTHORIZED"),  # đồng nghiệp đã khớp mặt -> cầu nối sạch để kiểm tra #3
+            3: _person(3, b3, state="VERIFYING"),
+        }
+        # Hoặc #2 chưa khớp mặt: lúc đó cả #2 lẫn #3 (cách #1 200px) đều phải bị bắt nhờ cầu nối #2
+        persons[2] = _person(2, b2, state="VERIFYING")
+        found.extend(_step(detector, [(1, b1), (2, b2), (3, b3)], persons, t=100.0 + i * 0.25))
+
+    suspect_ids = {s.suspect_track_id for s in found}
+    assert 3 in suspect_ids
+    assert all(s.front_identity_code == "SE0001" for s in found)
 
 
 # ---------------------------------------------------------------------------
-# B. SUDDEN_APPEARANCE
+# 2. SWALLOWED & PEEL_OFF + SwallowCredit chống bắn kép
 # ---------------------------------------------------------------------------
 
-LEFT = _box(100, 150, 160, 350)
-RIGHT = _box(480, 150, 540, 350)
-MIDDLE = _box(290, 150, 350, 330)  # chân (320, 330): cách mọi mép > 0.3 x 180
-CROWD = [(1, LEFT), (2, RIGHT)]
-
-
-def _crowded_detector():
+def test_swallowed_captures_best_frame_when_tailgater_hides_behind_moving_lead():
     detector = TailgatingDetector()
-    assert _run(detector, CROWD, frames=4, start=100.0) == []
-    return detector
+    lead0 = _box(160, 150, 220, 350)
+    back0 = _box(90, 150, 150, 350)
+    clear_frame = np.full((H, W, 3), 77, dtype=np.uint8)
+
+    # 4 frame đầu: cả 2 đi sát nhau sang phải; frame thứ 4 (t=100.75) rõ nhất
+    for i in range(4):
+        lb = _shift(lead0, 18.0 * i)
+        bb = _shift(back0, 18.0 * i)
+        f = clear_frame if i == 3 else FRAME
+        persons = {
+            1: _person(1, lb, code="SE0001", state="AUTHORIZED"),
+            2: _person(2, bb, state="VERIFYING"),
+        }
+        assert _step(detector, [(1, lb), (2, bb)], persons, t=100.0 + i * 0.25, frame=f) == []
+
+    # Từ t=101.0 -> 101.75: #2 lách nấp kín mất box, #1 vẫn tiếp tục đi trong ROI
+    emitted = []
+    for i in range(4, 8):
+        lb = _shift(lead0, 18.0 * i)
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        emitted.extend(_step(detector, [(1, lb)], persons, t=100.0 + i * 0.25, frame=FRAME))
+
+    assert len(emitted) == 1
+    s = emitted[0]
+    assert s.trigger == TRIGGER_SWALLOWED
+    assert s.suspect_track_id == 2
+    assert s.front_identity_code == "SE0001"
+    # Dùng đúng ảnh chụp rõ nhất trước khi bị nuốt bóng
+    assert int(s.snapshot[0, 0, 0]) == 77
+    assert s.crop is not None and int(s.crop[0, 0, 0]) == 77
 
 
-def test_new_track_in_the_middle_of_a_crowded_roi_is_reported_once():
-    detector = _crowded_detector()
-    found = _run(detector, CROWD + [(3, MIDDLE)], frames=100, start=101.0, step=0.5)
-
-    assert len(found) == 1
-    s = found[0]
-    assert s.trigger == "SUDDEN_APPEARANCE"
-    assert s.track_ids == [3] and s.front_identity_code is None and s.occlusion_ratio is None
-    assert s.appear_point == {"x": 0.5, "y": 0.6875}
-    assert s.started_at == pytest.approx(101.0)
-    assert s.crop.shape == (180, 60, 3)
-
-
-def test_people_already_there_on_the_first_frame_are_not_new_appearances():
-    assert _run(TailgatingDetector(), CROWD + [(3, MIDDLE)], frames=20) == []
-
-
-def test_b1_only_one_other_person_in_roi():
+def test_swallow_credit_links_peel_off_without_duplicate_card_and_allows_late_resolve():
     detector = TailgatingDetector()
-    _run(detector, [(1, LEFT)], frames=4, start=100.0)
-    assert _run(detector, [(1, LEFT), (3, MIDDLE)], start=101.0) == []
+    lead0 = _box(160, 150, 220, 350)
+    back0 = _box(100, 150, 160, 350)
+
+    # Đi cùng 4 frame -> mất bóng 4 frame (nổ SWALLOWED)
+    for i in range(4):
+        lb, bb = _shift(lead0, 18.0 * i), _shift(back0, 18.0 * i)
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED"), 2: _person(2, bb)}
+        _step(detector, [(1, lb), (2, bb)], persons, t=100.0 + i * 0.25)
+
+    swallowed = []
+    for i in range(4, 8):
+        lb = _shift(lead0, 18.0 * i)
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        swallowed.extend(_step(detector, [(1, lb)], persons, t=100.0 + i * 0.25))
+    assert len(swallowed) == 1
+    original_event_id = swallowed[0].event_id
+
+    # Sau 0.5s: kẻ gian tách ra khỏi #1 với track_id mới = 99 -> tiêu thụ credit, KHÔNG bắn thẻ PEEL_OFF thứ 2
+    peel_emitted = []
+    for k in range(8):
+        idx = 8 + k
+        lb = _shift(lead0, 18.0 * idx)
+        pb = _shift(lead0, 18.0 * idx - 25.0)  # tách ngay sát sau #1
+        persons = {
+            1: _person(1, lb, code="SE0001", state="AUTHORIZED"),
+            99: _person(99, pb, state="VERIFYING"),
+        }
+        peel_emitted.extend(_step(detector, [(1, lb), (99, pb)], persons, t=100.0 + idx * 0.25))
+    assert peel_emitted == []
+
+    # Sau đó track #99 lộ mặt hợp lệ -> vẫn thu hồi được đúng event_id của thẻ SWALLOWED ban đầu!
+    persons_auth = {
+        1: _person(1, _shift(lead0, 18.0 * 15), code="SE0001", state="AUTHORIZED"),
+        99: _person(99, _shift(lead0, 18.0 * 15 - 25.0), code="SE0099", state="AUTHORIZED"),
+    }
+    resolutions = detector.reconcile_resolutions(persons_auth, set(), 104.0)
+    assert len(resolutions) == 1
+    assert resolutions[0].target_event_id == original_event_id
+    assert resolutions[0].reason == REASON_AUTHORIZED_LATE
+    assert resolutions[0].user_code == "SE0099"
 
 
-def test_b2_walking_in_from_the_roi_edge():
-    edge = _box(10, 150, 70, 330)  # chân x=40, cách mép ROI 20px < 54px
-    assert _run(_crowded_detector(), CROWD + [(3, edge)], start=101.0) == []
-
-
-def test_b2_walking_in_from_the_frame_edge_without_roi():
+def test_peel_off_from_moving_single_lead_is_detected_even_when_moving_away():
     detector = TailgatingDetector()
-    _run(detector, CROWD, frames=4, start=100.0, polygons=())
-    edge = _box(0, 150, 60, 330)  # chân x=30, cách mép khung hình 30px < 54px
-    assert _run(detector, CROWD + [(3, edge)], start=101.0, polygons=()) == []
+    lead0 = _box(120, 150, 180, 350)
 
+    # 4 frame khởi động: chỉ có 1 mình #1 đi vào ROI (vượt _STARTUP_WARMUP_FRAMES=3 và đủ vector chuyển động)
+    for i in range(4):
+        lb = _shift(lead0, 18.0 * i)
+        assert _step(detector, [(1, lb)], {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}, t=100.0 + i * 0.25) == []
 
-def test_b3_id_switch_is_not_a_new_person():
-    detector = TailgatingDetector()
-    _run(detector, CROWD + [(4, MIDDLE)], frames=4, start=100.0)
-    # Track 4 mất dấu, track 3 xuất hiện ngay tại đó
-    assert _run(detector, CROWD + [(3, _box(295, 150, 355, 332))], start=101.0) == []
+    # Frame 4 (t=101.0): #5 tách ra trực tiếp từ hộp giới hạn của #1 rồi đi chậm lại / lệch hẳn ra phía sau (> 1.0*H)
+    emitted = []
+    lb_birth = _shift(lead0, 18.0 * 4)
+    peel_birth = _box(lb_birth.x1 - 20, 150, lb_birth.x2 - 20, 350)  # chồng > 60% lên #1 lúc vừa tách
+    for k in range(6):
+        t = 101.0 + k * 0.25
+        lb = _shift(lead0, 18.0 * (4 + k))
+        pb = _shift(peel_birth, 2.0 * k)  # tụt dần ra xa #1 sau khi tách (không còn ở trong vùng trailing)
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED"), 5: _person(5, pb, state="VERIFYING")}
+        emitted.extend(_step(detector, [(1, lb), (5, pb)], persons, t=t))
 
-
-def test_b3_track_lost_long_ago_does_not_explain_the_new_one():
-    detector = TailgatingDetector()
-    _run(detector, CROWD + [(4, MIDDLE)], frames=4, start=100.0)
-    _run(detector, CROWD, frames=4, start=101.0)
-    assert len(_run(detector, CROWD + [(3, MIDDLE)], start=104.0)) == 1
-
-
-def test_b4_flickering_detection_is_ignored():
-    detector = _crowded_detector()
-    assert _run(detector, CROWD + [(3, MIDDLE)], frames=3, start=101.0, step=0.6) == []
-    assert _run(detector, CROWD, frames=10, start=103.0) == []
-
-
-def test_b4_track_lost_briefly_keeps_counting():
-    detector = _crowded_detector()
-    new = CROWD + [(3, MIDDLE)]
-    assert _run(detector, new, frames=3, start=101.0) == []
-    assert _run(detector, CROWD, frames=1, start=101.75) == []
-    assert _run(detector, new, frames=1, start=102.0) == []  # mới 4 frame
-
-    found = _run(detector, new, frames=1, start=102.25)
-
-    assert [s.track_ids for s in found] == [[3]]
-    assert found[0].duration_seconds == pytest.approx(1.25)
-
-
-def test_b4_track_lost_longer_than_gap_restarts_counting():
-    detector = _crowded_detector()
-    new = CROWD + [(3, MIDDLE)]
-    assert _run(detector, new, frames=4, start=101.0) == []
-    assert _run(detector, CROWD, frames=3, start=102.0) == []  # lần cuối thấy 101.75, hở 0.75 giây
-    assert _run(detector, new, frames=4, start=102.75) == []
-
-    found = _run(detector, new, frames=1, start=103.75)
-
-    assert [s.track_ids for s in found] == [[3]]
-    assert found[0].duration_seconds == pytest.approx(1.0)
-    # Ảnh và mốc phát hiện vẫn là lần xuất hiện đầu tiên
-    assert found[0].started_at == pytest.approx(101.0)
-
-
-def test_b5_own_face_match_cancels():
-    detector = _crowded_detector()
-    persons = {3: _person(3, MIDDLE, code="SE0003")}
-    assert _run(detector, CROWD + [(3, MIDDLE)], persons, start=101.0, frames=20) == []
-
-
-def test_b5_waits_for_minimum_duration():
-    detector = _crowded_detector()
-    assert _run(detector, CROWD + [(3, MIDDLE)], frames=8, start=101.0, step=0.1) == []
-
-
-def test_first_image_is_taken_before_bytetrack_assigns_an_id():
-    detector = _crowded_detector()
-    first_frame = np.full((H, W, 3), 33, dtype=np.uint8)
-    assert _run(detector, CROWD + [(-1, MIDDLE)], frames=1, start=101.0, frame=first_frame) == []
-
-    found = _run(detector, CROWD + [(3, MIDDLE)], start=101.25)
-
-    assert len(found) == 1
-    assert found[0].started_at == pytest.approx(101.0)
-    assert int(found[0].snapshot[0, 0, 0]) == 33 and int(found[0].crop[0, 0, 0]) == 33
-
-
-def test_image_buffer_is_bounded_and_expires(monkeypatch):
-    monkeypatch.setattr(settings, "AI_TAILGATING_BUFFER_MAX_IMAGES", 3)
-    detector = TailgatingDetector()
-    strangers = [(-1, _box(20 + 60 * i, 150, 60 + 60 * i, 330)) for i in range(8)]
-    _run(detector, strangers, frames=1, start=100.0)
-    assert detector.buffered_image_count == 3
-
-    _run(detector, [], frames=1, start=200.0)
-    assert detector.buffered_image_count == 0
+    assert len(emitted) == 1
+    assert emitted[0].trigger == TRIGGER_PEEL_OFF
+    assert emitted[0].suspect_track_id == 5
+    assert emitted[0].front_identity_code == "SE0001"
 
 
 # ---------------------------------------------------------------------------
-# Nối vào pipeline
+# 3. Cửa sổ gom đoàn 5s, Cooldown 30s & Mở khoá cooldown khi thu hồi hết
+# ---------------------------------------------------------------------------
+
+def test_group_burst_allows_second_tailgater_within_5s_then_cooldown_blocks():
+    detector = TailgatingDetector()
+    lead0 = _box(220, 150, 280, 350)
+    b1_0 = _box(140, 150, 200, 350)
+    b2_0 = _box(120, 150, 180, 350)
+
+    emitted = []
+    # Chạy 36 frame (t=100.0 -> 108.75, polygons=() để không ra khỏi khung 640px)
+    for i in range(36):
+        t = 100.0 + i * 0.25
+        lb = _shift(lead0, 14.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i <= 12:
+            bb1 = _shift(b1_0, 14.0 * i)
+            tracks.append((2, bb1))
+            persons[2] = _person(2, bb1)
+        if 3 <= i <= 18:
+            # Bắt đầu muộn 0.75s -> chạm ngưỡng trong cửa sổ gom đoàn 5.0s
+            bb2 = _shift(b2_0, 14.0 * i)
+            tracks.append((3, bb2))
+            persons[3] = _person(3, bb2)
+        if i >= 26:
+            # Người thứ 3 bắt đầu ở t=106.5 -> trưởng thành ở t=107.5 (> 5.0s sau burst_started_at=101.75) -> bị cooldown chặn
+            bb3 = _shift(_box(130, 150, 190, 350), 14.0 * i)
+            tracks.append((4, bb3))
+            persons[4] = _person(4, bb3)
+        emitted.extend(_step(detector, tracks, persons, t=t, polygons=()))
+
+    suspects = [s.suspect_track_id for s in emitted]
+    assert 2 in suspects and 3 in suspects
+    assert 4 not in suspects
+
+
+def test_full_resolution_unlocks_camera_cooldown_immediately():
+    detector = TailgatingDetector()
+    found = _walk_pair(detector, HIGH_LEAD, HIGH_BACK, dx_per_frame=18.0, frames=10, start=100.0)
+    assert len(found) == 1
+    assert detector._burst_started_at is not None
+
+    # Track 2 lộ mặt AUTHORIZED -> thu hồi hết đợt -> mở khoá cooldown ngay lập tức
+    res = detector.reconcile_resolutions(
+        {2: _person(2, HIGH_BACK, code="SE0002", state="AUTHORIZED")}, set(), 103.0
+    )
+    assert len(res) == 1 and res[0].reason == REASON_AUTHORIZED_LATE
+    assert detector._burst_started_at is None
+
+    # Có ngay kẻ bám đuôi mới ở t=105s (trước cooldown 30s) vẫn bắt được ngay!
+    found2 = []
+    for i in range(10):
+        lb = _shift(HIGH_LEAD, 18.0 * i)
+        bb = _shift(HIGH_BACK, 18.0 * i)
+        persons = {10: _person(10, lb, code="SE0001", state="AUTHORIZED"), 20: _person(20, bb)}
+        found2.extend(_step(detector, [(10, lb), (20, bb)], persons, t=105.0 + i * 0.25))
+    assert len(found2) == 1 and found2[0].suspect_track_id == 20
+
+
+# ---------------------------------------------------------------------------
+# 4. Tích hợp VideoPipeline & luồng TAILGATING_RESOLVED
 # ---------------------------------------------------------------------------
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -359,23 +430,39 @@ def _pipeline():
     p.human_detector.detect_and_track = MagicMock(return_value=[])
     p.face_detector.detect_best_face_in_crop = MagicMock(return_value=None)
     p.roi_polygon = list(ROI)
-    # Executor giả: chỉ ghi lại việc được giao, không chạy (không gọi Backend). _shutdown phải là False thật
     p.io_executor = MagicMock(_shutdown=False)
     p.access_executor = MagicMock(_shutdown=False)
     p.access_log_executor = MagicMock(_shutdown=False)
     return p
 
 
-def _drive_sudden_appearance(p, start=NOON):
-    """Chạy pipeline thật: 2 người đứng sẵn, người thứ 3 hiện ra giữa ROI. Trả các cảnh báo đã đưa đi gửi."""
+def _drive_trailing_in_pipeline(p, start=NOON):
+    """Giả lập track #1 đã quét mặt AUTHORIZED đi trước, track #2 bám đuôi phía sau trong pipeline thật."""
     returned = []
+    p.face_matcher.check_camera_access = MagicMock(
+        return_value=(True, "Cho phép", "ASSIGNED_PERSONNEL", "Phòng test", None)
+    )
+    p.access_executor.submit.side_effect = lambda fn, *a, **kw: fn(*a, **kw)
+    lead_box = _shift(HIGH_LEAD, 0.0)
     with patch("src.pipeline.video_pipeline.incident_recording_manager"):
-        for i in range(16):
-            p.human_detector.detect_and_track.return_value = CROWD if i < 4 else CROWD + [(3, MIDDLE)]
+        for i in range(10):
+            lb = _shift(lead_box, 18.0 * i)
+            bb = _shift(HIGH_BACK, 18.0 * i)
+            if 1 not in p.analysis_engine.active_tracks:
+                p.analysis_engine.active_tracks[1] = _person(1, lb, code="SE0001", state="AUTHORIZED")
+            else:
+                p.analysis_engine.active_tracks[1].face_detected = True
+                p.analysis_engine.active_tracks[1].face_info = FaceDetectionResult(
+                    bbox=lb, score=0.9, matched_code="SE0001", is_authorized=True, access_checked=True,
+                )
+                p.analysis_engine.active_tracks[1].security_display_state = "AUTHORIZED"
+            p.human_detector.detect_and_track.return_value = [(1, lb), (2, bb)]
             _, _, alerts = p.process_frame(FRAME, current_time=start + i * 0.25)
-            returned += alerts
-    dispatched = [c.args[1] for c in p.io_executor.submit.call_args_list
-                  if c.args and c.args[0] == p._dispatch_alert_async]
+            returned.extend(alerts)
+    dispatched = [
+        c.args[1] for c in p.io_executor.submit.call_args_list
+        if c.args and c.args[0] in (p._dispatch_alert_async, p._send_control_alert_async)
+    ]
     return returned, dispatched
 
 
@@ -384,7 +471,7 @@ def test_pipeline_does_nothing_when_camera_switch_is_off():
     p.apply_detection_settings(parse_detection_settings({"tailgating_alert_enabled": False})[0])
     p.tailgating_detector.update = MagicMock(return_value=[])
 
-    _, dispatched = _drive_sudden_appearance(p)
+    _, dispatched = _drive_trailing_in_pipeline(p)
 
     p.tailgating_detector.update.assert_not_called()
     assert [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"] == []
@@ -395,30 +482,67 @@ def test_switch_is_off_by_default():
     assert parse_detection_settings({"tailgating_alert_enabled": True})[0].tailgating_alert_enabled is True
 
 
-def test_pipeline_sends_suspicion_separately_from_incident_alerts():
+def test_pipeline_sends_suspicion_separately_and_carries_after_hours():
+    for start, after_hours in ((NOON, False), (NIGHT, True)):
+        p = _pipeline()
+        p.apply_detection_settings(parse_detection_settings({"tailgating_alert_enabled": True})[0])
+        returned, dispatched = _drive_trailing_in_pipeline(p, start=start)
+
+        suspicions = [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]
+        assert len(suspicions) == 1
+        assert suspicions[0].trigger == TRIGGER_TRAILING
+        assert suspicions[0].track_ids == [1, 2]
+        assert suspicions[0].to_dict()["after_hours"] is after_hours
+        assert [a for a in returned if a.event_type == "TAILGATING_SUSPECTED"] == []
+
+
+def test_pipeline_emits_tailgating_resolved_when_red_incident_supersedes():
     p = _pipeline()
-    p.apply_detection_settings(parse_detection_settings({"tailgating_alert_enabled": True})[0])
+    p.apply_detection_settings(parse_detection_settings({
+        "tailgating_alert_enabled": True,
+        "unknown_alert_enabled": True,
+    })[0])
+    p.mqtt_client = MagicMock()
+    p.storage_service = None
 
-    returned, dispatched = _drive_sudden_appearance(p)
-
+    _, dispatched = _drive_trailing_in_pipeline(p, start=NOON)
     suspicions = [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]
     assert len(suspicions) == 1
-    assert suspicions[0].trigger == "SUDDEN_APPEARANCE" and suspicions[0].track_ids == [3]
-    # Không nằm trong danh sách cảnh báo sự cố (nên không kích hoạt ghi hình sự cố)
-    assert [a for a in returned if a.event_type == "TAILGATING_SUSPECTED"] == []
+    target_event_id = suspicions[0].event_id
+
+    # Sau thời gian chờ, FrameAnalysisEngine bắn UNKNOWN_PERSON cho track #2 -> phải phát TAILGATING_RESOLVED
+    red_alert = SecurityAlertEvent(camera_code="CAM-TAILGATE-TEST", event_type="UNKNOWN_PERSON", track_id=2)
+    p._reconcile_tailgating_resolutions([red_alert], NOON + 3.0)
+
+    resolved = [
+        c.args[1] for c in p.io_executor.submit.call_args_list
+        if c.args and c.args[0] == p._send_control_alert_async
+    ]
+    assert len(resolved) == 1
+    payload = resolved[0].to_dict()
+    assert payload["event_type"] == "TAILGATING_RESOLVED"
+    assert payload["target_event_id"] == target_event_id
+    assert payload["resolution_reason"] == REASON_SUPERSEDED_BY_INCIDENT
 
 
-@pytest.mark.parametrize("start, after_hours", [(NOON, False), (NIGHT, True)], ids=["day", "night"])
-def test_payload_carries_the_after_hours_value_of_the_engine(start, after_hours):
-    p = _pipeline()  # ngoài giờ: 22:00 -> 06:00
-    p.apply_detection_settings(parse_detection_settings({"tailgating_alert_enabled": True})[0])
+def test_pipeline_does_not_supersede_when_unknown_switch_is_off():
+    p = _pipeline()
+    p.apply_detection_settings(parse_detection_settings({
+        "tailgating_alert_enabled": True,
+        "unknown_alert_enabled": False,
+    })[0])
+    _, dispatched = _drive_trailing_in_pipeline(p, start=NOON)
+    assert len([a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]) == 1
 
-    _, dispatched = _drive_sudden_appearance(p, start)
-
-    suspicions = [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]
-    assert len(suspicions) == 1
-    assert p.analysis_engine.last_after_hours is after_hours
-    assert suspicions[0].to_dict()["after_hours"] is after_hours
+    # Công tắc người lạ tắt -> _gate_alerts loại UNKNOWN_PERSON -> không truyền vào _reconcile_tailgating_resolutions
+    gated = p._gate_alerts([SecurityAlertEvent(camera_code="CAM-TAILGATE-TEST", event_type="UNKNOWN_PERSON", track_id=2)], NOON + 3.0)
+    assert gated == []
+    p._reconcile_tailgating_resolutions(gated, NOON + 3.0)
+    resolved = [
+        c.args[1] for c in p.io_executor.submit.call_args_list
+        if c.args and c.args[0] == p._send_control_alert_async
+    ]
+    assert resolved == []
 
 
 def test_dispatch_uploads_snapshot_and_crop_then_sends_payload():
@@ -432,9 +556,9 @@ def test_dispatch_uploads_snapshot_and_crop_then_sends_payload():
     p.storage_service = storage
     p.mqtt_client = MagicMock()
     alert = p._build_tailgating_alert(TailgatingSuspicion(
-        trigger="OCCLUSION", track_ids=[1, 2], suspect_track_id=2, suspect_bbox=BACK, started_at=NOON,
-        duration_seconds=1.25, snapshot=FRAME.copy(), crop=FRAME[90:360, 230:330].copy(),
-        front_identity_code="SE0001", occlusion_ratio=0.86667,
+        trigger=TRIGGER_TRAILING, track_ids=[1, 2], suspect_track_id=2, suspect_bbox=HIGH_BACK, started_at=NOON,
+        duration_seconds=1.25, snapshot=FRAME.copy(), crop=FRAME[150:350, 80:140].copy(),
+        front_identity_code="SE0001", occlusion_ratio=0.0,
     ))
 
     p._dispatch_alert_async(alert, p._snapshot_for_alert(alert, FRAME))
@@ -442,25 +566,28 @@ def test_dispatch_uploads_snapshot_and_crop_then_sends_payload():
     sent: SecurityAlertEvent = p.mqtt_client.send_alert.call_args.args[0]
     payload = json.loads(json.dumps(sent.to_dict()))
     assert payload["event_type"] == "TAILGATING_SUSPECTED"
-    assert payload["trigger"] == "OCCLUSION" and payload["track_ids"] == [1, 2]
-    assert payload["front_identity_code"] == "SE0001" and payload["occlusion_ratio"] == 0.867
+    assert payload["trigger"] == TRIGGER_TRAILING and payload["track_ids"] == [1, 2]
+    assert payload["front_identity_code"] == "SE0001" and payload["occlusion_ratio"] == 0.0
     assert payload["duration_seconds"] == 1.25
     assert payload["image_url"].endswith("/TAILGATING_SUSPECTED.jpg")
     assert payload["crop_image_url"].endswith("/TAILGATING_SUSPECTED_CROP.jpg")
-    assert "crop_frame" not in payload and "appear_point" not in payload
+    assert "crop_frame" not in payload and "target_event_id" not in payload
 
 
 def test_incident_alert_payload_has_no_tailgating_fields():
     payload = SecurityAlertEvent(camera_code="CAM", event_type="UNKNOWN_PERSON").to_dict()
-    for key in ("trigger", "track_ids", "front_identity_code", "occlusion_ratio", "appear_point", "crop_image_url",
-                "after_hours"):
+    for key in ("trigger", "track_ids", "front_identity_code", "occlusion_ratio", "appear_point",
+                "crop_image_url", "after_hours", "target_event_id", "resolution_reason"):
         assert key not in payload
 
 
 def test_runtime_config_updates_tailgating_parameters():
-    values, errors = apply_runtime_config({"tailgating_occlusion_ratio": 0.7, "tailgating_min_frames": 9,
-                                           "tailgating_gap_tolerance_seconds": 1.5})
+    _, errors = apply_runtime_config({
+        "tailgating_occlusion_ratio": 0.35,
+        "tailgating_min_frames": 9,
+        "tailgating_gap_tolerance_seconds": 1.5,
+    })
     assert errors == []
     assert settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS == 1.5
-    assert settings.AI_TAILGATING_OCCLUSION_RATIO == 0.7
+    assert settings.AI_TAILGATING_OCCLUSION_RATIO == 0.35
     assert settings.AI_TAILGATING_MIN_FRAMES == 9

@@ -181,11 +181,15 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
     }
 
     private Map<String, Object> event(String eventId, Camera camera, OffsetDateTime detectedAt) {
+        return eventWithTrigger(eventId, camera, detectedAt, "OCCLUSION");
+    }
+
+    private Map<String, Object> eventWithTrigger(String eventId, Camera camera, OffsetDateTime detectedAt, String trigger) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("event_id", eventId);
         payload.put("camera_code", camera.getCameraCode());
         payload.put("event_type", "TAILGATING_SUSPECTED");
-        payload.put("trigger", "OCCLUSION");
+        payload.put("trigger", trigger);
         payload.put("track_ids", List.of(1, 2));
         payload.put("front_identity_code", "SE000001");
         payload.put("occlusion_ratio", 0.82);
@@ -193,6 +197,18 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
         payload.put("image_url", "security-evidence/2026-12-11/" + eventId + ".jpg");
         payload.put("crop_image_url", "security-evidence/2026-12-11/" + eventId + "_crop.jpg");
         payload.put("detected_at", detectedAt.toString());
+        return payload;
+    }
+
+    private Map<String, Object> resolveEvent(String targetEventId, Camera camera, String reason) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("event_id", "RES-" + UUID.randomUUID());
+        payload.put("camera_code", camera.getCameraCode());
+        payload.put("event_type", "TAILGATING_RESOLVED");
+        payload.put("target_event_id", targetEventId);
+        payload.put("resolution_reason", reason);
+        payload.put("user_code", "SE000002");
+        payload.put("detected_at", OffsetDateTime.now().toString());
         return payload;
     }
 
@@ -487,5 +503,91 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
         }
         mockMvc.perform(get(BASE)).andExpect(status().isUnauthorized());
         assertThat(rows(camera).get(0).get("status")).isEqualTo("PENDING");
+    }
+
+    // ---- V193: Wake triggers & TAILGATING_RESOLVED ----
+
+    @Test
+    @DisplayName("V193: chấp nhận đủ 3 trigger mới (TRAILING, SWALLOWED, PEEL_OFF)")
+    void v193WakeTriggersAccepted() throws Exception {
+        for (String trigger : List.of("TRAILING", "SWALLOWED", "PEEL_OFF")) {
+            Camera cam = restrictedCamera();
+            receive(eventWithTrigger("EV-" + suffix + "-" + trigger, cam, OffsetDateTime.now(), trigger));
+            List<Map<String, Object>> camRows = rows(cam);
+            assertThat(camRows).hasSize(1);
+            assertThat(camRows.get(0).get("trigger")).isEqualTo(trigger);
+        }
+    }
+
+    @Test
+    @DisplayName("TAILGATING_RESOLVED xoá cứng thẻ PENDING đơn lẻ và đẩy WebSocket DELETED")
+    void resolveByAi_deletesSinglePendingCardAndPushesDelete() throws Exception {
+        Camera camera = restrictedCamera();
+        String eventId = "EV-" + suffix + "-DEL";
+        receive(eventWithTrigger(eventId, camera, OffsetDateTime.now(), "TRAILING"));
+        UUID suspicionId = (UUID) rows(camera).get(0).get("id");
+
+        receive(resolveEvent(eventId, camera, "AUTHORIZED_LATE"));
+
+        assertThat(rows(camera)).isEmpty();
+        assertThat(incidentCount(camera)).isZero();
+        verify(messagingTemplate).convertAndSend(eq("/topic/suspicions"), org.mockito.ArgumentMatchers.<Object>argThat(
+                arg -> arg instanceof Map<?, ?> payload
+                        && suspicionId.equals(payload.get("id"))
+                        && "DELETED".equals(payload.get("status"))
+                        && Boolean.TRUE.equals(payload.get("deleted"))
+        ));
+    }
+
+    @Test
+    @DisplayName("TAILGATING_RESOLVED trên thẻ gộp 2 người: gỡ đúng 1 người và giữ người còn lại, gỡ hết mới xoá thẻ")
+    void resolveByAi_mergedCard_removesSingleEventFirstThenDeletesCardWhenEmpty() throws Exception {
+        Camera camera = restrictedCamera();
+        OffsetDateTime now = OffsetDateTime.now();
+        String e1 = "EV-" + suffix + "-M1";
+        String e2 = "EV-" + suffix + "-M2";
+        receive(eventWithTrigger(e1, camera, now, "SWALLOWED"));
+        receive(eventWithTrigger(e2, camera, now.plusSeconds(3), "PEEL_OFF"));
+        assertThat(rows(camera)).hasSize(1);
+        assertThat(rows(camera).get(0).get("events")).isEqualTo(2);
+
+        // Gỡ phần tử đầu (e1) -> thẻ vẫn PENDING, event_id & trigger tự chuyển sang e2 (PEEL_OFF)
+        receive(resolveEvent(e1, camera, "AUTHORIZED_LATE"));
+
+        List<Map<String, Object>> remainingRows = rows(camera);
+        assertThat(remainingRows).hasSize(1);
+        assertThat(remainingRows.get(0).get("events")).isEqualTo(1);
+        assertThat(remainingRows.get(0).get("event_id")).isEqualTo(e2);
+        assertThat(remainingRows.get(0).get("trigger")).isEqualTo("PEEL_OFF");
+        assertThat((String) remainingRows.get(0).get("snapshot_path")).contains(e2);
+
+        // Gỡ tiếp phần tử cuối (e2) -> xoá hẳn thẻ khỏi DB
+        receive(resolveEvent(e2, camera, "SUPERSEDED_BY_INCIDENT"));
+        assertThat(rows(camera)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TAILGATING_RESOLVED idempotent khi target_event_id không tồn tại hoặc thẻ đã được xử lý; lỗi validate vào dead-letter")
+    void resolveByAi_idempotentAndBadMessageDeadLetter() throws Exception {
+        Camera camera = restrictedCamera();
+        String eventId = "EV-" + suffix + "-ESC";
+        receive(eventWithTrigger(eventId, camera, OffsetDateTime.now(), "TRAILING"));
+        UUID id = (UUID) rows(camera).get(0).get("id");
+
+        mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(user(Role.GUARD))))
+                .andExpect(status().isOk());
+
+        // Thẻ đã ESCALATED -> TAILGATING_RESOLVED không được xoá
+        receive(resolveEvent(eventId, camera, "AUTHORIZED_LATE"));
+        assertThat(rows(camera)).hasSize(1);
+        assertThat(rows(camera).get(0).get("status")).isEqualTo("ESCALATED");
+
+        // target_event_id không tồn tại -> bỏ qua an toàn
+        receive(resolveEvent("EV-KHONG-TON-TAI-" + suffix, camera, "AUTHORIZED_LATE"));
+
+        // target_event_id rỗng -> vào dead-letter
+        receive(resolveEvent("   ", camera, "AUTHORIZED_LATE"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM incident_dead_letters WHERE topic = ?", Integer.class, topic))
+                .isEqualTo(1);
     }
 }

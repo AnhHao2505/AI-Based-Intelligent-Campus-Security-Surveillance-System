@@ -6,6 +6,7 @@ import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
 import com.fa26se040.icss.dto.incident.IncidentEventDto;
 import com.fa26se040.icss.dto.suspicion.SuspicionEventDto;
+import com.fa26se040.icss.dto.suspicion.SuspicionResolveEventDto;
 import com.fa26se040.icss.dto.suspicion.SuspicionResponse;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.SurveillanceSuspicion;
@@ -106,9 +107,12 @@ public class SuspicionService {
             if (!candidates.isEmpty()) {
                 SurveillanceSuspicion target = candidates.get(0);
                 merge(target, evidenceEvent, event);
+                SurveillanceSuspicion merged = suspicionRepository.saveAndFlush(target);
+                SuspicionResponse response = toResponse(merged);
+                pushAfterCommit(response);
                 log.info("Gộp nghi ngờ [{}] vào bản ghi đang chờ [{}] của camera [{}]",
                         eventId, target.getId(), camera.getCameraCode());
-                return Optional.of(toResponse(target));
+                return Optional.of(response);
             }
         }
 
@@ -388,6 +392,120 @@ public class SuspicionService {
         }
     }
 
+    /**
+     * Nhận tin TAILGATING_RESOLVED khi AI xác minh mặt muộn hợp lệ (AUTHORIZED) hoặc đã phát Sự cố đỏ cho cùng người.
+     * Gỡ đúng sự kiện mục tiêu khỏi thẻ PENDING; nếu thẻ chỉ còn 0 sự kiện thì xoá cứng bản ghi khỏi DB và đẩy
+     * trạng thái DELETED qua /topic/suspicions để màn GUARD tắt viền/gỡ thẻ ngay. Idempotent nếu thẻ không còn PENDING.
+     */
+    @Transactional
+    public boolean resolveByAi(SuspicionResolveEventDto event) {
+        String targetEventId = event != null ? event.getTargetEventId() : null;
+        if (targetEventId == null || targetEventId.isBlank() || targetEventId.trim().length() > 64) {
+            throw new IllegalArgumentException("target_event_id của giải toả nghi ngờ rỗng hoặc dài quá 64 ký tự");
+        }
+        targetEventId = targetEventId.trim();
+
+        Optional<UUID> suspicionIdOpt = suspicionRepository.findIdByEventOrMergedEvent(
+                targetEventId, eventProbe(targetEventId));
+        if (suspicionIdOpt.isEmpty()) {
+            log.debug("Bỏ qua giải toả nghi ngờ: không tìm thấy target_event_id [{}]", targetEventId);
+            return false;
+        }
+        SurveillanceSuspicion suspicion = suspicionRepository.findByIdForUpdate(suspicionIdOpt.get()).orElse(null);
+        if (suspicion == null || suspicion.getStatus() != SuspicionStatus.PENDING) {
+            log.debug("Bỏ qua giải toả nghi ngờ target_event_id [{}]: thẻ không còn ở trạng thái PENDING", targetEventId);
+            return false;
+        }
+
+        List<Map<String, Object>> remaining = filterOutEvent(suspicion, targetEventId);
+        if (remaining == null) {
+            return false;
+        }
+
+        if (remaining.isEmpty()) {
+            UUID deletedId = suspicion.getId();
+            UUID cameraId = suspicion.getCamera().getId();
+            String cameraCode = suspicion.getCamera().getCameraCode();
+            suspicionRepository.delete(suspicion);
+            suspicionRepository.flush();
+
+            Map<String, Object> deletedPayload = new LinkedHashMap<>();
+            deletedPayload.put("id", deletedId);
+            deletedPayload.put("cameraId", cameraId);
+            deletedPayload.put("cameraCode", cameraCode);
+            deletedPayload.put("status", "DELETED");
+            deletedPayload.put("deleted", true);
+            if (event.getResolutionReason() != null && !event.getResolutionReason().isBlank()) {
+                deletedPayload.put("resolutionReason", event.getResolutionReason().trim());
+            }
+            pushPayloadAfterCommit(deletedId, deletedPayload);
+            log.info("Xoá cứng nghi ngờ [{}] tại camera [{}] theo TAILGATING_RESOLVED (target_event_id={}, reason={})",
+                    deletedId, cameraCode, targetEventId, event.getResolutionReason());
+            return true;
+        }
+
+        Map<String, Object> newEvidence = new LinkedHashMap<>();
+        newEvidence.put("events", new ArrayList<Object>(remaining));
+        suspicion.setEvidence(newEvidence);
+        if (targetEventId.equals(suspicion.getEventId())) {
+            promoteHeadFromRemaining(suspicion, remaining);
+        }
+        SurveillanceSuspicion saved = suspicionRepository.saveAndFlush(suspicion);
+        pushAfterCommit(toResponse(saved));
+        log.info("Gỡ sự kiện [{}] khỏi nghi ngờ gộp [{}] (còn {} sự kiện)",
+                targetEventId, saved.getId(), remaining.size());
+        return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> filterOutEvent(SurveillanceSuspicion suspicion, String targetEventId) {
+        List<Map<String, Object>> remaining = new ArrayList<>();
+        boolean removed = false;
+        Object rawEvents = suspicion.getEvidence() != null ? suspicion.getEvidence().get("events") : null;
+        if (rawEvents instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> rawMap) {
+                    Map<String, Object> entry = new LinkedHashMap<>((Map<String, Object>) rawMap);
+                    if (targetEventId.equals(entry.get("event_id"))) {
+                        removed = true;
+                        continue;
+                    }
+                    remaining.add(entry);
+                }
+            }
+        } else if (targetEventId.equals(suspicion.getEventId())) {
+            removed = true;
+        }
+        return removed ? remaining : null;
+    }
+
+    private static void promoteHeadFromRemaining(SurveillanceSuspicion suspicion, List<Map<String, Object>> remaining) {
+        Map<String, Object> head = remaining.get(0);
+        Object headEventId = head.get("event_id");
+        if (headEventId instanceof String s && !s.isBlank()) {
+            suspicion.setEventId(s.trim());
+        }
+        Object rawTrigger = head.get("trigger");
+        if (rawTrigger instanceof String t) {
+            suspicion.setTrigger(parseTrigger(t));
+        }
+        suspicion.setSnapshotPath(firstNonBlankPath(remaining, "snapshot_path"));
+        suspicion.setCropPath(firstNonBlankPath(remaining, "crop_path"));
+    }
+
+    private static String firstNonBlankPath(List<Map<String, Object>> events, String key) {
+        for (Map<String, Object> ev : events) {
+            Object val = ev.get(key);
+            if (val instanceof String s) {
+                String cleaned = cleanPath(s);
+                if (cleaned != null) {
+                    return cleaned;
+                }
+            }
+        }
+        return null;
+    }
+
     private SuspicionResponse toResponse(SurveillanceSuspicion s) {
         Camera camera = s.getCamera();
         return new SuspicionResponse(
@@ -405,11 +523,15 @@ public class SuspicionService {
     }
 
     private void pushAfterCommit(SuspicionResponse response) {
+        pushPayloadAfterCommit(response.id(), response);
+    }
+
+    private void pushPayloadAfterCommit(UUID id, Object payload) {
         Runnable push = () -> {
             try {
-                messagingTemplate.convertAndSend(TOPIC_SUSPICIONS, response);
+                messagingTemplate.convertAndSend(TOPIC_SUSPICIONS, payload);
             } catch (Exception e) {
-                log.error("Gửi WebSocket nghi ngờ [{}] lỗi: {}", response.id(), e.getMessage(), e);
+                log.error("Gửi WebSocket nghi ngờ [{}] lỗi: {}", id, e.getMessage(), e);
             }
         };
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
