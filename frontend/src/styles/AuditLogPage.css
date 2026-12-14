@@ -386,3 +386,405 @@
     padding: var(--page-padding-y) var(--page-padding-x);
   }
 }
+
+/* ==========================================================================
+   Audit Ledger Redesign — Scoped exclusively under .audit-log-page
+   (keeps shared filter-bar / category-badge rules above intact for AccountAuditLogTab)
+   ========================================================================== */
+
+.audit-log-page {
+  gap: 20px;
+}
+
+.audit-log-page .audit-header-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.audit-log-page .audit-telemetry-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 6px;
+  background: var(--theme-bg-surface);
+  border: 1px solid var(--theme-border);
+  font-size: 12.5px;
+  color: var(--theme-text-secondary);
+}
+
+.audit-log-page .audit-telemetry-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--theme-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-success) 22%, transparent);
+}
+
+.audit-log-page .audit-telemetry-pill__value {
+  color: var(--theme-text-primary);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+}
+
+.audit-log-page .audit-refresh-btn {
+  width: auto;
+  height: 38px;
+  padding: 0 13px;
+  gap: 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--theme-text-primary);
+}
+
+.audit-log-page .audit-refresh-btn:focus-visible,
+.audit-log-page .toggle-btn:focus-visible,
+.audit-log-page .audit-date-input:focus-visible,
+.audit-log-page .audit-dock-reset-link:focus-visible,
+.audit-log-page .audit-active-chip__close:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.audit-log-page .section-card {
+  border-radius: 8px;
+  box-shadow: var(--theme-card-shadow);
+}
+
+/* Command Filter Dock */
+.audit-command-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px;
+  background: color-mix(in srgb, var(--theme-bg-page) 55%, var(--theme-bg-surface));
+  border-bottom: 1px solid var(--theme-border);
+}
+
+.audit-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.audit-dock-head__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--theme-text-secondary);
+}
+
+.audit-dock-reset-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-bg-surface);
+  color: var(--theme-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+}
+
+.audit-dock-reset-link:hover {
+  border-color: var(--brand-text);
+  color: var(--brand-text);
+  background: var(--brand-subtle);
+}
+
+.audit-log-page .audit-user-filter__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+}
+
+.audit-log-page .audit-filter-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.audit-log-page .audit-date-range {
+  padding: 0 10px;
+  height: 40px;
+  background: var(--theme-bg-surface);
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  gap: 6px;
+}
+
+.audit-log-page .audit-date-icon {
+  color: var(--theme-text-muted);
+  flex-shrink: 0;
+}
+
+.audit-log-page .audit-date-input {
+  height: 36px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  font-family: 'IBM Plex Mono', monospace;
+}
+
+.audit-log-page .audit-date-input:focus {
+  box-shadow: none;
+}
+
+.audit-log-page .audit-date-sep {
+  color: var(--theme-text-muted);
+  font-size: 12px;
+}
+
+.audit-log-page .audit-time-toggle {
+  height: 40px;
+  border-radius: 6px;
+  border: 1px solid var(--theme-border);
+}
+
+.audit-active-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.audit-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  background: var(--brand-subtle);
+  border: 1px solid var(--brand-subtle-border);
+  color: var(--brand-text-strong);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.audit-active-chip__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.audit-active-chip__close:hover {
+  background: color-mix(in srgb, var(--brand-text) 18%, transparent);
+}
+
+/* Ledger Table Cells */
+.audit-ledger-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 11px 16px;
+}
+
+.audit-ledger-table td {
+  vertical-align: top;
+  padding: 14px 16px;
+}
+
+.audit-cell-time .audit-time-main {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}
+
+.audit-cell-time .audit-date-sub {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11.5px;
+  color: var(--theme-text-muted);
+}
+
+.audit-user-code {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--theme-bg-page);
+  border: 1px solid var(--theme-border);
+  color: var(--theme-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.audit-system-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: var(--theme-bg-page);
+  border: 1px solid var(--theme-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theme-text-secondary);
+}
+
+.audit-system-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand-fpt-blue);
+}
+
+.audit-action-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--theme-text-primary);
+  margin-bottom: 2px;
+}
+
+.audit-log-page .audit-detail-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 0 6px 10px;
+  margin: 2px 0;
+  border-left: 2px solid var(--theme-border-hover);
+}
+
+.audit-log-page .audit-detail-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.audit-log-page .audit-row-label {
+  color: var(--theme-text-secondary);
+  font-weight: 500;
+}
+
+.audit-code-pill {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--theme-info-bg);
+  border: 1px solid var(--theme-info-border);
+  color: var(--theme-info-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.audit-diff-old {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--theme-bg-page);
+  border: 1px solid var(--theme-border);
+  color: var(--theme-text-muted);
+  font-size: 12px;
+}
+
+.audit-log-page .audit-arrow {
+  color: var(--theme-text-muted);
+  font-size: 12px;
+}
+
+.audit-log-page .audit-val--new {
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: var(--theme-success-bg);
+  border: 1px solid var(--theme-success-border);
+  color: var(--theme-success-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.audit-reason-quote {
+  margin-top: 2px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--theme-bg-page) 70%, transparent);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--theme-text-secondary);
+}
+
+.audit-reason-quote__label {
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}
+
+.audit-target-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.audit-target-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.audit-target-item__k {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--theme-text-muted);
+}
+
+.audit-target-item__v {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--theme-text-primary);
+}
+
+.audit-pagination-bar {
+  padding: 12px 20px;
+  border-top: 1px solid var(--theme-border);
+  background: color-mix(in srgb, var(--theme-bg-page) 40%, var(--theme-bg-surface));
+}
+
+@media (max-width: 1180px) {
+  .audit-log-page .audit-filter-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .audit-log-page .audit-filter-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .audit-log-page .audit-date-range {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 6px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audit-dock-reset-link,
+  .audit-refresh-btn {
+    transition: none;
+  }
+}
