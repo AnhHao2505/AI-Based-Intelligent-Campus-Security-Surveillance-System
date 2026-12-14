@@ -86,6 +86,19 @@ const CONFIG_SUBGROUPS = {
 				"ANNOTATED_STREAM_",
 			],
 		},
+		{
+			title: "Trạng thái camera",
+			keys: ["CAMERA_OFFLINE_CONFIRM_SECONDS"],
+		},
+		{
+			title: "Mô hình AI và áp dụng cấu hình",
+			keys: [
+				"AI_PROFILE_APPLY_TIMEOUT_SECONDS",
+				"AI_MODEL_MAX_UPLOAD_MB",
+				"AI_MODEL_CONVERT_TIMEOUT_SECONDS",
+				"AI_MODEL_SWAP_MAX_WAIT_SECONDS",
+			],
+		},
 	],
 	INCIDENT: [
 		{
@@ -775,7 +788,7 @@ export default function SystemConfigPage() {
 								onClick={() => changeAiModelsTab(true)}
 							>
 								{getGroupIcon("AI_CONFIG")}
-								<span>AI Models &amp; Versions</span>
+								<span>Mô hình AI và phiên bản</span>
 							</button>
 						)}
 					</div>

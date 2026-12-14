@@ -2,6 +2,7 @@ import React, { useId, useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, AlertTriangle, Link2, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Badge, Button, Input, Modal, Select, Table } from "../ui";
+import { aiDisplayText } from "../../utils/aiProfileHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { deleteAiModel, revalidateAiModel, uploadAiModel } from "../../services/aiProfileService";
 import {
@@ -45,7 +46,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 	const columns = [
 		{
 			key: "name",
-			title: "Model",
+			title: "Mô hình",
 			render: (_v, m) => (
 				<div
 					id={modelAnchorId(m.id)}
@@ -71,7 +72,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 				const view = modelStatusView(m.status);
 				return (
 					<div className="aim-status">
-						<Badge variant={view.variant} dot data-status={m.status}>
+						<Badge variant={view.variant} dot data-status={m.status} title={view.tooltip}>
 							{view.label}
 						</Badge>
 						{m.rpcPending && m.status !== AI_MODEL_STATUS.CONVERTING && m.status !== AI_MODEL_STATUS.VALIDATING && (
@@ -82,7 +83,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 						)}
 						{m.status === AI_MODEL_STATUS.REJECTED && m.rejectReason && (
 							<span className="aip-error-text" data-testid="aim-reject-reason">
-								Lý do: {m.rejectReason}
+								Lý do: {aiDisplayText(m.rejectReason)}
 							</span>
 						)}
 						{m.convertedModelId && (
@@ -101,7 +102,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 			title: "Số lớp",
 			render: (v) => (Array.isArray(v) ? <span title={v.join(", ")}>{v.length}</span> : "—"),
 		},
-		{ key: "imgsz", title: "imgsz", render: (v) => (v ? `${v} px` : "—") },
+		{ key: "imgsz", title: "Kích thước ảnh đầu vào", render: (v) => (v ? `${v} px` : "—") },
 		{ key: "inferMs", title: "Thời gian 1 khung", render: (v) => formatInferMs(v) },
 		{ key: "uploadedByName", title: "Người tải lên", render: (value) => value || "—" },
 		{
@@ -111,7 +112,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 		},
 		{
 			key: "versionCount",
-			title: "Version dùng",
+			title: "Số phiên bản sử dụng",
 			render: (v, m) => (
 				<span className="aip-badges">
 					<span>{v ?? 0}</span>
@@ -173,7 +174,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 			),
 		},
 	];
-	return <Table columns={columns} data={models || []} rowKey="id" loading={loading} emptyText="Chưa có model nào" />;
+	return <Table columns={columns} data={models || []} rowKey="id" loading={loading} emptyText="Chưa có mô hình nào" />;
 }
 
 /** Hộp thoại tải model lên: chọn file .onnx / .pt, tên, ghi chú; dòng khuyến nghị .onnx luôn hiện. */
@@ -200,7 +201,7 @@ export function AiModelUploadDialog({
 		<Modal
 			isOpen={isOpen}
 			onClose={submitting ? undefined : onClose}
-			title="Tải model lên"
+			title="Tải mô hình lên"
 			icon={Upload}
 			size="md"
 			footer={
@@ -209,7 +210,7 @@ export function AiModelUploadDialog({
 						Hủy
 					</Button>
 					<Button variant="primary" onClick={onSubmit} loading={submitting}>
-						Tải lên
+						Tải mô hình lên
 					</Button>
 				</>
 			}
@@ -224,7 +225,7 @@ export function AiModelUploadDialog({
 			>
 				<div className={`aip-field ${errors.file ? "aip-field--error" : ""}`}>
 					<label htmlFor={fileId} className="aip-field__label">
-						File model (.onnx hoặc .pt) <span className="aip-field__required">*</span>
+						Tệp mô hình (.onnx hoặc .pt) <span className="aip-field__required">*</span>
 					</label>
 					<input
 						id={fileId}
@@ -251,9 +252,9 @@ export function AiModelUploadDialog({
 				</div>
 
 				<Input
-					label="Tên model"
+					label="Tên mô hình"
 					value={name}
-					placeholder="Để trống: lấy theo tên file"
+					placeholder="Để trống: lấy theo tên tệp"
 					onChange={(e) => onChangeName?.(e.target.value)}
 					error={errors.name}
 					disabled={submitting}
@@ -290,7 +291,7 @@ export function AiModelUploadDialog({
 									{" "}
 									<ModelJumpLink
 										modelId={duplicate.id}
-										label={`Xem model cũ${duplicate.name ? `: ${duplicate.name}` : ""}`}
+										label={`Xem mô hình cũ${duplicate.name ? `: ${duplicate.name}` : ""}`}
 										onJump={onJump}
 									/>
 								</>
@@ -309,7 +310,7 @@ export function AiModelDeleteDialog({ model, submitting = false, error = null, o
 		<Modal
 			isOpen={Boolean(model)}
 			onClose={submitting ? undefined : onClose}
-			title="Xoá model"
+			title="Xoá mô hình"
 			icon={Trash2}
 			size="sm"
 			footer={
@@ -325,8 +326,8 @@ export function AiModelDeleteDialog({ model, submitting = false, error = null, o
 		>
 			<div className="aip-dialog" data-testid="aim-delete-dialog">
 				<p className="aip-dialog__intro">
-					Xoá model <strong>{model?.name}</strong> ({shortHash(model?.sha256)})? File model sẽ bị gỡ khỏi kho lưu trữ; dòng
-					model vẫn được giữ cho lịch sử.
+					Xoá mô hình <strong>{model?.name}</strong> ({shortHash(model?.sha256)})? Tệp mô hình sẽ bị gỡ khỏi kho lưu trữ.
+					Thông tin mô hình vẫn được giữ trong lịch sử.
 				</p>
 				{error && (
 					<div className="syscfg-alert syscfg-alert--error" role="alert" data-testid="aim-delete-error">
@@ -339,44 +340,11 @@ export function AiModelDeleteDialog({ model, submitting = false, error = null, o
 	);
 }
 
-/** Ô chọn model cho version mới (chỉ model VALIDATED / BUILT_IN; mặc định model đang chạy). */
-export function AiModelSelect({ models, activeModel, value, error = null, disabled = false, onChange }) {
-	const options = selectableModelOptions(models, activeModel);
-	return (
-		<div className="aim-select" data-testid="aim-model-select">
-			<Select
-				label="Model"
-				name="aiProfileModel"
-				value={value || ""}
-				options={options}
-				error={error || undefined}
-				disabled={disabled || options.length === 0}
-				hint="Chỉ chọn được model đã kiểm tra đạt hoặc model dựng sẵn. Đổi model sẽ có bước ghép tham số trước khi lưu."
-				onChange={(e) => onChange?.(e.target.value)}
-			/>
-		</div>
-	);
-}
-
 const EMPTY_UPLOAD = { open: false, file: null, name: "", note: "", errors: {}, duplicate: null, submitting: false };
 
-/**
- * Khối "Model" (chỉ ADMIN): danh sách model, tải lên, kiểm tra lại, xoá. Dữ liệu và chu kỳ làm mới 5 s nằm ở
- * AiProfileSection (dùng chung với ô chọn model); khối này gọi onReload sau mỗi thao tác.
- */
-export default function AiModelPanel({ models, loading = false, maxUploadMb = null, onReload }) {
+/** Ô chọn model cho version mới (chỉ model VALIDATED / BUILT_IN; mặc định model đang chạy). */
+export function AiModelSelect({ models, activeModel, value, error = null, disabled = false, onChange, maxUploadMb, onReload, onJump }) {
 	const [upload, setUpload] = useState(EMPTY_UPLOAD);
-	const [deleteState, setDeleteState] = useState({ model: null, submitting: false, error: null });
-	const [actingId, setActingId] = useState(null);
-	const [highlightId, setHighlightId] = useState(null);
-
-	const jumpTo = (modelId) => {
-		setUpload(EMPTY_UPLOAD);
-		setHighlightId(modelId);
-		if (typeof document !== "undefined") {
-			document.getElementById(modelAnchorId(modelId))?.scrollIntoView({ behavior: "smooth", block: "center" });
-		}
-	};
 
 	const handleUpload = async () => {
 		if (upload.submitting) return;
@@ -394,8 +362,8 @@ export default function AiModelPanel({ models, loading = false, maxUploadMb = nu
 				onProgress: (progress) => setUpload((prev) => ({ ...prev, progress })),
 			});
 			setUpload(EMPTY_UPLOAD);
-			if (result?.rpcDispatched === false) toast.warning(result?._message || "Đã tải model lên, chưa có thiết bị biên trực tuyến để kiểm tra.");
-			else toast.success(result?._message || "Đã tải model lên.");
+			if (result?.rpcDispatched === false) toast.warning(aiDisplayText(result?._message) || "Đã tải mô hình lên, chưa có thiết bị biên trực tuyến để kiểm tra.");
+			else toast.success(aiDisplayText(result?._message) || "Đã tải mô hình lên.");
 			await onReload?.();
 		} catch (err) {
 			const mapped = mapAiModelError(err);
@@ -408,62 +376,22 @@ export default function AiModelPanel({ models, loading = false, maxUploadMb = nu
 		}
 	};
 
-	const handleRevalidate = async (model) => {
-		setActingId(model.id);
-		try {
-			const result = await revalidateAiModel(model.id);
-			toast.success(result?._message || "Đã gửi lệnh kiểm tra model cho thiết bị biên.");
-			await onReload?.();
-		} catch (err) {
-			const mapped = mapAiModelError(err, { model });
-			toast.error(mapped.message);
-			if (mapped.linkModelId) jumpTo(mapped.linkModelId);
-			if (mapped.kind === "busy" || mapped.kind === "retired") await onReload?.();
-		} finally {
-			setActingId(null);
-		}
-	};
-
-	const handleDelete = async () => {
-		const model = deleteState.model;
-		setDeleteState((prev) => ({ ...prev, submitting: true, error: null }));
-		try {
-			await deleteAiModel(model.id);
-			setDeleteState({ model: null, submitting: false, error: null });
-			toast.success(`Đã xoá model ${model.name}.`);
-			await onReload?.();
-		} catch (err) {
-			const mapped = mapAiModelError(err, { model });
-			setDeleteState((prev) => ({ ...prev, submitting: false, error: mapped.message }));
-		}
-	};
-
-	const busyCount = (models || []).filter(isModelBusy).length;
-
+	const options = selectableModelOptions(models, activeModel);
 	return (
-		<div id={MODEL_PANEL_ID} className="aip-block" data-testid="aim-model-panel">
-			<div className="aip-block__header">
-				<h3 className="aip-block__title">Model</h3>
-				<Button variant="primary" size="sm" icon={<Upload size={14} />} onClick={() => setUpload({ ...EMPTY_UPLOAD, open: true })}>
-					Tải model lên
-				</Button>
-				<Button variant="outline" size="sm" onClick={onReload}>Làm mới</Button>
-			</div>
-			{busyCount > 0 && (
-				<p className="aim-muted" data-testid="aim-polling-note">
-					{busyCount} model đang chờ thiết bị biên xử lý; danh sách tự làm mới trong thời gian theo dõi.
-				</p>
-			)}
-			<AiModelList
-				models={models}
-				loading={loading}
-				highlightId={highlightId}
-				actingId={actingId}
-				onRevalidate={handleRevalidate}
-				onDelete={(model) => setDeleteState({ model, submitting: false, error: null })}
-				onJump={jumpTo}
+		<div className="aim-select" data-testid="aim-model-select">
+			<Select
+				label="Mô hình"
+				name="aiProfileModel"
+				value={value || ""}
+				options={options}
+				error={error || undefined}
+				disabled={disabled || options.length === 0}
+				hint="Chỉ chọn được mô hình đã chạy thử thành công hoặc mô hình dựng sẵn. Đổi mô hình sẽ có bước ghép tham số trước khi lưu."
+				onChange={(e) => onChange?.(e.target.value)}
 			/>
-
+			<Button variant="primary" size="sm" icon={<Upload size={14} />} onClick={() => setUpload({ ...EMPTY_UPLOAD, open: true })}>
+				Tải mô hình lên
+			</Button>
 			<AiModelUploadDialog
 				isOpen={upload.open}
 				maxUploadMb={maxUploadMb}
@@ -479,7 +407,73 @@ export default function AiModelPanel({ models, loading = false, maxUploadMb = nu
 				onChangeNote={(note) => setUpload((prev) => ({ ...prev, note, errors: { ...prev.errors, note: null } }))}
 				onSubmit={handleUpload}
 				onClose={() => setUpload(EMPTY_UPLOAD)}
-				onJump={jumpTo}
+				onJump={(id) => {
+					setUpload(EMPTY_UPLOAD);
+					onJump?.(id);
+				}}
+			/>
+		</div>
+	);
+}
+
+/**
+ * Khối "Model" (chỉ ADMIN): danh sách model, kiểm tra lại, xoá. Dữ liệu và chu kỳ làm mới 5 s nằm ở
+ * AiProfileSection (dùng chung với ô chọn model); khối này gọi onReload sau mỗi thao tác.
+ */
+export default function AiModelPanel({ models, loading = false, highlightId, onJump, onReload }) {
+	const [deleteState, setDeleteState] = useState({ model: null, submitting: false, error: null });
+	const [actingId, setActingId] = useState(null);
+	const handleRevalidate = async (model) => {
+		setActingId(model.id);
+		try {
+			const result = await revalidateAiModel(model.id);
+			toast.success(aiDisplayText(result?._message) || "Đã gửi lệnh kiểm tra mô hình cho thiết bị biên.");
+			await onReload?.();
+		} catch (err) {
+			const mapped = mapAiModelError(err, { model });
+			toast.error(mapped.message);
+			if (mapped.linkModelId) onJump?.(mapped.linkModelId);
+			if (mapped.kind === "busy" || mapped.kind === "retired") await onReload?.();
+		} finally {
+			setActingId(null);
+		}
+	};
+
+	const handleDelete = async () => {
+		const model = deleteState.model;
+		setDeleteState((prev) => ({ ...prev, submitting: true, error: null }));
+		try {
+			await deleteAiModel(model.id);
+			setDeleteState({ model: null, submitting: false, error: null });
+			toast.success(`Đã xoá mô hình ${model.name}.`);
+			await onReload?.();
+		} catch (err) {
+			const mapped = mapAiModelError(err, { model });
+			setDeleteState((prev) => ({ ...prev, submitting: false, error: mapped.message }));
+		}
+	};
+
+	const busyCount = (models || []).filter(isModelBusy).length;
+
+	return (
+		<div id={MODEL_PANEL_ID} className="aip-block" data-testid="aim-model-panel">
+			<div className="aip-block__header">
+				<h3 className="aip-block__title">Mô hình</h3>
+				<Button variant="outline" size="sm" onClick={onReload}>Làm mới</Button>
+			</div>
+			{busyCount > 0 && (
+				<p className="aim-muted" data-testid="aim-polling-note">
+					{busyCount} mô hình đang chờ thiết bị biên xử lý; danh sách tự làm mới trong thời gian theo dõi.
+				</p>
+			)}
+			<AiModelList
+				models={models}
+				loading={loading}
+				highlightId={highlightId}
+				actingId={actingId}
+				onRevalidate={handleRevalidate}
+				onDelete={(model) => setDeleteState({ model, submitting: false, error: null })}
+				onJump={onJump}
 			/>
 
 			<AiModelDeleteDialog

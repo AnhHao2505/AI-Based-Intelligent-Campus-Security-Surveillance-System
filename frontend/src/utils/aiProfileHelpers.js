@@ -29,7 +29,48 @@ export const PARAM_GROUP_TITLES = {
 };
 
 export const NO_CHANGE_MESSAGE = 'Không có thay đổi';
-export const VERSION_CONFLICT_MESSAGE = 'Có người vừa lưu version mới. Tải lại để xem';
+export const VERSION_CONFLICT_MESSAGE = 'Có người vừa lưu phiên bản mới. Tải lại để xem';
+
+// Các thông báo này từ máy chủ gồm lời báo lỗi và tên mô hình hoặc tên lớp.
+const MODEL_DIAGNOSTICS = [
+  /^(Model |Version \d+ dùng model )(.+)( đang ở trạng thái (?:[A-Z_]+|không còn)\b.*)$/u,
+  /^(Model )(.+)( đã bị xoá(?:, vui lòng chọn model khác)?| không đạt yêu cầu: .*| không có lớp "[\s\S]*")$/u,
+  /^(Bản \.onnx sau chuyển đổi trùng model )(.+)( \([0-9a-f-]{36}\)(?:$|.*))/u,
+];
+const CLASS_IN_DIAGNOSTIC = /^( không có lớp |Lớp |Hành động của lớp |Phải có chính sách cho lớp )("[\s\S]*")(.*)$/u;
+
+// Chỉ dùng cho văn bản hệ thống. Giữ nguyên phần tên được ghép vào thông báo.
+export function aiDisplayText(text) {
+  if (typeof text !== 'string') return text;
+  const model = MODEL_DIAGNOSTICS.map((pattern) => text.match(pattern)).find(Boolean);
+  if (model) {
+    const [, prefix, name, suffix] = model;
+    return translateAiTerms(prefix) + name + aiDisplayText(suffix);
+  }
+  const policy = text.match(CLASS_IN_DIAGNOSTIC);
+  if (policy) {
+    const [, prefix, name, suffix] = policy;
+    return translateAiTerms(prefix) + name + translateAiTerms(suffix);
+  }
+  return translateAiTerms(text);
+}
+
+function translateAiTerms(text) {
+  return text
+    .replace(/\bAI Profile\b/gi, 'cấu hình AI')
+    .replace(/\bACTIVE\b/g, 'đã kích hoạt')
+    .replace(/\bREJECTED\b/g, 'bị từ chối')
+    .replace(/\bRollback\b/gi, 'Khôi phục')
+    .replace(/\bBackend\b/gi, 'máy chủ')
+    .replace(/\bEdge\b(?!-)/g, 'Thiết bị biên')
+    .replace(/\bedge\b(?!-)/g, 'thiết bị biên')
+    .replace(/\bModel\b/g, 'Mô hình')
+    .replace(/\bmodel\b/g, 'mô hình')
+    .replace(/\bVersion\b/g, 'Phiên bản')
+    .replace(/\bversion\b/g, 'phiên bản')
+    .replace(/\bFile\b/g, 'Tệp')
+    .replace(/\bfile\b/g, 'tệp');
+}
 
 const EM_DASH = '—';
 
@@ -109,6 +150,46 @@ export function isParamModified(spec, rawEdited) {
   return next !== current;
 }
 
+// Mặc định của AiProfileService cho phiên bản cũ thiếu giá trị.
+const waitDefaults = {
+  identity_grace_seconds: 1.5,
+  identity_hold_seconds: 1,
+  access_check_timeout_seconds: 1.5,
+};
+const waits = Object.keys(waitDefaults);
+const targetKey = 'alert_target_seconds';
+const seconds = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 12 });
+
+// So sánh các số thập phân mà JSON gửi đi theo cùng thang đo như BigDecimal.
+function exceedsTimingLimit(values, limit) {
+  const decimals = [...values, limit].map((value) => {
+    const [mantissa, exponent = '0'] = value.toString().split('e');
+    const [whole, fraction = ''] = mantissa.split('.');
+    return { coefficient: BigInt(whole + fraction), scale: fraction.length - Number(exponent) };
+  });
+  const scale = Math.max(...decimals.map((part) => part.scale));
+  const integers = decimals.map((part) => part.coefficient * 10n ** BigInt(scale - part.scale));
+  const target = integers.pop();
+  return integers.reduce((sum, value) => sum + value, 0n) > target;
+}
+
+export function timingBudget(params, edited = {}) {
+  if (!params?.length) return null;
+  const specs = new Map(params.map((spec) => [spec.key, spec]));
+  const touched = (key) => Object.hasOwn(edited, key) && isParamModified(specs.get(key), edited[key]);
+  const effectiveValue = (key, fallback) => {
+    if (touched(key)) return toNumber(edited[key]);
+    const saved = toNumber(specs.get(key)?.value);
+    return Number.isFinite(saved) ? saved : fallback;
+  };
+  const limit = effectiveValue(targetKey, 4);
+  const values = waits.map((key) => effectiveValue(key, waitDefaults[key]));
+  if (![...values, limit].every(Number.isFinite)) return null;
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const blocksSave = [...waits, targetKey].some(touched) && exceedsTimingLimit(values, limit);
+  return { sum: seconds.format(total), limit: seconds.format(limit), blocksSave };
+}
+
 /** Kiểm nhanh phía client theo min / max của API. Backend vẫn kiểm lại và là nguồn quyết định. */
 export function validateParamInputs(params, edited) {
   const errors = {};
@@ -139,7 +220,7 @@ export function buildChangeRows(params, edited) {
     .filter((p) => isParamModified(p, edited[p.key]))
     .map((p) => ({
       key: p.key,
-      label: p.label || p.key,
+      label: aiDisplayText(p.label || p.key),
       unit: p.unit || null,
       current: formatParamValue(p.value, p.unit),
       next: formatParamValue(toNumber(edited[p.key]), p.unit),
@@ -164,7 +245,7 @@ export function buildCreatePayload({ baseVersionNo, params, edited, reason, pass
 
 /**
  * Quy lỗi API AI Profile về một dạng để giao diện hiển thị đúng chỗ.
- * kind: 'conflict' (409) | 'password' | 'noChange' | 'validation' | 'noActive' | 'model' | 'generic'.
+ * kind: 'conflict' (409) | 'password' | 'noChange' | 'validation' | 'timingBudget' | 'noActive' | 'model' | 'generic'.
  * - validation: lỗi theo ô nằm ở err.data.data (apiClient gắn cả body vào err.data): khoá tham số → paramErrors,
  *   'reason' / 'password' → reasonError / passwordError, khoá khác → message chung.
  * - model (AI_MODEL_NOT_USABLE / AI_MODEL_RETIRED, G4 P2+P3): modelError = data.modelId hoặc thông điệp backend.
@@ -172,10 +253,14 @@ export function buildCreatePayload({ baseVersionNo, params, edited, reason, pass
  *   'classPolicies[i]' → message chung.
  * - generic (gồm mã khoá do sai mật khẩu nhiều lần nếu backend thêm): hiện thông điệp backend nguyên văn.
  */
-export function mapAiProfileError(err, paramKeys = []) {
+export function mapAiProfileError(err, paramKeys = [], { params = [], edited = {} } = {}) {
   const code = err?.code || err?.data?.code || err?.data?.errorCode || null;
   const status = err?.status ?? null;
-  const backendMessage = typeof err?.message === 'string' && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
+  const fields = err?.data?.data && typeof err.data.data === 'object' ? err.data.data : {};
+  const hasClassPolicyErrors = Object.keys(fields).some((key) => key.startsWith('classPolicies.') || key.startsWith('classPolicies['));
+  const backendMessage = hasClassPolicyErrors
+    ? 'Chính sách theo lớp không hợp lệ.'
+    : aiDisplayText(err?.message) || 'Đã có lỗi xảy ra. Vui lòng thử lại.';
   const base = {
     code, status, message: backendMessage, paramErrors: {}, reasonError: null, passwordError: null,
     modelError: null, classPolicyErrors: {},
@@ -194,21 +279,28 @@ export function mapAiProfileError(err, paramKeys = []) {
     return { ...base, kind: 'noActive' };
   }
   if (code === AI_PROFILE_ERROR.MODEL_NOT_USABLE || code === AI_PROFILE_ERROR.MODEL_RETIRED) {
-    const fields = err?.data?.data && typeof err.data.data === 'object' ? err.data.data : {};
-    return { ...base, kind: 'model', modelError: fields.modelId ? String(fields.modelId) : backendMessage };
+    return { ...base, kind: 'model', modelError: fields.modelId ? aiDisplayText(String(fields.modelId)) : backendMessage };
   }
   if (code === AI_PROFILE_ERROR.VALIDATION_ERROR) {
-    const fields = err?.data?.data && typeof err.data.data === 'object' ? err.data.data : {};
+    // AiProfileService.validateTimingBudget gắn cùng một lỗi vào cả ba thời gian chờ.
+    const shared = fields[waits[0]];
+    if (shared && waits.every((key) => fields[key] === shared)) {
+      const budget = timingBudget(params, edited);
+      const message = budget
+        ? `Tổng của Thời gian chờ xác định danh tính, Thời gian giữ thêm và Thời gian chờ kiểm tra quyền không được vượt quá ${budget.limit} giây (hiện là ${budget.sum} giây).`
+        : 'Tổng thời gian chờ vượt giới hạn của phiên bản đang chạy. Vui lòng giảm thời gian chờ rồi lưu lại.';
+      return { ...base, kind: 'timingBudget', message };
+    }
     const known = new Set(paramKeys);
     const otherMessages = [];
     const result = { ...base, kind: 'validation' };
     Object.entries(fields).forEach(([key, text]) => {
-      if (key === 'reason') result.reasonError = String(text);
-      else if (key === 'password') result.passwordError = String(text);
-      else if (known.has(key)) result.paramErrors[key] = String(text);
-      else if (key === 'modelId') result.modelError = String(text);
-      else if (key.startsWith('classPolicies.')) result.classPolicyErrors = { ...result.classPolicyErrors, [key.slice('classPolicies.'.length)]: String(text) };
-      else otherMessages.push(String(text));
+      if (key === 'reason') result.reasonError = aiDisplayText(String(text));
+      else if (key === 'password') result.passwordError = aiDisplayText(String(text));
+      else if (known.has(key)) result.paramErrors[key] = aiDisplayText(String(text));
+      else if (key === 'modelId') result.modelError = aiDisplayText(String(text));
+      else if (key.startsWith('classPolicies.')) result.classPolicyErrors = { ...result.classPolicyErrors, [key.slice('classPolicies.'.length)]: aiDisplayText(String(text)) };
+      else otherMessages.push(aiDisplayText(String(text)));
     });
     const located = result.reasonError || result.passwordError || result.modelError
       || Object.keys(result.paramErrors).length > 0 || Object.keys(result.classPolicyErrors).length > 0;
@@ -241,11 +333,11 @@ export function runtimeStatusView(cam, ctx = {}) {
     case APPLY_STATUS.WAITING_CAMERA:
       return { tone: 'neutral', label: 'Chờ camera trực tuyến', detail: null };
     case APPLY_STATUS.UNKNOWN_VERSION:
-      return { tone: 'neutral', label: 'Edge chưa báo version', detail: null };
+      return { tone: 'neutral', label: 'Thiết bị biên chưa báo phiên bản', detail: null };
     case APPLY_STATUS.FAILED:
-      return { tone: 'danger', label: 'Lỗi áp dụng', detail: cam.reason || null };
+      return { tone: 'danger', label: 'Lỗi áp dụng', detail: aiDisplayText(cam.reason) || null };
     default:
-      return { tone: 'neutral', label: cam?.status || EM_DASH, detail: cam?.reason || null };
+      return { tone: 'neutral', label: aiDisplayText(cam?.status) || EM_DASH, detail: aiDisplayText(cam?.reason) || null };
   }
 }
 
@@ -264,9 +356,9 @@ export function runtimeBanner(runtime) {
 /** Badge của một dòng lịch sử: ACTIVE và "Rollback từ vX". */
 export function versionBadges(row) {
   const badges = [];
-  if (row?.status === 'ACTIVE') badges.push({ variant: 'success', text: 'ACTIVE' });
+  if (row?.status === 'ACTIVE') badges.push({ variant: 'success', text: 'Phiên bản đã kích hoạt' });
   if (row?.rollbackOfVersionNo !== null && row?.rollbackOfVersionNo !== undefined) {
-    badges.push({ variant: 'warning', text: `Rollback từ v${row.rollbackOfVersionNo}` });
+    badges.push({ variant: 'warning', text: `Khôi phục từ phiên bản ${row.rollbackOfVersionNo}` });
   }
   return badges;
 }
@@ -280,7 +372,7 @@ export function canRollback(row, role) {
 export function diffRowsView(diff) {
   return (diff || []).map((d) => ({
     key: d.key,
-    label: d.label || d.key,
+    label: aiDisplayText(d.label || d.key),
     oldText: formatParamValue(d.oldValue),
     newText: formatParamValue(d.newValue),
   }));
