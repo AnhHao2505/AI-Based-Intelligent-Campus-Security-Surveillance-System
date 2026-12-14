@@ -6,7 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** V180/V188: mỗi 15 giây tự động nâng nghi ngờ PENDING quá hạn chờ xác minh thành sự cố. */
+/** V180/V189: mỗi 15 giây tự động nâng nghi ngờ PENDING quá hạn chờ xác minh thành sự cố. */
 @Slf4j
 @Component
 @RequiredArgsConstructor

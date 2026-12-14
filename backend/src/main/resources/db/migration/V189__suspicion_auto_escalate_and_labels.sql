@@ -1,4 +1,4 @@
--- V188: Thiết kế lại "Nghi ngờ người ẩn nấp sau người khác":
+-- V189: Thiết kế lại "Nghi ngờ người ẩn nấp sau người khác":
 -- 1) Bỏ luồng hết hạn (EXPIRED); sau thời gian chờ sẽ tự nâng thành sự cố (hoặc đóng hệ thống nếu camera công cộng/ngừng).
 -- 2) Cập nhật mô tả cấu hình và audit event sang tên gọi mới "Nghi ngờ người ẩn nấp sau người khác".
 

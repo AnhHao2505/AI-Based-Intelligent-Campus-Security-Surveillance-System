@@ -133,7 +133,7 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
     );
 
     /**
-     * V180/V188: xử lý nghi ngờ người ẩn nấp sau người khác chỉ GUARD. /dismiss bắt buộc reason -> {} nhận 400;
+     * V180/V189: xử lý nghi ngờ người ẩn nấp sau người khác chỉ GUARD. /dismiss bắt buộc reason -> {} nhận 400;
      * /escalate không có body -> vai trò hợp lệ với UUID ngẫu nhiên nhận 404.
      */
     private static final Set<String> SUSPICION_ENDPOINTS = Set.of(

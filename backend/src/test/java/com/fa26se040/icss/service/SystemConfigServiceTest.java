@@ -535,7 +535,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V188: cập nhật SUSPICION_TTL_MINUTES kích hoạt đồng bộ động hạn chờ cho nghi ngờ PENDING")
+    @DisplayName("V189: cập nhật SUSPICION_TTL_MINUTES kích hoạt đồng bộ động hạn chờ cho nghi ngờ PENDING")
     void updateSuspicionTtl_SyncsPendingDeadlines() {
         String key = ConfigKey.SUSPICION_TTL_MINUTES.getKey();
         SystemConfiguration ttlConfig = SystemConfiguration.builder()

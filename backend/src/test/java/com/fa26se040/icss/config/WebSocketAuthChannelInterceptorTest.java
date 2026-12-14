@@ -209,7 +209,7 @@ class WebSocketAuthChannelInterceptorTest {
     }
 
     @Test
-    @DisplayName("V180/V188: /topic/suspicions chỉ GUARD; ADMIN, FACILITY_MANAGER và NORMAL_USER -> lỗi, kể cả qua wildcard")
+    @DisplayName("V180/V189: /topic/suspicions chỉ GUARD; ADMIN, FACILITY_MANAGER và NORMAL_USER -> lỗi, kể cả qua wildcard")
     void subscribe_Suspicions_GuardOnly() {
         Principal guard = connectAs(guardA);
         assertDoesNotThrow(() -> interceptor.preSend(
