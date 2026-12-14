@@ -17,16 +17,13 @@ import {
 	maxUploadMbFromConfigs,
 	modelPollLimitFromConfigs,
 } from "../../utils/aiModelHelpers";
+import { AI_MODEL_OPS_GROUP } from "../../utils/aiModelUiHelpers";
 import "../../styles/SystemConfigPage.css";
 import "../../styles/AiModelManagementPage.css";
 
-/** Khóa thuộc khối Cấu hình vận hành mô hình (đọc từ nhóm AI_MODEL trên Backend). */
-export const AI_MODEL_OPS_GROUP = "AI_MODEL";
-
 /**
- * Trang Quản lý model AI: tách riêng khỏi Cấu hình hệ thống.
- * Gồm: tệp mô hình (.onnx/.pt), tham số của mô hình, trạng thái áp dụng trên camera,
- * lịch sử phiên bản và khối "Cấu hình vận hành mô hình" (chỉ ADMIN).
+ * Trang Quản lý model AI (tách riêng khỏi Cấu hình hệ thống):
+ * Gồm Hero Status Strip + 3 tab nội bộ (Mô hình & Độ nhạy, Kho mô hình & Thiết bị biên, Vận hành & Lịch sử).
  */
 export default function AiModelManagementPage() {
 	const { user } = useAuth();
@@ -38,7 +35,6 @@ export default function AiModelManagementPage() {
 		10,
 	);
 
-	// Chỉ ADMIN được quyền đọc/sửa 4 khóa cấu hình vận hành mô hình qua /api/system-configurations.
 	const editor = useSystemConfigEditor({ autoLoad: isAdmin });
 
 	const modelOpsConfigs = useMemo(
@@ -49,11 +45,74 @@ export default function AiModelManagementPage() {
 		[editor.configs],
 	);
 
+	const opsSlot = isAdmin ? (
+		<section
+			className="aimp-card"
+			aria-labelledby="aimp-ops-heading"
+			data-testid="aimp-ops-block"
+		>
+			<header className="aimp-card__header">
+				<div className="aimp-card__title-wrap">
+					<Settings size={17} className="aimp-card__icon" />
+					<div>
+						<h3 className="aimp-card__title" id="aimp-ops-heading">
+							Cấu hình vận hành mô hình
+						</h3>
+						<p className="aimp-ops-subtitle">
+							Giới hạn tải tệp, thời gian chuyển đổi và thời gian chờ thiết bị áp dụng mô hình mới.
+						</p>
+					</div>
+				</div>
+				{!editor.loading && (
+					<span className="aimp-ops-count">{modelOpsConfigs.length} tham số</span>
+				)}
+			</header>
+
+			{editor.successMsg && (
+				<div className="syscfg-alert syscfg-alert--success">
+					<CheckCircle2 size={18} className="syscfg-alert__icon" />
+					<span className="syscfg-alert__text">{editor.successMsg}</span>
+				</div>
+			)}
+
+			{editor.errorMsg && (
+				<div className="syscfg-alert syscfg-alert--error">
+					<AlertCircle size={18} className="syscfg-alert__icon" />
+					<span className="syscfg-alert__text">{editor.errorMsg}</span>
+				</div>
+			)}
+
+			{editor.loading ? (
+				<LoadingState message="Đang tải cấu hình vận hành mô hình..." />
+			) : editor.loadError ? (
+				<div className="syscfg-alert syscfg-alert--error">
+					<AlertCircle size={18} className="syscfg-alert__icon" />
+					<span className="syscfg-alert__text">{editor.loadError}</span>
+				</div>
+			) : (
+				<div className="syscfg-items-grid">
+					{modelOpsConfigs.map((cfg) => (
+						<SystemConfigItemCard
+							key={cfg.configKey}
+							cfg={cfg}
+							value={editor.editedValues[cfg.configKey]}
+							saving={editor.savingKey === cfg.configKey}
+							onValueChange={editor.handleValueChange}
+							onResetValue={editor.handleResetValue}
+							onOpenSave={editor.handleOpenSaveModal}
+							onOpenHistory={editor.handleOpenHistory}
+						/>
+					))}
+				</div>
+			)}
+		</section>
+	) : null;
+
 	return (
 		<div className="aimp-page">
 			<PageHeader
 				title="Quản lý model AI"
-				description="Quản lý tệp mô hình nhận diện, ngưỡng phát hiện của mô hình, trạng thái đồng bộ trên camera và cấu hình vận hành mô hình."
+				description="Chọn mô hình nhận diện, phân loại hành động theo đối tượng, theo dõi thiết bị biên và cấu hình vận hành."
 				actions={
 					isAdmin ? (
 						<Link
@@ -77,75 +136,10 @@ export default function AiModelManagementPage() {
 						? null
 						: initialAiProfileVersion
 				}
+				opsSlot={opsSlot}
 			/>
 
-			{isAdmin && (
-				<section
-					className="aimp-ops-section"
-					aria-labelledby="aimp-ops-heading"
-				>
-					<div className="aimp-ops-header">
-						<div className="aimp-ops-title-wrap">
-							<span className="aimp-ops-icon" aria-hidden="true">
-								<Settings size={18} />
-							</span>
-							<div>
-								<h2 className="aimp-ops-title" id="aimp-ops-heading">
-									Cấu hình vận hành mô hình
-								</h2>
-								<p className="aimp-ops-subtitle">
-									Giới hạn dung lượng tải lên, thời gian xử lý chuyển đổi và thời gian chờ áp dụng mô hình xuống thiết bị.
-								</p>
-							</div>
-						</div>
-						{!editor.loading && (
-							<span className="aimp-ops-count">
-								{modelOpsConfigs.length} tham số
-							</span>
-						)}
-					</div>
-
-					{editor.successMsg && (
-						<div className="syscfg-alert syscfg-alert--success">
-							<CheckCircle2 size={18} className="syscfg-alert__icon" />
-							<span className="syscfg-alert__text">{editor.successMsg}</span>
-						</div>
-					)}
-
-					{editor.errorMsg && (
-						<div className="syscfg-alert syscfg-alert--error">
-							<AlertCircle size={18} className="syscfg-alert__icon" />
-							<span className="syscfg-alert__text">{editor.errorMsg}</span>
-						</div>
-					)}
-
-					{editor.loading ? (
-						<LoadingState text="Đang tải cấu hình vận hành mô hình..." />
-					) : editor.loadError ? (
-						<div className="syscfg-alert syscfg-alert--error">
-							<AlertCircle size={18} className="syscfg-alert__icon" />
-							<span className="syscfg-alert__text">{editor.loadError}</span>
-						</div>
-					) : (
-						<div className="syscfg-items-grid">
-							{modelOpsConfigs.map((cfg) => (
-								<SystemConfigItemCard
-									key={cfg.configKey}
-									cfg={cfg}
-									value={editor.editedValues[cfg.configKey]}
-									saving={editor.savingKey === cfg.configKey}
-									onValueChange={editor.handleValueChange}
-									onResetValue={editor.handleResetValue}
-									onOpenSave={editor.handleOpenSaveModal}
-									onOpenHistory={editor.handleOpenHistory}
-								/>
-							))}
-						</div>
-					)}
-
-					<SystemConfigModals editor={editor} />
-				</section>
-			)}
+			{isAdmin && <SystemConfigModals editor={editor} />}
 		</div>
 	);
 }

@@ -1,13 +1,14 @@
-import React from "react";
+import React, { useState } from "react";
 import { AlertTriangle, Send } from "lucide-react";
 import { Badge, Button, Table } from "../ui";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { runtimeBanner, runtimeStatusView } from "../../utils/aiProfileHelpers";
+import { RUNTIME_FILTERS, filterRuntimeCameras } from "../../utils/aiModelUiHelpers";
 import "../../styles/AiProfile.css";
 
 export const RUNTIME_TABLE_ID = "aip-runtime-table";
 
-/** Banner đầu tab: "x/y camera chưa áp dụng v{N}" khi có camera FAILED; bấm để cuộn tới bảng trạng thái. */
+/** Banner đầu tab: "x/y camera chưa áp dụng v{N}" khi có camera FAILED; bấm để chuyển/cuộn tới bảng trạng thái. */
 export function AiProfileRuntimeBanner({ runtime, onJump }) {
 	const banner = runtimeBanner(runtime);
 	if (!banner) return null;
@@ -22,12 +23,14 @@ export function AiProfileRuntimeBanner({ runtime, onJump }) {
 	);
 }
 
-/** Bảng trạng thái áp dụng version ACTIVE trên từng camera (dữ liệu GET /runtime-status, tự làm mới ở component cha). */
+/** Bảng trạng thái áp dụng version ACTIVE trên từng camera (có bộ lọc nhanh Tất cả / Đang chờ / Lỗi). */
 export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republishing = false, onRepublish }) {
+	const [statusFilter, setStatusFilter] = useState("ALL");
 	const ctx = {
 		activeVersionNo: runtime?.activeVersionNo,
 		applyTimeoutSeconds: runtime?.applyTimeoutSeconds,
 	};
+	const { cameras: filteredCameras, counts } = filterRuntimeCameras(runtime, statusFilter);
 	const columns = [
 		{ key: "cameraCode", title: "Mã camera", isCode: true },
 		{
@@ -37,7 +40,7 @@ export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republi
 			render: (value) => (value === null || value === undefined ? "—" : `v${value}`),
 		},
 		{
-			// G4 P2+P3: model edge đang chạy cho camera theo heartbeat
+			// G4 P2+P3: model thiết bị biên đang chạy cho camera theo heartbeat
 			key: "runningModelName",
 			title: "Mô hình camera đang dùng",
 			render: (_value, cam) => (
@@ -80,18 +83,41 @@ export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republi
 	return (
 		<div id={RUNTIME_TABLE_ID} className="aip-block" data-testid="aip-runtime-panel">
 			<div className="aip-block__header">
-				<h3 className="aip-block__title">Trạng thái áp dụng</h3>
-				{canManage && (
-					<Button variant="outline" size="sm" icon={<Send size={14} />} loading={republishing} onClick={onRepublish}>
-						Gửi lại
-					</Button>
-				)}
+				<h3 className="aip-block__title">Trạng thái áp dụng trên thiết bị</h3>
+				<div className="aip-row-actions">
+					<div className="aimp-filter-pills" role="group" aria-label="Lọc trạng thái camera">
+						{RUNTIME_FILTERS.map((f) => (
+							<button
+								key={f.id}
+								type="button"
+								className={`aimp-filter-pill ${statusFilter === f.id ? "aimp-filter-pill--active" : ""}`}
+								onClick={() => setStatusFilter(f.id)}
+								aria-pressed={statusFilter === f.id}
+							>
+								<span>{f.label}</span>
+								<span className="aimp-filter-pill__count">{counts[f.id]}</span>
+							</button>
+						))}
+					</div>
+					{canManage && (
+						<Button
+							variant="outline"
+							size="sm"
+							icon={<Send size={14} />}
+							loading={republishing}
+							onClick={onRepublish}
+							title="Gửi lại cấu hình AI cho thiết bị biên"
+						>
+							Gửi lại
+						</Button>
+					)}
+				</div>
 			</div>
 			<Table
 				columns={columns}
-				data={runtime?.cameras || []}
+				data={filteredCameras}
 				rowKey="cameraId"
-				emptyText="Chưa có camera nào đang hoạt động"
+				emptyText={statusFilter === "ALL" ? "Chưa có camera nào đang hoạt động" : "Không có camera nào khớp bộ lọc"}
 			/>
 		</div>
 	);

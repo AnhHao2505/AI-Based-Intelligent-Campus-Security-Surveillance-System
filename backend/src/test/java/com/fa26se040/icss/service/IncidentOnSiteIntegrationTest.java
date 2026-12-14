@@ -203,7 +203,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 + "AND script = 'V183__g2_onsite_verification.sql' AND success", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT config_key || ':' || display_order FROM system_configurations "
                 + "WHERE config_group = 'INCIDENT' AND config_key LIKE 'ONSITE_%' ORDER BY display_order", String.class))
-                .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:13");
+                .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:5");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_types WHERE target_type = 'SECURITY_INCIDENT' "
                 + "AND action IN ('CONFIRM_ON_SITE', 'ON_SITE_ARRIVED_CAMERA', 'REVOKE')", Integer.class)).isEqualTo(3);
         // G2-B gộp vào V183: không còn bản G2-B riêng ở V185 / V186 (V184 là ngưỡng phát hiện động vật của AI Profile,

@@ -16,6 +16,10 @@ let panel;
 let switchDialog;
 let runtimePanel;
 let history;
+let heroStrip;
+let tuningTab;
+let warehouseTab;
+let opsHistoryTab;
 
 before(async () => {
 	server = await createServer({
@@ -31,6 +35,10 @@ before(async () => {
 	switchDialog = await server.ssrLoadModule("/src/components/aiProfile/AiModelSwitchDialog.jsx");
 	runtimePanel = await server.ssrLoadModule("/src/components/aiProfile/AiProfileRuntimePanel.jsx");
 	history = await server.ssrLoadModule("/src/components/aiProfile/AiProfileHistoryPanel.jsx");
+	heroStrip = await server.ssrLoadModule("/src/components/aiProfile/AiHeroStatusStrip.jsx");
+	tuningTab = await server.ssrLoadModule("/src/components/aiProfile/AiModelTuningTab.jsx");
+	warehouseTab = await server.ssrLoadModule("/src/components/aiProfile/AiModelWarehouseTab.jsx");
+	opsHistoryTab = await server.ssrLoadModule("/src/components/aiProfile/AiModelOpsHistoryTab.jsx");
 });
 
 after(async () => {
@@ -202,12 +210,13 @@ describe("Khối Model: tải lên", () => {
 });
 
 describe("Đổi model khi lưu version", () => {
-	it("nút tải lên nằm sau dropdown trong form của ADMIN", () => {
+	it("nút tải lên nằm sau dropdown trong form của ADMIN (Tab 1 Mô hình & Độ nhạy)", () => {
 		const out = html(panel.AiModelSelect, { models: MODELS, onReload: noop });
 		assert.match(out, /<\/select>.*<button[^>]*>.*Tải mô hình lên/s);
+		const tuning = readFileSync(path.join(ROOT, "src/components/aiProfile/AiModelTuningTab.jsx"), "utf8");
+		assert.match(tuning, /canLoadModels \? \(\s*<AiModelSelect[^>]*onReload=\{onReloadModels\}/);
 		const section = readFileSync(path.join(ROOT, "src/components/aiProfile/AiProfileSection.jsx"), "utf8");
-		assert.match(section, /canLoadModels = canManage && modelsTab/);
-		assert.match(section, /canLoadModels && \(\s*<AiModelSelect[^>]*onReload=\{reloadModels\}/);
+		assert.match(section, /canLoadModels = canSeeModelBlock\(role, parts\) && modelsTab/);
 		const css = readFileSync(path.join(ROOT, "src/styles/AiProfile.css"), "utf8");
 		assert.match(css, /\.aim-select\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
 	});
@@ -382,15 +391,90 @@ describe("Chỗ khác", () => {
 		assert.doesNotMatch(cameraRow("CAM-UNKNOWN"), /Khác phiên bản đã kích hoạt/);
 	});
 
-	it("tách Quản lý model AI & AI_MODEL ra khỏi SystemConfigPage (8 tab riêng)", () => {
+	it("tách Quản lý model AI & AI_MODEL ra khỏi SystemConfigPage (8 tab riêng) và dựng Hero + 3 tab mới", () => {
 		const page = readFileSync(path.join(ROOT, "src/pages/system/SystemConfigPage.jsx"), "utf8");
 		const aiPage = readFileSync(path.join(ROOT, "src/pages/system/AiModelManagementPage.jsx"), "utf8");
 		const helpers = readFileSync(path.join(ROOT, "src/utils/systemConfigHelpers.js"), "utf8");
+		const uiHelpers = readFileSync(path.join(ROOT, "src/utils/aiModelUiHelpers.js"), "utf8");
 		assert.match(helpers, /"CAMERA_RECORDING"/);
 		assert.match(page, /configGroup !== "AI_MODEL"/);
 		assert.doesNotMatch(page, /<AiProfileSection\b/);
 		assert.equal((aiPage.match(/<AiProfileSection\b/g) || []).length, 1);
-		assert.match(aiPage, /AI_MODEL_OPS_GROUP = "AI_MODEL"/);
+		assert.match(uiHelpers, /AI_MODEL_OPS_GROUP = "AI_MODEL"/);
+		assert.match(uiHelpers, /Mô hình & Độ nhạy/);
+		assert.match(uiHelpers, /Kho mô hình & Thiết bị biên/);
+		assert.match(uiHelpers, /Vận hành & Lịch sử/);
+	});
+
+	it("Hero Status Strip + Tab 1 (Segmented policy & Sliders) + Tab 2 (Dropzone & Filter) + Tab 3 (Timeline diff) render chuẩn", () => {
+		const hero = heroStrip.default;
+		const tuning = tuningTab.default;
+		const warehouse = warehouseTab.default;
+		const ops = opsHistoryTab.default;
+
+		const heroHtml = html(hero, {
+			active: { versionNo: 12, model: { name: "yolo26n", format: "onnx", imgsz: 640, sha256: "12345678abcd" }, activatedByName: "Admin" },
+			runtime: { activeVersionNo: 12, cameras: [{ cameraId: "c1", status: "APPLIED" }, { cameraId: "c2", status: "FAILED" }] },
+			onViewDevices: noop,
+		});
+		assert.match(heroHtml, /Phiên bản #12/);
+		assert.match(heroHtml, /yolo26n · ONNX · 640px/);
+		assert.match(heroHtml, /50%/);
+		assert.match(heroHtml, /Xem thiết bị/);
+
+		const tuningHtml = html(tuning, {
+			activeModel: { id: "m1", name: "yolo26n", imgsz: 640 },
+			selectedModel: { id: "m1", name: "yolo26n", imgsz: 640 },
+			models: MODELS,
+			canManage: true,
+			canLoadModels: true,
+			classDraft: {
+				rows: [
+					{ className: "person", action: "EVALUATE_ACCESS", locked: true },
+					{ className: "knife", action: "ALERT", locked: false, isNew: true },
+				],
+				removed: [],
+				blocked: false,
+			},
+			params: [
+				{ key: "imgsz", value: 640, editable: false },
+				{ key: "detection_confidence", value: 0.35, minValue: 0.3, maxValue: 0.65, label: "Ngưỡng phát hiện người", editable: true },
+			],
+			edited: { detection_confidence: "0.35" },
+			isDirty: false,
+		});
+		assert.match(tuningHtml, /Xét quyền ra vào/);
+		assert.match(tuningHtml, /aimp-seg__btn--active aimp-seg--alert/);
+		assert.match(tuningHtml, /type="range"/);
+		assert.match(tuningHtml, /640 × 640 px/);
+
+		const whHtml = html(warehouse, {
+			canManage: true,
+			canLoadModels: true,
+			maxUploadMb: 200,
+			models: MODELS,
+			runtime: { activeVersionNo: 12, cameras: [{ cameraId: "c1", cameraCode: "CAM-01", status: "APPLIED" }] },
+		});
+		assert.match(whHtml, /Kéo thả tệp mô hình/);
+		assert.match(whHtml, /aim-badge--pulse/);
+		assert.match(whHtml, /Đang chờ/);
+		assert.match(whHtml, /Lỗi/);
+
+		const opsHtml = html(ops, {
+			historyPage: {
+				number: 0,
+				totalPages: 1,
+				totalElements: 2,
+				content: [
+					{ versionNo: 12, status: "ACTIVE", modelName: "yolo26s", params: { detection_confidence: 0.4 }, changeReason: "Nâng cấp" },
+					{ versionNo: 11, status: "SUPERSEDED", modelName: "yolo26n", params: { detection_confidence: 0.35 }, changeReason: "Cũ" },
+				],
+			},
+			params: [{ key: "detection_confidence", label: "Ngưỡng phát hiện người" }],
+			role: "ADMIN",
+		});
+		assert.match(opsHtml, /Đổi mô hình: yolo26n → yolo26s/);
+		assert.match(opsHtml, /Ngưỡng phát hiện người: 0\.35 → 0\.4/);
 	});
 
 	it("lịch sử version hiện model của từng version", () => {

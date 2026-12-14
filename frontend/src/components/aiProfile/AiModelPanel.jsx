@@ -55,7 +55,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 				>
 					<strong>{m.name}</strong>
 					<span className="aim-muted aim-mono" title={m.sha256 || undefined}>
-						{shortHash(m.sha256)} · {formatBytes(m.sizeBytes)}
+						Mã {shortHash(m.sha256)} · {formatBytes(m.sizeBytes)}
 					</span>
 					{m.note && <span className="aim-muted">{m.note}</span>}
 					{m.sourceModelId && byId.has(m.sourceModelId) && (
@@ -72,7 +72,13 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 				const view = modelStatusView(m.status);
 				return (
 					<div className="aim-status">
-						<Badge variant={view.variant} dot data-status={m.status} title={view.tooltip}>
+						<Badge
+							variant={view.variant}
+							dot
+							className={isModelBusy(m) ? "aim-badge--pulse" : undefined}
+							data-status={m.status}
+							title={view.tooltip}
+						>
 							{view.label}
 						</Badge>
 						{m.rpcPending && m.status !== AI_MODEL_STATUS.CONVERTING && m.status !== AI_MODEL_STATUS.VALIDATING && (

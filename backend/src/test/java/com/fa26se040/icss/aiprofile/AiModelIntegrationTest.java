@@ -1048,11 +1048,12 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
 
         // 2. Version chỉ đổi tham số (cùng model) -> giữ nguyên thời hạn cũ
         AiProfileVersion current = aiProfileService.getActive();
-        int marker = ((Number) current.getParams().get("unknown_marker_seconds")).intValue() == 3 ? 4 : 3;
+        java.math.BigDecimal curAnimal = new java.math.BigDecimal(current.getParams().get("animal_detection_confidence").toString());
+        double nextAnimal = curAnimal.compareTo(new java.math.BigDecimal("0.35")) == 0 ? 0.45 : 0.35;
         Map<String, Object> paramsOnly = new LinkedHashMap<>();
         paramsOnly.put("baseVersionNo", current.getVersionNo());
         paramsOnly.put("reason", "Kiểm thử version chỉ đổi tham số");
-        paramsOnly.put("params", Map.of("unknown_marker_seconds", marker));
+        paramsOnly.put("params", Map.of("animal_detection_confidence", nextAnimal));
         MvcResult paramsVersion = call(post(BASE + "/versions"), admin, paramsOnly);
         assertEquals(201, paramsVersion.getResponse().getStatus(), body(paramsVersion));
         assertEquals(id, aiProfileService.getActive().getModel().getId());
