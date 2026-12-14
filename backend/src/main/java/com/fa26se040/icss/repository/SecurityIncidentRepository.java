@@ -48,6 +48,7 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         "LEFT JOIN FETCH i.area " +
                         "LEFT JOIN FETCH i.claimedBy " +
                         "LEFT JOIN FETCH i.resolvedBy " +
+                        "WHERE (i.resolutionNotes IS NULL OR LOWER(i.resolutionNotes) NOT LIKE 'đã gộp vào sự cố%') " +
                         "ORDER BY i.detectedAt DESC")
         List<SecurityIncident> findAllIncidents();
 
@@ -56,6 +57,7 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         "LEFT JOIN FETCH i.claimedBy " +
                         "LEFT JOIN FETCH i.resolvedBy " +
                         "WHERE LOWER(i.building) = LOWER(:building) " +
+                        "AND (i.resolutionNotes IS NULL OR LOWER(i.resolutionNotes) NOT LIKE 'đã gộp vào sự cố%') " +
                         "ORDER BY i.detectedAt DESC")
         List<SecurityIncident> findIncidentsByBuilding(@Param("building") String building);
 
@@ -64,6 +66,7 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         "LEFT JOIN FETCH i.claimedBy " +
                         "LEFT JOIN FETCH i.resolvedBy " +
                         "WHERE i.status = :status " +
+                        "AND (i.resolutionNotes IS NULL OR LOWER(i.resolutionNotes) NOT LIKE 'đã gộp vào sự cố%') " +
                         "ORDER BY i.detectedAt DESC")
         List<SecurityIncident> findIncidentsByStatus(@Param("status") IncidentStatus status);
 
@@ -72,6 +75,7 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         "LEFT JOIN FETCH i.claimedBy " +
                         "LEFT JOIN FETCH i.resolvedBy " +
                         "WHERE LOWER(i.building) = LOWER(:building) AND i.status = :status " +
+                        "AND (i.resolutionNotes IS NULL OR LOWER(i.resolutionNotes) NOT LIKE 'đã gộp vào sự cố%') " +
                         "ORDER BY i.detectedAt DESC")
         List<SecurityIncident> findIncidentsByBuildingAndStatus(
                         @Param("building") String building,
@@ -123,6 +127,7 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
                         "LEFT JOIN FETCH i.claimedBy cb " +
                         "LEFT JOIN FETCH i.resolvedBy rb " +
                         "WHERE i.detectedAt >= :from AND i.detectedAt <= :to " +
+                        "AND (i.resolutionNotes IS NULL OR LOWER(i.resolutionNotes) NOT LIKE 'đã gộp vào sự cố%') " +
                         "ORDER BY i.detectedAt DESC")
         List<SecurityIncident> findIncidentsInPeriod(
                         @Param("from") java.time.OffsetDateTime from,
