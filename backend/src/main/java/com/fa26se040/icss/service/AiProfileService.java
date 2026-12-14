@@ -28,6 +28,7 @@ import com.fa26se040.icss.repository.AiModelRepository;
 import com.fa26se040.icss.repository.AiProfileParamSpecRepository;
 import com.fa26se040.icss.repository.AiProfileVersionRepository;
 import com.fa26se040.icss.repository.UserRepository;
+import com.fa26se040.icss.validation.ReasonCharacters;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -134,7 +135,6 @@ public class AiProfileService {
     private final AiProfileVersionRepository versionRepository;
     private final AiProfileParamSpecRepository specRepository;
     private final UserRepository userRepository;
-    private final AuthService authService;
     private final AuditService auditService;
     private final InAppNotificationService inAppNotificationService;
     private final SystemConfigService systemConfigService;
@@ -283,7 +283,8 @@ public class AiProfileService {
             throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.VALIDATION_ERROR,
                     "Chưa có tham số nào", Map.of("params", "Chưa có tham số nào"));
         }
-        User actor = verifyPassword(actorEmail, request.password());
+        User actor = loadActor(actorEmail);
+        validateReasonCharacters(request.reason());
         AiProfileVersion active = requireActiveMatches(request.baseVersionNo());
         Map<String, AiProfileParamSpec> specs = specsByKey();
 
@@ -405,7 +406,8 @@ public class AiProfileService {
      */
     @Transactional
     public AiProfileVersionResponse rollback(int targetVersionNo, AiProfileRollbackRequest request, String actorEmail) {
-        User actor = verifyPassword(actorEmail, request.password());
+        User actor = loadActor(actorEmail);
+        validateReasonCharacters(request.reason());
         AiProfileVersion target = versionRepository.findByVersionNo(targetVersionNo)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy AI Profile version " + targetVersionNo));
         AiProfileVersion active = requireActiveMatches(request.baseVersionNo());
@@ -505,20 +507,20 @@ public class AiProfileService {
         }
     }
 
-    private User verifyPassword(String actorEmail, String rawPassword) {
-        User actor = userRepository.findByEmail(actorEmail)
+    private User loadActor(String actorEmail) {
+        return userRepository.findByEmail(actorEmail)
                 .orElseThrow(() -> new UnauthorizedException("Không tìm thấy thông tin người dùng: " + actorEmail));
-        String hash = actor.getPassword();
-        if (hash == null || hash.isBlank()) {
-            throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.PASSWORD_INVALID,
-                    "Tài khoản chưa có mật khẩu đăng nhập nên không xác nhận được thao tác này");
+    }
+
+    /**
+     * Lý do của tạo version / rollback (thay cho bước nhập mật khẩu): độ dài đã kiểm ở DTO (@ReasonLength, theo cấu hình);
+     * ở đây kiểm ký tự. Sai -> 400 VALIDATION_ERROR data { reason }.
+     */
+    private static void validateReasonCharacters(String reason) {
+        if (!ReasonCharacters.isValid(reason)) {
+            throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.VALIDATION_ERROR,
+                    ReasonCharacters.MESSAGE, Map.of("reason", ReasonCharacters.MESSAGE));
         }
-        if (!authService.confirmPassword(actor, rawPassword)) {
-            log.warn("AI Profile: xác nhận mật khẩu sai, userId={}", actor.getId());
-            throw new AiProfileException(HttpStatus.BAD_REQUEST, AiProfileException.PASSWORD_INVALID,
-                    "Mật khẩu xác nhận không đúng");
-        }
-        return actor;
     }
 
     private AiProfileVersion requireActiveMatches(Integer baseVersionNo) {

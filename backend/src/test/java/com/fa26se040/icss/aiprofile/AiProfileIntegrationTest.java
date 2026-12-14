@@ -191,18 +191,17 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         return current % 10 + 1;
     }
 
-    private Map<String, Object> createBody(int base, Map<String, Object> params, String password, String reason) {
+    private Map<String, Object> createBody(int base, Map<String, Object> params, String reason) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("baseVersionNo", base);
         body.put("params", params);
-        body.put("password", password);
         body.put("reason", reason);
         return body;
     }
 
     private int createVersion(Map<String, Object> params) throws Exception {
         MvcResult r = call(post(BASE + "/versions"), admin,
-                createBody(active().getVersionNo(), params, PASSWORD, "Kiểm thử AI Profile tạo version mới"));
+                createBody(active().getVersionNo(), params, "Kiểm thử AI Profile tạo version mới"));
         assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         return json(r).path("data").path("versionNo").asInt();
     }
@@ -226,7 +225,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         int marker = otherMarker(activeMarker());
 
         MvcResult r = call(post(BASE + "/versions"), admin, createBody(before.getVersionNo(),
-                Map.of("unknown_marker_seconds", marker), PASSWORD, "Tăng thời gian giữ nhãn người lạ để kiểm thử"));
+                Map.of("unknown_marker_seconds", marker), "Tăng thời gian giữ nhãn người lạ để kiểm thử"));
 
         assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         JsonNode data = json(r).path("data");
@@ -389,7 +388,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         params.put("alert_target_seconds", 3.0);
 
         MvcResult r = call(post(BASE + "/versions"), admin,
-                createBody(before.getVersionNo(), params, PASSWORD, "Thử vượt tổng thời gian chờ cho phép"));
+                createBody(before.getVersionNo(), params, "Thử vượt tổng thời gian chờ cho phép"));
 
         assertEquals(400, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         JsonNode body = json(r);
@@ -422,59 +421,24 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ TC-AIP-02, 03
 
     @Test
-    @DisplayName("TC-AIP-02: sai mật khẩu -> 400 AI_PROFILE_PASSWORD_INVALID; lý do < 10 ký tự -> 400 VALIDATION_ERROR; không tạo version")
-    void wrongPasswordOrShortReason_noVersion() throws Exception {
+    @DisplayName("TC-AIP-02: lý do < 10 ký tự -> 400 VALIDATION_ERROR data.reason cho tạo version và rollback; không tạo version, không gửi cấu hình")
+    void shortReason_noVersion() throws Exception {
         AiProfileVersion before = active();
         Map<String, Object> params = Map.of("unknown_marker_seconds", otherMarker(activeMarker()));
 
-        MvcResult wrong = call(post(BASE + "/versions"), admin,
-                createBody(before.getVersionNo(), params, "sai-mat-khau", "Lý do hợp lệ đủ mười ký tự"));
-        assertEquals(400, wrong.getResponse().getStatus());
-        assertEquals("AI_PROFILE_PASSWORD_INVALID", json(wrong).path("errorCode").asText());
-
         MvcResult shortReason = call(post(BASE + "/versions"), admin,
-                createBody(before.getVersionNo(), params, PASSWORD, "ngắn"));
+                createBody(before.getVersionNo(), params, "ngắn"));
         assertEquals(400, shortReason.getResponse().getStatus());
         assertEquals("VALIDATION_ERROR", json(shortReason).path("errorCode").asText());
         assertTrue(json(shortReason).path("data").has("reason"));
 
-        MvcResult rollbackWrong = call(post(BASE + "/versions/" + before.getVersionNo() + "/rollback"), admin,
-                Map.of("baseVersionNo", before.getVersionNo(), "password", "sai-mat-khau", "reason", "Lý do hợp lệ đủ mười ký tự"));
-        assertEquals(400, rollbackWrong.getResponse().getStatus());
-        assertEquals("AI_PROFILE_PASSWORD_INVALID", json(rollbackWrong).path("errorCode").asText());
+        MvcResult shortRollback = call(post(BASE + "/versions/" + before.getVersionNo() + "/rollback"), admin,
+                Map.of("baseVersionNo", before.getVersionNo(), "reason", "ngắn"));
+        assertEquals(400, shortRollback.getResponse().getStatus());
+        assertTrue(json(shortRollback).path("data").has("reason"));
 
         assertEquals(before.getVersionNo(), active().getVersionNo());
         verify(edgeMqttControlService, never()).publishSystemConfig(anyMap());
-    }
-
-    @Test
-    @DisplayName("TC-AIP-02b: sai mật khẩu đủ LOGIN_MAX_FAILED_ATTEMPTS lần -> khoá chung với đăng nhập, lần sau (kể cả đúng) 429")
-    void wrongPasswordLocksAccount() throws Exception {
-        User locker = user("lk", Role.ADMIN);
-        try {
-            AiProfileVersion before = active();
-            Map<String, Object> params = Map.of("unknown_marker_seconds", otherMarker(activeMarker()));
-            int maxAttempts = systemConfigService.getInt(ConfigKey.LOGIN_MAX_FAILED_ATTEMPTS);
-            for (int i = 0; i < maxAttempts; i++) {
-                MvcResult wrong = call(post(BASE + "/versions"), locker,
-                        createBody(before.getVersionNo(), params, "sai-mat-khau", "Lý do hợp lệ đủ mười ký tự"));
-                assertEquals(400, wrong.getResponse().getStatus());
-                assertEquals("AI_PROFILE_PASSWORD_INVALID", json(wrong).path("errorCode").asText());
-            }
-            assertNotNull(jdbc.queryForObject("SELECT login_locked_until FROM users WHERE id = ?", OffsetDateTime.class,
-                    locker.getId()));
-
-            MvcResult locked = call(post(BASE + "/versions"), locker,
-                    createBody(before.getVersionNo(), params, PASSWORD, "Lý do hợp lệ đủ mười ký tự"));
-            assertEquals(429, locked.getResponse().getStatus());
-            assertEquals(before.getVersionNo(), active().getVersionNo());
-            verify(edgeMqttControlService, never()).publishSystemConfig(anyMap());
-        } finally {
-            userRepository.findById(locker.getId()).ifPresent(x -> {
-                x.setIsActive(false);
-                userRepository.save(x);
-            });
-        }
     }
 
     @Test
@@ -484,7 +448,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         int min = systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH);
         int max = systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH);
         MvcResult tooLong = call(post(BASE + "/versions/" + before.getVersionNo() + "/rollback"), admin,
-                Map.of("baseVersionNo", before.getVersionNo(), "password", PASSWORD, "reason", "x".repeat(max + 1)));
+                Map.of("baseVersionNo", before.getVersionNo(), "reason", "x".repeat(max + 1)));
         assertEquals(400, tooLong.getResponse().getStatus());
         assertEquals("VALIDATION_ERROR", json(tooLong).path("errorCode").asText());
         assertEquals("Lý do khôi phục phải có từ " + min + " đến " + max + " ký tự",
@@ -504,7 +468,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         params.put("imgsz", 320);
 
         MvcResult r = call(post(BASE + "/versions"), admin,
-                createBody(before.getVersionNo(), params, PASSWORD, "Lý do hợp lệ đủ mười ký tự"));
+                createBody(before.getVersionNo(), params, "Lý do hợp lệ đủ mười ký tự"));
         assertEquals(400, r.getResponse().getStatus());
         JsonNode body = json(r);
         assertEquals("VALIDATION_ERROR", body.path("errorCode").asText());
@@ -515,7 +479,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertTrue(body.path("data").has("imgsz"));
 
         MvcResult same = call(post(BASE + "/versions"), admin, createBody(before.getVersionNo(),
-                Map.of("unknown_marker_seconds", activeMarker()), PASSWORD, "Lý do hợp lệ đủ mười ký tự"));
+                Map.of("unknown_marker_seconds", activeMarker()), "Lý do hợp lệ đủ mười ký tự"));
         assertEquals(400, same.getResponse().getStatus());
         assertEquals("AI_PROFILE_NO_CHANGE", json(same).path("errorCode").asText());
 
@@ -536,7 +500,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(target + 1, changed);
 
         MvcResult r = call(post(BASE + "/versions/" + target + "/rollback"), admin,
-                Map.of("baseVersionNo", changed, "password", PASSWORD, "reason", "Khôi phục tham số trước khi thử nghiệm"));
+                Map.of("baseVersionNo", changed, "reason", "Khôi phục tham số trước khi thử nghiệm"));
 
         assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         JsonNode data = json(r).path("data");
@@ -565,13 +529,13 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         int current = active().getVersionNo();
 
         MvcResult r = call(post(BASE + "/versions"), admin, createBody(stale,
-                Map.of("unknown_marker_seconds", otherMarker(activeMarker())), PASSWORD, "Lý do hợp lệ đủ mười ký tự"));
+                Map.of("unknown_marker_seconds", otherMarker(activeMarker())), "Lý do hợp lệ đủ mười ký tự"));
         assertEquals(409, r.getResponse().getStatus());
         assertEquals("AI_PROFILE_VERSION_CONFLICT", json(r).path("errorCode").asText());
         assertTrue(json(r).path("message").asText().contains("version " + current), json(r).path("message").asText());
 
         MvcResult rb = call(post(BASE + "/versions/" + stale + "/rollback"), admin,
-                Map.of("baseVersionNo", stale, "password", PASSWORD, "reason", "Lý do hợp lệ đủ mười ký tự"));
+                Map.of("baseVersionNo", stale, "reason", "Lý do hợp lệ đủ mười ký tự"));
         assertEquals(409, rb.getResponse().getStatus());
         assertEquals(current, active().getVersionNo());
 
@@ -593,11 +557,11 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     void roles() throws Exception {
         int base = active().getVersionNo();
         assertEquals(403, call(post(BASE + "/versions"), fm, createBody(base,
-                Map.of("unknown_marker_seconds", otherMarker(activeMarker())), PASSWORD, "Lý do hợp lệ đủ mười ký tự"))
+                Map.of("unknown_marker_seconds", otherMarker(activeMarker())), "Lý do hợp lệ đủ mười ký tự"))
                 .getResponse().getStatus());
         assertEquals(403, call(post(BASE + "/versions"), fm, Map.of("params", "sai-dinh-dang")).getResponse().getStatus());
         assertEquals(403, call(post(BASE + "/versions/" + base + "/rollback"), fm,
-                Map.of("baseVersionNo", base, "password", PASSWORD, "reason", "Lý do hợp lệ đủ mười ký tự")).getResponse().getStatus());
+                Map.of("baseVersionNo", base, "reason", "Lý do hợp lệ đủ mười ký tự")).getResponse().getStatus());
         assertEquals(403, call(post(BASE + "/republish"), fm, null).getResponse().getStatus());
         assertEquals(base, active().getVersionNo());
 

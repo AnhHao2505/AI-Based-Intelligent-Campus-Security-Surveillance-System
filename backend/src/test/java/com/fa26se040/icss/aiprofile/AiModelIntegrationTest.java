@@ -152,7 +152,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         AiProfileVersion active = aiProfileService.getActive();
         AiModel builtIn = builtIn();
         if (!active.getModel().getId().equals(builtIn.getId())) {
-            aiProfileService.createVersion(new AiProfileCreateVersionRequest(active.getVersionNo(), Map.of(), PASSWORD,
+            aiProfileService.createVersion(new AiProfileCreateVersionRequest(active.getVersionNo(), Map.of(),
                     "Kiểm thử model AI: đưa AI Profile về model dựng sẵn", builtIn.getId(),
                     List.of(policy("person", "EVALUATE_ACCESS"))), admin.getEmail());
         }
@@ -312,7 +312,6 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     private Map<String, Object> versionBody(int base, UUID modelId, List<Map<String, Object>> policies) {
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("baseVersionNo", base);
-        b.put("password", PASSWORD);
         b.put("reason", "Kiểm thử đổi model AI qua version mới");
         if (modelId != null) {
             b.put("modelId", modelId);
@@ -735,7 +734,6 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         clearInvocations(edgeMqttControlService);
         Map<String, Object> rb = new LinkedHashMap<>();
         rb.put("baseVersionNo", newNo);
-        rb.put("password", PASSWORD);
         rb.put("reason", "Kiểm thử khôi phục model AI cũ");
         MvcResult rolled = call(post(BASE + "/versions/" + base + "/rollback"), admin, rb);
         assertEquals(201, rolled.getResponse().getStatus(), body(rolled));
@@ -907,7 +905,6 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     private MvcResult rollback(int targetVersionNo) throws Exception {
         Map<String, Object> rb = new LinkedHashMap<>();
         rb.put("baseVersionNo", aiProfileService.getActive().getVersionNo());
-        rb.put("password", PASSWORD);
         rb.put("reason", "Kiểm thử khôi phục version có model không dùng được");
         return call(post(BASE + "/versions/" + targetVersionNo + "/rollback"), admin, rb);
     }
@@ -967,7 +964,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<?> rollback = pool.submit(() -> tx.executeWithoutResult(status -> {
-                aiProfileService.rollback(targetVersion, new AiProfileRollbackRequest(baseVersion, PASSWORD,
+                aiProfileService.rollback(targetVersion, new AiProfileRollbackRequest(baseVersion,
                         "Kiểm thử race rollback và kiểm lại model"), admin.getEmail());
                 rollbackReady.countDown();
                 await(commitRollback);
@@ -1054,7 +1051,6 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         int marker = ((Number) current.getParams().get("unknown_marker_seconds")).intValue() == 3 ? 4 : 3;
         Map<String, Object> paramsOnly = new LinkedHashMap<>();
         paramsOnly.put("baseVersionNo", current.getVersionNo());
-        paramsOnly.put("password", PASSWORD);
         paramsOnly.put("reason", "Kiểm thử version chỉ đổi tham số");
         paramsOnly.put("params", Map.of("unknown_marker_seconds", marker));
         MvcResult paramsVersion = call(post(BASE + "/versions"), admin, paramsOnly);
@@ -1097,7 +1093,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
             CountDownLatch versionCreated = new CountDownLatch(1);
             CountDownLatch commitVersion = new CountDownLatch(1);
             Future<Integer> creator = pool.submit(() -> tx.execute(status -> {
-                int no = aiProfileService.createVersion(new AiProfileCreateVersionRequest(base, Map.of(), PASSWORD,
+                int no = aiProfileService.createVersion(new AiProfileCreateVersionRequest(base, Map.of(),
                         "Kiểm thử race xoá model và tạo version", used, List.of(policy("person", "EVALUATE_ACCESS"))),
                         admin.getEmail()).versionNo();
                 versionCreated.countDown();
@@ -1133,7 +1129,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
             }));
             assertTrue(deleted.await(20, TimeUnit.SECONDS));
             Future<?> creator2 = pool.submit(() -> aiProfileService.createVersion(new AiProfileCreateVersionRequest(base2,
-                    Map.of(), PASSWORD, "Kiểm thử race tạo version với model đang bị xoá", unused,
+                    Map.of(), "Kiểm thử race tạo version với model đang bị xoá", unused,
                     List.of(policy("person", "EVALUATE_ACCESS"))), admin.getEmail()));
             Thread.sleep(1000);
             assertFalse(creator2.isDone(), "Tạo version phải chờ khoá dòng ai_models của luồng xoá");

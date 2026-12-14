@@ -14,8 +14,6 @@ public class AiProfileException extends RuntimeException {
 
     /** baseVersionNo khác version ACTIVE: người khác đã kích hoạt version mới trước (409). */
     public static final String VERSION_CONFLICT = "AI_PROFILE_VERSION_CONFLICT";
-    /** Mật khẩu xác nhận sai (400, không dùng 401 / 403 để FE không tự đăng xuất / chuyển trang). */
-    public static final String PASSWORD_INVALID = "AI_PROFILE_PASSWORD_INVALID";
     /** Tham số lạ / sai kiểu / ngoài khoảng: data = { param_key: câu lỗi }. */
     public static final String VALIDATION_ERROR = "VALIDATION_ERROR";
     /** Tham số mới trùng hoàn toàn version ACTIVE. */
