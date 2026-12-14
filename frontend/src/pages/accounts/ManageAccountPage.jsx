@@ -38,7 +38,7 @@ import {
 	deleteImportBatch,
 	restoreImportBatch,
 } from "../../services/userService";
-import { getSystemConfigs } from "../../services/systemConfigService";
+import { getSystemConfigs, getUserImportLimits } from "../../services/systemConfigService";
 import { ROLES, ROLE_LABELS } from "../../constants/roles";
 import { useAuth } from "../../context/AuthContext";
 import "../../styles/ManageAccountPage.css";
@@ -165,8 +165,8 @@ export default function ManageAccountPage() {
 	const [bulkFilter, setBulkFilter] = useState("ALL");
 	const [showBulkConfirmModal, setShowBulkConfirmModal] = useState(false);
 	const [showBulkGuideModal, setShowBulkGuideModal] = useState(false);
-	const [bulkMaxRows, setBulkMaxRows] = useState(200);
-	const [faceImageMaxKb, setFaceImageMaxKb] = useState(550);
+	const [bulkMaxRows, setBulkMaxRows] = useState(null);
+	const [faceImageMaxKb, setFaceImageMaxKb] = useState(null);
 
 	// Batch Management State
 	const [showBatchListModal, setShowBatchListModal] = useState(false);
@@ -287,6 +287,20 @@ export default function ManageAccountPage() {
 		}
 	};
 
+	const loadUserImportLimits = useCallback(async () => {
+		try {
+			const limits = await getUserImportLimits();
+			const maxRows = Number(limits?.bulkMaxRows);
+			const maxKb = Number(limits?.faceImageMaxKb);
+			setBulkMaxRows(Number.isInteger(maxRows) && maxRows > 0 ? maxRows : null);
+			setFaceImageMaxKb(Number.isInteger(maxKb) && maxKb > 0 ? maxKb : null);
+		} catch (err) {
+			console.error("Không đọc được giới hạn nhập tài khoản:", err);
+			setBulkMaxRows(null);
+			setFaceImageMaxKb(null);
+		}
+	}, []);
+
 	const handleOpenBulkImport = () => {
 		setBulkZipFile(null);
 		setBulkImportResult(null);
@@ -295,11 +309,12 @@ export default function ManageAccountPage() {
 		setShowBulkConfirmModal(false);
 		setShowBulkGuideModal(false);
 		setModalType("bulkImport");
-		setBulkMaxRows(200);
-		setFaceImageMaxKb(550);
+		loadUserImportLimits();
 	};
 
-	const bulkMaxRowsText = `tối đa ${bulkMaxRows ?? 200} dòng`;
+	const bulkMaxRowsText = bulkMaxRows
+		? `tối đa ${bulkMaxRows} dòng`
+		: "theo giới hạn hệ thống";
 
 	const handleZipFileChange = (e) => {
 		const file = e.target.files?.[0];
@@ -511,9 +526,11 @@ export default function ManageAccountPage() {
 	const loadLevelConfig = async () => {
 		setLevelConfig(null);
 		setLevelConfigError(false);
-		setFaceImageMaxKb(550);
 		try {
-			const list = await getSystemConfigs();
+			const [list] = await Promise.all([
+				getSystemConfigs(),
+				loadUserImportLimits(),
+			]);
 			const valueOf = (key) =>
 				parseLevel((list || []).find((c) => c.configKey === key)?.configValue);
 			const defaults = {};

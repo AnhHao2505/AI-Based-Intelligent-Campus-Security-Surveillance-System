@@ -9,6 +9,7 @@ import com.fa26se040.icss.dto.systemconfig.RouteSettingsResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigChangeLogResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigUpdateRequest;
+import com.fa26se040.icss.dto.systemconfig.UserImportLimitsResponse;
 import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.service.GuestRules;
 import com.fa26se040.icss.service.ReasonValidator;
@@ -47,6 +48,12 @@ public class SystemConfigController {
 
     @Value("${icss.technical.floor-change-seconds:14}")
     private int floorChangeSeconds = TechnicalDefaults.FLOOR_CHANGE_SECONDS;
+
+    @Value("${icss.technical.user-bulk-import-max-rows:200}")
+    private int userBulkImportMaxRows = TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS;
+
+    @Value("${icss.technical.user-face-image-max-kb:550}")
+    private int userFaceImageMaxKb = TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
 
     /** LT-06 / BR-224: chỉ ADMIN đọc toàn bộ cấu hình. Role khác đọc qua endpoint hẹp (/reason-limits, /after-hours-window). */
     @GetMapping
@@ -98,6 +105,21 @@ public class SystemConfigController {
     public ResponseEntity<ApiResponse<RouteSettingsResponse>> getRouteSettings() {
         RouteSettingsResponse settings = new RouteSettingsResponse(walkingSpeedMps, floorChangeSeconds);
         return ResponseEntity.ok(ApiResponse.success(settings, "Lấy tham số ước tính thời gian di chuyển thành công"));
+    }
+
+    /**
+     * Giới hạn số dòng nhập tài khoản theo lô và dung lượng tối đa ảnh khuôn mặt (đọc từ cấu hình Backend, tránh viết cứng ở Frontend).
+     */
+    @GetMapping("/user-import-limits")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<UserImportLimitsResponse>> getUserImportLimits() {
+        int maxRows = userBulkImportMaxRows > 0 ? userBulkImportMaxRows : TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS;
+        int maxKb = (userFaceImageMaxKb >= 100 && userFaceImageMaxKb <= 1024)
+                ? userFaceImageMaxKb
+                : TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
+        return ResponseEntity.ok(ApiResponse.success(
+                new UserImportLimitsResponse(maxRows, maxKb),
+                "Lấy giới hạn nhập tài khoản thành công"));
     }
 
     @PatchMapping("/{configKey}")

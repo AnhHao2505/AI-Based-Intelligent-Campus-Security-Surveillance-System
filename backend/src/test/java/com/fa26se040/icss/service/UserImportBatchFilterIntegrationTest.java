@@ -58,6 +58,7 @@ class UserImportBatchFilterIntegrationTest extends AbstractIntegrationTest {
     @Autowired private AuditService auditService;
     @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private SystemConfigService systemConfigService;
+    @Autowired private UserService userService;
     @Autowired private ObjectMapper objectMapper;
 
     private final List<User> fixtures = new ArrayList<>();

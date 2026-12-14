@@ -42,15 +42,18 @@ public class IncidentDeadLetterRetentionService {
 
     @Transactional
     public int purgeExpiredReviewed(OffsetDateTime now) {
-        int retentionDays = retentionDaysConfig;
-        if (retentionDays < 1) {
-            log.warn("icss.technical.incident-dead-letter-retention-days = {} không hợp lệ, bỏ qua lần dọn tin MQTT sự cố lỗi", retentionDays);
+        int configured = retentionDaysConfig;
+        if (configured < 1) {
+            log.warn("icss.technical.incident-dead-letter-retention-days = {} không hợp lệ, bỏ qua lần dọn tin MQTT sự cố lỗi", configured);
             return 0;
         }
-        if (retentionDays < 7 || retentionDays > 365) {
+        final int retentionDays;
+        if (configured < 7 || configured > 365) {
             log.warn("icss.technical.incident-dead-letter-retention-days = {} ngoài khoảng [7, 365], dùng mặc định {}",
-                    retentionDays, TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS);
+                    configured, TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS);
             retentionDays = TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS;
+        } else {
+            retentionDays = configured;
         }
         OffsetDateTime cutoff = (now != null ? now : OffsetDateTime.now()).minusDays(retentionDays);
         int deleted = deadLetterRepository.deleteReviewedBefore(cutoff);
