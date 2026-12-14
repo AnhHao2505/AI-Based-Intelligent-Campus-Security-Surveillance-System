@@ -26,6 +26,12 @@ public interface SurveillanceSuspicionRepository extends JpaRepository<Surveilla
             + "WHERE event_id = :eventId OR evidence @> CAST(:probe AS jsonb)", nativeQuery = true)
     boolean existsEvent(@Param("eventId") String eventId, @Param("probe") String probe);
 
+    /** Tìm bản ghi nghi ngờ theo event_id gốc hoặc event_id đã gộp trong evidence.events. */
+    @Query(value = "SELECT id FROM surveillance_suspicions "
+            + "WHERE event_id = :eventId OR evidence @> CAST(:probe AS jsonb) "
+            + "ORDER BY detected_at DESC LIMIT 1", nativeQuery = true)
+    Optional<UUID> findIdByEventOrMergedEvent(@Param("eventId") String eventId, @Param("probe") String probe);
+
     /** Bản ghi còn chờ xử lý của camera, phát hiện từ {@code since} trở lại đây (để gộp). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM SurveillanceSuspicion s WHERE s.camera.id = :cameraId AND s.status = :status "

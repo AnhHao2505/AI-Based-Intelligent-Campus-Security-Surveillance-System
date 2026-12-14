@@ -43,8 +43,8 @@ public class SurveillanceSuspicion {
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
-    /** event_id của tin AI đầu tiên tạo bản ghi; các tin gộp vào sau nằm trong evidence.events. */
-    @Column(name = "event_id", nullable = false, updatable = false, length = 64)
+    /** event_id của tin AI đầu tiên (hoặc event đầu còn lại khi gỡ gộp); các tin gộp nằm trong evidence.events. */
+    @Column(name = "event_id", nullable = false, length = 64)
     private String eventId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -55,7 +55,7 @@ public class SurveillanceSuspicion {
     private String suspicionType;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "trigger", nullable = false, updatable = false, length = 30)
+    @Column(name = "trigger", nullable = false, length = 30)
     private SuspicionTrigger trigger;
 
     @Enumerated(EnumType.STRING)

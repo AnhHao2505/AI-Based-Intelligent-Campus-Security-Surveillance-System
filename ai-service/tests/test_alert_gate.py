@@ -30,7 +30,7 @@ def test_each_alert_type_follows_its_own_switch():
 def test_untoggled_types_always_pass():
     gate = AlertGate(unknown=False, unauthorized=False, intrusion=False, animal=False, disguised=False,
                      suspicious_motion=False, tailgating=False)
-    for event_type in ("FACE_SPOOF", "IDENTITY_UPDATE", "AUTHORIZED_PERSON"):
+    for event_type in ("FACE_SPOOF", "IDENTITY_UPDATE", "TAILGATING_RESOLVED", "AUTHORIZED_PERSON"):
         assert gate.allows(event_type, False)
 
 

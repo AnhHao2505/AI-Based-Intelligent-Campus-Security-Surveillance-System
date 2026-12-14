@@ -1,6 +1,7 @@
 package com.fa26se040.icss.consumer;
 
 import com.fa26se040.icss.dto.suspicion.SuspicionEventDto;
+import com.fa26se040.icss.dto.suspicion.SuspicionResolveEventDto;
 import com.fa26se040.icss.service.IncidentDeadLetterService;
 import com.fa26se040.icss.service.SuspicionService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -39,16 +40,23 @@ public class SecurityAlertMqttRouter implements IMqttMessageListener {
     @Override
     public void messageArrived(String topic, MqttMessage message) {
         JsonNode node = message != null && message.getPayload() != null ? readTree(message.getPayload()) : null;
-        if (node == null || !SuspicionEventDto.EVENT_TYPE.equals(node.path("event_type").asText())) {
+        String eventType = node != null ? node.path("event_type").asText("") : "";
+        boolean isSuspicionCreate = SuspicionEventDto.EVENT_TYPE.equals(eventType);
+        boolean isSuspicionResolve = SuspicionResolveEventDto.EVENT_TYPE.equals(eventType);
+        if (!isSuspicionCreate && !isSuspicionResolve) {
             incidentConsumer.messageArrived(topic, message);
             return;
         }
         OffsetDateTime receivedAt = OffsetDateTime.now(ZoneOffset.UTC);
         String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
         String eventId = node.path("event_id").asText(null);
-        log.info("🔎 [MQTT Router] Nhận nghi ngờ từ topic [{}]: {}", topic, payload);
+        log.info("🔎 [MQTT Router] Nhận sự kiện nghi ngờ [{}] từ topic [{}]: {}", eventType, topic, payload);
         try {
-            suspicionService.ingest(objectMapper.treeToValue(node, SuspicionEventDto.class));
+            if (isSuspicionCreate) {
+                suspicionService.ingest(objectMapper.treeToValue(node, SuspicionEventDto.class));
+            } else {
+                suspicionService.resolveByAi(objectMapper.treeToValue(node, SuspicionResolveEventDto.class));
+            }
         } catch (DataIntegrityViolationException e) {
             if (String.valueOf(NestedExceptionUtils.getMostSpecificCause(e).getMessage()).contains(EVENT_ID_CONSTRAINT)) {
                 log.info("[MQTT Router] Bỏ qua nghi ngờ trùng event_id [{}]", eventId);

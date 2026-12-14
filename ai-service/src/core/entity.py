@@ -258,7 +258,7 @@ class MotionResult:
 class SecurityAlertEvent:
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     camera_code: str = ""
-    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE, TAILGATING_SUSPECTED
+    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE, TAILGATING_SUSPECTED, TAILGATING_RESOLVED
     track_id: int = -1
     duration_seconds: float = 0.0
     confidence: float = 1.0
@@ -288,6 +288,9 @@ class SecurityAlertEvent:
     crop_image_url: Optional[str] = None
     # Ngoài giờ theo engine lúc phát hiện: Backend dùng để chọn loại sự cố khi nâng cấp nghi ngờ
     after_hours: Optional[bool] = None
+    # Chỉ dùng cho event_type = TAILGATING_RESOLVED: xoá thẻ nghi ngờ cũ khi xác minh mặt muộn / nổ sự cố đỏ
+    target_event_id: Optional[str] = None
+    resolution_reason: Optional[str] = None
     # Ảnh cắt chờ upload; không gửi qua MQTT
     crop_frame: Optional[Any] = field(default=None, repr=False, compare=False)
 
@@ -323,6 +326,8 @@ class SecurityAlertEvent:
             "appear_point",
             "crop_image_url",
             "after_hours",
+            "target_event_id",
+            "resolution_reason",
         ):
             value = getattr(self, key)
             if value is not None:

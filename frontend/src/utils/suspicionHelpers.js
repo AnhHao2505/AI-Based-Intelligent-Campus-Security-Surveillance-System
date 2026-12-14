@@ -1,4 +1,7 @@
 export const SUSPICION_TRIGGER_LABELS = {
+	TRAILING: "Đi bám sát sau người có quyền",
+	SWALLOWED: "Nấp kín sau lưng người có quyền",
+	PEEL_OFF: "Tách ra từ sau người có quyền",
 	OCCLUSION: "Đứng khuất sau người có quyền",
 	SUDDEN_APPEARANCE: "Xuất hiện đột ngột giữa vùng giám sát",
 };

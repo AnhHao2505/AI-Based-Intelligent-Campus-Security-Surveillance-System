@@ -27,7 +27,29 @@ from .detection_settings import DetectionSettings
 from .track_context import FaceScanJob, TrackContext, new_identify_stats
 from ..core.frame_analysis_engine import FrameAnalysisEngine
 from ..core.alert_gate import AlertGate
-from ..core.tailgating_detector import TailgatingDetector, TailgatingSuspicion, TRIGGER_OCCLUSION
+from ..core.tailgating_detector import (
+    REASON_AUTHORIZED_LATE,
+    REASON_SUPERSEDED_BY_INCIDENT,
+    TRIGGER_PEEL_OFF,
+    TRIGGER_SWALLOWED,
+    TRIGGER_TRAILING,
+    TailgatingDetector,
+    TailgatingResolution,
+    TailgatingSuspicion,
+)
+
+_TAILGATING_TRIGGER_REASONS = {
+    TRIGGER_TRAILING: "Người đi bám sát sau người có quyền",
+    TRIGGER_SWALLOWED: "Người nấp kín sau lưng người có quyền",
+    TRIGGER_PEEL_OFF: "Người tách ra từ sau người có quyền",
+}
+_SUPERSEDING_INCIDENT_TYPES = frozenset({
+    "UNKNOWN_PERSON",
+    "UNAUTHORIZED_PERSON",
+    "PERSON_INTRUSION",
+    "FACE_SPOOF",
+    "DISGUISED_PERSON",
+})
 from ..integration.mqtt_client import get_security_mqtt_client
 from ..integration.storage_service import StorageService
 from ..utils.visualizer import FrameVisualizer
@@ -1449,13 +1471,10 @@ class VideoPipeline:
 
     def _build_tailgating_alert(self, suspicion: TailgatingSuspicion) -> SecurityAlertEvent:
         from ..utils.clock_sync import to_synced_epoch
-        reason = (
-            "Người đứng khuất sau người có quyền"
-            if suspicion.trigger == TRIGGER_OCCLUSION
-            else "Người xuất hiện đột ngột giữa vùng giám sát"
-        )
+        reason = _TAILGATING_TRIGGER_REASONS.get(suspicion.trigger, "Nghi ngờ người bám đuôi sau người có quyền")
         ratio = suspicion.occlusion_ratio
         alert = SecurityAlertEvent(
+            event_id=suspicion.event_id,
             camera_code=self.camera_code,
             event_type="TAILGATING_SUSPECTED",
             track_id=suspicion.suspect_track_id,
@@ -1476,6 +1495,75 @@ class VideoPipeline:
         cv2.rectangle(snapshot, (x1, y1), (x2, y2), (0, 165, 255), 2)
         self._alert_snapshot_overrides[alert.event_id] = snapshot
         return alert
+
+    def _reconcile_tailgating_resolutions(
+        self,
+        gated_alerts: List[SecurityAlertEvent],
+        current_time: float,
+        suspicion_alerts: Optional[List[SecurityAlertEvent]] = None,
+        captured_at: Optional[str] = None,
+    ) -> None:
+        superseded_tids = {
+            a.track_id
+            for a in gated_alerts
+            if a.track_id >= 0 and (
+                a.event_type in _SUPERSEDING_INCIDENT_TYPES
+                or (a.event_type == "IDENTITY_UPDATE" and a.identity_outcome == "UNAUTHORIZED")
+            )
+        }
+        resolutions = self.tailgating_detector.reconcile_resolutions(
+            self.analysis_engine.active_tracks, superseded_tids, current_time
+        )
+        if not resolutions:
+            return
+        if suspicion_alerts:
+            unsent_ids = {a.event_id for a in suspicion_alerts}
+            cancelled_same_frame = {r.target_event_id for r in resolutions if r.target_event_id in unsent_ids}
+            if cancelled_same_frame:
+                suspicion_alerts[:] = [a for a in suspicion_alerts if a.event_id not in cancelled_same_frame]
+                for eid in cancelled_same_frame:
+                    self._alert_snapshot_overrides.pop(eid, None)
+                resolutions = [r for r in resolutions if r.target_event_id not in cancelled_same_frame]
+        if resolutions:
+            self._dispatch_tailgating_resolutions(resolutions, captured_at=captured_at)
+
+    def _dispatch_tailgating_resolutions(
+        self,
+        resolutions: List[TailgatingResolution],
+        captured_at: Optional[str] = None,
+    ) -> None:
+        from ..utils.clock_sync import to_synced_epoch
+        for res in resolutions:
+            reason_text = (
+                "AI xác minh muộn có quyền ra vào"
+                if res.reason == REASON_AUTHORIZED_LATE
+                else "Đã phát sự cố an ninh cho cùng đối tượng"
+            )
+            evt = SecurityAlertEvent(
+                camera_code=self.camera_code,
+                event_type="TAILGATING_RESOLVED",
+                track_id=res.track_id,
+                detected_at=format_utc_iso_ms(to_synced_epoch(res.resolved_at)),
+                details=f"[TAILGATING_RESOLVED] {reason_text}",
+                user_code=res.user_code,
+                target_event_id=res.target_event_id,
+                resolution_reason=res.reason,
+                frame_captured_at=captured_at,
+            )
+            if self.io_executor and not getattr(self.io_executor, "_shutdown", False):
+                self.io_executor.submit(self._send_control_alert_async, evt)
+            else:
+                self._send_control_alert_async(evt)
+
+    def _send_control_alert_async(self, alert: SecurityAlertEvent) -> None:
+        try:
+            self.mqtt_client.send_alert(alert)
+            logger.info(
+                f"🧹 [VideoPipeline:{self.camera_code}] [MQTT] Đã gửi [{alert.event_type}] "
+                f"(target={alert.target_event_id}, reason={alert.resolution_reason})"
+            )
+        except Exception as e:
+            logger.error(f"🚨 [VideoPipeline:{self.camera_code}] Lỗi gửi [{alert.event_type}] sang MQTT: {e}")
 
     def _upload_alert_crop(self, alert: SecurityAlertEvent) -> None:
         """Upload ảnh cắt người bị nghi ngờ, cùng bucket và quy tắc với ảnh bằng chứng: chỉ gửi key khi đã lên MinIO."""
@@ -1609,6 +1697,9 @@ class VideoPipeline:
             alerts = advance(self.camera_code, area_name, current_time,
                              self._roi_access_fallback if self.face_matcher else None)
             alerts = self._gate_alerts(alerts, current_time)
+            reconcile = getattr(self, "_reconcile_tailgating_resolutions", None)
+            if callable(reconcile):
+                reconcile(alerts, current_time, captured_at=captured_at)
             if not alerts:
                 return gated
             annotated_frame, people, earlier = gated
@@ -1666,11 +1757,14 @@ class VideoPipeline:
             access_fallback=self._roi_access_fallback if self.face_matcher else None,
         )
         self._sync_liveness_to_tracks()
+        if hasattr(self, "tailgating_detector") and self.tailgating_detector is not None:
+            for old_tid, new_tid in getattr(self.analysis_engine, "last_merged_tracks", ()):
+                self.tailgating_detector.remap_track_id(old_tid, new_tid)
         for person in active_persons:
             face = person.face_info
             if face and face.matched_code and face.access_checked and not person.is_inherited_identity:
                 self._record_access_checked(person.track_id, face.matched_code, current_time)
-        # 4c. Nghi ngờ người nấp sau người có quyền: tách khỏi alerts vì không phải sự cố (không ghi hình sự cố)
+        # 4c. Nghi ngờ người nấp / bám đuôi sau người có quyền: tách khỏi alerts vì không phải sự cố (không ghi hình sự cố)
         suspicion_alerts = self._detect_tailgating(frame, detected_tracks, w, h, current_time)
 
         if perf_by_tid:
@@ -1681,6 +1775,9 @@ class VideoPipeline:
             alerts = early_alerts + alerts
         alerts = self._gate_alerts(alerts, current_time)
         suspicion_alerts = self._gate_alerts(suspicion_alerts, current_time)
+        reconcile = getattr(self, "_reconcile_tailgating_resolutions", None)
+        if callable(reconcile):
+            reconcile(alerts, current_time, suspicion_alerts=suspicion_alerts, captured_at=captured_at)
 
         if captured_at is not None:
             for alert in alerts + suspicion_alerts:

@@ -46,6 +46,11 @@ export default function usePendingSuspicions(soundEnabled) {
 
 	useStompSubscription(SUSPICIONS_TOPIC, (updated) => {
 		if (!updated?.id) return;
+		if (updated.deleted === true || updated.status === "DELETED") {
+			knownIdsRef.current.delete(updated.id);
+			apply(updated);
+			return;
+		}
 		const isNew = !knownIdsRef.current.has(updated.id);
 		knownIdsRef.current.add(updated.id);
 		apply(updated);
