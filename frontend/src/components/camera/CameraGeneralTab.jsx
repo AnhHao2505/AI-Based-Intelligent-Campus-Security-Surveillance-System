@@ -7,7 +7,6 @@ import {
 	ExternalLink,
 	Pencil,
 	X,
-	CheckCircle2,
 	AlertCircle,
 	ShieldCheck,
 	ScanFace,
@@ -152,12 +151,7 @@ export default function CameraGeneralTab({
 	const renderPinBadge = () => {
 		if (!onPickLocationOnMap && !mapPlacement) return null;
 		if (mapPlacement) {
-			return (
-				<span className="cam-general-read__pin-pill cam-general-read__pin-pill--ok">
-					<CheckCircle2 size={12} />
-					<span>Đã ghim 2D</span>
-				</span>
-			);
+			return null;
 		}
 		return (
 			<span className="cam-general-read__pin-pill cam-general-read__pin-pill--warn">
@@ -256,14 +250,26 @@ export default function CameraGeneralTab({
 									className="cam-general-read__ai-status"
 									title="Theo cài đặt phát hiện đã lưu của camera."
 								>
-									<span className="cam-general-read__ai-headline">
-										<span
-											className={`cam-general-read__ai-dot cam-general-read__ai-dot--${detectionStatus.state}`}
-											aria-hidden="true"
-										/>
-										{detectionStatus.headline}
-									</span>
-									<span className="cam-general-read__subtext">{detectionStatus.detail}</span>
+									{detectionStatus.headline ? (
+										<>
+											<span className="cam-general-read__ai-headline">
+												<span
+													className={`cam-general-read__ai-dot cam-general-read__ai-dot--${detectionStatus.state}`}
+													aria-hidden="true"
+												/>
+												{detectionStatus.headline}
+											</span>
+											<span className="cam-general-read__subtext">{detectionStatus.detail}</span>
+										</>
+									) : (
+										<span className="cam-general-read__ai-headline">
+											<span
+												className={`cam-general-read__ai-dot cam-general-read__ai-dot--${detectionStatus.state}`}
+												aria-hidden="true"
+											/>
+											<span className="cam-general-read__subtext">{detectionStatus.detail}</span>
+										</span>
+									)}
 								</span>
 							) : (
 								<span className="cam-general-read__subtext">

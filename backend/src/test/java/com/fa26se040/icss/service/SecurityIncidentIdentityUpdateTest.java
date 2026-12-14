@@ -105,32 +105,36 @@ class SecurityIncidentIdentityUpdateTest {
     }
 
     @Test
-    @DisplayName("AUTHORIZED + sự cố NEW: tự đóng FALSE_ALARM, không người xử lý, huỷ lời mời, báo kèm identityNotice")
+    @DisplayName("AUTHORIZED + sự cố NEW: xoá sự cố tạm + đối soát access log, huỷ lời mời, báo kèm identityNotice")
     void authorized_newIncident_autoClosed() {
+        incident.setEventId("EVT-TEMP-1");
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
-        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         IncidentDetailResponse res = incidentService.ingestIncident(update("AUTHORIZED"));
 
         assertNotNull(res);
-        assertEquals(IncidentStatus.RESOLVED_DISMISSED, incident.getStatus());
-        assertEquals(IncidentOutcome.DISMISSED, incident.getOutcome());
-        assertEquals(IncidentResolutionCategory.FALSE_ALARM, incident.getResolutionCategory());
-        assertNull(incident.getResolvedBy());
-        assertNotNull(incident.getResolvedAt());
-        assertTrue(incident.getResolutionNotes().contains("Tự đóng: AI xác minh danh tính muộn, Nguyễn Hoàng Minh (SE194249)"));
         verify(incidentDispatchService).cancelPendingOffersForClosedIncident(eq(incident.getId()), any());
+        verify(cameraAccessLogService).reconcileLateAuthorizedAccessLog(
+                eq(incident.getId()), eq(CAMERA), eq("SE194249"), eq("Nguyễn Hoàng Minh"),
+                contains("Nguyễn Hoàng Minh (SE194249)"), eq(incident.getDetectedAt()), any());
+        verify(incidentRepository).deleteDispatchOffersByIncidentId(incident.getId());
+        verify(incidentRepository).deleteEscalationsByIncidentId(incident.getId());
+        verify(incidentRepository).deleteRelatedEventsByIncidentId(incident.getId());
+        verify(incidentRepository).unlinkRecordingsByIncidentId(incident.getId());
+        verify(incidentRepository).unlinkSuspicionsByIncidentId(incident.getId());
+        verify(incidentRepository).deleteIncidentById(incident.getId());
         verifyNoInteractions(cameraRepository);
         verify(incidentRepository, never()).save(any());
+        verify(incidentRepository, never()).saveAndFlush(any());
 
         Map<String, Object> payload = sentUpdate();
-        assertEquals("RESOLVED_DISMISSED", payload.get("status"));
+        assertEquals("DELETED", payload.get("status"));
+        assertEquals(true, payload.get("deleted"));
         assertEquals(true, payload.get("autoResolved"));
         assertNull(payload.get("resolvedByName"));
-        assertEquals("security-evidence/2026-11-17/CAM-001/IDENTITY_UPDATE_Track1403_122335.jpg", incident.getImageUrl());
         assertEquals("security-evidence/2026-11-17/CAM-001/IDENTITY_UPDATE_Track1403_122335.jpg", payload.get("imageUrl"));
-        assertTrue(String.valueOf(payload.get("identityNotice")).contains("đã tự đóng"));
+        assertTrue(String.valueOf(payload.get("identityNotice")).contains("đã bị xoá"));
     }
 
     @Test
@@ -254,11 +258,11 @@ class SecurityIncidentIdentityUpdateTest {
     }
 
     @Test
-    @DisplayName("AUTHORIZED tự đóng: lệnh dừng ghi hình (MQTT) lỗi sau commit -> vẫn gửi cập nhật /topic/incidents/updates")
+    @DisplayName("AUTHORIZED xoá sự cố: lệnh dừng ghi hình (MQTT) lỗi sau commit -> vẫn gửi cập nhật /topic/incidents/updates với eventId cũ")
     void authorized_autoClose_recordingStopFailure_doesNotBlockUpdate() {
+        incident.setEventId("EVT-STOP-KEY");
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
-        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         EdgeMqttControlService edge = mock(EdgeMqttControlService.class);
         when(edge.isConnected()).thenReturn(true);
         doThrow(new IllegalStateException("MQTT broker mất kết nối"))
@@ -273,10 +277,49 @@ class SecurityIncidentIdentityUpdateTest {
             // Lệnh dừng đăng ký trước cập nhật: lỗi của nó không được lan ra và chặn cập nhật
             assertDoesNotThrow(TransactionSynchronizationUtils::triggerAfterCommit);
 
-            verify(edge).publishIncidentStopCommand(anyString(), eq(false));
-            assertEquals("RESOLVED_DISMISSED", sentUpdate().get("status"));
+            verify(edge).publishIncidentStopCommand(eq("EVT-STOP-KEY"), eq(false));
+            Map<String, Object> payload = sentUpdate();
+            assertEquals("DELETED", payload.get("status"));
+            assertEquals(true, payload.get("deleted"));
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
+    }
+
+    @Test
+    @DisplayName("UNAUTHORIZED gộp vào sự cố đang mở: gộp vào primary, xoá sự cố tạm & access log tạm")
+    void unauthorized_mergedIntoPrimary_deletesTempIncident() {
+        SecurityIncident primary = SecurityIncident.builder()
+                .id(UUID.randomUUID())
+                .cameraCode(CAMERA)
+                .area(area)
+                .building("TOA_ALPHA")
+                .eventType("UNAUTHORIZED_PERSON")
+                .subjectUserCode("SE194249")
+                .status(IncidentStatus.NEW)
+                .repeatCount(1)
+                .detectedAt(OffsetDateTime.now().minusMinutes(1))
+                .build();
+        incident.setEventId("EVT-TEMP-MERGE");
+        when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
+                .thenReturn(Optional.of(incident));
+        when(incidentRepository.findFirstByCameraCodeAndEventTypeAndSubjectUserCodeAndStatusInAndDetectedAtAfterOrderByDetectedAtDesc(
+                eq(CAMERA), eq("UNAUTHORIZED_PERSON"), eq("SE194249"), anyList(), any()))
+                .thenReturn(Optional.of(primary));
+        when(incidentRepository.saveAndFlush(primary)).thenReturn(primary);
+
+        IncidentDetailResponse res = incidentService.ingestIncident(update("UNAUTHORIZED"));
+
+        assertNotNull(res);
+        assertEquals(primary.getId(), res.getId());
+        assertEquals(2, primary.getRepeatCount());
+        verify(cameraAccessLogService).deleteAccessLogByIncidentId(incident.getId());
+        verify(incidentRepository).deleteIncidentById(incident.getId());
+        verify(messagingTemplate).convertAndSend(eq(UPDATES_TOPIC), argThat((Object o) ->
+                o instanceof Map<?, ?> m
+                        && incident.getId().equals(m.get("incidentId"))
+                        && Boolean.TRUE.equals(m.get("deleted"))
+                        && "DELETED".equals(m.get("status"))
+                        && primary.getId().equals(m.get("mergedIntoIncidentId"))));
     }
 }

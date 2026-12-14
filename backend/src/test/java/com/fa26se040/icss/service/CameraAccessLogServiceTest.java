@@ -737,4 +737,60 @@ class CameraAccessLogServiceTest {
             pool.shutdownNow();
         }
     }
+
+    @Test
+    @DisplayName("reconcileLateAuthorizedAccessLog: đã có lượt AUTHORIZED_PERSON gần đó -> xoá lượt UNKNOWN tạm thừa")
+    void reconcileLateAuthorizedAccessLog_deletesDuplicateUnknownWhenAuthorizedExists() {
+        UUID incidentId = UUID.randomUUID();
+        OffsetDateTime detectedAt = OffsetDateTime.now().minusSeconds(2);
+        CameraAccessLog tempLog = CameraAccessLog.builder()
+                .id(UUID.randomUUID())
+                .cameraCode("CAM-0013")
+                .userCode("UNKNOWN")
+                .accessResult(AccessResult.UNKNOWN_PERSON)
+                .sourceReferenceId(incidentId)
+                .loggedAt(detectedAt)
+                .build();
+        when(cameraAccessLogRepository.findBySourceReferenceId(incidentId)).thenReturn(List.of(tempLog));
+        when(cameraAccessLogRepository.existsAuthorizedLogInWindow(
+                eq("CAM-0013"), eq("SE170123"), eq("Nguyễn Văn Minh"), any(), any())).thenReturn(true);
+
+        cameraAccessLogService.reconcileLateAuthorizedAccessLog(
+                incidentId, "CAM-0013", "SE170123", "Nguyễn Văn Minh", "Nguyễn Văn Minh (SE170123)",
+                detectedAt, OffsetDateTime.now());
+
+        verify(cameraAccessLogRepository).deleteAll(List.of(tempLog));
+        verify(cameraAccessLogRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("reconcileLateAuthorizedAccessLog: chưa có lượt AUTHORIZED_PERSON -> chuyển đổi lượt UNKNOWN thành AUTHORIZED_PERSON")
+    void reconcileLateAuthorizedAccessLog_convertsUnknownToAuthorizedWhenNoneExists() {
+        UUID incidentId = UUID.randomUUID();
+        OffsetDateTime detectedAt = OffsetDateTime.now().minusSeconds(2);
+        CameraAccessLog tempLog = CameraAccessLog.builder()
+                .id(UUID.randomUUID())
+                .cameraCode("CAM-0013")
+                .userCode("UNKNOWN")
+                .accessResult(AccessResult.UNKNOWN_PERSON)
+                .sourceReferenceId(incidentId)
+                .loggedAt(detectedAt)
+                .build();
+        when(cameraAccessLogRepository.findBySourceReferenceId(incidentId)).thenReturn(List.of(tempLog));
+        when(cameraAccessLogRepository.existsAuthorizedLogInWindow(
+                eq("CAM-0013"), eq("SE170123"), eq("Nguyễn Văn Minh"), any(), any())).thenReturn(false);
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("SE170123")).thenReturn(Optional.of(user));
+        when(cameraAccessLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        cameraAccessLogService.reconcileLateAuthorizedAccessLog(
+                incidentId, "CAM-0013", "SE170123", "Nguyễn Văn Minh", "Nguyễn Văn Minh (SE170123)",
+                detectedAt, OffsetDateTime.now());
+
+        assertEquals(AccessResult.AUTHORIZED_PERSON, tempLog.getAccessResult());
+        assertEquals("SE170123", tempLog.getUserCode());
+        assertEquals("Nguyễn Văn Minh", tempLog.getFullName());
+        assertNull(tempLog.getSourceReferenceId());
+        verify(cameraAccessLogRepository).save(tempLog);
+        verify(messagingTemplate).convertAndSend(eq("/topic/cameras/CAM-0013/access-logs"), any(CameraAccessLogResponse.class));
+    }
 }
