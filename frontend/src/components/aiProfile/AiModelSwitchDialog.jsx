@@ -2,6 +2,7 @@ import React from "react";
 import { AlertCircle, Shuffle } from "lucide-react";
 import { Button, Modal, Select } from "../ui";
 import { PARAM_GROUP_TITLES, formatParamValue } from "../../utils/aiProfileHelpers";
+import { aiDisplayText } from "../../utils/aiProfileHelpers";
 import { CLASS_ACTION_OPTIONS, classActionLabel, imgszChange, modelLabel } from "../../utils/aiModelHelpers";
 import "../../styles/AiProfile.css";
 
@@ -40,7 +41,7 @@ export default function AiModelSwitchDialog({
 		<Modal
 			isOpen={isOpen}
 			onClose={onClose}
-			title="Đổi model: ghép tham số"
+			title="Đổi mô hình: ghép tham số"
 			icon={Shuffle}
 			size="lg"
 			footer={
@@ -56,8 +57,8 @@ export default function AiModelSwitchDialog({
 		>
 			<div className="aip-dialog" data-testid="aim-switch-dialog">
 				<p className="aip-dialog__intro">
-					Model đang chạy <strong>{modelLabel(activeModel?.name, activeModel?.sha256)}</strong> → model mới{" "}
-					<strong>{modelLabel(newModel?.name, newModel?.sha256)}</strong>.
+					Mô hình đang dùng <strong>{modelLabel(activeModel?.name, activeModel?.sha256, activeModel?.name === newModel?.name)}</strong>, mô hình mới{" "}
+					<strong>{modelLabel(newModel?.name, newModel?.sha256, activeModel?.name === newModel?.name)}</strong>.
 				</p>
 
 				{draft.blocked && (
@@ -79,7 +80,7 @@ export default function AiModelSwitchDialog({
 						<tbody>
 							{groupA.map((p) => (
 								<tr key={p.key}>
-									<td>{p.label || p.key}</td>
+									<td>{aiDisplayText(p.label || p.key)}</td>
 									<td>{formatParamValue(edited[p.key] ?? p.value, p.unit)}</td>
 								</tr>
 							))}
@@ -101,7 +102,7 @@ export default function AiModelSwitchDialog({
 								const keep = keepB[p.key] !== false;
 								return (
 									<tr key={p.key}>
-										<td>{p.label || p.key}</td>
+										<td>{aiDisplayText(p.label || p.key)}</td>
 										<td>
 											<div className="aim-switch__value-cell">
 												<label className="aip-badges">
@@ -122,7 +123,7 @@ export default function AiModelSwitchDialog({
 														min={p.minValue ?? undefined}
 														max={p.maxValue ?? undefined}
 														step={p.dataType === "INTEGER" ? 1 : "any"}
-														aria-label={p.label || p.key}
+														aria-label={aiDisplayText(p.label || p.key)}
 														onChange={(e) => onChangeValue?.(p.key, e.target.value)}
 													/>
 												)}
@@ -133,9 +134,9 @@ export default function AiModelSwitchDialog({
 								);
 							})}
 							<tr data-testid="aim-switch-imgsz">
-								<td>Kích thước ảnh đầu vào (imgsz)</td>
+								<td>Kích thước ảnh đầu vào</td>
 								<td>
-									<span>{imgsz.value ? `${imgsz.value} px` : "—"} · chỉ đọc, theo model mới</span>
+									<span>{imgsz.value ? `${imgsz.value} px` : "—"} · chỉ đọc, theo mô hình mới</span>
 									{imgsz.note && <p className="aim-switch__note">{imgsz.note}</p>}
 								</td>
 							</tr>
@@ -144,7 +145,7 @@ export default function AiModelSwitchDialog({
 				</section>
 
 				<section className="aim-switch__section" data-testid="aim-switch-group-c">
-					<h4 className="aim-switch__title">Nhóm C · Hành động theo lớp của model mới</h4>
+					<h4 className="aim-switch__title">Nhóm C · Hành động theo lớp của mô hình mới</h4>
 					<table className="aip-change-table">
 						<thead>
 							<tr>
@@ -179,10 +180,10 @@ export default function AiModelSwitchDialog({
 					</table>
 					<p className="aim-muted" data-testid="aim-switch-class-note">
 						"Cảnh báo" chỉ phát ở camera đang bật công tắc "Chuyển động lạ" (tab Cài đặt phát hiện của camera).
-						"Chỉ ghi log" chỉ ghi vào nhật ký của thiết bị biên, không tạo cảnh báo.
+						"Chỉ ghi nhật ký" chỉ ghi vào nhật ký của thiết bị biên, không tạo cảnh báo.
 					</p>
 					{draft.removed.length > 0 && (
-						<p className="aim-muted">Lớp không còn trong model mới (bỏ chính sách): {draft.removed.join(", ")}</p>
+						<p className="aim-muted">Lớp không còn trong mô hình mới (bỏ chính sách): {draft.removed.join(", ")}</p>
 					)}
 				</section>
 

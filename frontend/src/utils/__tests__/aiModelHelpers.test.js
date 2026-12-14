@@ -81,7 +81,7 @@ describe("Model AI: trạng thái", () => {
 	it("kết quả kiểm tra gần nhất: FAILED = cảnh báo vàng, PASSED = đạt, chưa kiểm = null", () => {
 		const failed = lastCheckView({ lastCheckStatus: "FAILED", lastCheckMessage: "Edge edge-01 không phản hồi sau 300 s", lastCheckEdgeId: "edge-01", lastCheckAt: "2026-12-11T01:00:00Z" });
 		assert.equal(failed.tone, "warning");
-		assert.equal(failed.message, "Edge edge-01 không phản hồi sau 300 s");
+		assert.equal(failed.message, "Thiết bị biên edge-01 không phản hồi sau 300 s");
 		assert.equal(failed.edgeId, "edge-01");
 		assert.equal(lastCheckView({ lastCheckStatus: "PASSED" }).tone, "success");
 		assert.equal(lastCheckView({ lastCheckStatus: null }), null);
@@ -90,7 +90,8 @@ describe("Model AI: trạng thái", () => {
 	it("định dạng: infer_ms, tên + 8 ký tự sha256", () => {
 		assert.equal(formatInferMs(12.345), "12.3 ms");
 		assert.equal(formatInferMs(null), "—");
-		assert.equal(modelLabel("yolo26n", "9b09cc8bf347f0fc"), "yolo26n (9b09cc8b)");
+		assert.equal(modelLabel("yolo26n", "9b09cc8bf347f0fc"), "yolo26n");
+		assert.equal(modelLabel("yolo26n", "9b09cc8bf347f0fc", true), "yolo26n (mã 9b09cc8b)");
 		assert.equal(modelLabel(null, null), "—");
 		assert.equal(modelLabel("yolo26n", null), "yolo26n");
 	});
@@ -100,7 +101,7 @@ describe("Model AI: tải lên", () => {
 	it("dòng khuyến nghị .onnx đúng câu chữ", () => {
 		assert.equal(
 			ONNX_RECOMMENDATION,
-			"Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). File .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.",
+			"Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). Tệp .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.",
 		);
 	});
 
@@ -121,25 +122,25 @@ describe("Model AI: tải lên", () => {
 });
 
 describe("Model AI: map mã lỗi", () => {
-	it("AI_MODEL_DUPLICATE → 'Model đã tồn tại' + liên kết model cũ", () => {
+	it("AI_MODEL_DUPLICATE → 'Mô hình đã tồn tại' + liên kết model cũ", () => {
 		const m = mapAiModelError(apiError(409, AI_MODEL_ERROR.DUPLICATE, "File model này đã được tải lên: a (VALIDATED)", { existingModelId: "id-1", existingModelName: "a" }));
 		assert.equal(m.kind, "duplicate");
-		assert.equal(m.message, "Model đã tồn tại");
+		assert.equal(m.message, "Mô hình đã tồn tại");
 		assert.equal(m.linkModelId, "id-1");
 		assert.equal(m.linkModelName, "a");
 	});
 
-	it("AI_MODEL_IN_USE → 'Model đang được ... version ... dùng, không xoá được'", () => {
+	it("AI_MODEL_IN_USE → 'Mô hình đang được ... version ... dùng, không xoá được'", () => {
 		const m = mapAiModelError(apiError(409, AI_MODEL_ERROR.IN_USE, "x"), { model: { versionCount: 2, usedByActiveVersion: true } });
 		assert.equal(m.kind, "inUse");
-		assert.equal(m.message, "Model đang được 2 version AI Profile (gồm version đang chạy) dùng, không xoá được");
-		assert.equal(mapAiModelError(apiError(409, AI_MODEL_ERROR.IN_USE, "x")).message, "Model đang được version AI Profile dùng, không xoá được");
+		assert.equal(m.message, "Mô hình đang được 2 phiên bản cấu hình AI (gồm phiên bản đang chạy) dùng, không xoá được");
+		assert.equal(mapAiModelError(apiError(409, AI_MODEL_ERROR.IN_USE, "x")).message, "Mô hình đang được phiên bản cấu hình AI dùng, không xoá được");
 	});
 
-	it("AI_MODEL_NO_EDGE_ONLINE → 'Không có edge trực tuyến để kiểm tra'", () => {
+	it("AI_MODEL_NO_EDGE_ONLINE → 'Không có thiết bị biên trực tuyến để kiểm tra'", () => {
 		const m = mapAiModelError(apiError(503, AI_MODEL_ERROR.NO_EDGE_ONLINE, "Chưa có thiết bị biên..."));
 		assert.equal(m.kind, "noEdge");
-		assert.equal(m.message, "Không có edge trực tuyến để kiểm tra");
+		assert.equal(m.message, "Không có thiết bị biên trực tuyến để kiểm tra");
 	});
 
 	it("AI_MODEL_BUSY, AI_MODEL_ALREADY_CONVERTED (liên kết bản .onnx), AI_MODEL_BUILT_IN, AI_MODEL_RETIRED", () => {
@@ -154,16 +155,16 @@ describe("Model AI: map mã lỗi", () => {
 	it("VALIDATION_ERROR khi tải lên → lỗi đúng ô file / name / note", () => {
 		const m = mapAiModelError(apiError(400, "VALIDATION_ERROR", "File model vượt quá dung lượng tối đa 200 MB", { file: "File model vượt quá dung lượng tối đa 200 MB" }));
 		assert.equal(m.kind, "validation");
-		assert.equal(m.fieldErrors.file, "File model vượt quá dung lượng tối đa 200 MB");
+		assert.equal(m.fieldErrors.file, "Tệp mô hình vượt quá dung lượng tối đa 200 MB");
 		assert.equal(m.message, "");
 		const n = mapAiModelError(apiError(400, "VALIDATION_ERROR", "x", { name: "Tên model tối đa 100 ký tự", note: "Ghi chú tối đa 500 ký tự" }));
-		assert.deepEqual(n.fieldErrors, { name: "Tên model tối đa 100 ký tự", note: "Ghi chú tối đa 500 ký tự" });
+		assert.deepEqual(n.fieldErrors, { name: "Tên mô hình tối đa 100 ký tự", note: "Ghi chú tối đa 500 ký tự" });
 	});
 
 	it("mã lạ (AI_MODEL_STORAGE_ERROR...) → hiện câu backend nguyên văn", () => {
 		const m = mapAiModelError(apiError(503, AI_MODEL_ERROR.STORAGE_ERROR, "Kho lưu trữ model tạm thời không truy cập được, vui lòng thử lại"));
 		assert.equal(m.kind, "generic");
-		assert.equal(m.message, "Kho lưu trữ model tạm thời không truy cập được, vui lòng thử lại");
+		assert.equal(m.message, "Kho lưu trữ mô hình tạm thời không truy cập được, vui lòng thử lại");
 	});
 });
 
@@ -182,7 +183,9 @@ describe("Đổi model khi lưu version: ô chọn model", () => {
 		["UPLOADED", "CONVERTING", "CONVERTED", "VALIDATING", "REJECTED", "RETIRED"].forEach((s) => assert.equal(isModelSelectable({ status: s }), false));
 		const options = selectableModelOptions(MODELS, { id: "m-built", name: "yolo26n" });
 		assert.deepEqual(options.map((o) => o.value), ["m-built", "m-ok"]);
-		assert.match(options[0].label, /yolo26n · pt · 9b09cc8b \(đang chạy\)/);
+		const duplicate = selectableModelOptions([...MODELS, { ...MODELS[1], id: "other", sha256: "123456789" }]);
+		assert.deepEqual(duplicate.map((o) => o.label), ["yolo-campus (mã 22222222)", "yolo26n", "yolo-campus (mã 12345678)"]);
+		assert.match(options[0].label, /yolo26n \(đang chạy\)/);
 	});
 });
 
@@ -208,7 +211,7 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 		assert.deepEqual(draft.removed, ["car"]);
 	});
 
-	it("model mới không có person → bị chặn, báo rõ", () => {
+	it("mô hình mới không có person → bị chặn, báo rõ", () => {
 		const draft = buildClassPolicyDraft(OLD, ["car", "truck"]);
 		assert.equal(draft.blocked, true);
 		assert.equal(draft.blockMessage, MODEL_MESSAGES.NO_PERSON);
@@ -230,7 +233,7 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 		assert.equal(draft.rows.find((r) => r.className === "car").action, "IGNORE");
 	});
 
-	it("imgsz theo model mới, ghi chú khi khác model cũ", () => {
+	it("imgsz theo mô hình mới, ghi chú khi khác model cũ", () => {
 		assert.deepEqual(imgszChange(640, 640), { value: 640, changed: false, note: null });
 		const c = imgszChange(640, 960);
 		assert.equal(c.changed, true);
@@ -248,11 +251,11 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 		assert.deepEqual(
 			rows.map((r) => [r.key, r.current, r.next]),
 			[
-				["model", "yolo26n (9b09cc8b)", "yolo-campus (22222222)"],
+				["model", "yolo26n", "yolo-campus"],
 				["imgsz", "640 px", "960 px"],
-				["class:knife", "Cảnh báo", "Chỉ ghi log"],
+				["class:knife", "Cảnh báo", "Chỉ ghi nhật ký"],
 				["class:backpack", "Chưa có", "Bỏ qua"],
-				["class:car", "Chỉ ghi log", "Không có trong model mới"],
+				["class:car", "Chỉ ghi nhật ký", "Không có trong mô hình mới"],
 			],
 		);
 		assert.deepEqual(buildModelChangeRows({ activeModel: { id: "a" }, newModel: { id: "a" } }), []);
@@ -294,11 +297,21 @@ describe("Đổi model khi lưu version: payload và lỗi", () => {
 	it("AI_MODEL_NOT_USABLE / AI_MODEL_RETIRED → lỗi dưới ô Model (data.modelId)", () => {
 		const m = mapAiProfileError(apiError(400, AI_PROFILE_ERROR.MODEL_NOT_USABLE, "Model a đang ở trạng thái REJECTED", { modelId: "Model a đang ở trạng thái REJECTED" }), []);
 		assert.equal(m.kind, "model");
-		assert.equal(m.modelError, "Model a đang ở trạng thái REJECTED");
+		assert.equal(m.modelError, "Mô hình a đang ở trạng thái bị từ chối");
 		const r = mapAiProfileError(apiError(400, AI_PROFILE_ERROR.MODEL_RETIRED, "Model a đã bị xoá, vui lòng chọn model khác", { modelId: "Model a đã bị xoá, vui lòng chọn model khác" }), []);
 		assert.equal(r.kind, "model");
-		assert.equal(r.modelError, "Model a đã bị xoá, vui lòng chọn model khác");
-		assert.equal(MODEL_MESSAGES.ROLLBACK_MODEL_NOT_USABLE, "Model của version này không còn dùng được");
+		assert.equal(r.modelError, "Mô hình a đã bị xoá, vui lòng chọn mô hình khác");
+		assert.equal(MODEL_MESSAGES.ROLLBACK_MODEL_NOT_USABLE, "Mô hình của phiên bản này không còn dùng được");
+	});
+
+	it("giữ nguyên tên mô hình và tên lớp ghép trong lỗi từ backend", () => {
+		const name = "Version Model Rollback ACTIVE";
+		const text = "Model " + name + " đang ở trạng thái REJECTED";
+		const err = mapAiProfileError(apiError(400, AI_PROFILE_ERROR.MODEL_NOT_USABLE, text, { modelId: text }));
+		assert.equal(err.modelError, "Mô hình " + name + " đang ở trạng thái bị từ chối");
+		const field = 'Model ' + name + ' không có lớp "' + name + '"';
+		const policies = mapAiProfileError(apiError(400, "VALIDATION_ERROR", field, { ["classPolicies." + name]: field }));
+		assert.equal(policies.classPolicyErrors[name], 'Mô hình ' + name + ' không có lớp "' + name + '"');
 	});
 
 	it("VALIDATION_ERROR theo lớp → classPolicyErrors[lớp]; classPolicies[i] → câu chung", () => {
@@ -312,7 +325,7 @@ describe("Đổi model khi lưu version: payload và lỗi", () => {
 		assert.equal(m.kind, "validation");
 		assert.deepEqual(m.classPolicyErrors, {
 			person: 'Lớp "person" phải có hành động EVALUATE_ACCESS',
-			knife: 'Model a không có lớp "knife"',
+			knife: 'Mô hình a không có lớp "knife"',
 		});
 		assert.equal(m.message, "");
 		const g = classPolicyErrorsOf({ "classPolicies[0]": "Thiếu tên lớp (class_name)", "classPolicies.car": "x" });

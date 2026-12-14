@@ -2,7 +2,7 @@ import React from "react";
 import { AlertCircle, HelpCircle, Info, RotateCcw, Save } from "lucide-react";
 import { Button, Card, Input } from "../ui";
 import { formatDateTime } from "../../utils/formatDateTime";
-import { describeActiveProfile, groupParams } from "../../utils/aiProfileHelpers";
+import { aiDisplayText, describeActiveProfile, groupParams, timingBudget } from "../../utils/aiProfileHelpers";
 import "../../styles/SystemConfigPage.css";
 import "../../styles/AiProfile.css";
 
@@ -14,7 +14,7 @@ export function AiProfileActiveCard({ active }) {
 		<div className="aip-active-card" data-testid="aip-active-card">
 			<strong className="aip-active-card__version">Đang chạy v{info.versionNo}</strong>
 			<span className="aip-active-card__sep">·</span>
-			<span>model {info.modelText}</span>
+			<span>Mô hình {info.modelText}</span>
 			<span className="aip-active-card__sep">·</span>
 			<span>
 				kích hoạt bởi {info.byText}
@@ -42,12 +42,14 @@ export function AiProfileParamsForm({
 	onReload,
 	groupCodes = null,
 }) {
-	// groupCodes: chỉ hiện các nhóm này (bộ lọc mục con của trang Cấu hình); null = tất cả. Lưu vẫn gửi đủ tham số.
-	const groups = groupParams(active?.params).filter((g) => !groupCodes || groupCodes.includes(g.code));
+	// groupCodes: chỉ hiện các nhóm này (bộ lọc mục con của trang Cấu hình); null = tất cả. Chỉ ẩn ô mục tiêu, giữ giá trị trong profile.
+	const budget = timingBudget(active?.params, edited);
+	const groups = groupParams(active?.params?.filter((p) => p.key !== "alert_target_seconds"))
+		.filter((g) => !groupCodes || groupCodes.includes(g.code));
 	return (
 		<div className="aip-form" data-testid="aip-params-form">
 			<p className="aip-form__note">
-				Các tham số này được lưu theo version; mỗi lần lưu cần xác nhận mật khẩu.
+				Các tham số này được lưu theo phiên bản; mỗi lần lưu cần xác nhận mật khẩu.
 			</p>
 
 			{alert && (
@@ -79,14 +81,14 @@ export function AiProfileParamsForm({
 									<div className="syscfg-item">
 										<div className="syscfg-item__top">
 											<h4 className="syscfg-item__description" id={`aip-label-${p.key}`}>
-												<span>{p.label}</span>
+												<span>{aiDisplayText(p.label)}</span>
 												{p.tooltip && (
 													<span
 														className="syscfg-help-wrapper"
-														data-tooltip={p.tooltip}
+														data-tooltip={aiDisplayText(p.tooltip)}
 														tabIndex={0}
 														role="img"
-														aria-label={p.tooltip}
+														aria-label={aiDisplayText(p.tooltip)}
 													>
 														<HelpCircle size={14} className="syscfg-help-icon" />
 													</span>
@@ -131,6 +133,16 @@ export function AiProfileParamsForm({
 							);
 						})}
 					</div>
+					{group.code === "A" && budget && (
+						<div aria-live="polite">
+							<p>Tổng ba thời gian chờ: {budget.sum} giây. Giới hạn của cấu hình: {budget.limit} giây.</p>
+							{budget.blocksSave && (
+								<p className="aip-error-text" role="alert">
+									Tổng thời gian chờ vượt giới hạn. Vui lòng giảm một hoặc nhiều thời gian chờ trước khi lưu.
+								</p>
+							)}
+						</div>
+					)}
 				</section>
 			))}
 
@@ -146,9 +158,9 @@ export function AiProfileParamsForm({
 						icon={<Save size={14} />}
 						onClick={onSave}
 						loading={saving}
-						disabled={!dirty || saving}
+						disabled={!dirty || saving || budget?.blocksSave}
 					>
-						Lưu thành version mới
+						Lưu thành phiên bản mới
 					</Button>
 				</div>
 			)}

@@ -3,7 +3,6 @@ import { AlertTriangle, Send } from "lucide-react";
 import { Badge, Button, Table } from "../ui";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { runtimeBanner, runtimeStatusView } from "../../utils/aiProfileHelpers";
-import { modelLabel } from "../../utils/aiModelHelpers";
 import "../../styles/AiProfile.css";
 
 export const RUNTIME_TABLE_ID = "aip-runtime-table";
@@ -33,19 +32,20 @@ export function AiProfileRuntimePanel({ runtime, activeModel, canManage, republi
 		{ key: "cameraCode", title: "Mã camera", isCode: true },
 		{
 			key: "runningProfileVersion",
-			title: "Version đang chạy",
+			title: "Phiên bản camera đang dùng",
+			align: "center",
 			render: (value) => (value === null || value === undefined ? "—" : `v${value}`),
 		},
 		{
-			// G4 P2+P3: model edge đang chạy cho camera (tên + 8 ký tự đầu sha256) theo heartbeat
+			// G4 P2+P3: model edge đang chạy cho camera theo heartbeat
 			key: "runningModelName",
-			title: "Model đang chạy",
+			title: "Mô hình camera đang dùng",
 			render: (_value, cam) => (
 				<span className="aim-mono aim-status" title={cam.runningModelSha256 || undefined}>
-					{modelLabel(cam.runningModelName, cam.runningModelSha256)}
+					{cam.runningModelName || "—"}
 					{activeModel?.sha256 && cam.runningModelSha256 &&
 						activeModel.sha256.toLowerCase() !== cam.runningModelSha256.toLowerCase() && (
-						<Badge variant="warning">Khác model ACTIVE</Badge>
+						<Badge variant="warning">Khác phiên bản đã kích hoạt</Badge>
 					)}
 				</span>
 			),

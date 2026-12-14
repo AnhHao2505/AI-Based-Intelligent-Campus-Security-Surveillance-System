@@ -9,7 +9,7 @@ import "../../styles/AiProfile.css";
 export function AiProfileHistoryPanel({ page, role, loading = false, onPageChange, onDetail, onRollback }) {
 	const rows = page?.content || [];
 	const columns = [
-		{ key: "versionNo", title: "Version", render: (v) => `v${v}` },
+		{ key: "versionNo", title: "Phiên bản", render: (v) => `v${v}` },
 		{
 			key: "createdByName",
 			title: "Người thực hiện",
@@ -20,7 +20,7 @@ export function AiProfileHistoryPanel({ page, role, loading = false, onPageChang
 			title: "Lúc",
 			render: (_v, row) => formatDateTime(row.activatedAt || row.createdAt, true),
 		},
-		{ key: "modelName", title: "Model", render: (v) => v || "—" },
+		{ key: "modelName", title: "Mô hình", render: (v) => v || "—" },
 		{ key: "changeReason", title: "Lý do", render: (v) => v || "—" },
 		{
 			key: "status",
@@ -51,7 +51,7 @@ export function AiProfileHistoryPanel({ page, role, loading = false, onPageChang
 					</Button>
 					{canRollback(row, role) && (
 						<Button variant="outline" size="sm" icon={<Undo2 size={14} />} onClick={() => onRollback(row)}>
-							Rollback
+							Khôi phục phiên bản này
 						</Button>
 					)}
 				</span>
@@ -62,9 +62,9 @@ export function AiProfileHistoryPanel({ page, role, loading = false, onPageChang
 	return (
 		<div className="aip-block" data-testid="aip-history-panel">
 			<div className="aip-block__header">
-				<h3 className="aip-block__title">Lịch sử version</h3>
+				<h3 className="aip-block__title">Lịch sử phiên bản</h3>
 			</div>
-			<Table columns={columns} data={rows} rowKey="versionNo" loading={loading} emptyText="Chưa có version nào" />
+			<Table columns={columns} data={rows} rowKey="versionNo" loading={loading} emptyText="Chưa có phiên bản nào" />
 			{page && page.totalPages > 1 && (
 				<Pagination
 					currentPage={page.number ?? 0}
@@ -72,7 +72,7 @@ export function AiProfileHistoryPanel({ page, role, loading = false, onPageChang
 					totalElements={page.totalElements}
 					pageSize={page.size ?? rows.length}
 					onPageChange={onPageChange}
-					itemLabel="version"
+					itemLabel="phiên bản"
 				/>
 			)}
 		</div>
@@ -85,9 +85,9 @@ export function AiProfileVersionDetailModal({ isOpen, detail, loading = false, e
 	const info = describeActiveProfile(version);
 	const diff = diffRowsView(detail?.diff);
 	return (
-		<Modal isOpen={isOpen} onClose={onClose} title={version ? `AI Profile v${version.versionNo}` : "AI Profile"} size="lg">
+		<Modal isOpen={isOpen} onClose={onClose} title={version ? `Cấu hình AI phiên bản ${version.versionNo}` : "Cấu hình AI"} size="lg">
 			{loading ? (
-				<LoadingState text="Đang tải chi tiết version..." />
+				<LoadingState text="Đang tải chi tiết phiên bản..." />
 			) : error ? (
 				<p className="aip-error-text" role="alert">
 					{error}
@@ -99,14 +99,14 @@ export function AiProfileVersionDetailModal({ isOpen, detail, loading = false, e
 						<dd>{info.byText}</dd>
 						<dt>Lúc</dt>
 						<dd>{info.activatedAt ? formatDateTime(info.activatedAt, true) : "—"}</dd>
-						<dt>Model</dt>
+						<dt>Mô hình</dt>
 						<dd>{info.modelText}</dd>
 						<dt>Lý do</dt>
 						<dd>{version.changeReason || "—"}</dd>
 					</dl>
 					<h4 className="aip-detail__subtitle">
 						{detail.previousVersionNo === null || detail.previousVersionNo === undefined
-							? "Version đầu tiên (không có version trước để so sánh)"
+							? "Phiên bản đầu tiên (không có phiên bản trước để so sánh)"
 							: `Khác biệt so với v${detail.previousVersionNo}`}
 					</h4>
 					{diff.length === 0 ? (

@@ -13,6 +13,7 @@ import {
 } from "../../services/aiProfileService";
 import {
 	NO_CHANGE_MESSAGE,
+	aiDisplayText,
 	buildChangeRows,
 	buildCreatePayload,
 	canManageAiProfile,
@@ -26,6 +27,7 @@ import {
 	buildClassPolicyDraft,
 	buildModelChangeRows,
 	canSeeModelBlock,
+	modelAnchorId,
 	setClassAction,
 	shouldPollModels,
 	startModelPolling,
@@ -78,6 +80,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	const openedInitialRef = useRef(false);
 
 	// G4 P2+P3: model AI (chỉ ADMIN), model chọn cho version mới, bước ghép tham số khi đổi model
+	const [highlightId, setHighlightId] = useState(null);
 	const [models, setModels] = useState([]);
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [pollGeneration, setPollGeneration] = useState(0);
@@ -117,8 +120,8 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			setModels(Array.isArray(data) ? data : []);
 		} catch (err) {
 			if (signal?.aborted) return;
-			console.error("Lỗi khi tải danh sách model AI:", err);
-			if (!silent) toast.error(err?.message || "Không tải được danh sách model.");
+			console.error("Lỗi khi tải danh sách mô hình AI:", err);
+			if (!silent) toast.error(aiDisplayText(err?.message) || "Không tải được danh sách mô hình.");
 		} finally {
 			if (!silent && !signal?.aborted) setModelsLoading(false);
 		}
@@ -129,8 +132,8 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		try {
 			setHistory(await listAiProfileVersions({ page: pageIndex, size: HISTORY_PAGE_SIZE }));
 		} catch (err) {
-			console.error("Lỗi khi tải lịch sử AI Profile:", err);
-			toast.error(err?.message || "Không tải được lịch sử version.");
+			console.error("Lỗi khi tải lịch sử cấu hình AI:", err);
+			toast.error(aiDisplayText(err?.message) || "Không tải được lịch sử phiên bản.");
 		} finally {
 			setHistoryLoading(false);
 		}
@@ -140,7 +143,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		try {
 			setRuntime(await getAiProfileRuntimeStatus());
 		} catch (err) {
-			console.error("Lỗi khi tải trạng thái áp dụng AI Profile:", err);
+			console.error("Lỗi khi tải trạng thái áp dụng cấu hình AI:", err);
 		}
 	}, []);
 
@@ -149,8 +152,8 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		try {
 			await Promise.all([loadActive(), loadHistory(0), loadRuntime(), loadModels({ silent: true })]);
 		} catch (err) {
-			console.error("Lỗi khi tải AI Profile:", err);
-			setLoadError(err?.message || "Không tải được AI Profile.");
+			console.error("Lỗi khi tải cấu hình AI:", err);
+			setLoadError(aiDisplayText(err?.message) || "Không tải được cấu hình AI.");
 		}
 	}, [loadActive, loadHistory, loadRuntime, loadModels]);
 
@@ -162,8 +165,8 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			try {
 				await Promise.all([loadActive(), loadHistory(0), loadRuntime()]);
 			} catch (err) {
-				console.error("Lỗi khi tải AI Profile:", err);
-				if (!cancelled) setLoadError(err?.message || "Không tải được AI Profile.");
+				console.error("Lỗi khi tải cấu hình AI:", err);
+				if (!cancelled) setLoadError(aiDisplayText(err?.message) || "Không tải được cấu hình AI.");
 			} finally {
 				if (!cancelled) setLoading(false);
 			}
@@ -204,7 +207,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			const data = await getAiProfileVersion(versionNo);
 			setDetail({ open: true, loading: false, data, error: null });
 		} catch (err) {
-			setDetail({ open: true, loading: false, data: null, error: err?.message || "Không tải được chi tiết version." });
+			setDetail({ open: true, loading: false, data: null, error: aiDisplayText(err?.message) || "Không tải được chi tiết phiên bản." });
 		}
 	}, []);
 
@@ -238,6 +241,18 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		setSaveDialog(null);
 		setRollbackTarget(null);
 		setDialog(EMPTY_DIALOG);
+	};
+
+	const jumpTo = (modelId) => {
+		setHighlightId(modelId);
+		if (typeof document !== "undefined") {
+			document.getElementById(modelAnchorId(modelId))?.scrollIntoView({ behavior: "smooth", block: "center" });
+		}
+	};
+
+	const reloadModels = async () => {
+		await loadModels({ silent: true });
+		setPollGeneration((generation) => generation + 1);
 	};
 
 	const handleSelectModel = (modelId) => {
@@ -326,7 +341,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	 * G4 P2+P3: model không dùng được → dưới ô chọn Model (rollback: trong dialog), lỗi theo lớp → mở lại bước ghép.
 	 */
 	const handleSubmitError = (err) => {
-		const mapped = mapAiProfileError(err, paramKeys);
+		const mapped = mapAiProfileError(err, paramKeys, { params, edited });
 		if (mapped.kind === "model" || mapped.modelError) {
 			if (rollbackTarget) {
 				setDialog((prev) => ({
@@ -345,6 +360,11 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			closeDialogs();
 			setSwitchState((prev) => ({ ...prev, errors: { classes: mapped.classPolicyErrors, general: mapped.message || null } }));
 			setSwitchOpen(true);
+			return;
+		}
+		if (mapped.kind === "timingBudget") {
+			closeDialogs();
+			setFormAlert(mapped);
 			return;
 		}
 		if (mapped.kind === "conflict") {
@@ -388,7 +408,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 					classPolicies: modelChanged && switchState ? toClassPoliciesPayload(switchState.draft.rows) : null,
 				}),
 			);
-			await finishSuccess(`Đã kích hoạt AI Profile version ${created?.versionNo ?? ""}`.trim());
+			await finishSuccess(`Đã kích hoạt phiên bản ${created?.versionNo ?? ""}`.trim());
 		} catch (err) {
 			handleSubmitError(err);
 		}
@@ -402,7 +422,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 				reason: dialog.reason.trim(),
 				password: dialog.password,
 			});
-			await finishSuccess(`Đã khôi phục v${rollbackTarget.versionNo} thành version ${created?.versionNo ?? ""}`.trim());
+			await finishSuccess(`Đã khôi phục phiên bản ${rollbackTarget.versionNo} thành phiên bản ${created?.versionNo ?? ""}`.trim());
 		} catch (err) {
 			handleSubmitError(err);
 		}
@@ -413,10 +433,10 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		try {
 			const result = await republishAiProfile();
 			if (result?.published === false) toast.warning("Chưa kết nối MQTT, cấu hình chưa được gửi tới thiết bị biên.");
-			else toast.success("Đã gửi lại cấu hình AI Profile cho thiết bị biên.");
+			else toast.success("Đã gửi lại cấu hình AI cho thiết bị biên.");
 			await loadRuntime();
 		} catch (err) {
-			toast.error(err?.message || "Không gửi lại được cấu hình.");
+			toast.error(aiDisplayText(err?.message) || "Không gửi lại được cấu hình.");
 		} finally {
 			setRepublishing(false);
 		}
@@ -427,7 +447,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		document.getElementById(RUNTIME_TABLE_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
 	};
 
-	if (loading) return <LoadingState text="Đang tải AI Profile..." />;
+	if (loading) return <LoadingState text="Đang tải cấu hình AI..." />;
 	if (loadError) return <ErrorState message={loadError} onRetry={() => window.location.reload()} />;
 	if (!active) return null;
 
@@ -445,7 +465,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 			{showParams && (
 			<div className="aip-block">
 				<div className="aip-block__header">
-					<h3 className="aip-block__title">Tham số nhận diện (có version)</h3>
+					<h3 className="aip-block__title">Tham số nhận diện</h3>
 				</div>
 				<AiProfileActiveCard active={active} />
 				{canLoadModels && (
@@ -455,6 +475,9 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 						value={selectedModelId}
 						error={modelError}
 						onChange={handleSelectModel}
+						maxUploadMb={maxUploadMb}
+						onReload={reloadModels}
+						onJump={jumpTo}
 					/>
 				)}
 				<AiProfileParamsForm
@@ -477,11 +500,9 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 				<AiModelPanel
 					models={models}
 					loading={modelsLoading}
-					maxUploadMb={maxUploadMb}
-					onReload={async () => {
-						await loadModels({ silent: true });
-						setPollGeneration((generation) => generation + 1);
-					}}
+					highlightId={highlightId}
+					onReload={reloadModels}
+					onJump={jumpTo}
 				/>
 			)}
 
@@ -535,11 +556,11 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 
 			<AiProfileConfirmDialog
 				isOpen={Boolean(saveDialog)}
-				title="Lưu thành version mới"
+				title="Lưu thành phiên bản mới"
 				intro={
 					modelChanged
-						? "Xác nhận đổi model và các thay đổi dưới đây sẽ được kích hoạt thành version mới và gửi tới thiết bị biên."
-						: "Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành version mới và gửi tới thiết bị biên."
+						? "Xác nhận đổi mô hình và các thay đổi dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
+						: "Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
 				}
 				rows={saveDialog?.rows || []}
 				reason={dialog.reason}
@@ -555,17 +576,13 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 
 			<AiProfileConfirmDialog
 				isOpen={Boolean(rollbackTarget)}
-				title={rollbackTarget ? `Rollback về v${rollbackTarget.versionNo}` : "Rollback"}
-				intro={
-					rollbackTarget
-						? `Tham số của v${rollbackTarget.versionNo} sẽ được khôi phục thành một version mới (version hiện tại v${active.versionNo} không bị xoá).`
-						: null
-				}
+				title={rollbackTarget ? `Khôi phục phiên bản ${rollbackTarget.versionNo}` : "Khôi phục phiên bản này"}
+				intro="Hệ thống sẽ tạo một phiên bản mới từ cấu hình này."
 				reason={dialog.reason}
 				password={dialog.password}
 				errors={dialog.errors}
 				submitting={dialog.submitting}
-				submitLabel="Rollback"
+				submitLabel="Khôi phục phiên bản này"
 				onChangeReason={(value) => setDialog((prev) => ({ ...prev, reason: value, errors: { ...prev.errors, reason: null } }))}
 				onChangePassword={(value) => setDialog((prev) => ({ ...prev, password: value, errors: { ...prev.errors, password: null } }))}
 				onSubmit={handleSubmitRollback}

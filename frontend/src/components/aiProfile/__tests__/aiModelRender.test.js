@@ -81,6 +81,13 @@ const MODELS = [
 
 const noop = () => {};
 
+it("tooltip chạy thử phân biệt ảnh mẫu và video thực tế", () => {
+	const out = html(panel.AiModelList, { models: [model()] });
+	const badge = out.match(/<span[^>]*data-status="VALIDATED"[^>]*>/)[0];
+	assert.match(badge, /title="Mô hình đã chạy thử thành công trên ảnh mẫu\. Độ chính xác trên video thực tế chưa được đánh giá\."/);
+	assert.doesNotMatch(badge, /đạt chuẩn|đã kiểm chứng/);
+});
+
 describe("Khối Model: danh sách", () => {
 	it("hiện đủ 8 trạng thái với badge, tên, định dạng, số lớp, imgsz, thời gian 1 khung, số version", () => {
 		const out = html(panel.AiModelList, { models: MODELS, onRevalidate: noop, onDelete: noop, onJump: noop });
@@ -90,7 +97,8 @@ describe("Khối Model: danh sách", () => {
 		assert.match(out, />Dựng sẵn</);
 		assert.match(out, />Đang chuyển sang \.onnx</);
 		assert.match(out, />Đang kiểm tra</);
-		assert.match(out, />Đạt</);
+		assert.match(out, />Chờ kiểm tra</);
+		assert.match(out, />Chạy thử thành công</);
 		assert.match(out, />Bị từ chối</);
 		assert.match(out, /\.onnx/);
 		assert.match(out, /640 px/);
@@ -117,7 +125,7 @@ describe("Khối Model: danh sách", () => {
 		assert.match(out, /Bản \.onnx: campus-onnx/);
 		assert.match(out, /Chuyển từ campus-pt/);
 		assert.match(out, /data-tone="warning"[^>]*>|data-tone="warning"/);
-		assert.match(out, /Edge edge-01 không phản hồi sau 300 s/);
+		assert.match(out, /Thiết bị biên edge-01 không phản hồi sau 300 s/);
 		assert.match(out, /aim-check--warning/);
 	});
 
@@ -133,17 +141,18 @@ describe("Khối Model: danh sách", () => {
 		assert.match(rejected, />Xoá</);
 	});
 
-	it("khối Model có nút Tải model lên và ghi chú tự làm mới khi còn model đang chờ edge", () => {
+	it("khối Model chỉ giữ nút Làm mới và ghi chú tự làm mới khi còn model đang chờ edge", () => {
 		const out = html(panel.default, { models: MODELS, maxUploadMb: 200, onReload: noop });
-		assert.match(out, /Tải model lên/);
-		assert.match(out, /2 model đang chờ thiết bị biên xử lý; danh sách tự làm mới trong thời gian theo dõi/);
+		assert.doesNotMatch(out, /Tải mô hình lên/);
+		assert.match(out, /Làm mới/);
+		assert.match(out, /2 mô hình đang chờ thiết bị biên xử lý; danh sách tự làm mới trong thời gian theo dõi/);
 		const idle = html(panel.default, { models: [MODELS[0]], onReload: noop });
 		assert.doesNotMatch(idle, /tự làm mới/);
 	});
 });
 
 describe("Khối Model: tải lên", () => {
-	const ONNX_HINT = "Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). File .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.";
+	const ONNX_HINT = "Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). Tệp .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.";
 
 	it("dòng khuyến nghị .onnx luôn hiện (chưa chọn file, chọn .onnx, chọn .pt, có lỗi)", () => {
 		const cases = [
@@ -168,31 +177,49 @@ describe("Khối Model: tải lên", () => {
 		assert.match(unknown, /accept="\.onnx,\.pt"/);
 	});
 
-	it("AI_MODEL_DUPLICATE: 'Model đã tồn tại' + liên kết tới model cũ; lỗi theo ô name", () => {
+	it("AI_MODEL_DUPLICATE: 'Mô hình đã tồn tại' + liên kết tới model cũ; lỗi theo ô name", () => {
 		const out = html(panel.AiModelUploadDialog, {
 			isOpen: true,
-			errors: { general: "Model đã tồn tại", name: "Tên model tối đa 100 ký tự" },
+			errors: { general: "Mô hình đã tồn tại", name: "Tên model tối đa 100 ký tự" },
 			duplicate: { id: "m-onnx", name: "campus-onnx" },
 			onClose: noop,
 		});
-		assert.match(out, /Model đã tồn tại/);
-		assert.match(out, /Xem model cũ: campus-onnx/);
+		assert.match(out, /Mô hình đã tồn tại/);
+		assert.match(out, /Xem mô hình cũ: campus-onnx/);
 		assert.match(out, /Tên model tối đa 100 ký tự/);
 	});
 
 	it("xoá có hộp thoại xác nhận; lỗi AI_MODEL_IN_USE hiện trong hộp thoại", () => {
 		const out = html(panel.AiModelDeleteDialog, {
 			model: MODELS[5],
-			error: "Model đang được 1 version AI Profile dùng, không xoá được",
+			error: "Mô hình đang được 1 phiên bản cấu hình AI dùng, không xoá được",
 			onConfirm: noop,
 			onClose: noop,
 		});
-		assert.match(out, /Xoá model <strong>campus-onnx<\/strong>/);
-		assert.match(out, /Model đang được 1 version AI Profile dùng, không xoá được/);
+		assert.match(out, /Xoá mô hình <strong>campus-onnx<\/strong>/);
+		assert.match(out, /Mô hình đang được 1 phiên bản cấu hình AI dùng, không xoá được/);
 	});
 });
 
 describe("Đổi model khi lưu version", () => {
+	it("nút tải lên nằm sau dropdown trong form của ADMIN", () => {
+		const out = html(panel.AiModelSelect, { models: MODELS, onReload: noop });
+		assert.match(out, /<\/select>.*<button[^>]*>.*Tải mô hình lên/s);
+		const section = readFileSync(path.join(ROOT, "src/components/aiProfile/AiProfileSection.jsx"), "utf8");
+		assert.match(section, /canLoadModels = canManage && modelsTab/);
+		assert.match(section, /canLoadModels && \(\s*<AiModelSelect[^>]*onReload=\{reloadModels\}/);
+		const css = readFileSync(path.join(ROOT, "src/styles/AiProfile.css"), "utf8");
+		assert.match(css, /\.aim-select\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
+	});
+
+	it("model ACTIVE không hợp lệ chỉ để hiển thị", () => {
+		const activeModel = model({ status: "REJECTED" });
+		for (const models of [[activeModel], []]) {
+			const out = html(panel.AiModelSelect, { models, activeModel, value: activeModel.id });
+			assert.match(out, /<option[^>]*value="m-0"[^>]*disabled/);
+		}
+	});
+
 	it("ô chọn Model chỉ có model VALIDATED / BUILT_IN, mặc định model đang chạy", () => {
 		const out = html(panel.AiModelSelect, { models: MODELS, activeModel: { id: "m-built", name: "yolo26n" }, value: "m-built", onChange: noop });
 		const options = [...out.matchAll(/<option[^>]*value="([^"]+)"/g)].map((m) => m[1]);
@@ -220,11 +247,12 @@ describe("Đổi model khi lưu version", () => {
 		blockMessage: null,
 	};
 
-	it("nhóm A chỉ hiển thị; nhóm B có 'Giữ giá trị cũ' (mặc định tích); imgsz theo model mới, có ghi chú khi khác", () => {
+	it("nhóm A chỉ hiển thị; nhóm B có 'Giữ giá trị cũ' (mặc định tích); imgsz theo mô hình mới, có ghi chú khi khác", () => {
 		const out = html(switchDialog.default, {
 			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
 			keepB: { detection_confidence: true }, draft: DRAFT, onClose: noop,
 		});
+		assert.match(out, /Mô hình đang dùng <strong>yolo26n<\/strong>, mô hình mới <strong>campus-onnx<\/strong>/);
 		const groupA = out.split('data-testid="aim-switch-group-a"')[1].split("</section>")[0];
 		assert.match(groupA, /Ngưỡng trùng khớp danh tính/);
 		assert.match(groupA, /1\.5 giây/);
@@ -233,8 +261,8 @@ describe("Đổi model khi lưu version", () => {
 		assert.match(groupB, /Giữ giá trị cũ \(0\.4\)/);
 		assert.match(groupB, /type="checkbox"[^>]*checked=""/);
 		assert.doesNotMatch(groupB, /name="switch-detection_confidence"/);
-		assert.match(groupB, /960 px · chỉ đọc, theo model mới/);
-		assert.match(groupB, /Model mới dùng imgsz 960 px \(model đang chạy 640 px\)/);
+		assert.match(groupB, /960 px · chỉ đọc, theo mô hình mới/);
+		assert.match(groupB, /Mô hình mới dùng ảnh đầu vào 960 px \(mô hình đang chạy 640 px\)/);
 		const unticked = html(switchDialog.default, {
 			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
 			keepB: { detection_confidence: false }, draft: DRAFT, onClose: noop,
@@ -251,24 +279,24 @@ describe("Đổi model khi lưu version", () => {
 		assert.doesNotMatch(out, /name="class-person"/);
 		const backpack = out.match(/<select[^>]*name="class-backpack"[\s\S]*?<\/select>/)[0];
 		assert.match(backpack, /<option value="IGNORE" selected="">Bỏ qua<\/option>/);
-		assert.match(backpack, /Chỉ ghi log/);
+		assert.match(backpack, /Chỉ ghi nhật ký/);
 		assert.match(backpack, /Cảnh báo/);
 		const knife = out.match(/<select[^>]*name="class-knife"[\s\S]*?<\/select>/)[0];
 		assert.match(knife, /<option value="ALERT" selected="">/);
 		assert.match(out, /Lớp mới/);
-		assert.match(out, /Lớp không còn trong model mới \(bỏ chính sách\): car/);
+		assert.match(out, /Lớp không còn trong mô hình mới \(bỏ chính sách\): car/);
 		assert.doesNotMatch(out, /data-testid="aim-switch-blocked"/);
 	});
 
-	it("model mới không có person → báo rõ và khoá nút Tiếp tục", () => {
+	it("mô hình mới không có person → báo rõ và khoá nút Tiếp tục", () => {
 		const out = html(switchDialog.default, {
 			isOpen: true, activeModel: ACTIVE_MODEL, newModel: { ...NEW_MODEL, classNames: ["car"] }, params: PARAMS, edited: EDITED,
 			keepB: {},
-			draft: { rows: [{ className: "car", action: "IGNORE", previousAction: null, locked: false, isNew: true }], removed: [], blocked: true, blockMessage: 'Model mới không có lớp "person" nên không dùng để xét quyền ra vào được. Vui lòng chọn model khác.' },
+			draft: { rows: [{ className: "car", action: "IGNORE", previousAction: null, locked: false, isNew: true }], removed: [], blocked: true, blockMessage: 'Mô hình mới không có lớp "person" nên không dùng để xét quyền ra vào được. Vui lòng chọn model khác.' },
 			onClose: noop,
 		});
 		assert.match(out, /data-testid="aim-switch-blocked"/);
-		assert.match(out, /Model mới không có lớp &quot;person&quot;/);
+		assert.match(out, /Mô hình mới không có lớp &quot;person&quot;/);
 		assert.match(out, /<button[^>]*disabled=""[^>]*>[\s\S]*?Tiếp tục/);
 	});
 
@@ -282,8 +310,39 @@ describe("Đổi model khi lưu version", () => {
 	});
 });
 
+it("giữ nguyên tên mô hình và văn bản người dùng trong danh sách, hộp đổi và lịch sử", () => {
+	const name = "Version Model Rollback ACTIVE";
+	const oldModel = model({ id: "old", name });
+	const newModel = model({ id: "new", name: "Mô hình thử nghiệm" });
+	const list = html(panel.AiModelList, { models: [{ ...oldModel, note: "Ghi chú Rollback ACTIVE" }] });
+	assert.match(list, /<strong>Version Model Rollback ACTIVE<\/strong>/);
+	assert.match(list, />Ghi chú Rollback ACTIVE</);
+	const dialog = html(switchDialog.default, {
+		isOpen: true, activeModel: oldModel, newModel, params: [], edited: {}, keepB: {},
+		draft: { rows: [], removed: [] }, onClose: noop,
+	});
+	assert.match(dialog, /Mô hình đang dùng <strong>Version Model Rollback ACTIVE<\/strong>/);
+	const historyPage = html(history.AiProfileHistoryPanel, {
+		page: { content: [{ versionNo: 1, status: "ACTIVE", modelName: name, changeReason: "Lý do Rollback ACTIVE" }], totalPages: 1 },
+		role: "ADMIN", onDetail: noop, onRollback: noop,
+	});
+	assert.match(historyPage, />Version Model Rollback ACTIVE</);
+	assert.match(historyPage, />Lý do Rollback ACTIVE</);
+});
+
+it("Việt hóa lỗi hệ thống nhưng giữ tên mô hình xuất hiện trong lỗi", () => {
+	const out = html(panel.AiModelList, { models: [model({
+		status: "REJECTED",
+		rejectReason: "Bản .onnx sau chuyển đổi trùng model Version Model Rollback ACTIVE (00000000-0000-0000-0000-000000000001)",
+		lastCheckStatus: "FAILED",
+		lastCheckMessage: "Edge edge-01 báo lỗi khi kiểm tra model",
+	})] });
+	assert.match(out, /Bản \.onnx sau chuyển đổi trùng mô hình Version Model Rollback ACTIVE/);
+	assert.match(out, /Thiết bị biên edge-01 báo lỗi khi kiểm tra mô hình/);
+});
+
 describe("Chỗ khác", () => {
-	it("bảng trạng thái áp dụng có cột model đang chạy (tên + 8 ký tự sha256)", () => {
+	it("model đang chạy chỉ hiện tên, tooltip giữ trọn SHA", () => {
 		const out = html(runtimePanel.AiProfileRuntimePanel, {
 			runtime: {
 				activeVersionNo: 8,
@@ -292,10 +351,16 @@ describe("Chỗ khác", () => {
 			canManage: true,
 			onRepublish: noop,
 		});
-		assert.match(out, /Model đang chạy/);
-		assert.match(out, /campus-onnx \(aaaaaaaa\)/);
-		// Chỉ hiện 8 ký tự; sha256 đầy đủ nằm ở title (hover)
-		assert.doesNotMatch(out, />[^<]*aaaaaaaabb[^<]*</);
+		assert.match(out, /Mô hình camera đang dùng/);
+		assert.match(out, /title="aaaaaaaabbbbbbbb">campus-onnx<\/span>/);
+	});
+
+	it("căn giữa tiêu đề và giá trị version đang chạy", () => {
+		const out = html(runtimePanel.AiProfileRuntimePanel, {
+			runtime: { cameras: [{ cameraId: "c1", runningProfileVersion: 8 }] },
+		});
+		assert.match(out, /<th [^>]*text-align:center[^>]*>Phiên bản camera đang dùng<\/th>/);
+		assert.match(out, /<td [^>]*text-align:center[^>]*>v8<\/td>/);
 	});
 
 	it("so SHA với version ACTIVE không phân biệt chữ hoa thường", () => {
@@ -312,13 +377,25 @@ describe("Chỗ khác", () => {
 		});
 		const rows = out.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g);
 		const cameraRow = (code) => rows.find((row) => row.includes(code));
-		assert.doesNotMatch(cameraRow("CAM-SAME"), /Khác model ACTIVE/);
-		assert.match(cameraRow("CAM-DIFFERENT"), /Khác model ACTIVE/);
-		assert.doesNotMatch(cameraRow("CAM-UNKNOWN"), /Khác model ACTIVE/);
+		assert.doesNotMatch(cameraRow("CAM-SAME"), /Khác phiên bản đã kích hoạt/);
+		assert.match(cameraRow("CAM-DIFFERENT"), /Khác phiên bản đã kích hoạt/);
+		assert.doesNotMatch(cameraRow("CAM-UNKNOWN"), /Khác phiên bản đã kích hoạt/);
+	});
+
+	it("năm cấu hình AI có nhóm riêng, không rơi vào Khác", () => {
+		const page = readFileSync(path.join(ROOT, "src/pages/system/SystemConfigPage.jsx"), "utf8");
+		const ai = page.split("AI_CONFIG: [")[1].split("INCIDENT: [")[0];
+		const keys = (title) => [...ai.split('title: "' + title + '"')[1].split("]")[0].matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
+		assert.deepEqual(keys("Trạng thái camera"), ["CAMERA_OFFLINE_CONFIRM_SECONDS"]);
+		assert.deepEqual(keys("Mô hình AI và áp dụng cấu hình"), [
+			"AI_PROFILE_APPLY_TIMEOUT_SECONDS", "AI_MODEL_MAX_UPLOAD_MB",
+			"AI_MODEL_CONVERT_TIMEOUT_SECONDS", "AI_MODEL_SWAP_MAX_WAIT_SECONDS",
+		]);
 	});
 
 	it("AI Profile chỉ được gắn trong tab AI Models & Versions", () => {
 		const page = readFileSync(path.join(ROOT, "src/pages/system/SystemConfigPage.jsx"), "utf8");
+		assert.match(page, />Mô hình AI và phiên bản</);
 		assert.equal((page.match(/<AiProfileSection\b/g) || []).length, 1);
 		assert.match(page, /\{aiModelsOpen && \(\s*<AiProfileSection\b/);
 		assert.doesNotMatch(page, /AI_PROFILE_FILTERS|aiProfileParts/);
@@ -331,7 +408,7 @@ describe("Chỗ khác", () => {
 			onDetail: noop,
 			onRollback: noop,
 		});
-		assert.match(out, />Model</);
+		assert.match(out, />Mô hình</);
 		assert.match(out, /campus-onnx/);
 		assert.match(out, /yolo26n/);
 	});
