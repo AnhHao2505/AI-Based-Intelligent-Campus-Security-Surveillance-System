@@ -77,7 +77,9 @@ public class GuestPhotoService {
      * có hiệu lực ngay), kẹp theo min_value / max_value ở DB. Dùng cho tạo lượt, gắn / thay ảnh và /eligibility.
      */
     public int getPhotoMaxKb() {
-        return guestPhotoMaxKb;
+        return (guestPhotoMaxKb >= 100 && guestPhotoMaxKb <= 10240)
+                ? guestPhotoMaxKb
+                : TechnicalDefaults.GUEST_PHOTO_MAX_KB;
     }
 
     public String currentConsentVersion() {

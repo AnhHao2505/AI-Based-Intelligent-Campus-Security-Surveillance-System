@@ -75,9 +75,11 @@ public class FaceDataService {
     @Value("${icss.technical.user-face-image-max-kb:550}")
     private int userFaceImageMaxKb = TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
 
-    /** V191: dung lượng tối đa ảnh khuôn mặt tài khoản (KB). */
+    /** V191: dung lượng tối đa ảnh khuôn mặt tài khoản (KB), ngoài [100, 1024] dùng mặc định. */
     public int getFaceImageMaxKb() {
-        return userFaceImageMaxKb;
+        return (userFaceImageMaxKb >= 100 && userFaceImageMaxKb <= 1024)
+                ? userFaceImageMaxKb
+                : TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
     }
 
     /** Câu báo ảnh quá dung lượng, dùng chung cho đăng ký đơn lẻ và nạp theo lô (nội suy giá trị cấu hình). */

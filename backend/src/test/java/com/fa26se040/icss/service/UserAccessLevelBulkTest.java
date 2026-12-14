@@ -360,7 +360,7 @@ class UserAccessLevelBulkTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("GET /api/users/search?accessLevel= chỉ trả người đúng cấp hiện tại")
     void search_filtersByAccessLevel() throws Exception {
-        MvcResult r = mockMvc.perform(get("/api/users/search").param("q", "AL28").param("accessLevel", "1").param("size", "20")
+        MvcResult r = mockMvc.perform(get("/api/users/search").param("q", suffix).param("accessLevel", "1").param("size", "20")
                 .header("Authorization", "Bearer " + jwtTokenProvider.generateToken(fm))).andReturn();
         assertEquals(200, r.getResponse().getStatus());
         List<String> ids = new ArrayList<>();
