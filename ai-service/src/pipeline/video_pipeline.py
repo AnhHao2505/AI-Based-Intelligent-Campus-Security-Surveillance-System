@@ -494,38 +494,30 @@ class VideoPipeline:
         except Exception as e:
             logger.warning(f"[VideoPipeline] Lỗi khi ghi nhận ROI access cho {user_code}: {e}")
 
-    def _resolve_access_for_person(self, track_id: int, face_info, user_code: str, roi_label: str) -> bool:
-        if not self.face_matcher:
-            face_info.is_authorized = True
-            face_info.access_checked = True
-            return False
+    def _apply_roi_access_result(self, face, result):
+        self._apply_access_decision(
+            face, result[0], result[1], result[2],
+            result[3] if len(result) >= 4 else None,
+            result[4] if len(result) >= 5 else None,
+            expires_at=getattr(result, "expires_at", None),
+            starts_at=getattr(result, "starts_at", None),
+            verification_status=getattr(result, "verification_status", None),
+        )
+        return face
 
-        cached = self.face_matcher.get_cached_access(self.camera_code, user_code)
-        if cached is not None:
-            is_allowed = cached[0]
-            access_reason = cached[1]
-            area_name = cached[2]
-            access_source = cached[3] if len(cached) >= 4 else None
-            deny_reason = cached[4] if len(cached) >= 5 else None
-            expires_at = getattr(cached, "expires_at", None) if hasattr(cached, "expires_at") else (cached[5] if len(cached) >= 6 else None)
-            starts_at = getattr(cached, "starts_at", None) if hasattr(cached, "starts_at") else (cached[6] if len(cached) >= 7 else None)
-            ver_status = getattr(cached, "verification_status", None) if hasattr(cached, "verification_status") else None
-            self._apply_access_decision(face_info, is_allowed, access_reason, area_name, access_source, deny_reason, track_id=track_id, expires_at=expires_at, starts_at=starts_at, verification_status=ver_status)
-            return False
+    def _roi_access_fallback(self, camera_code, face, now):
+        result = self.face_matcher.access_unavailable(camera_code, face.matched_code, now, "Quá thời gian chờ")
+        return self._apply_roi_access_result(face, result)
 
-        cache_key = f"{self.camera_code}:{user_code}"
-        should_submit = False
-        with self._pending_checks_lock:
-            if cache_key not in self._pending_access_checks:
-                self._pending_access_checks.add(cache_key)
-                should_submit = True
-        submitted = False
-        if should_submit:
-            if self.access_executor and not getattr(self.access_executor, "_shutdown", False):
-                self.access_executor.submit(self._async_resolve_camera_access, track_id, user_code, roi_label)
-                submitted = True
-        face_info.access_checked = False
-        return submitted
+    def _check_roi_pass_access(self, pass_id, face, roi_label):
+        try:
+            result = self.face_matcher.check_camera_access(
+                self.camera_code, face.matched_code, roi_label=roi_label,
+                event_direction="ENTRY", duration_seconds=0.0, skip_cache=True,
+            )
+            self.analysis_engine.queue_roi_access_result(pass_id, self._apply_roi_access_result(face, result))
+        except Exception:
+            logger.exception("Không nhận được kết quả check-entry cho lượt ROI %s", pass_id)
 
     def set_roi_polygon(self, polygon: List[Point]):
         """Cập nhật tọa độ vùng cấm ROI (đơn lẻ, tương thích ngược)"""
@@ -697,7 +689,8 @@ class VideoPipeline:
             roi_polygons=self.roi_polygons if self.roi_polygons else None,
             frame_size=(w, h),
             camera_code=self.camera_code,
-            current_time=current_time
+            current_time=current_time,
+            track_roi_passes=False,
         )
 
         has_roi = bool(self.roi_polygons or self.roi_polygon)
@@ -1421,7 +1414,7 @@ class VideoPipeline:
         self._clear_suspicious_evidence()
 
     def _draw_fast_pass_markers(self, vis_frame: np.ndarray, current_time: Optional[float]) -> np.ndarray:
-        """G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" (engine giữ trong UNKNOWN_MARKER_SECONDS)."""
+        """Vẽ dấu mất dấu còn hiệu lực, trừ các dấu đang chồng người."""
         markers_fn = getattr(self.analysis_engine, "active_fast_pass_markers", None)
         if not callable(markers_fn):
             return vis_frame
@@ -1504,7 +1497,10 @@ class VideoPipeline:
 
     def _snapshot_for_alert(self, alert: SecurityAlertEvent, default_frame: np.ndarray) -> np.ndarray:
         override = self._alert_snapshot_overrides.pop(alert.event_id, None)
-        return override if override is not None else default_frame
+        if override is not None:
+            return override
+        evidence = getattr(alert, "evidence_frame", None)
+        return evidence if evidence is not None else default_frame
 
     def _render_overlay(
         self,
@@ -1545,6 +1541,9 @@ class VideoPipeline:
         self._is_daytime_sleeping = True
         self.analysis_engine.active_tracks.clear()
         self.analysis_engine.pending_faces.clear()
+        reset_passes = getattr(self.analysis_engine, "reset_roi_passes", None)
+        if callable(reset_passes):
+            reset_passes()
         self._tracks.clear()
         self._reset_suspicious_episode()
         self.tailgating_detector.reset()
@@ -1597,9 +1596,25 @@ class VideoPipeline:
 
         # 1. Chuyển động (MOG2) + cổng motion-gating
         motion_res, has_any_motion, is_safe_authorized_state = self._run_motion_detection(frame, current_time)
+        captured_at = None
+        if frame_captured_at is not None:
+            from ..utils.clock_sync import to_synced_epoch
+            captured_at = format_utc_iso_ms(to_synced_epoch(frame_captured_at))
         gated = self._motion_gate(frame, current_time, need_annotated, motion_res, has_any_motion, early_alerts)
         if gated is not None:
-            return gated
+            advance = getattr(self.analysis_engine, "advance_roi_access", None)
+            if not callable(advance) or not self.analysis_engine.roi_passes:
+                return gated
+            area_name = self.face_matcher.get_camera_area_name(self.camera_code) if self.face_matcher else None
+            alerts = advance(self.camera_code, area_name, current_time,
+                             self._roi_access_fallback if self.face_matcher else None)
+            alerts = self._gate_alerts(alerts, current_time)
+            if not alerts:
+                return gated
+            annotated_frame, people, earlier = gated
+            self._update_incident_recording(alerts, False, current_time)
+            self._dispatch_alerts(alerts, annotated_frame, frame)
+            return annotated_frame, people, earlier + alerts
 
         # 2. Người (YOLO + ByteTrack), vùng ROI, chuyển động lạ
         detected_tracks, human_ms, perf_by_tid = self._detect_people(frame, current_time)
@@ -1645,9 +1660,16 @@ class VideoPipeline:
             roi_polygons=self.roi_polygons,
             frame_size=(w, h),
             is_public_area=self._is_area_public(),
-            area_name=cam_area_name
+            area_name=cam_area_name,
+            evidence_frame=frame,
+            captured_at=captured_at,
+            access_fallback=self._roi_access_fallback if self.face_matcher else None,
         )
         self._sync_liveness_to_tracks()
+        for person in active_persons:
+            face = person.face_info
+            if face and face.matched_code and face.access_checked and not person.is_inherited_identity:
+                self._record_access_checked(person.track_id, face.matched_code, current_time)
         # 4c. Nghi ngờ người nấp sau người có quyền: tách khỏi alerts vì không phải sự cố (không ghi hình sự cố)
         suspicion_alerts = self._detect_tailgating(frame, detected_tracks, w, h, current_time)
 
@@ -1660,12 +1682,10 @@ class VideoPipeline:
         alerts = self._gate_alerts(alerts, current_time)
         suspicion_alerts = self._gate_alerts(suspicion_alerts, current_time)
 
-        if (alerts or suspicion_alerts) and frame_captured_at is not None:
-            from ..utils.clock_sync import to_synced_epoch
-            captured_iso = format_utc_iso_ms(to_synced_epoch(frame_captured_at))
+        if captured_at is not None:
             for alert in alerts + suspicion_alerts:
                 if getattr(alert, "frame_captured_at", None) is None:
-                    alert.frame_captured_at = captured_iso
+                    alert.frame_captured_at = captured_at
 
         if roi_events and self.face_matcher:
             self._dispatch_roi_events(roi_events, submitted_access_checks_this_frame)
@@ -1777,8 +1797,10 @@ class VideoPipeline:
         #     Bỏ qua 100% suy luận Deep Learning nặng (YOLO26, SCRFD, ArcFace) để giải phóng CPU/GPU.
         #     Tuy nhiên, cứ mỗi heartbeat_interval_seconds (mặc định 4s), chạy 1 frame YOLO thăm dò
         #     để phát hiện đối tượng ngồi yên trong ROI (tránh lọt lưới do MOG2 hấp thụ vào background).
+        needs_observation = getattr(self.analysis_engine, "requires_roi_observation", None)
         if (
             self.enable_motion_gating
+            and not (callable(needs_observation) and needs_observation(current_time) is True)
             and self.state_machine.state == ZoneState.IDLE
             and not has_any_motion
             and not motion_res.is_lighting_spike
@@ -2092,16 +2114,6 @@ class VideoPipeline:
                 track_stats["matched_code"] = existing.face_info.matched_code
                 track_stats["latency_logged"] = True
 
-            # Nếu người này trước đó ở ngoài ROI, nay bước chân vào ROI:
-            if in_roi and not getattr(existing.face_info, "access_checked", False):
-                if self._resolve_access_for_person(
-                    track_id,
-                    existing.face_info,
-                    existing.face_info.matched_code,
-                    roi_label or "Vùng giám sát"
-                ):
-                    submitted_access_checks_this_frame.add(existing.face_info.matched_code)
-
             # Điểm 8: Kiểm tra điều kiện Re-verification / Face Quality Upgrade
             if is_parent_inherited or self._is_reverify_due(existing, current_time):
                 is_reverifying = True
@@ -2403,7 +2415,6 @@ class VideoPipeline:
                 f"[Khớp: {score:.1%}, Vai trò: {role}, Hoạt động: {is_active}]"
             )
             # Điểm 8: Nếu đang re-verify cho 1 track đã có danh tính:
-            identity_switched = False
             if is_reverifying and existing and existing.face_info and existing.face_info.matched_code:
                 prev_code = existing.face_info.matched_code
                 prev_score = getattr(existing.face_info, "score", 0.0) or 0.0
@@ -2468,33 +2479,6 @@ class VideoPipeline:
                     # cooldown 30s còn lại của A.
                     self.analysis_engine.track_last_unauthorized_alert_time.pop(track_id, None)
 
-                    # POINT-08c: Đổi danh tính A -> B: Ghi ENTRY(B) nếu đang trong ROI (Backend không ghi nhận EXIT)
-                    need_entry = in_roi
-
-                    if need_entry and self.face_matcher:
-                        if self.access_executor and not getattr(self.access_executor, "_shutdown", False):
-                            self.access_executor.submit(
-                                self._handle_identity_switch,
-                                track_id,
-                                prev_code,
-                                code,
-                                roi_label or "Vùng giám sát",
-                                need_entry
-                            )
-                        else:
-                            self._handle_identity_switch(
-                                track_id,
-                                prev_code,
-                                code,
-                                roi_label or "Vùng giám sát",
-                                need_entry
-                            )
-                        # Đang trong ROI: ENTRY(B) do chính _handle_identity_switch gửi -> đánh dấu đã ghi
-                        # để engine không gửi thêm một ENTRY(B) thứ hai.
-                        # Ngoài ROI: chưa ghi ENTRY(B), engine tự ghi khi B bước vào ROI.
-                        existing.roi_entry_logged = True
-                        identity_switched = True
-
             face_result.matched_code = code
             face_result.matched_name = name
             face_result.is_active = is_active
@@ -2505,16 +2489,11 @@ class VideoPipeline:
             if existing:
                 existing.last_face_match_time = current_time
 
-            # CHỈ kiểm tra thẩm quyền và ghi nhận truy cập khi đã thực sự bước chân vào vùng ROI!
             if in_roi:
-                if not identity_switched:
-                    if self._resolve_access_for_person(
-                        track_id,
-                        face_result,
-                        code,
-                        roi_label or "Vùng giám sát"
-                    ):
-                        submitted_access_checks_this_frame.add(code)
+                # A fresh cached decision can render immediately. The engine queues the ENTRY with its pass id.
+                cached = self.face_matcher.get_cached_access(self.camera_code, code) if self.face_matcher else None
+                if cached is not None:
+                    self._apply_roi_access_result(face_result, cached)
             else:
                 # Người dùng đang ở ngoài vùng ROI:
                 cached_decision = self.face_matcher.get_cached_access(self.camera_code, code) if self.face_matcher else None
@@ -2522,18 +2501,24 @@ class VideoPipeline:
                     # Giữ nguyên thẩm quyền đã được thẩm định khi vào ROI (Sticky State)
                     face_result.is_authorized = existing.face_info.is_authorized
                     face_result.access_reason = existing.face_info.access_reason
+                    face_result.access_source = existing.face_info.access_source
+                    face_result.access_deny_reason = existing.face_info.access_deny_reason
+                    face_result.access_verification_status = existing.face_info.access_verification_status
                     face_result.access_checked = True
                 elif cached_decision is not None:
-                    face_result.is_authorized = cached_decision[0]
-                    face_result.access_reason = cached_decision[1]
-                    face_result.access_checked = True
+                    self._apply_roi_access_result(face_result, cached_decision)
                     self._record_access_checked(track_id, code, current_time=current_time)
                 else:
                     face_result.is_authorized = False
                     face_result.access_reason = "Đang ở ngoài vùng ROI"
                     face_result.access_checked = False
                     # Pre-warm: Tải trước quyền truy cập từ Backend ngay khi nhận diện ngoài hành lang
-                    if self.face_matcher:
+                    if self.face_matcher and not (
+                        existing and existing.has_entered_roi
+                        or self.analysis_engine.crosses_roi_between_detections(
+                            track_id, job.bbox, self._roi_pixel_polygons(frame.shape[1], frame.shape[0])
+                        )
+                    ):
                         cache_key = f"{self.camera_code}:{code}"
                         should_submit = False
                         with self._pending_checks_lock:
@@ -2678,7 +2663,12 @@ class VideoPipeline:
         # Lưu ý: Chức năng ghi log khi out ROI đã bị xoá, bỏ qua toàn bộ sự kiện EXIT
         if roi_events and self.face_matcher:
             log_executor = getattr(self, "access_log_executor", None) or self.access_executor
+            access_executor = self.access_executor or log_executor
             for ev in roi_events:
+                if ev.get("pass_id"):
+                    if access_executor and not getattr(access_executor, "_shutdown", False):
+                        access_executor.submit(self._check_roi_pass_access, ev["pass_id"], ev["access_face"], ev["roi_label"])
+                    continue
                 if ev.get("direction") == "EXIT":
                     continue
                 if (

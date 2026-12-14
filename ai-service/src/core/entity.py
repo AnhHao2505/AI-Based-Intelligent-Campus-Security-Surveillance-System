@@ -166,12 +166,10 @@ class TrackedPerson:
     # G1 (TH8): cạnh ROI lúc bước vào (chỉ số polygon, chỉ số cạnh); None = không xác định (track sinh ra trong ROI,
     # hoặc frame trước không có track này). Ra ở cạnh khác -> đi xuyên qua, không áp ROI_MIN_DWELL_SECONDS.
     roi_entry_edge: Optional[Tuple[int, int]] = None
-    # Thời điểm vừa bước ra khỏi ROI (đếm số người cùng lúc trong vùng khi cảnh báo "đi qua nhanh")
+    # Thời điểm vừa bước ra khỏi ROI (đếm số người cùng lúc trong vùng khi xét lượt qua ROI)
     roi_exit_time: Optional[float] = None
-    # G1-a: bbox cuối cùng của track khi còn trong ROI (vị trí dấu đỏ "Đi qua nhanh" trên AI View)
+    # G1-a: bbox cuối cùng của track khi còn trong ROI (vị trí dấu đỏ mất dấu trên AI View)
     last_roi_bbox: Optional[BoundingBox] = None
-    # G1: người ĐÃ nhận ra mặt cắt ngang ROI giữa 2 frame -> đã gửi check-entry lúc này, đang chờ kết quả
-    crossing_check_since: Optional[float] = None
     
     # Thông tin khuôn mặt
     face_detected: bool = False
@@ -198,6 +196,8 @@ class TrackedPerson:
     alert_animal_sent: bool = False
     alert_disguised_sent: bool = False
     is_inherited_identity: bool = False
+    # Reference to the face inherited from a parent with a checked ALLOW at the merge.
+    inherited_authorized_face: Optional[FaceDetectionResult] = field(default=None, repr=False, compare=False)
     # Thời điểm đã chốt cảnh báo KHÔNG danh tính (UNKNOWN_PERSON / PERSON_INTRUSION người lạ) cho người này.
     # Trong unknown_alert_cooldown kể từ mốc này, danh tính nhận ra muộn không sinh thêm cảnh báo thứ hai.
     unknown_verdict_time: Optional[float] = None
@@ -290,6 +290,9 @@ class SecurityAlertEvent:
     after_hours: Optional[bool] = None
     # Ảnh cắt chờ upload; không gửi qua MQTT
     crop_frame: Optional[Any] = field(default=None, repr=False, compare=False)
+
+    # Khung bằng chứng của lượt ROI, chỉ dùng nội bộ để lưu ảnh sự cố.
+    evidence_frame: Optional[Any] = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         data = {

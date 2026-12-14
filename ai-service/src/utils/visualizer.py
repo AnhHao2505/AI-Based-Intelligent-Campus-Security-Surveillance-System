@@ -383,9 +383,9 @@ class FrameVisualizer:
         frame: np.ndarray,
         markers: List[Any],
         color=(0, 0, 255),
-        label="Đi qua nhanh, chưa kịp xác thực"
+        label="Mất dấu trước khi xác thực xong"
     ) -> np.ndarray:
-        """G1-a: khung đỏ tại vị trí cuối trong ROI của người đi qua nhanh chưa kịp xác thực (marker["bbox"])."""
+        """G1-a: khung đỏ tại vị trí bằng chứng của lượt mất dấu (marker["bbox"])."""
         if not markers:
             return frame
         h, w = frame.shape[:2]
@@ -404,8 +404,8 @@ class FrameVisualizer:
 
             (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, font_thickness)
             badge_h = th + baseline + 10
-            badge_y1 = y1 - badge_h if (y1 - badge_h >= 0) else min(h - badge_h, y2)
-            badge_y1 = max(0, badge_y1)
+            badge_y1 = max(0, min(h - badge_h, y2 + 1))
+            x1 = max(0, min(x1, w - tw - 14))
             badge_x2 = min(w, x1 + tw + 14)
             cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y1 + badge_h), color, -1)
             cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y1 + badge_h), (255, 255, 255), 1)
