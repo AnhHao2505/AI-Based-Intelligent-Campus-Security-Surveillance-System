@@ -1061,6 +1061,12 @@ class FrameAnalysisEngine:
                     return True
             return False
         if roi_pass.conclusion or self._unknown_verdict_active(person, now):
+            if (
+                roi_pass.conclusion == "C4" and roi_pass.alerted and person.is_in_roi
+                and not (face and face.matched_code) and not self._unknown_verdict_active(person, now)
+            ):
+                # Stranger still standing after unknown_alert_cooldown: the existing reminder logic decides.
+                return False
             # A visible C4 stranger can still enter the existing disguise-upgrade path once.
             if (
                 roi_pass.conclusion == "C4"
@@ -1124,9 +1130,15 @@ class FrameAnalysisEngine:
             return False
         result = roi_pass.result
         if result is None:
-            if roi_pass.conclusion or now - roi_pass.requested_at < (
+            waited = now - roi_pass.requested_at >= (
                 settings.ACCESS_CHECK_TIMEOUT_SECONDS + ACCESS_DECISION_EXTRA_WAIT_SECONDS
-            ):
+            )
+            # A pass already alerted as a stranger (C4/C5) and later recognised still fails closed when the check
+            # gets no answer: same as main, the incident is updated with the identity as UNVERIFIED_TIMEOUT.
+            late_unanswered = (
+                roi_pass.conclusion in ("C4", "C5") and roi_pass.alerted and not roi_pass.identity_updated
+            )
+            if not waited or (roi_pass.conclusion and not late_unanswered):
                 return False
             result = copy.copy(roi_pass.access_face)
             if access_fallback is not None:
@@ -2050,6 +2062,20 @@ class FrameAnalysisEngine:
                 roi_pass = self._open_roi_pass(person, camera_code, person.entered_roi_label or matched_label or active_roi_label,
                                                current_time, evidence_frame, captured_at, born_in_roi=in_roi)
                 roi_pass.left_roi = not in_roi
+
+            if (
+                roi_pass and is_person and in_roi and roi_pass.conclusion in ("C1", "C1 (kế thừa)")
+                and person.security_display_state != "AUTHORIZED"
+                and not (person.face_detected and person.face_info and person.face_info.matched_code)
+            ):
+                # The identity behind this ALLOW was revoked (occlusion swap / inherited identity not matching):
+                # the ALLOW no longer covers this person, so start a new pass from the moment the wait restarted.
+                roi_pass = self._open_roi_pass(
+                    person, camera_code, roi_pass.roi_label,
+                    person.roi_enter_time if person.roi_enter_time is not None else current_time,
+                    evidence_frame, captured_at,
+                )
+                self._qualify_roi_pass(roi_pass, "DWELL")
 
             if roi_pass and is_person and in_roi and not roi_pass.conclusion:
                 if not roi_pass.interpolated:
