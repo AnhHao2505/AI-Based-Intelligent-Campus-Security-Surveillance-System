@@ -1,10 +1,11 @@
 package com.fa26se040.icss.security;
 
-import com.fa26se040.icss.enums.ConfigKey;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.exception.RateLimitExceededException;
 import com.fa26se040.icss.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -37,6 +38,9 @@ public class AuthIpRateLimiter {
     private final SystemConfigService systemConfigService;
     private final ConcurrentHashMap<String, Deque<Instant>> requestsByIp = new ConcurrentHashMap<>();
 
+    @Value("${icss.technical.login-ip-rate-per-minute:20}")
+    private int loginIpRatePerMinute = TechnicalDefaults.LOGIN_IP_RATE_PER_MINUTE;
+
     /** Đồng hồ thay được trong test. */
     private volatile Clock clock = Clock.systemUTC();
 
@@ -47,7 +51,7 @@ public class AuthIpRateLimiter {
         String key = (ip == null || ip.isBlank()) ? "unknown" : ip.trim();
         Instant now = clock.instant();
         Instant windowStart = now.minus(WINDOW);
-        int limit = systemConfigService.getInt(ConfigKey.LOGIN_IP_RATE_PER_MINUTE);
+        int limit = loginIpRatePerMinute;
         Deque<Instant> timestamps = requestsByIp.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (timestamps) {
             while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(windowStart)) {

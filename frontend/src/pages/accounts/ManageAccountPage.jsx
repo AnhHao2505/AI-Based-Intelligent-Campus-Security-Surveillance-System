@@ -46,7 +46,6 @@ import PageHeader from "../../components/ui/PageHeader";
 import { LoadingState, EmptyState, ErrorState, Select } from "../../components/ui";
 import { formatDateTime, formatTime } from "../../utils/formatDateTime";
 import {
-	readFaceImageMaxKb,
 	validateFaceImageSize,
 	faceImageLimitText,
 } from "../../utils/accountFaceImage";
@@ -166,11 +165,8 @@ export default function ManageAccountPage() {
 	const [bulkFilter, setBulkFilter] = useState("ALL");
 	const [showBulkConfirmModal, setShowBulkConfirmModal] = useState(false);
 	const [showBulkGuideModal, setShowBulkGuideModal] = useState(false);
-	// UI-19: số dòng tối đa đọc từ cấu hình USER_BULK_IMPORT_MAX_ROWS mỗi lần mở modal (null = chưa đọc được)
-	const [bulkMaxRows, setBulkMaxRows] = useState(null);
-	// V140: dung lượng tối đa ảnh khuôn mặt (USER_FACE_IMAGE_MAX_KB), đọc cùng lần với cấu hình khác khi mở popup tạo /
-	// nạp theo lô. null = chưa đọc được -> không chặn ở trình duyệt, backend tự kiểm
-	const [faceImageMaxKb, setFaceImageMaxKb] = useState(null);
+	const [bulkMaxRows, setBulkMaxRows] = useState(200);
+	const [faceImageMaxKb, setFaceImageMaxKb] = useState(550);
 
 	// Batch Management State
 	const [showBatchListModal, setShowBatchListModal] = useState(false);
@@ -299,35 +295,11 @@ export default function ManageAccountPage() {
 		setShowBulkConfirmModal(false);
 		setShowBulkGuideModal(false);
 		setModalType("bulkImport");
-		setBulkMaxRows(null);
-		setFaceImageMaxKb(null);
-		loadBulkMaxRows();
+		setBulkMaxRows(200);
+		setFaceImageMaxKb(550);
 	};
 
-	// USER_BULK_IMPORT_MAX_ROWS và USER_FACE_IMAGE_MAX_KB (V140) cho hướng dẫn nạp theo lô
-	const loadBulkMaxRows = async () => {
-		try {
-			const list = await getSystemConfigs();
-			const cfg = (list || []).find(
-				(c) => c.configKey === "USER_BULK_IMPORT_MAX_ROWS",
-			);
-			const n = cfg ? parseInt(cfg.configValue, 10) : NaN;
-			setBulkMaxRows(Number.isFinite(n) && n > 0 ? n : null);
-			setFaceImageMaxKb(readFaceImageMaxKb(list));
-		} catch (err) {
-			console.error(
-				"Không đọc được cấu hình số dòng tối đa khi nạp theo lô:",
-				err,
-			);
-			setBulkMaxRows(null);
-			setFaceImageMaxKb(null);
-		}
-	};
-
-	// Không viết cứng con số: chưa đọc được cấu hình thì chỉ nêu là theo cấu hình hệ thống
-	const bulkMaxRowsText = bulkMaxRows
-		? `tối đa ${bulkMaxRows} dòng`
-		: "số dòng tối đa theo cấu hình hệ thống";
+	const bulkMaxRowsText = `tối đa ${bulkMaxRows ?? 200} dòng`;
 
 	const handleZipFileChange = (e) => {
 		const file = e.target.files?.[0];
@@ -535,15 +507,13 @@ export default function ManageAccountPage() {
 		dialogFocus,
 	);
 
-	// BR-AL-33: cấp mặc định theo role (ACCESS_LEVEL_DEFAULT_*) và ngưỡng mời khách (GUEST_HOST_MIN_LEVEL);
-	// V140: cùng lần đọc lấy luôn USER_FACE_IMAGE_MAX_KB cho ô ảnh khuôn mặt
+	// BR-AL-33: cấp mặc định theo role (ACCESS_LEVEL_DEFAULT_*) và ngưỡng mời khách (GUEST_HOST_MIN_LEVEL)
 	const loadLevelConfig = async () => {
 		setLevelConfig(null);
 		setLevelConfigError(false);
-		setFaceImageMaxKb(null);
+		setFaceImageMaxKb(550);
 		try {
 			const list = await getSystemConfigs();
-			setFaceImageMaxKb(readFaceImageMaxKb(list));
 			const valueOf = (key) =>
 				parseLevel((list || []).find((c) => c.configKey === key)?.configValue);
 			const defaults = {};
@@ -571,7 +541,6 @@ export default function ManageAccountPage() {
 		} catch (err) {
 			console.error("Không đọc được cấu hình cấp truy cập mặc định:", err);
 			setLevelConfigError(true);
-			setFaceImageMaxKb(null);
 		}
 	};
 

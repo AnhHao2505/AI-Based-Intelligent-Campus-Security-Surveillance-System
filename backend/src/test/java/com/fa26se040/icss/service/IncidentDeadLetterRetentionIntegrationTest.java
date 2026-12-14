@@ -1,8 +1,8 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.IncidentDeadLetter;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.IncidentDeadLetterStatus;
 import com.fa26se040.icss.repository.IncidentDeadLetterRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,7 +38,7 @@ class IncidentDeadLetterRetentionIntegrationTest extends AbstractIntegrationTest
     @BeforeEach
     void setUp() {
         now = OffsetDateTime.now().truncatedTo(ChronoUnit.SECONDS);
-        days = systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS);
+        days = TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS;
         suffix = UUID.randomUUID().toString().substring(0, 8);
     }
 
@@ -62,20 +62,13 @@ class IncidentDeadLetterRetentionIntegrationTest extends AbstractIntegrationTest
     }
 
     @Test
-    @DisplayName("Dòng cấu hình V161 có đúng metadata (mặc định, khoảng, nhóm, thứ tự)")
+    @DisplayName("V191: khoá INCIDENT_DEAD_LETTER_RETENTION_DAYS chuyển sang TechnicalDefaults (30 ngày) và không còn trong DB")
     void migrationRowExists() {
-        Map<String, Object> row = jdbc.queryForMap(
-                "SELECT config_value, data_type, min_value, max_value, unit, config_group, display_order, editable "
-                        + "FROM system_configurations WHERE config_key = ?",
-                ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS.getKey());
-        assertThat(row.get("data_type")).isEqualTo("INTEGER");
-        assertThat(((Number) row.get("min_value")).intValue()).isEqualTo(7);
-        assertThat(((Number) row.get("max_value")).intValue()).isEqualTo(365);
-        assertThat(row.get("unit")).isEqualTo("ngày");
-        assertThat(row.get("config_group")).isEqualTo("INCIDENT");
-        assertThat(((Number) row.get("display_order")).intValue()).isEqualTo(11);
-        assertThat(row.get("editable")).isEqualTo(Boolean.TRUE);
-        assertThat(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS.getDefaultValue()).isEqualTo("30");
+        Integer count = jdbc.queryForObject(
+                "SELECT count(*) FROM system_configurations WHERE config_key = 'INCIDENT_DEAD_LETTER_RETENTION_DAYS'",
+                Integer.class);
+        assertThat(count).isZero();
+        assertThat(TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS).isEqualTo(30);
     }
 
     @Test

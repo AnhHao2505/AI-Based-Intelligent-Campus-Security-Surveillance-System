@@ -258,7 +258,7 @@ class WorkflowWf01FaceUserEnrollmentE2ETest extends AbstractIntegrationTest {
                 .andRespond(withSuccess(aiRegistrationBody(code, faceCount), MediaType.APPLICATION_JSON));
     }
 
-    /** Ảnh giả (AI đã được giả lập nên backend không giải mã ảnh); nhỏ hơn giới hạn 350 KB. */
+    /** Ảnh giả (AI đã được giả lập nên backend không giải mã ảnh); nhỏ hơn giới hạn 550 KB. */
     private static byte[] fakeJpeg(String code) {
         byte[] header = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0};
         byte[] tag = code.getBytes(StandardCharsets.UTF_8);

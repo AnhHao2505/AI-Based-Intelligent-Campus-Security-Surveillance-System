@@ -138,7 +138,7 @@ public class GuestSchemaTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("P1: seed 12 config khách (8 của V60 + GUEST_PHOTO_REMINDER_MINUTES_BEFORE của V71 + 2 độ dài mục đích của V120 + GUEST_PHOTO_MAX_KB của V141) + hằng trong ConfigKey khớp mặc định")
+    @DisplayName("P1 + V191: giữ 7 config khách trên UI/DB + hằng ConfigKey; 5 khoá kỹ thuật đã gỡ sang TechnicalDefaults")
     void configsSeeded() {
         Map<String, String> rows = jdbc.queryForList(
                         "SELECT config_key, data_type || ':' || config_value AS v FROM system_configurations WHERE config_group = 'GUEST'")
@@ -150,16 +150,16 @@ public class GuestSchemaTest extends AbstractIntegrationTest {
                 Map.entry("GUEST_MAX_ADVANCE_DAYS", "INTEGER:14"),
                 Map.entry("GUEST_FACE_RETENTION_HOURS", "INTEGER:72"), // V133: 24 -> 72
                 Map.entry("GUEST_RECORD_RETENTION_DAYS", "INTEGER:90"),
-                Map.entry("GUEST_PHOTO_URL_TTL_SECONDS", "INTEGER:60"),
-                Map.entry("GUEST_CONSENT_NOTICE_VERSION", "STRING:v1"),
-                Map.entry("GUEST_PHOTO_REMINDER_MINUTES_BEFORE", "INTEGER:60"), // BR-GV-39 (V71)
-                Map.entry("GUEST_PURPOSE_MIN_LENGTH", "INTEGER:10"), // BR-GV-03 (V120)
-                Map.entry("GUEST_PURPOSE_MAX_LENGTH", "INTEGER:500"), // BR-GV-03 (V120)
-                Map.entry("GUEST_PHOTO_MAX_KB", "INTEGER:2048")); // V141, thay icss.guest.photo-max-kb
+                Map.entry("GUEST_PHOTO_REMINDER_MINUTES_BEFORE", "INTEGER:60")); // BR-GV-39 (V71)
         assertEquals(expected, rows);
         for (Map.Entry<String, String> e : expected.entrySet()) {
             ConfigKey key = ConfigKey.valueOf(e.getKey());
             assertEquals(e.getValue().substring(e.getValue().indexOf(':') + 1), key.getDefaultValue(), "Mặc định enum " + key);
         }
+        assertEquals(60, com.fa26se040.icss.config.TechnicalDefaults.GUEST_PHOTO_URL_TTL_SECONDS);
+        assertEquals("v1", com.fa26se040.icss.config.TechnicalDefaults.GUEST_CONSENT_NOTICE_VERSION);
+        assertEquals(10, com.fa26se040.icss.config.TechnicalDefaults.GUEST_PURPOSE_MIN_LENGTH);
+        assertEquals(500, com.fa26se040.icss.config.TechnicalDefaults.GUEST_PURPOSE_MAX_LENGTH);
+        assertEquals(2048, com.fa26se040.icss.config.TechnicalDefaults.GUEST_PHOTO_MAX_KB);
     }
 }

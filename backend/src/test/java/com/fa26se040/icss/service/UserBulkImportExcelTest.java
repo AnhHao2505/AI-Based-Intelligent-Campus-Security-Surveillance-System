@@ -2,7 +2,6 @@ package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.dto.BulkImportResponse;
 import com.fa26se040.icss.dto.BulkImportRowResult;
-import com.fa26se040.icss.enums.ConfigKey;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -36,7 +35,6 @@ class UserBulkImportExcelTest {
     @BeforeEach
     void setUp() {
         SystemConfigService systemConfigService = mock(SystemConfigService.class);
-        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
         helper = mock(UserBulkImportHelper.class);
         service = new UserBulkImportService(helper, systemConfigService);
     }

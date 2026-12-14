@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.AccessRequest;
 import com.fa26se040.icss.entity.AccessRequestMember;
 import com.fa26se040.icss.entity.User;
@@ -16,6 +17,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.OffsetDateTime;
@@ -64,16 +67,12 @@ class NotificationScanIntegrationTest extends GuestTestSupport {
         resetScanConfigs();
     }
 
-    /** Đưa 4 khoá về mặc định theo thứ tự luôn thoả ràng buộc chéo (nới ngưỡng lên max trước khi đặt lại chu kỳ). */
+    /** Đưa 2 khoá còn lại trên UI về mặc định. */
     private void resetScanConfigs() {
-        if (!isDefault(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES) || !isDefault(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES)) {
-            setConfig(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES, "240");
-            setConfig(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES, ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES.getDefaultValue());
+        if (!isDefault(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES)) {
             setConfig(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES, ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES.getDefaultValue());
         }
-        if (!isDefault(ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES) || !isDefault(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS)) {
-            setConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS, "168");
-            setConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES, ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES.getDefaultValue());
+        if (!isDefault(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS)) {
             setConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS, ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS.getDefaultValue());
         }
     }
@@ -192,24 +191,24 @@ class NotificationScanIntegrationTest extends GuestTestSupport {
     @DisplayName("T2-c: chu kỳ quét 15 phút, đơn 12:07 -> nhịp 11:25/11:40/... báo ở 11:40; nhịp 11:30/11:45/... báo ở 11:45; không lọt, không trùng")
     void fifteenMinuteCycle_neverMisses() {
         inRolledBackTransaction(() -> {
-            systemConfigService.update(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES.getKey(), "15", admin.getEmail());
             OffsetDateTime dayA = NOON.plusMinutes(7);
             OffsetDateTime dayB = NOON.plusDays(1).plusMinutes(7);
             AccessRequest reqA = groupRequest(RequestStatus.APPROVED, dayA);
             AccessRequest reqB = groupRequest(RequestStatus.APPROVED, dayB);
 
-            assertEquals(NOON.withHour(11).withMinute(40), firstNotifiedTick(reqA, NOON.withHour(11).withMinute(25), dayA));
+            assertEquals(NOON.withHour(11).withMinute(40), firstNotifiedTick(reqA, NOON.withHour(11).withMinute(25), dayA, 15));
             assertEquals(NOON.plusDays(1).withHour(11).withMinute(45),
-                    firstNotifiedTick(reqB, NOON.plusDays(1).withHour(11).withMinute(30), dayB));
+                    firstNotifiedTick(reqB, NOON.plusDays(1).withHour(11).withMinute(30), dayB, 15));
         });
     }
 
     /**
-     * Chạy nhịp mỗi phút (scheduler mới, chu kỳ đọc từ cấu hình) từ {@code from} tới qua giờ bắt đầu 5 phút. Trả về nhịp đầu
+     * Chạy nhịp mỗi phút (scheduler mới) từ {@code from} tới qua giờ bắt đầu 5 phút. Trả về nhịp đầu
      * tiên có thông báo; kiểm luôn số thông báo không vượt 3 và nhịp đó trước giờ bắt đầu.
      */
-    private OffsetDateTime firstNotifiedTick(AccessRequest req, OffsetDateTime from, OffsetDateTime start) {
+    private OffsetDateTime firstNotifiedTick(AccessRequest req, OffsetDateTime from, OffsetDateTime start, int scanMinutes) {
         NotificationScanScheduler scheduler = new NotificationScanScheduler(startingSoonOnly(), systemConfigService);
+        ReflectionTestUtils.setField(scheduler, "startingSoonScanMinutes", scanMinutes);
         OffsetDateTime first = null;
         for (OffsetDateTime t = from; !t.isAfter(start.plusMinutes(5)); t = t.plusMinutes(1)) {
             scheduler.tick(t);
@@ -267,7 +266,7 @@ class NotificationScanIntegrationTest extends GuestTestSupport {
     // ------------------------------------------------------------------ T1: chu kỳ đọc từ cấu hình mỗi nhịp
 
     @Test
-    @DisplayName("T1: đổi NOTIFICATION_STARTING_SOON_SCAN_MINUTES 5 -> 10 qua SystemConfigService (không restart) -> nhịp kế dùng giá trị mới")
+    @DisplayName("T1 + V191: đổi startingSoonScanMinutes 5 -> 10 trên scheduler -> nhịp kế dùng giá trị mới")
     void scanIntervalChange_appliesAtNextTick() {
         inRolledBackTransaction(() -> {
             InAppNotificationService jobs = Mockito.mock(InAppNotificationService.class);
@@ -278,7 +277,7 @@ class NotificationScanIntegrationTest extends GuestTestSupport {
             assertEquals(List.of(), scheduler.tick(t0.plusMinutes(4)));
             assertEquals(List.of(Job.STARTING_SOON), scheduler.tick(t0.plusMinutes(5)));
 
-            systemConfigService.update(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES.getKey(), "10", admin.getEmail());
+            ReflectionTestUtils.setField(scheduler, "startingSoonScanMinutes", 10);
 
             assertEquals(List.of(), scheduler.tick(t0.plusMinutes(10)), "mới 5 phút từ lần trước, chu kỳ mới 10");
             assertEquals(List.of(), scheduler.tick(t0.plusMinutes(14)));
@@ -305,52 +304,35 @@ class NotificationScanIntegrationTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("T1: chu kỳ quét nhắc ≥ thời gian báo trước -> 400 ở cả hai chiều sửa, thông điệp nêu 2 khoá + giá trị, không lưu")
+    @DisplayName("T1 + V191: thời gian báo trước <= chu kỳ quét mặc định (5 phút) -> 400, không lưu")
     void startingSoonScan_mustBeLessThanLead() throws Exception {
-        MvcResult scanTooLong = patchConfig(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES, "30");
-        assertEquals(400, status(scanTooLong), scanTooLong.getResponse().getContentAsString());
-        assertEquals("Chu kỳ quét nhắc sắp đến giờ (NOTIFICATION_STARTING_SOON_SCAN_MINUTES) phải nhỏ hơn thời gian báo trước "
-                + "(NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES). Giá trị hiện hành: NOTIFICATION_STARTING_SOON_SCAN_MINUTES = 5 phút, "
-                + "NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES = 30 phút; giá trị vừa nhập: NOTIFICATION_STARTING_SOON_SCAN_MINUTES = 30 phút.",
-                message(scanTooLong));
-        assertEquals("5", dbValue(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES));
-        assertEquals(5, systemConfigService.getInt(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES));
-
         MvcResult leadTooShort = patchConfig(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES, "5");
         assertEquals(400, status(leadTooShort), leadTooShort.getResponse().getContentAsString());
-        assertEquals("Chu kỳ quét nhắc sắp đến giờ (NOTIFICATION_STARTING_SOON_SCAN_MINUTES) phải nhỏ hơn thời gian báo trước "
-                + "(NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES). Giá trị hiện hành: NOTIFICATION_STARTING_SOON_SCAN_MINUTES = 5 phút, "
-                + "NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES = 30 phút; giá trị vừa nhập: NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES = 5 phút.",
+        assertEquals("Thời gian báo trước (NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES) phải lớn hơn chu kỳ quét mặc định (5 phút); giá trị vừa nhập: 5 phút.",
                 message(leadTooShort));
         assertEquals("30", dbValue(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES));
 
-        MvcResult ok = patchConfig(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES, "29");
+        MvcResult ok = patchConfig(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES, "6");
         assertEquals(200, status(ok), ok.getResponse().getContentAsString());
-        assertEquals(29, systemConfigService.getInt(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES));
+        assertEquals(6, systemConfigService.getInt(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES));
     }
 
     @Test
-    @DisplayName("T1: chu kỳ quét tồn đọng > ngưỡng giờ × 60 -> 400 ở cả hai chiều sửa, thông điệp nêu 2 khoá + giá trị; = ngưỡng -> 200")
+    @DisplayName("T1 + V191: ngưỡng tồn đọng (giờ × 60) < chu kỳ quét mặc định -> 400, không lưu; = ngưỡng -> 200")
     void pendingOverdueScan_mustNotExceedThreshold() throws Exception {
-        MvcResult scanUp = patchConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES, "120");
-        assertEquals(200, status(scanUp), scanUp.getResponse().getContentAsString());
+        Object target = AopTestUtils.getUltimateTargetObject(systemConfigService);
+        ReflectionTestUtils.setField(target, "pendingOverdueScanMinutes", 120);
+        try {
+            MvcResult hoursTooShort = patchConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS, "1");
+            assertEquals(400, status(hoursTooShort), hoursTooShort.getResponse().getContentAsString());
+            assertEquals("Ngưỡng tồn đọng (NOTIFICATION_PENDING_OVERDUE_HOURS × 60 phút) không được nhỏ hơn chu kỳ quét mặc định (120 phút); giá trị vừa nhập: 1 giờ.",
+                    message(hoursTooShort));
+            assertEquals("24", dbValue(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS));
 
-        MvcResult hoursTooShort = patchConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS, "1");
-        assertEquals(400, status(hoursTooShort), hoursTooShort.getResponse().getContentAsString());
-        assertEquals("Chu kỳ quét đơn tồn đọng (NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES) không được lớn hơn ngưỡng tồn đọng "
-                + "(NOTIFICATION_PENDING_OVERDUE_HOURS × 60 phút). Giá trị hiện hành: NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES = 120 phút, "
-                + "NOTIFICATION_PENDING_OVERDUE_HOURS = 24 giờ; giá trị vừa nhập: NOTIFICATION_PENDING_OVERDUE_HOURS = 1 giờ.",
-                message(hoursTooShort));
-        assertEquals("24", dbValue(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS));
-
-        assertEquals(200, status(patchConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS, "2")), "120 = 2 × 60: biên được phép");
-
-        MvcResult scanTooLong = patchConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES, "121");
-        assertEquals(400, status(scanTooLong), scanTooLong.getResponse().getContentAsString());
-        assertEquals("Chu kỳ quét đơn tồn đọng (NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES) không được lớn hơn ngưỡng tồn đọng "
-                + "(NOTIFICATION_PENDING_OVERDUE_HOURS × 60 phút). Giá trị hiện hành: NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES = 120 phút, "
-                + "NOTIFICATION_PENDING_OVERDUE_HOURS = 2 giờ; giá trị vừa nhập: NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES = 121 phút.",
-                message(scanTooLong));
-        assertEquals("120", dbValue(ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES));
+            assertEquals(200, status(patchConfig(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS, "2")), "120 = 2 × 60: biên được phép");
+        } finally {
+            ReflectionTestUtils.setField(target, "pendingOverdueScanMinutes",
+                    TechnicalDefaults.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES);
+        }
     }
 }

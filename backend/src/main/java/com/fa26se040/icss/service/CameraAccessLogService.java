@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse;
 import com.fa26se040.icss.dto.accesslog.CameraAccessLogResponse;
 import com.fa26se040.icss.dto.accesslog.CameraAccessLogStatsResponse;
@@ -58,6 +59,9 @@ public class CameraAccessLogService {
     @PersistenceContext
     private EntityManager entityManager;
 
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.entry-log-debounce-seconds:30}")
+    private int entryLogDebounceSeconds = TechnicalDefaults.ENTRY_LOG_DEBOUNCE_SECONDS;
+
     // Bộ nhớ đệm in-memory Debounce (Key: cameraCode:userCode[:outcome][:ENTRY] -> Expire Epoch Seconds)
     private final Map<String, Long> debounceCache = new ConcurrentHashMap<>();
     // Khoá theo (cameraCode:userCode) để tránh race condition khi 2 luồng AI gọi ghi log cùng mili-giây
@@ -98,7 +102,7 @@ public class CameraAccessLogService {
         String baseKey = cameraCode + ":" + userCode + ":" + outcome;
         String cacheKey = isRoiEntry ? baseKey + ":ENTRY" : baseKey;
         long nowEpoch = effectiveAt.toEpochSecond();
-        int debounceSeconds = systemConfigService.getInt(ConfigKey.ENTRY_LOG_DEBOUNCE_SECONDS);
+        int debounceSeconds = entryLogDebounceSeconds;
         Object lock = debounceLocks.computeIfAbsent(cameraCode + ":" + userCode, k -> new Object());
         synchronized (lock) {
             Long lastSeen = debounceCache.get(cacheKey);

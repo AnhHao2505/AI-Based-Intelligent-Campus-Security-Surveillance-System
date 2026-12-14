@@ -100,7 +100,6 @@ class IncidentDispatchServiceTest {
         User recent = guard("Nhận 1 vụ gần đây");
         User older = guard("Nhận 1 vụ lâu hơn");
         User never = guard("Chưa nhận vụ nào");
-        when(systemConfigService.getInt(ConfigKey.DISPATCH_LOAD_WINDOW_MINUTES)).thenReturn(60);
         when(dispatchQueryRepository.countClaimsSince(anyCollection(), eq(NOW.minusMinutes(60)))).thenReturn(List.of(
                 new Object[]{busy.getId(), 2L}, new Object[]{recent.getId(), 1L}, new Object[]{older.getId(), 1L}));
         when(dispatchQueryRepository.findLastClaimTimes(anyCollection())).thenReturn(List.of(
@@ -129,7 +128,6 @@ class IncidentDispatchServiceTest {
         when(incidentRecipientResolver.findDispatchCandidates(eq(NOW), eq(buildingId), eq("NV001"),
                 eq(Set.of(holdingClaimed, hasPendingOffer)), any()))
                 .thenReturn(List.of(a, b, c));
-        when(systemConfigService.getInt(ConfigKey.DISPATCH_LOAD_WINDOW_MINUTES)).thenReturn(60);
         when(dispatchQueryRepository.countClaimsSince(anyCollection(), any())).thenReturn(List.of());
         when(dispatchQueryRepository.findLastClaimTimes(anyCollection())).thenReturn(List.of());
 

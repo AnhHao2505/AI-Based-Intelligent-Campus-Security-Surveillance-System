@@ -261,10 +261,10 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertFalse(sent.containsKey("alert_target_seconds"), sent.toString());
         // V184: ngưỡng phát hiện động vật gửi edge theo version ACTIVE
         assertEquals(((Number) now.getParams().get("animal_detection_confidence")).doubleValue(), sent.get("animal_detection_confidence"));
-        // V180: 8 tham số nghi ngờ người nấp đi kèm từ system_configurations, không thuộc AI Profile
+        // V191: chỉ còn 1 khoá tailgating (tailgating_cooldown_seconds) trong runtime-config, 7 khoá kỹ thuật đã chuyển sang AI Service
         List<String> tailgatingKeys = sent.keySet().stream()
                 .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
-        assertEquals(8, tailgatingKeys.size(), sent.toString());
+        assertEquals(1, tailgatingKeys.size(), sent.toString());
         // G4 P2+P3: thêm khối model (id, sha256, format, imgsz, class_policies) của version ACTIVE và
         // model_swap_max_wait_seconds (V182)
         assertEquals(LEGACY_PAYLOAD_KEYS.size() + 8 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
@@ -442,11 +442,11 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("TC-AIP-02c: câu lỗi độ dài lý do lấy REASON_MIN_LENGTH / REASON_MAX_LENGTH đang cấu hình")
+    @DisplayName("TC-AIP-02c: câu lỗi độ dài lý do lấy TechnicalDefaults.REASON_MIN_LENGTH / REASON_MAX_LENGTH")
     void reasonLengthFollowsConfig() throws Exception {
         AiProfileVersion before = active();
-        int min = systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH);
-        int max = systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH);
+        int min = com.fa26se040.icss.config.TechnicalDefaults.REASON_MIN_LENGTH;
+        int max = com.fa26se040.icss.config.TechnicalDefaults.REASON_MAX_LENGTH;
         MvcResult tooLong = call(post(BASE + "/versions/" + before.getVersionNo() + "/rollback"), admin,
                 Map.of("baseVersionNo", before.getVersionNo(), "reason", "x".repeat(max + 1)));
         assertEquals(400, tooLong.getResponse().getStatus());

@@ -133,8 +133,6 @@ class UserAdminCreationRestrictionTest {
     @Test
     @DisplayName("Bulk import luồng cán bộ từ chối dòng có role ADMIN")
     void bulkImportStaffUsers_WhenRoleIsAdmin_RejectsWithFailedStatus() throws Exception {
-        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
-
         String csvContent = "user_code,full_name,email,role\n" +
                 "AD999,Admin Mau,ad999@fpt.edu.vn,ADMIN\n";
 
@@ -167,8 +165,6 @@ class UserAdminCreationRestrictionTest {
     @Test
     @DisplayName("Bulk import cán bộ từ chối mã sai định dạng FM+3 số hoặc SO+3 số")
     void bulkImportStaffUsers_WhenCodeFormatInvalidForRole_RejectsWithFailedStatus() throws Exception {
-        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
-
         String csvContent = "user_code,full_name,email,role\n" +
                 "FM-001,Quản lý có gạch,fm1@fpt.edu.vn,FACILITY_MANAGER\n" +
                 "SEC001,Bảo vệ mã cũ,sec1@fpt.edu.vn,GUARD\n" +
@@ -199,7 +195,6 @@ class UserAdminCreationRestrictionTest {
     @Test
     @DisplayName("Bulk import cán bộ chấp nhận mã viết liền FM001 và SO001")
     void bulkImportStaffUsers_WhenCodeMatchesRolePrefix_DelegatesToHelper() throws Exception {
-        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
         when(userBulkImportHelper.processSingleRow(
                 anyInt(), anyString(), anyString(), anyString(), any(Role.class),
                 any(UUID.class), any(), anyString(), anyString()

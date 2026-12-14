@@ -1,10 +1,11 @@
 package com.fa26se040.icss.scheduler;
 
-import com.fa26se040.icss.enums.ConfigKey;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.service.GuardScheduleService;
 import com.fa26se040.icss.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -31,6 +32,9 @@ public class GuardShiftAbsentScanJob {
 
     private final GuardScheduleService guardScheduleService;
     private final SystemConfigService systemConfigService;
+
+    @Value("${icss.technical.guard-shift-absent-scan-minutes:1}")
+    private int absentScanMinutes = TechnicalDefaults.GUARD_SHIFT_ABSENT_SCAN_MINUTES;
 
     private OffsetDateTime lastRun;
 
@@ -66,6 +70,6 @@ public class GuardShiftAbsentScanJob {
     }
 
     private int intervalMinutes() {
-        return systemConfigService.getIntWithinBounds(ConfigKey.GUARD_SHIFT_ABSENT_SCAN_MINUTES);
+        return Math.max(1, absentScanMinutes);
     }
 }

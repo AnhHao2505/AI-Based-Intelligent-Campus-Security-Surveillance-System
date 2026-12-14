@@ -1,13 +1,13 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.ImportBatchAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.entity.AuditLog;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.repository.AuditLogRepository;
 import com.fa26se040.icss.repository.UserRepository;
@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.MediaType;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -91,9 +93,8 @@ class UserImportBatchFilterIntegrationTest extends AbstractIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        if (systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS) != 200) {
-            systemConfigService.update(ConfigKey.USER_BULK_IMPORT_MAX_ROWS.getKey(), "200", admin.getEmail());
-        }
+        ReflectionTestUtils.setField(userService,
+                "userBulkImportMaxRows", TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS);
         for (User u : fixtures) {
             userRepository.findById(u.getId()).ifPresent(x -> {
                 x.setIsActive(false);
@@ -273,7 +274,7 @@ class UserImportBatchFilterIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("ids: số kết quả bằng giới hạn -> 200; vượt 1 -> 400 nêu N và M, không cắt bớt")
     void filterIds_limit() throws Exception {
-        systemConfigService.update(ConfigKey.USER_BULK_IMPORT_MAX_ROWS.getKey(), "4", admin.getEmail());
+        ReflectionTestUtils.setField(userService, "userBulkImportMaxRows", 4);
 
         assertThat(filterIds(Map.of("importBatchId", batchA.toString()), fm)).hasSize(4);
 

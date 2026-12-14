@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentOnSiteAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.incident.IncidentOnSiteResponse;
@@ -76,6 +77,12 @@ public class IncidentOnSiteService {
     private final AuditService auditService;
     private final PlatformTransactionManager transactionManager;
     private final IncidentRelatedEventRepository relatedEventRepository;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.onsite-image-max-mb:10}")
+    private int onsiteImageMaxMb = TechnicalDefaults.ONSITE_IMAGE_MAX_MB;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.onsite-crosscheck-seconds:60}")
+    private int onsiteCrosscheckSeconds = TechnicalDefaults.ONSITE_CROSSCHECK_SECONDS;
 
     /** Sự cố đi theo luồng G2. */
     public static boolean isG2(String eventType) {
@@ -178,7 +185,7 @@ public class IncidentOnSiteService {
         if (incident.getOnSiteAt() != null) {
             throw alreadyRecorded();
         }
-        byte[] bytes = readJpeg(image, systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_IMAGE_MAX_MB));
+        byte[] bytes = readJpeg(image, onsiteImageMaxMb);
         OnSiteManualReason reason = parseReason(rawReason);
         IncidentOnSiteAuditSnapshot before = IncidentOnSiteAuditSnapshot.from(incident);
 
@@ -219,7 +226,7 @@ public class IncidentOnSiteService {
         if (inService.stream().noneMatch(c -> c.getOperationalStatus() == OperationalStatus.ONLINE)) {
             return OnSiteCrosscheck.CAMERA_OFFLINE;
         }
-        int seconds = systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        int seconds = onsiteCrosscheckSeconds;
         OffsetDateTime end = at.plusSeconds(seconds);
         long seen = cameraAccessLogRepository.countByCameraCodeInAndLoggedAtBetween(
                 inService.stream().map(Camera::getCameraCode).toList(), at.minusSeconds(seconds), end);
@@ -260,7 +267,7 @@ public class IncidentOnSiteService {
      */
     public int completeDueCrosschecks(OffsetDateTime now) {
         OffsetDateTime effectiveNow = now != null ? now : OffsetDateTime.now();
-        int seconds = systemConfigService.getIntWithinBounds(ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        int seconds = onsiteCrosscheckSeconds;
         List<UUID> due = incidentRepository.findManualOnSiteCrosscheckDue(effectiveNow.minusSeconds(seconds),
                 CROSSCHECK_BATCH_SIZE);
         TransactionTemplate tx = new TransactionTemplate(transactionManager);

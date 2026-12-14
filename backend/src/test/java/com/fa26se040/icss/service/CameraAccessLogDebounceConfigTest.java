@@ -5,7 +5,6 @@ import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.CameraAccessLog;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AccessSource;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.repository.AreaRepository;
 import com.fa26se040.icss.repository.CameraAccessLogRepository;
 import com.fa26se040.icss.repository.UserRepository;
@@ -17,6 +16,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -29,10 +29,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 /**
- * Debounce nhật ký ra vào đọc ENTRY_LOG_DEBOUNCE_SECONDS mỗi lần ghi: đổi cấu hình thì hành vi đổi ngay, không cần khởi động lại.
+ * V191: Debounce nhật ký ra vào dùng @Value entryLogDebounceSeconds (mặc định TechnicalDefaults.ENTRY_LOG_DEBOUNCE_SECONDS).
  */
 @ExtendWith(MockitoExtension.class)
 class CameraAccessLogDebounceConfigTest {
@@ -67,13 +66,13 @@ class CameraAccessLogDebounceConfigTest {
     }
 
     @Test
-    @DisplayName("Cấu hình 30s → lượt sau 10s bị bỏ; đổi cấu hình thành 5s → lượt sau 20s được ghi")
+    @DisplayName("Cấu hình 30s → lượt sau 10s bị bỏ; đổi thành 5s → lượt sau 20s được ghi")
     void debounce_followsConfigChange() {
-        when(systemConfigService.getInt(ConfigKey.ENTRY_LOG_DEBOUNCE_SECONDS)).thenReturn(30);
+        ReflectionTestUtils.setField(cameraAccessLogService, "entryLogDebounceSeconds", 30);
         assertNotNull(cameraAccessLogService.recordAccessLog(entry, t0));
         assertNull(cameraAccessLogService.recordAccessLog(entry, t0.plusSeconds(10)));
 
-        when(systemConfigService.getInt(ConfigKey.ENTRY_LOG_DEBOUNCE_SECONDS)).thenReturn(5);
+        ReflectionTestUtils.setField(cameraAccessLogService, "entryLogDebounceSeconds", 5);
         assertNotNull(cameraAccessLogService.recordAccessLog(entry, t0.plusSeconds(20)));
 
         verify(cameraAccessLogRepository, times(2)).save(any());
@@ -82,7 +81,7 @@ class CameraAccessLogDebounceConfigTest {
     @Test
     @DisplayName("Cấu hình 0 → ghi mọi lượt, kể cả cùng giây")
     void debounce_zero_recordsEveryScan() {
-        when(systemConfigService.getInt(ConfigKey.ENTRY_LOG_DEBOUNCE_SECONDS)).thenReturn(0);
+        ReflectionTestUtils.setField(cameraAccessLogService, "entryLogDebounceSeconds", 0);
         assertNotNull(cameraAccessLogService.recordAccessLog(entry, t0));
         assertNotNull(cameraAccessLogService.recordAccessLog(entry, t0));
 
@@ -92,7 +91,7 @@ class CameraAccessLogDebounceConfigTest {
     @Test
     @DisplayName("Cấu hình 120s → lượt sau 60s vẫn bị bỏ (giá trị cũ 30s viết cứng sẽ ghi)")
     void debounce_longerThanOldHardcodedValue() {
-        when(systemConfigService.getInt(ConfigKey.ENTRY_LOG_DEBOUNCE_SECONDS)).thenReturn(120);
+        ReflectionTestUtils.setField(cameraAccessLogService, "entryLogDebounceSeconds", 120);
         assertNotNull(cameraAccessLogService.recordAccessLog(entry, t0));
         assertNull(cameraAccessLogService.recordAccessLog(entry, t0.plusSeconds(60)));
 

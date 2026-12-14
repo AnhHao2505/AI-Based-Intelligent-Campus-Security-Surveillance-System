@@ -1,8 +1,8 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.User;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.repository.UserRepository;
 import com.fa26se040.icss.security.JwtTokenProvider;
@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -39,14 +41,13 @@ class UserAccessLevelBulkTest extends AbstractIntegrationTest {
 
     private static final String URL = "/api/users/bulk-access-level";
     private static final String REASON = "Nâng cấp cho nhóm trợ giảng học kỳ mới";
-    private static final String MAX_KEY = ConfigKey.USER_BULK_IMPORT_MAX_ROWS.getKey();
 
     @Autowired private MockMvc mockMvc;
     @Autowired private JwtTokenProvider jwtTokenProvider;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private UserRepository userRepository;
-    @Autowired private SystemConfigService systemConfigService;
+    @Autowired private UserAccessLevelBulkService userAccessLevelBulkService;
 
     private final List<UUID> createdUsers = new ArrayList<>();
     private String suffix;
@@ -55,7 +56,6 @@ class UserAccessLevelBulkTest extends AbstractIntegrationTest {
     private User s1;
     private User s2;
     private User s3;
-    private String maxBefore;
 
     @BeforeEach
     void setUp() {
@@ -65,14 +65,12 @@ class UserAccessLevelBulkTest extends AbstractIntegrationTest {
         s1 = user("s1", Role.NORMAL_USER, 1);
         s2 = user("s2", Role.NORMAL_USER, 1);
         s3 = user("s3", Role.NORMAL_USER, 2);
-        maxBefore = systemConfigService.getString(ConfigKey.USER_BULK_IMPORT_MAX_ROWS);
     }
 
     @AfterEach
     void tearDown() {
-        if (!maxBefore.equals(systemConfigService.getString(ConfigKey.USER_BULK_IMPORT_MAX_ROWS))) {
-            systemConfigService.update(MAX_KEY, maxBefore, "Trả lại giá trị sau test BR-AL-28", admin.getEmail());
-        }
+        ReflectionTestUtils.setField(userAccessLevelBulkService,
+                "userBulkImportMaxRows", TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS);
         for (User u : userRepository.findAllById(createdUsers)) {
             u.setIsActive(false);
             userRepository.save(u);
@@ -247,9 +245,10 @@ class UserAccessLevelBulkTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Vượt USER_BULK_IMPORT_MAX_ROWS -> 400 nêu giới hạn, không ai bị đổi")
+    @DisplayName("Vượt userBulkImportMaxRows -> 400 nêu giới hạn, không ai bị đổi")
     void overMax_rejected() throws Exception {
-        systemConfigService.update(MAX_KEY, "2", "Hạ giới hạn cho test BR-AL-28", admin.getEmail());
+        ReflectionTestUtils.setField(userAccessLevelBulkService,
+                "userBulkImportMaxRows", 2);
 
         MvcResult r = bulk(fm, List.of(s1.getId(), s2.getId(), s3.getId()), 3, REASON);
 

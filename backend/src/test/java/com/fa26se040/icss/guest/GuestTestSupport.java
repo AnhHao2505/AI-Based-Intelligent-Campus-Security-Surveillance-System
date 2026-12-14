@@ -60,6 +60,8 @@ public abstract class GuestTestSupport extends AbstractIntegrationTest {
     @Autowired protected AuditLogRepository auditLogRepository;
     @Autowired protected NotificationRepository notificationRepository;
     @Autowired protected SystemConfigService systemConfigService;
+    @Autowired protected com.fa26se040.icss.service.GuestPhotoService guestPhotoService;
+    @Autowired protected com.fa26se040.icss.service.GuestRules guestRules;
     @Autowired protected GuestVisitRepository guestVisitRepository;
     @Autowired protected GuestRepository guestRepository;
     @Autowired protected GuestFaceEmbeddingRepository embeddingRepository;
@@ -123,14 +125,21 @@ public abstract class GuestTestSupport extends AbstractIntegrationTest {
         publicArea = newArea(AreaLevel.PUBLIC);
 
         for (ConfigKey k : List.of(ConfigKey.GUEST_HOST_MIN_LEVEL, ConfigKey.GUEST_MAX_PER_VISIT, ConfigKey.GUEST_VISIT_MAX_HOURS,
-                ConfigKey.GUEST_MAX_ADVANCE_DAYS, ConfigKey.GUEST_FACE_RETENTION_HOURS, ConfigKey.GUEST_RECORD_RETENTION_DAYS,
-                ConfigKey.GUEST_PHOTO_URL_TTL_SECONDS, ConfigKey.GUEST_CONSENT_NOTICE_VERSION,
-                // V141: giới hạn ảnh khách về mặc định 2048 trước mỗi test
-                ConfigKey.GUEST_PHOTO_MAX_KB,
-                // N1 (V120): MAX trước MIN để kiểm chéo min < max không chặn khi test trước để lại giá trị nhỏ
-                ConfigKey.GUEST_PURPOSE_MAX_LENGTH, ConfigKey.GUEST_PURPOSE_MIN_LENGTH)) {
+                ConfigKey.GUEST_MAX_ADVANCE_DAYS, ConfigKey.GUEST_FACE_RETENTION_HOURS, ConfigKey.GUEST_RECORD_RETENTION_DAYS)) {
             setConfig(k, k.getDefaultValue());
         }
+        Object photoTarget = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(guestPhotoService);
+        org.springframework.test.util.ReflectionTestUtils.setField(photoTarget, "guestPhotoMaxKb",
+                com.fa26se040.icss.config.TechnicalDefaults.GUEST_PHOTO_MAX_KB);
+        org.springframework.test.util.ReflectionTestUtils.setField(photoTarget, "guestConsentNoticeVersion",
+                com.fa26se040.icss.config.TechnicalDefaults.GUEST_CONSENT_NOTICE_VERSION);
+        org.springframework.test.util.ReflectionTestUtils.setField(photoTarget, "guestPhotoUrlTtlSeconds",
+                com.fa26se040.icss.config.TechnicalDefaults.GUEST_PHOTO_URL_TTL_SECONDS);
+        Object rulesTarget = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(guestRules);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMinLength",
+                com.fa26se040.icss.config.TechnicalDefaults.GUEST_PURPOSE_MIN_LENGTH);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMaxLength",
+                com.fa26se040.icss.config.TechnicalDefaults.GUEST_PURPOSE_MAX_LENGTH);
     }
 
     /** Xoá lịch sử gọi notifier trước thao tác cần kiểm (dữ liệu chuẩn bị có thể đã gọi). */
@@ -394,7 +403,7 @@ public abstract class GuestTestSupport extends AbstractIntegrationTest {
     @SuppressWarnings("unchecked")
     protected Map<String, Object> withConsent(Map<String, Object> body) {
         Map<String, Object> data = new LinkedHashMap<>(body);
-        data.putIfAbsent("consentNoticeVersion", systemConfigService.getString(ConfigKey.GUEST_CONSENT_NOTICE_VERSION));
+        data.putIfAbsent("consentNoticeVersion", com.fa26se040.icss.config.TechnicalDefaults.GUEST_CONSENT_NOTICE_VERSION);
         if (data.get("guests") instanceof List<?> guests) {
             List<Object> copy = new ArrayList<>();
             for (Object g : guests) {

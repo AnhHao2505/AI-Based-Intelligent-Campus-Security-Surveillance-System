@@ -32,12 +32,6 @@ class AiConfigPlainLabelsMigrationIntegrationTest extends AbstractIntegrationTes
         assertLabel("ONSITE_ARRIVAL_DEADLINE_MINUTES", 5, 1, 60,
                 "Thời hạn bảo vệ phải đến hiện trường sau khi nhận sự cố",
                 "Ở khu vực an ninh cao, sự cố xâm nhập do vật thể chuyển động hoặc động vật phải được xác minh tại hiện trường trước khi đóng. Từ lúc nhận sự cố, bảo vệ có số phút này để được máy quay trong khu vực nhận diện hoặc tự xác nhận đã đến nơi bằng ảnh. Tăng thì bảo vệ có thêm thời gian đến nơi. Giảm thì bảo vệ phải đến sớm hơn. Khuyến nghị 5 phút.");
-        assertLabel("ONSITE_CROSSCHECK_SECONDS", 60, 10, 600,
-                "Thời gian đối chiếu hình ảnh trước và sau khi bảo vệ tự xác nhận đã đến nơi",
-                "Khi bảo vệ tự xác nhận đã đến nơi, hệ thống kiểm tra xem máy quay trong khu vực có phát hiện người trong số giây này trước và cùng số giây đó sau lúc xác nhận hay không. Hệ thống ghi nhận có người, không có người hoặc máy quay ngoại tuyến. Tăng thì khoảng thời gian đối chiếu rộng hơn. Giảm thì chỉ xét thời điểm gần lúc xác nhận hơn. Khuyến nghị 60 giây trước và 60 giây sau khi xác nhận.");
-        assertLabel("ONSITE_IMAGE_MAX_MB", 10, 1, 50,
-                "Dung lượng tối đa của ảnh bảo vệ dùng để tự xác nhận đã đến nơi",
-                "Giới hạn này áp dụng cho ảnh định dạng JPEG mà bảo vệ tải lên để tự xác nhận đã đến hiện trường. Tăng thì có thể tải ảnh có dung lượng lớn hơn. Giảm thì ảnh vượt giới hạn mới sẽ bị từ chối. Khuyến nghị 10 MB.");
     }
 
     private void assertLabel(String key, int value, int min, int max, String description, String tooltip) {

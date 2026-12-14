@@ -106,7 +106,9 @@ public class GuestPhotoTest extends GuestTestSupport {
         assertRejected(wrong, 400, "ERR_GUEST_031");
         assertTrue(message(wrong).contains("v1"), message(wrong));
         assertRejected(attach(hostL2, v, g, true, null), 400, "ERR_GUEST_031");
-        setConfig(ConfigKey.GUEST_CONSENT_NOTICE_VERSION, "v2");
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                guestPhotoService,
+                "guestConsentNoticeVersion", "v2");
         assertRejected(attach(hostL2, v, g, true, "v1"), 400, "ERR_GUEST_031");
         assertEquals(200, status(attach(hostL2, v, g, true, "v2")));
         assertEquals(GuestBiometricStatus.PHOTO_READY, guest(g.getId()).getBiometricStatus());
@@ -199,7 +201,9 @@ public class GuestPhotoTest extends GuestTestSupport {
         Guest g = guestsOf(v.getId()).get(0);
         assertRejected(viewUrl(fm, v, g), 404, "ERR_GUEST_037");
         assertEquals(200, status(attach(hostL2, v, g, true, "v1")));
-        setConfig(ConfigKey.GUEST_PHOTO_URL_TTL_SECONDS, "45");
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                guestPhotoService,
+                "guestPhotoUrlTtlSeconds", 45);
         MvcResult r1 = viewUrl(fm, v, g);
         assertEquals(200, status(r1), r1.getResponse().getContentAsString());
         assertEquals(45, json(r1).path("data").path("expiresInSeconds").asInt());
@@ -233,7 +237,7 @@ public class GuestPhotoTest extends GuestTestSupport {
     void viewUrl_revokedVisitWithinRetention_thenDeleted() throws Exception {
         when(photoStorage.presignedGetUrl(any(), anyInt())).thenReturn("http://minio.local/guest-photos/x?X-Amz-Signature=abc");
         int retention = systemConfigService.getInt(ConfigKey.GUEST_FACE_RETENTION_HOURS);
-        int ttl = systemConfigService.getInt(ConfigKey.GUEST_PHOTO_URL_TTL_SECONDS);
+        int ttl = com.fa26se040.icss.config.TechnicalDefaults.GUEST_PHOTO_URL_TTL_SECONDS;
         OffsetDateTime now = OffsetDateTime.now();
         GuestVisit v = newVisit(hostL2, GuestVisitStatus.APPROVED, now.minusHours(1), now.plusHours(2), List.of(internalArea), "Khách bị thu hồi");
         Guest g = withPhoto(guestsOf(v.getId()).get(0), v.getEndTime().plusHours(retention));

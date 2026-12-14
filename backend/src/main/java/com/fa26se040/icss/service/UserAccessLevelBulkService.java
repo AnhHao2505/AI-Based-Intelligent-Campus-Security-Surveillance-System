@@ -1,13 +1,14 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.user.UserAccessLevelBulkUpdateResponse;
 import com.fa26se040.icss.dto.user.UserAccessLevelBulkUpdateResponse.Item;
 import com.fa26se040.icss.dto.user.UserAccessLevelBulkUpdateResponse.Outcome;
 import com.fa26se040.icss.entity.User;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -39,10 +40,13 @@ public class UserAccessLevelBulkService {
     private final UserRepository userRepository;
     private final SystemConfigService systemConfigService;
 
+    @Value("${icss.technical.user-bulk-import-max-rows:200}")
+    private int userBulkImportMaxRows = TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS;
+
     public UserAccessLevelBulkUpdateResponse updateAccessLevels(List<UUID> userIds, Integer accessLevel, String reason, String actorEmail) {
         List<UUID> ids = new ArrayList<>(new LinkedHashSet<>(userIds.stream().filter(Objects::nonNull).toList()));
-        // Dùng chung giới hạn số dòng mỗi lần nạp tài khoản (UI-19), không thêm key mới
-        int max = systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS);
+        // Dùng chung giới hạn số dòng mỗi lần nạp tài khoản
+        int max = userBulkImportMaxRows;
         if (ids.size() > max) {
             throw new IllegalArgumentException("Mỗi lần chỉ đổi cấp tối đa " + max + " người (đã chọn " + ids.size() + ")");
         }

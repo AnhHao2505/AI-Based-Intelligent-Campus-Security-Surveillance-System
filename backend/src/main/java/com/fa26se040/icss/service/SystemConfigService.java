@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.systemconfig.ConfigOptionResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigChangeLogResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigResponse;
@@ -123,14 +124,7 @@ public class SystemConfigService {
             ConfigKey.AI_SUSPICIOUS_MOTION_COOLDOWN_SECONDS.getKey(),
             ConfigKey.RECORDING_RETENTION_HOURS.getKey(),
             ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS.getKey(),
-            ConfigKey.AI_TAILGATING_OCCLUSION_RATIO.getKey(),
-            ConfigKey.AI_TAILGATING_MIN_DURATION_SECONDS.getKey(),
-            ConfigKey.AI_TAILGATING_MIN_FRAMES.getKey(),
-            ConfigKey.AI_TAILGATING_EDGE_MARGIN_RATIO.getKey(),
-            ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS.getKey(),
-            ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO.getKey(),
             ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS.getKey(),
-            ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS.getKey(),
             // V182 (G4 P2+P3): edge chờ khung không còn phát hiện tối đa bấy nhiêu giây rồi mới thay model
             ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS.getKey());
 
@@ -160,6 +154,12 @@ public class SystemConfigService {
 
     @Value("${ai.service.url:http://localhost:8000}")
     private String aiServiceUrl;
+
+    @Value("${icss.technical.notification-starting-soon-scan-minutes:5}")
+    private int startingSoonScanMinutes = TechnicalDefaults.NOTIFICATION_STARTING_SOON_SCAN_MINUTES;
+
+    @Value("${icss.technical.notification-pending-overdue-scan-minutes:60}")
+    private int pendingOverdueScanMinutes = TechnicalDefaults.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES;
 
     private volatile Map<String, String> cache = new ConcurrentHashMap<>();
 
@@ -537,15 +537,8 @@ public class SystemConfigService {
         // V142: các tham số kỹ thuật (max_inactive_seconds, identity_grace/hold, cache TTL, timeout check-entry,
         // camera_unknown_min_interval, recording_segment_seconds, incident_start_delay) AI đọc từ .env, không gửi nữa
         map.put("incident_no_detection_timeout_seconds", getDouble(ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS));
-        // V180: nghi ngờ người nấp sau người có quyền (khớp RUNTIME_FIELDS của ai-service)
-        map.put("tailgating_occlusion_ratio", getDouble(ConfigKey.AI_TAILGATING_OCCLUSION_RATIO));
-        map.put("tailgating_min_duration_seconds", getDouble(ConfigKey.AI_TAILGATING_MIN_DURATION_SECONDS));
-        map.put("tailgating_min_frames", getInt(ConfigKey.AI_TAILGATING_MIN_FRAMES));
-        map.put("tailgating_edge_margin_ratio", getDouble(ConfigKey.AI_TAILGATING_EDGE_MARGIN_RATIO));
-        map.put("tailgating_reappear_seconds", getDouble(ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS));
-        map.put("tailgating_reappear_radius_ratio", getDouble(ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO));
+        // V191: 7 tham số thuật toán tailgating đọc mặc định ở ai-service (.env / config.py); chỉ gửi cooldown
         map.put("tailgating_cooldown_seconds", getInt(ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS));
-        map.put("tailgating_gap_tolerance_seconds", getDouble(ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS));
         // V182 (G4 P2+P3): thời gian tối đa edge chờ khung không còn phát hiện trước khi thay model (0 = thay ngay)
         map.put("model_swap_max_wait_seconds", getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS));
         return map;
@@ -580,8 +573,6 @@ public class SystemConfigService {
                 } catch (NumberFormatException e) {
                     throw new IllegalArgumentException("Giá trị cấu hình phải là số nguyên");
                 }
-                validateReasonLengthConfig(config.getConfigKey(), intVal);
-                validateGuestPurposeLengthConfig(config.getConfigKey(), intVal);
                 if (config.getMinValue() != null && intVal < config.getMinValue().intValue()) {
                     throw new IllegalArgumentException("Giá trị không được nhỏ hơn " + config.getMinValue().intValue());
                 }
@@ -645,87 +636,19 @@ public class SystemConfigService {
      * </ul>
      */
     private void validateNotificationScanConfig(String key, int value) {
-        String scanSoon = ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES.getKey();
         String lead = ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES.getKey();
-        String scanOverdue = ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES.getKey();
         String overdueHours = ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS.getKey();
 
-        if (scanSoon.equals(key) || lead.equals(key)) {
-            int currentScan = getInt(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES);
-            int currentLead = getInt(ConfigKey.NOTIFICATION_EXPIRING_SOON_LEAD_MINUTES);
-            int newScan = scanSoon.equals(key) ? value : currentScan;
-            int newLead = lead.equals(key) ? value : currentLead;
-            if (newScan >= newLead) {
-                throw new IllegalArgumentException("Chu kỳ quét nhắc sắp đến giờ (" + scanSoon + ") phải nhỏ hơn thời gian báo trước ("
-                        + lead + "). Giá trị hiện hành: " + scanSoon + " = " + currentScan + " phút, " + lead + " = " + currentLead
-                        + " phút; giá trị vừa nhập: " + key + " = " + value + " phút.");
+        if (lead.equals(key)) {
+            if (startingSoonScanMinutes >= value) {
+                throw new IllegalArgumentException("Thời gian báo trước (" + lead + ") phải lớn hơn chu kỳ quét mặc định ("
+                        + startingSoonScanMinutes + " phút); giá trị vừa nhập: " + value + " phút.");
             }
         }
-        if (scanOverdue.equals(key) || overdueHours.equals(key)) {
-            int currentScan = getInt(ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES);
-            int currentHours = getInt(ConfigKey.NOTIFICATION_PENDING_OVERDUE_HOURS);
-            int newScan = scanOverdue.equals(key) ? value : currentScan;
-            int newHours = overdueHours.equals(key) ? value : currentHours;
-            if (newScan > newHours * 60) {
-                String unit = overdueHours.equals(key) ? " giờ" : " phút";
-                throw new IllegalArgumentException("Chu kỳ quét đơn tồn đọng (" + scanOverdue + ") không được lớn hơn ngưỡng tồn đọng ("
-                        + overdueHours + " × 60 phút). Giá trị hiện hành: " + scanOverdue + " = " + currentScan + " phút, "
-                        + overdueHours + " = " + currentHours + " giờ; giá trị vừa nhập: " + key + " = " + value + unit + ".");
-            }
-        }
-    }
-
-    /**
-     * N1 (V120): độ dài mục đích lượt khách phải thoả 1 ≤ GUEST_PURPOSE_MIN_LENGTH < GUEST_PURPOSE_MAX_LENGTH ≤ độ dài cột
-     * ({@link GuestRules#PURPOSE_STORAGE_MAX_LENGTH}). So với giá trị hiện hành của khoá còn lại (cùng mẫu độ dài lý do).
-     */
-    private void validateGuestPurposeLengthConfig(String key, int value) {
-        if (ConfigKey.GUEST_PURPOSE_MIN_LENGTH.getKey().equals(key)) {
-            if (value < 1) {
-                throw new IllegalArgumentException("Độ dài tối thiểu của mục đích lượt khách phải từ 1 ký tự trở lên");
-            }
-            int currentMax = getInt(ConfigKey.GUEST_PURPOSE_MAX_LENGTH);
-            if (value >= currentMax) {
-                throw new IllegalArgumentException("Độ dài tối thiểu của mục đích lượt khách (" + value
-                        + ") phải nhỏ hơn độ dài tối đa đang cấu hình (" + currentMax + ")");
-            }
-        } else if (ConfigKey.GUEST_PURPOSE_MAX_LENGTH.getKey().equals(key)) {
-            if (value > GuestRules.PURPOSE_STORAGE_MAX_LENGTH) {
-                throw new IllegalArgumentException("Độ dài tối đa của mục đích lượt khách không được vượt quá "
-                        + GuestRules.PURPOSE_STORAGE_MAX_LENGTH + " ký tự (độ dài cột lưu mục đích trong cơ sở dữ liệu)");
-            }
-            int currentMin = getInt(ConfigKey.GUEST_PURPOSE_MIN_LENGTH);
-            if (value <= currentMin) {
-                throw new IllegalArgumentException("Độ dài tối đa của mục đích lượt khách (" + value
-                        + ") phải lớn hơn độ dài tối thiểu đang cấu hình (" + currentMin + ")");
-            }
-        }
-    }
-
-    /**
-     * Checklist 6.1 (V82): độ dài lý do phải thoả 1 ≤ REASON_MIN_LENGTH < REASON_MAX_LENGTH ≤ độ dài cột lưu lý do
-     * ({@link ReasonValidator#STORAGE_MAX_LENGTH}). So với giá trị hiện hành của khoá còn lại. Kiểm trước khoảng min/max
-     * trong metadata để câu báo lỗi nói rõ lý do.
-     */
-    private void validateReasonLengthConfig(String key, int value) {
-        if (ConfigKey.REASON_MIN_LENGTH.getKey().equals(key)) {
-            if (value < 1) {
-                throw new IllegalArgumentException("Độ dài tối thiểu của lý do phải từ 1 ký tự trở lên");
-            }
-            int currentMax = getInt(ConfigKey.REASON_MAX_LENGTH);
-            if (value >= currentMax) {
-                throw new IllegalArgumentException("Độ dài tối thiểu của lý do (" + value
-                        + ") phải nhỏ hơn độ dài tối đa đang cấu hình (" + currentMax + ")");
-            }
-        } else if (ConfigKey.REASON_MAX_LENGTH.getKey().equals(key)) {
-            if (value > ReasonValidator.STORAGE_MAX_LENGTH) {
-                throw new IllegalArgumentException("Độ dài tối đa của lý do không được vượt quá "
-                        + ReasonValidator.STORAGE_MAX_LENGTH + " ký tự (độ dài cột lưu lý do trong cơ sở dữ liệu)");
-            }
-            int currentMin = getInt(ConfigKey.REASON_MIN_LENGTH);
-            if (value <= currentMin) {
-                throw new IllegalArgumentException("Độ dài tối đa của lý do (" + value
-                        + ") phải lớn hơn độ dài tối thiểu đang cấu hình (" + currentMin + ")");
+        if (overdueHours.equals(key)) {
+            if (pendingOverdueScanMinutes > value * 60) {
+                throw new IllegalArgumentException("Ngưỡng tồn đọng (" + overdueHours + " × 60 phút) không được nhỏ hơn chu kỳ quét mặc định ("
+                        + pendingOverdueScanMinutes + " phút); giá trị vừa nhập: " + value + " giờ.");
             }
         }
     }

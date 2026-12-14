@@ -1,10 +1,11 @@
 package com.fa26se040.icss.scheduler;
 
-import com.fa26se040.icss.enums.ConfigKey;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.service.InAppNotificationService;
 import com.fa26se040.icss.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -42,6 +43,12 @@ public class NotificationScanScheduler {
     private final InAppNotificationService inAppNotificationService;
     private final SystemConfigService systemConfigService;
 
+    @Value("${icss.technical.notification-starting-soon-scan-minutes:5}")
+    private int startingSoonScanMinutes = TechnicalDefaults.NOTIFICATION_STARTING_SOON_SCAN_MINUTES;
+
+    @Value("${icss.technical.notification-pending-overdue-scan-minutes:60}")
+    private int pendingOverdueScanMinutes = TechnicalDefaults.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES;
+
     private final Map<Job, OffsetDateTime> lastRuns = new EnumMap<>(Job.class);
 
     @Scheduled(cron = "${icss.scheduler.notification-scan-tick-cron:0 * * * * *}")
@@ -52,19 +59,17 @@ public class NotificationScanScheduler {
     /** Một nhịp. Trả về các job đã chạy ở nhịp này (theo thứ tự chạy). */
     public synchronized List<Job> tick(OffsetDateTime now) {
         List<Job> ran = new ArrayList<>();
-        runIfDue(Job.STARTING_SOON, ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES, now,
-                inAppNotificationService::scanAndNotifyExpiringSoonRequests, ran);
-        runIfDue(Job.PENDING_OVERDUE, ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES, now,
-                inAppNotificationService::scanAndNotifyPendingOverdueRequests, ran);
+        runIfDue(Job.STARTING_SOON, now, inAppNotificationService::scanAndNotifyExpiringSoonRequests, ran);
+        runIfDue(Job.PENDING_OVERDUE, now, inAppNotificationService::scanAndNotifyPendingOverdueRequests, ran);
         return ran;
     }
 
-    private void runIfDue(Job job, ConfigKey intervalKey, OffsetDateTime now, Consumer<OffsetDateTime> body, List<Job> ran) {
+    private void runIfDue(Job job, OffsetDateTime now, Consumer<OffsetDateTime> body, List<Job> ran) {
         try {
             OffsetDateTime tickMinute = now.truncatedTo(ChronoUnit.MINUTES);
             OffsetDateTime last = lastRuns.get(job);
             if (last != null) {
-                int intervalMinutes = intervalMinutes(intervalKey);
+                int intervalMinutes = intervalMinutes(job);
                 if (Duration.between(last, tickMinute).toMinutes() < intervalMinutes) {
                     return;
                 }
@@ -77,13 +82,15 @@ public class NotificationScanScheduler {
         }
     }
 
-    private int intervalMinutes(ConfigKey key) {
-        int minutes = systemConfigService.getInt(key);
-        if (minutes <= 0) {
-            int fallback = Integer.parseInt(key.getDefaultValue());
-            log.warn("[NOTIFICATION-SCAN] {}={} không hợp lệ, dùng mặc định {}", key.getKey(), minutes, fallback);
+    private int intervalMinutes(Job job) {
+        int raw = job == Job.STARTING_SOON ? startingSoonScanMinutes : pendingOverdueScanMinutes;
+        int fallback = job == Job.STARTING_SOON
+                ? TechnicalDefaults.NOTIFICATION_STARTING_SOON_SCAN_MINUTES
+                : TechnicalDefaults.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES;
+        if (raw <= 0) {
+            log.warn("[NOTIFICATION-SCAN] chu kỳ {}={} không hợp lệ, dùng mặc định {}", job, raw, fallback);
             return fallback;
         }
-        return minutes;
+        return raw;
     }
 }

@@ -1,5 +1,6 @@
 package com.fa26se040.icss.controller;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.common.ApiResponse;
 import com.fa26se040.icss.dto.guest.GuestPurposeLimits;
 import com.fa26se040.icss.dto.systemconfig.AfterHoursWindowResponse;
@@ -14,6 +15,7 @@ import com.fa26se040.icss.service.ReasonValidator;
 import com.fa26se040.icss.service.SystemConfigService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -39,6 +41,12 @@ public class SystemConfigController {
     private final SystemConfigService systemConfigService;
     private final ReasonValidator reasonValidator;
     private final GuestRules guestRules;
+
+    @Value("${icss.technical.walking-speed-mps:1.45}")
+    private double walkingSpeedMps = TechnicalDefaults.WALKING_SPEED_MPS;
+
+    @Value("${icss.technical.floor-change-seconds:14}")
+    private int floorChangeSeconds = TechnicalDefaults.FLOOR_CHANGE_SECONDS;
 
     /** LT-06 / BR-224: chỉ ADMIN đọc toàn bộ cấu hình. Role khác đọc qua endpoint hẹp (/reason-limits, /after-hours-window). */
     @GetMapping
@@ -88,9 +96,7 @@ public class SystemConfigController {
     @GetMapping("/route-settings")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<RouteSettingsResponse>> getRouteSettings() {
-        RouteSettingsResponse settings = new RouteSettingsResponse(
-                systemConfigService.getDoubleWithinBounds(ConfigKey.WALKING_SPEED_MPS),
-                systemConfigService.getIntWithinBounds(ConfigKey.FLOOR_CHANGE_SECONDS));
+        RouteSettingsResponse settings = new RouteSettingsResponse(walkingSpeedMps, floorChangeSeconds);
         return ResponseEntity.ok(ApiResponse.success(settings, "Lấy tham số ước tính thời gian di chuyển thành công"));
     }
 

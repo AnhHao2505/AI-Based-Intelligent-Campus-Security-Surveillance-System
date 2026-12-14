@@ -94,8 +94,6 @@ class FaceImageRollbackCleanupTest {
         faceUserRepository = mock(UserRepository.class);
         faceAuditService = mock(AuditService.class);
 
-        when(systemConfigService.getIntWithinBounds(ConfigKey.USER_FACE_IMAGE_MAX_KB)).thenReturn(350);
-        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
         when(restTemplate.postForEntity(anyString(), any(), eq(AiFaceRegistrationResponseDto.class)))
                 .thenAnswer(i -> ResponseEntity.ok(AiFaceRegistrationResponseDto.builder()
                         .success(true).faceCount(1).embeddingFront(TestFaces.random()).build()));

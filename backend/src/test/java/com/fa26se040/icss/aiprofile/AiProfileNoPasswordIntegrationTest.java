@@ -327,8 +327,8 @@ class AiProfileNoPasswordIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("Lý do thiếu / rỗng / chỉ khoảng trắng / quá ngắn / quá dài / có ký tự cấm -> 400 VALIDATION_ERROR data.reason cho cả ba thao tác, không tạo version")
     void invalidReason_rejectedForAllOperations() throws Exception {
-        int min = systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH);
-        int max = systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH);
+        int min = com.fa26se040.icss.config.TechnicalDefaults.REASON_MIN_LENGTH;
+        int max = com.fa26se040.icss.config.TechnicalDefaults.REASON_MAX_LENGTH;
         // đảm bảo có version liền trước để URL rollback hợp lệ (lý do vẫn được kiểm trước mọi thứ khác)
         assertEquals(201, run(Op.SAVE_PARAMS, admin, bodyFor(Op.SAVE_PARAMS, GOOD_REASON + " chuẩn bị")).getResponse().getStatus());
 

@@ -1,12 +1,12 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.BulkImportResponse;
 import com.fa26se040.icss.dto.BulkImportRowResult;
 import com.fa26se040.icss.context.AuditContext;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.ImportBatchAuditSnapshot;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.MaxRecordsExceededException;
 import com.fa26se040.icss.util.StringNormalizer;
@@ -56,6 +56,9 @@ public class UserBulkImportService {
 
     private final UserBulkImportHelper userBulkImportHelper;
     private final SystemConfigService systemConfigService;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.user-bulk-import-max-rows:200}")
+    private int userBulkImportMaxRows = TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS;
 
     /** PR-AUDIT: field injection để giữ constructor (test dựng service bằng tay); null thì không ghi audit. */
     @Autowired(required = false)
@@ -514,7 +517,7 @@ public class UserBulkImportService {
      * sửa trên màn System Configuration có hiệu lực ngay. Thiếu key / sai kiểu -> SystemConfigService trả mặc định 200.
      */
     private void checkRowLimit(int dataRowCount) {
-        int maxRows = systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS);
+        int maxRows = userBulkImportMaxRows;
         if (dataRowCount > maxRows) {
             throw new MaxRecordsExceededException("File dữ liệu chứa " + dataRowCount + " bản ghi, vượt quá số lượng tối đa "
                     + maxRows + " bản ghi cho phép.");

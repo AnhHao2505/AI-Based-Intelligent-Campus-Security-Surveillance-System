@@ -161,10 +161,11 @@ public class GuestVisitHostTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("N1 (V120): GUEST_PURPOSE_MIN_LENGTH = 5, MAX = 20 -> mục đích 5 ký tự tạo được (CHECK DB đã bỏ); 4 / 21 ký tự -> ERR_GUEST_006 nêu 5 và 20")
+    @DisplayName("N1 (V120 + V191): guestPurposeMinLength = 5, Max = 20 -> mục đích 5 ký tự tạo được (CHECK DB đã bỏ); 4 / 21 ký tự -> ERR_GUEST_006 nêu 5 và 20")
     void create_purpose_fromConfig() throws Exception {
-        setConfig(ConfigKey.GUEST_PURPOSE_MAX_LENGTH, "20");
-        setConfig(ConfigKey.GUEST_PURPOSE_MIN_LENGTH, "5");
+        Object rulesTarget = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(guestRules);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMaxLength", 20);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMinLength", 5);
 
         Map<String, Object> ok = validBody();
         ok.put("purpose", "  12345  ");
@@ -182,10 +183,11 @@ public class GuestVisitHostTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("N1 (V120): GET /api/system-configurations/guest-purpose-limits — NORMAL_USER, FM 200 đúng cấu hình; ADMIN, GUARD 403")
+    @DisplayName("N1 (V120 + V191): GET /api/system-configurations/guest-purpose-limits — NORMAL_USER, FM 200 đúng cấu hình; ADMIN, GUARD 403")
     void guestPurposeLimits_endpoint() throws Exception {
-        setConfig(ConfigKey.GUEST_PURPOSE_MAX_LENGTH, "300");
-        setConfig(ConfigKey.GUEST_PURPOSE_MIN_LENGTH, "12");
+        Object rulesTarget = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(guestRules);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMaxLength", 300);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMinLength", 12);
         for (User u : List.of(hostL2, fm)) {
             MvcResult r = send(get("/api/system-configurations/guest-purpose-limits"), u, null).andReturn();
             assertEquals(200, status(r), r.getResponse().getContentAsString());
@@ -197,17 +199,20 @@ public class GuestVisitHostTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("N1 (V120): kiểm chéo khi sửa — MIN ≥ MAX, MAX ≤ MIN, MAX > 500 (độ dài cột) -> từ chối, giá trị không đổi")
-    void guestPurposeLimits_crossValidation() {
-        assertThrows(IllegalArgumentException.class,
-                () -> systemConfigService.update(ConfigKey.GUEST_PURPOSE_MIN_LENGTH.name(), "500", admin.getEmail()));
-        assertThrows(IllegalArgumentException.class,
-                () -> systemConfigService.update(ConfigKey.GUEST_PURPOSE_MAX_LENGTH.name(), "10", admin.getEmail()));
-        IllegalArgumentException tooLong = assertThrows(IllegalArgumentException.class,
-                () -> systemConfigService.update(ConfigKey.GUEST_PURPOSE_MAX_LENGTH.name(), "501", admin.getEmail()));
-        assertTrue(tooLong.getMessage().contains("500"), tooLong.getMessage());
-        assertEquals(10, systemConfigService.getInt(ConfigKey.GUEST_PURPOSE_MIN_LENGTH));
-        assertEquals(500, systemConfigService.getInt(ConfigKey.GUEST_PURPOSE_MAX_LENGTH));
+    @DisplayName("N1 (V191): cấu hình độ dài mục đích khách đã gỡ khỏi DB, cặp giá trị sai trên GuestRules fallback 10 / 500")
+    void guestPurposeLimits_crossValidation() throws Exception {
+        Object rulesTarget = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(guestRules);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMinLength", 500);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMaxLength", 500);
+        MvcResult r1 = send(get("/api/system-configurations/guest-purpose-limits"), hostL2, null).andReturn();
+        assertEquals(10, json(r1).path("data").path("minLength").asInt());
+        assertEquals(500, json(r1).path("data").path("maxLength").asInt());
+
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMinLength", 10);
+        org.springframework.test.util.ReflectionTestUtils.setField(rulesTarget, "guestPurposeMaxLength", 501);
+        MvcResult r2 = send(get("/api/system-configurations/guest-purpose-limits"), hostL2, null).andReturn();
+        assertEquals(10, json(r2).path("data").path("minLength").asInt());
+        assertEquals(500, json(r2).path("data").path("maxLength").asInt());
     }
 
     // ================================================================== BR-GV-04

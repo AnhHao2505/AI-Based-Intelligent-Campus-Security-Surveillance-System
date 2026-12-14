@@ -1,10 +1,11 @@
 package com.fa26se040.icss.security;
 
-import com.fa26se040.icss.enums.ConfigKey;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.exception.RateLimitExceededException;
 import com.fa26se040.icss.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -28,6 +29,9 @@ public class MemberLookupRateLimiter {
     private final SystemConfigService systemConfigService;
     private final ConcurrentHashMap<String, Deque<Instant>> userRequestTimestamps = new ConcurrentHashMap<>();
 
+    @Value("${icss.technical.security-member-lookup-rate-per-minute:20}")
+    private int lookupRatePerMinute = TechnicalDefaults.SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE;
+
     /**
      * Kiểm tra tần suất tra cứu của người dùng trong cửa sổ trượt 1 phút gần nhất.
      * Nếu vượt ngưỡng cấu hình (SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE) thì log WARN và ném RateLimitExceededException.
@@ -42,7 +46,7 @@ public class MemberLookupRateLimiter {
 
         Instant now = Instant.now();
         Instant oneMinuteAgo = now.minus(Duration.ofMinutes(1));
-        int limit = systemConfigService.getInt(ConfigKey.SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE);
+        int limit = lookupRatePerMinute;
 
         Deque<Instant> timestamps = userRequestTimestamps.computeIfAbsent(userEmail, k -> new ConcurrentLinkedDeque<>());
 

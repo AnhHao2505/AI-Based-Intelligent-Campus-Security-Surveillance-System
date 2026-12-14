@@ -1,13 +1,14 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.context.AuditContext;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentDeadLetterPurgeAuditSnapshot;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.repository.IncidentDeadLetterRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,12 +37,20 @@ public class IncidentDeadLetterRetentionService {
     /** Nguồn (actor_source) của bản ghi audit do tác vụ dọn dẹp ghi. */
     static final String AUDIT_SOURCE = "INCIDENT_DEAD_LETTER_RETENTION";
 
+    @Value("${icss.technical.incident-dead-letter-retention-days:30}")
+    private int retentionDaysConfig = TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS;
+
     @Transactional
     public int purgeExpiredReviewed(OffsetDateTime now) {
-        int retentionDays = systemConfigService.getIntWithinBounds(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS);
+        int retentionDays = retentionDaysConfig;
         if (retentionDays < 1) {
-            log.warn("INCIDENT_DEAD_LETTER_RETENTION_DAYS = {} không hợp lệ, bỏ qua lần dọn tin MQTT sự cố lỗi", retentionDays);
+            log.warn("icss.technical.incident-dead-letter-retention-days = {} không hợp lệ, bỏ qua lần dọn tin MQTT sự cố lỗi", retentionDays);
             return 0;
+        }
+        if (retentionDays < 7 || retentionDays > 365) {
+            log.warn("icss.technical.incident-dead-letter-retention-days = {} ngoài khoảng [7, 365], dùng mặc định {}",
+                    retentionDays, TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS);
+            retentionDays = TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS;
         }
         OffsetDateTime cutoff = (now != null ? now : OffsetDateTime.now()).minusDays(retentionDays);
         int deleted = deadLetterRepository.deleteReviewedBefore(cutoff);

@@ -1,8 +1,8 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.enums.CameraStatus;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.exception.CameraErrorCode;
 import com.fa26se040.icss.exception.CameraException;
 import com.fa26se040.icss.repository.CameraRepository;
@@ -33,6 +33,9 @@ public class AnnotatedStreamTokenService {
     private final String serviceKey;
     private final SystemConfigService systemConfigService;
     private final Clock clock;
+
+    @Value("${icss.technical.annotated-stream-token-seconds:60}")
+    private int annotatedStreamTokenSeconds = TechnicalDefaults.ANNOTATED_STREAM_TOKEN_SECONDS;
 
     public record TokenResponse(String token, long expiresAt) {}
 
@@ -77,10 +80,10 @@ public class AnnotatedStreamTokenService {
      * giá trị &lt;= 0 (sửa thẳng DB lọt min_value) -> WARN + mặc định của ConfigKey.
      */
     long tokenSeconds() {
-        int seconds = systemConfigService.getInt(ConfigKey.ANNOTATED_STREAM_TOKEN_SECONDS);
+        int seconds = annotatedStreamTokenSeconds;
         if (seconds <= 0) {
-            int fallback = Integer.parseInt(ConfigKey.ANNOTATED_STREAM_TOKEN_SECONDS.getDefaultValue());
-            log.warn("{}={} không hợp lệ, dùng mặc định {}", ConfigKey.ANNOTATED_STREAM_TOKEN_SECONDS.getKey(), seconds, fallback);
+            int fallback = TechnicalDefaults.ANNOTATED_STREAM_TOKEN_SECONDS;
+            log.warn("icss.technical.annotated-stream-token-seconds={} không hợp lệ, dùng mặc định {}", seconds, fallback);
             return fallback;
         }
         return seconds;

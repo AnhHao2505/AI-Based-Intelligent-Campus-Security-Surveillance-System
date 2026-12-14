@@ -70,8 +70,6 @@ class CameraAccessLogServiceTest {
         area = Area.builder().id(areaId).name("Phòng Lab AI").build();
         user = User.builder().id(userId).userCode("SE170123").fullName("Nguyễn Văn Minh").accessLevel(1).build();
         cameraAccessLogService.clearDebounceCache();
-        // ENTRY_LOG_DEBOUNCE_SECONDS mặc định (V77) = 30 giây
-        lenient().when(systemConfigService.getInt(ConfigKey.ENTRY_LOG_DEBOUNCE_SECONDS)).thenReturn(30);
         // Khung ngoài giờ AI_AFTER_HOUR_START / AI_AFTER_HOUR_END mặc định (V48) = 22:00–06:00
         lenient().when(systemConfigService.getString(ConfigKey.AI_AFTER_HOUR_START)).thenReturn("22:00");
         lenient().when(systemConfigService.getString(ConfigKey.AI_AFTER_HOUR_END)).thenReturn("06:00");

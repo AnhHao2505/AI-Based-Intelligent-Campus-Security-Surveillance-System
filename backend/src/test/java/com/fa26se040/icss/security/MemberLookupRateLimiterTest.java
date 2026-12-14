@@ -1,6 +1,5 @@
 package com.fa26se040.icss.security;
 
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.exception.RateLimitExceededException;
 import com.fa26se040.icss.service.SystemConfigService;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,11 +9,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MemberLookupRateLimiterTest {
@@ -27,7 +26,7 @@ class MemberLookupRateLimiterTest {
 
     @BeforeEach
     void setUp() {
-        when(systemConfigService.getInt(ConfigKey.SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE)).thenReturn(3);
+        ReflectionTestUtils.setField(rateLimiter, "lookupRatePerMinute", 3);
     }
 
     @Test
