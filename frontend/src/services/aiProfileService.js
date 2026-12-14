@@ -3,7 +3,7 @@ import { apiDelete, apiFetch, apiGet, apiPost } from '../api/apiClient';
 /**
  * Service AI Profile có version (G4 P1) — /api/ai-profile.
  * ADMIN và FACILITY_MANAGER đọc; chỉ ADMIN tạo version / rollback / gửi lại cấu hình.
- * Lỗi nghiệp vụ: Error có .status, .code (AI_PROFILE_VERSION_CONFLICT, AI_PROFILE_PASSWORD_INVALID,
+ * Lỗi nghiệp vụ: Error có .status, .code (AI_PROFILE_VERSION_CONFLICT,
  * AI_PROFILE_NO_CHANGE, VALIDATION_ERROR...) và .data (body lỗi; map theo ô nằm ở .data.data), xem aiProfileHelpers.mapAiProfileError.
  */
 
@@ -36,8 +36,8 @@ export async function getAiProfileVersion(versionNo) {
 
 /**
  * Lưu thành version mới (ADMIN). Chỉ gửi các tham số muốn đổi; baseVersionNo là version người sửa đang xem.
- * G4 P2+P3: đổi model thì gửi thêm modelId + classPolicies [{class_name, action}].
- * @param {{baseVersionNo: number, params: Object, password: string, reason: string, modelId?: string, classPolicies?: Array}} body
+ * G4 P2+P3: đổi model thì gửi thêm modelId + classPolicies [{class_name, action}]. Xác nhận bằng lý do, không có mật khẩu.
+ * @param {{baseVersionNo: number, params: Object, reason: string, modelId?: string, classPolicies?: Array}} body
  * @returns {Promise<Object>} AiProfileVersionResponse của version vừa tạo
  */
 export async function createAiProfileVersion(body) {
@@ -47,7 +47,7 @@ export async function createAiProfileVersion(body) {
 /**
  * Khôi phục tham số của một version cũ thành version mới (ADMIN).
  * @param {number} versionNo version cần khôi phục
- * @param {{baseVersionNo: number, password: string, reason: string}} body
+ * @param {{baseVersionNo: number, reason: string}} body
  * @returns {Promise<Object>} AiProfileVersionResponse của version mới
  */
 export async function rollbackAiProfileVersion(versionNo, body) {

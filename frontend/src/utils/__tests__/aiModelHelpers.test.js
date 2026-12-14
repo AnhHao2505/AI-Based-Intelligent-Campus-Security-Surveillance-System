@@ -272,14 +272,12 @@ describe("Đổi model khi lưu version: payload và lỗi", () => {
 			params: PARAMS,
 			edited: { detection_confidence: "0.4" },
 			reason: "Đổi model",
-			password: "pw",
 			modelId: "m-ok",
 			classPolicies: toClassPoliciesPayload(draft.rows),
 		});
 		assert.deepEqual(body, {
 			baseVersionNo: 7,
 			params: {},
-			password: "pw",
 			reason: "Đổi model",
 			modelId: "m-ok",
 			classPolicies: [
@@ -290,8 +288,8 @@ describe("Đổi model khi lưu version: payload và lỗi", () => {
 	});
 
 	it("không đổi model → không gửi modelId / classPolicies (giữ payload G4 P1)", () => {
-		const body = buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited: { detection_confidence: "0.5" }, reason: "r", password: "pw" });
-		assert.deepEqual(body, { baseVersionNo: 7, params: { detection_confidence: 0.5 }, password: "pw", reason: "r" });
+		const body = buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited: { detection_confidence: "0.5" }, reason: "r" });
+		assert.deepEqual(body, { baseVersionNo: 7, params: { detection_confidence: 0.5 }, reason: "r" });
 	});
 
 	it("AI_MODEL_NOT_USABLE / AI_MODEL_RETIRED → lỗi dưới ô Model (data.modelId)", () => {

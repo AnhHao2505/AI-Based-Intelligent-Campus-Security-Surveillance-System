@@ -49,7 +49,7 @@ export function AiProfileParamsForm({
 	return (
 		<div className="aip-form" data-testid="aip-params-form">
 			<p className="aip-form__note">
-				Các tham số này được lưu theo phiên bản; mỗi lần lưu cần xác nhận mật khẩu.
+				Các tham số này được lưu theo phiên bản; mỗi lần lưu cần nhập lý do.
 			</p>
 
 			{alert && (

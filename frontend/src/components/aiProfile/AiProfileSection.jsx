@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ErrorState, LoadingState } from "../ui";
+import { useReasonLimits } from "../../hooks/useReasonLimits";
 import {
 	createAiProfileVersion,
 	getActiveAiProfile,
@@ -16,6 +17,7 @@ import {
 	aiDisplayText,
 	buildChangeRows,
 	buildCreatePayload,
+	buildRollbackPayload,
 	canManageAiProfile,
 	initialEditValues,
 	isParamModified,
@@ -36,7 +38,7 @@ import {
 import AiModelPanel, { AiModelSelect } from "./AiModelPanel";
 import AiModelSwitchDialog from "./AiModelSwitchDialog";
 import { AiProfileActiveCard, AiProfileParamsForm } from "./AiProfileParamsCard";
-import AiProfileConfirmDialog from "./AiProfileConfirmDialog";
+import AiProfileReasonDialogs from "./AiProfileReasonDialogs";
 import { AiProfileRuntimeBanner, AiProfileRuntimePanel, RUNTIME_TABLE_ID } from "./AiProfileRuntimePanel";
 import { AiProfileHistoryPanel, AiProfileVersionDetailModal } from "./AiProfileHistoryPanel";
 import "../../styles/AiProfile.css";
@@ -45,7 +47,7 @@ import "../../styles/AiProfile.css";
 const RUNTIME_REFRESH_MS = 5000;
 const HISTORY_PAGE_SIZE = 10;
 
-const EMPTY_DIALOG = { reason: "", password: "", errors: {}, submitting: false };
+const EMPTY_DIALOG = { reason: "", errors: {}, submitting: false };
 /** Chu kỳ tự làm mới danh sách model khi còn model đang chờ edge (CONVERTING / VALIDATING / kiểm tra lại). */
 
 /**
@@ -97,6 +99,8 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		[models, selectedModelId, activeModel],
 	);
 	const modelChanged = Boolean(newModel);
+	// Lưu phiên bản, đổi mô hình và khôi phục đều yêu cầu lý do hợp lệ theo cấu hình.
+	const reasonLimits = useReasonLimits();
 	const dirty = params.some((p) => isParamModified(p, edited[p.key])) || modelChanged;
 
 	const loadActive = useCallback(async () => {
@@ -337,7 +341,7 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	};
 
 	/**
-	 * Lỗi từ POST /versions và /rollback → đúng chỗ: ô tham số, ô lý do, ô mật khẩu, banner xung đột;
+	 * Lỗi từ POST /versions và /rollback → đúng chỗ: ô tham số, ô lý do, banner xung đột;
 	 * G4 P2+P3: model không dùng được → dưới ô chọn Model (rollback: trong dialog), lỗi theo lớp → mở lại bước ghép.
 	 */
 	const handleSubmitError = (err) => {
@@ -385,11 +389,9 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 		setDialog((prev) => ({
 			...prev,
 			submitting: false,
-			password: mapped.kind === "password" ? "" : prev.password,
 			errors: {
 				reason: mapped.reasonError,
-				password: mapped.passwordError,
-				general: mapped.kind === "password" ? null : mapped.message || null,
+				general: mapped.message || null,
 			},
 		}));
 	};
@@ -403,7 +405,6 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 					params,
 					edited,
 					reason: dialog.reason.trim(),
-					password: dialog.password,
 					modelId: modelChanged ? newModel.id : null,
 					classPolicies: modelChanged && switchState ? toClassPoliciesPayload(switchState.draft.rows) : null,
 				}),
@@ -417,11 +418,10 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 	const handleSubmitRollback = async () => {
 		setDialog((prev) => ({ ...prev, submitting: true, errors: {} }));
 		try {
-			const created = await rollbackAiProfileVersion(rollbackTarget.versionNo, {
-				baseVersionNo: active.versionNo,
-				reason: dialog.reason.trim(),
-				password: dialog.password,
-			});
+			const created = await rollbackAiProfileVersion(
+				rollbackTarget.versionNo,
+				buildRollbackPayload({ baseVersionNo: active.versionNo, reason: dialog.reason.trim() }),
+			);
 			await finishSuccess(`Đã khôi phục phiên bản ${rollbackTarget.versionNo} thành phiên bản ${created?.versionNo ?? ""}`.trim());
 		} catch (err) {
 			handleSubmitError(err);
@@ -554,38 +554,15 @@ export default function AiProfileSection({ role, initialVersionNo = null, parts 
 				/>
 			)}
 
-			<AiProfileConfirmDialog
-				isOpen={Boolean(saveDialog)}
-				title="Lưu thành phiên bản mới"
-				intro={
-					modelChanged
-						? "Xác nhận đổi mô hình và các thay đổi dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
-						: "Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
-				}
-				rows={saveDialog?.rows || []}
-				reason={dialog.reason}
-				password={dialog.password}
-				errors={dialog.errors}
-				submitting={dialog.submitting}
-				submitLabel="Lưu & kích hoạt"
+			<AiProfileReasonDialogs
+				saveDialog={saveDialog}
+				rollbackTarget={rollbackTarget}
+				modelChanged={modelChanged}
+				dialog={dialog}
+				reasonLimits={reasonLimits}
 				onChangeReason={(value) => setDialog((prev) => ({ ...prev, reason: value, errors: { ...prev.errors, reason: null } }))}
-				onChangePassword={(value) => setDialog((prev) => ({ ...prev, password: value, errors: { ...prev.errors, password: null } }))}
-				onSubmit={handleSubmitSave}
-				onClose={closeDialogs}
-			/>
-
-			<AiProfileConfirmDialog
-				isOpen={Boolean(rollbackTarget)}
-				title={rollbackTarget ? `Khôi phục phiên bản ${rollbackTarget.versionNo}` : "Khôi phục phiên bản này"}
-				intro="Hệ thống sẽ tạo một phiên bản mới từ cấu hình này."
-				reason={dialog.reason}
-				password={dialog.password}
-				errors={dialog.errors}
-				submitting={dialog.submitting}
-				submitLabel="Khôi phục phiên bản này"
-				onChangeReason={(value) => setDialog((prev) => ({ ...prev, reason: value, errors: { ...prev.errors, reason: null } }))}
-				onChangePassword={(value) => setDialog((prev) => ({ ...prev, password: value, errors: { ...prev.errors, password: null } }))}
-				onSubmit={handleSubmitRollback}
+				onSubmitSave={handleSubmitSave}
+				onSubmitRollback={handleSubmitRollback}
 				onClose={closeDialogs}
 			/>
 

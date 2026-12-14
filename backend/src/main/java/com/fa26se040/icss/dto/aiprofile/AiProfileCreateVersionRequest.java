@@ -15,15 +15,15 @@ import java.util.UUID;
  * G4 P2+P3: modelId (tuỳ chọn, mặc định model của version ACTIVE) phải VALIDATED hoặc BUILT_IN; classPolicies (tuỳ chọn,
  * mặc định chép của version ACTIVE) dạng [{class_name, action}]. Phải có ít nhất một thay đổi: params không rỗng, hoặc
  * modelId, hoặc classPolicies (thiếu cả ba -> 400 VALIDATION_ERROR { params: "Chưa có tham số nào" }).
+ * <p>
+ * Không còn trường mật khẩu: xác nhận bằng lý do (độ dài {@code @ReasonLength}, ký tự kiểm ở service). Client cũ còn gửi
+ * {@code password}: Jackson bỏ qua trường lạ (không bật FAIL_ON_UNKNOWN_PROPERTIES), không kiểm, không ghi.
  */
 public record AiProfileCreateVersionRequest(
         @NotNull(message = "Thiếu version gốc")
         Integer baseVersionNo,
 
         Map<String, Object> params,
-
-        @NotBlank(message = "Vui lòng nhập mật khẩu để xác nhận")
-        String password,
 
         @NotBlank(message = "Vui lòng nhập lý do thay đổi")
         @ReasonLength(subject = "Lý do thay đổi")
@@ -34,7 +34,7 @@ public record AiProfileCreateVersionRequest(
         List<Map<String, Object>> classPolicies
 ) {
     /** Giữ chữ ký cũ (G4 P1): chỉ đổi tham số. */
-    public AiProfileCreateVersionRequest(Integer baseVersionNo, Map<String, Object> params, String password, String reason) {
-        this(baseVersionNo, params, password, reason, null, null);
+    public AiProfileCreateVersionRequest(Integer baseVersionNo, Map<String, Object> params, String reason) {
+        this(baseVersionNo, params, reason, null, null);
     }
 }

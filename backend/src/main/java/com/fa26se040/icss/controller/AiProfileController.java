@@ -38,7 +38,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * G4 P1: AI Profile có version. ADMIN tạo version / rollback / gửi lại cấu hình (xác nhận bằng mật khẩu + lý do);
+ * G4 P1: AI Profile có version. ADMIN tạo version / rollback / gửi lại cấu hình (tạo version và rollback chỉ cần lý do
+ * hợp lệ, không nhập mật khẩu);
  * ADMIN và Quản lý CSVC xem version ACTIVE, lịch sử, trạng thái áp dụng trên camera.
  * <p>
  * G4 P2+P3: /models (chỉ ADMIN): danh sách, tải lên (.onnx / .pt), chi tiết, xoá, kiểm tra lại.

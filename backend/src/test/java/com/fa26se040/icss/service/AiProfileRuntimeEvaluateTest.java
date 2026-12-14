@@ -134,7 +134,7 @@ class AiProfileRuntimeEvaluateTest {
     }
 
     private static AiProfileService service() {
-        return new AiProfileService(null, null, null, null, null, null, mock(SystemConfigService.class));
+        return new AiProfileService(null, null, null, null, null, mock(SystemConfigService.class));
     }
 
     @Test
@@ -171,12 +171,12 @@ class AiProfileRuntimeEvaluateTest {
         String key = AiProfileService.PARAM_ANIMAL_DETECTION_CONFIDENCE;
         var specs = Map.of(key, spec(key, "DECIMAL", "0.25", "0.65", "B", 5, true));
         for (double threshold : List.of(0.24, 0.66)) {
-            var request = new AiProfileCreateVersionRequest(ACTIVE, Map.of(key, threshold), null, null);
+            var request = new AiProfileCreateVersionRequest(ACTIVE, Map.of(key, threshold), null);
             var error = assertThrows(AiProfileException.class, () -> service().validateParams(request.params(), specs));
             assertEquals("Giá trị phải từ 0.25 đến 0.65", error.getData().get(key));
         }
         for (double threshold : List.of(0.25, 0.65)) {
-            var request = new AiProfileCreateVersionRequest(ACTIVE, Map.of(key, threshold), null, null);
+            var request = new AiProfileCreateVersionRequest(ACTIVE, Map.of(key, threshold), null);
             var params = service().validateParams(request.params(), specs);
             assertEquals(BigDecimal.valueOf(threshold), params.get(key));
             var version = AiProfileVersion.builder().versionNo(ACTIVE + 1).params(params).build();
