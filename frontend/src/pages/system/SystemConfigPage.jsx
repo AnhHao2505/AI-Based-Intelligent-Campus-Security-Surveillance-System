@@ -130,10 +130,10 @@ export default function SystemConfigPage() {
 		[displayedGroups],
 	);
 
-	// Tương thích liên kết cũ (?tab=ai-models hoặc ?aiProfileVersion=N) -> chuyển sang Quản lý model AI.
+	// Tương thích liên kết cũ (?tab=ai-models hoặc ?aiProfileVersion=N) -> chuyển sang /admin/ai-models?version=N.
 	if (tabParam === "ai-models" || aiProfileVersionParam) {
 		const nextQuery = aiProfileVersionParam
-			? `?aiProfileVersion=${encodeURIComponent(aiProfileVersionParam)}`
+			? `?version=${encodeURIComponent(aiProfileVersionParam)}`
 			: "";
 		return <Navigate to={`/admin/ai-models${nextQuery}`} replace />;
 	}

@@ -31,7 +31,7 @@ export default function AiModelManagementPage() {
 	const isAdmin = canManageAiProfile(user?.role);
 
 	const initialAiProfileVersion = Number.parseInt(
-		searchParams.get("aiProfileVersion") ?? "",
+		searchParams.get("version") ?? searchParams.get("aiProfileVersion") ?? "",
 		10,
 	);
 

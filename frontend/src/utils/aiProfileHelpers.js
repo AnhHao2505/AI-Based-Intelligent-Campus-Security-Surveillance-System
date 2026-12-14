@@ -392,5 +392,5 @@ export function describeIncidentAiProfile(version) {
 
 /** Đường dẫn mở lịch sử version trong màn Quản lý model AI. */
 export function aiProfileVersionPath(versionNo) {
-  return `/admin/ai-models?aiProfileVersion=${encodeURIComponent(versionNo)}`;
+  return `/admin/ai-models?version=${encodeURIComponent(versionNo)}`;
 }
