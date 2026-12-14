@@ -22,11 +22,12 @@ const formatTime = (value) => (value ? new Date(value).toLocaleString("vi-VN") :
  * @param {Object} props
  * @param {Array} props.items - SuspicionResponse
  * @param {number} props.now - mốc thời gian để tính thời gian còn lại
- * @param {boolean} props.canHandle - ADMIN / GUARD được nâng sự cố hoặc bỏ qua
+ * @param {boolean} props.canHandle - GUARD được nâng sự cố hoặc bỏ qua
  * @param {(updated: Object) => void} props.onChanged - sau khi xử lý thành công
- * @param {() => void} props.onStale - thao tác bị từ chối (người khác đã xử lý / đã hết hạn) -> tải lại
+ * @param {() => void} props.onStale - thao tác bị từ chối (đã được xử lý / tự nâng cấp) -> tải lại
+ * @param {(cameraCode: string) => void} [props.onSelectCamera] - focus camera trên lưới khi bấm tên camera
  */
-export default function SuspicionList({ items, now, canHandle, onChanged, onStale }) {
+export default function SuspicionList({ items, now, canHandle, onChanged, onStale, onSelectCamera }) {
 	const [busyId, setBusyId] = useState(null);
 	const [dismissTarget, setDismissTarget] = useState(null);
 	const [reason, setReason] = useState("");
@@ -90,18 +91,35 @@ export default function SuspicionList({ items, now, canHandle, onChanged, onStal
 									{SUSPICION_TRIGGER_LABELS[s.trigger] || s.trigger}
 								</strong>
 								<span className="susp-card__meta">
-									{s.cameraName || s.cameraCode}
+									{onSelectCamera && s.cameraCode ? (
+										<button
+											type="button"
+											className="susp-card__camera-btn"
+											onClick={() => onSelectCamera(s.cameraCode)}
+											title={`Xem camera ${s.cameraName || s.cameraCode}`}
+										>
+											{s.cameraName || s.cameraCode}
+										</button>
+									) : (
+										s.cameraName || s.cameraCode
+									)}
 									{s.areaName ? ` · ${s.areaName}` : ""}
 								</span>
 								<span className="susp-card__meta">{formatTime(s.detectedAt)}</span>
 								{pending ? (
 									<span className="susp-card__remaining">
-										{left > 0 ? `Còn ${formatRemaining(left)}` : "Đã quá hạn xử lý"}
+										{left > 0
+											? `Tự nâng thành sự cố sau ${formatRemaining(left)}`
+											: "Đang tự nâng thành sự cố..."}
 									</span>
 								) : (
 									<span className="susp-card__meta">
 										{SUSPICION_STATUS_LABELS[s.status] || s.status}
-										{s.handledByName ? ` bởi ${s.handledByName}` : ""}
+										{s.handledByName
+											? ` bởi ${s.handledByName}`
+											: s.status === "ESCALATED"
+												? " tự động bởi Hệ thống"
+												: ""}
 										{s.handledAt ? ` lúc ${formatTime(s.handledAt)}` : ""}
 									</span>
 								)}
@@ -109,7 +127,7 @@ export default function SuspicionList({ items, now, canHandle, onChanged, onStal
 									<span className="susp-card__meta">Lý do: {s.dismissReason}</span>
 								)}
 
-								{pending && canHandle && left > 0 && (
+								{pending && canHandle && (
 									<div className="susp-card__actions">
 										<Button
 											size="sm"

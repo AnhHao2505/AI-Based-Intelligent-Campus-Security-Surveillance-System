@@ -92,9 +92,9 @@ public final class RoleRestrictedEndpoints {
             rule(HttpMethod.POST, "/api/ai-profile/versions", ADMIN),
             rule(HttpMethod.POST, "/api/ai-profile/versions/{versionNo}/rollback", ADMIN),
             rule(HttpMethod.POST, "/api/ai-profile/republish", ADMIN),
-            // SuspicionController (V180): FM chỉ xem
-            rule(HttpMethod.POST, "/api/suspicions/{id}/escalate", ADMIN, GUARD),
-            rule(HttpMethod.POST, "/api/suspicions/{id}/dismiss", ADMIN, GUARD),
+            // SuspicionController (V180): chỉ GUARD xem và xử lý
+            rule(HttpMethod.POST, "/api/suspicions/{id}/escalate", GUARD),
+            rule(HttpMethod.POST, "/api/suspicions/{id}/dismiss", GUARD),
             // AiProfileController (G4 P2+P3): model AI chỉ ADMIN; tải lên là multipart (content-type sai -> 415 trước @PreAuthorize)
             rule(HttpMethod.GET, "/api/ai-profile/models", ADMIN),
             rule(HttpMethod.POST, "/api/ai-profile/models", ADMIN),

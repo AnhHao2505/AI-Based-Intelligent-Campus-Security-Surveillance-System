@@ -7,7 +7,6 @@ export const SUSPICION_STATUS_LABELS = {
 	PENDING: "Chờ xử lý",
 	ESCALATED: "Đã nâng thành sự cố",
 	DISMISSED: "Đã bỏ qua",
-	EXPIRED: "Hết hạn",
 };
 
 export function remainingMs(suspicion, now) {
@@ -15,7 +14,7 @@ export function remainingMs(suspicion, now) {
 	return Number.isNaN(expiresAt) ? 0 : Math.max(0, expiresAt - now);
 }
 
-/** 9:05 — thời gian còn lại trước khi nghi ngờ tự hết hạn. */
+/** 9:05 — thời gian còn lại trước khi nghi ngờ tự nâng thành sự cố. */
 export function formatRemaining(ms) {
 	const total = Math.floor(ms / 1000);
 	const minutes = Math.floor(total / 60);

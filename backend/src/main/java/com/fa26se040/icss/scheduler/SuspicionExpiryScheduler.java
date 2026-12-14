@@ -6,7 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** V180: mỗi phút chuyển nghi ngờ PENDING quá hạn sang EXPIRED. */
+/** V180/V189: mỗi 15 giây tự động nâng nghi ngờ PENDING quá hạn chờ xác minh thành sự cố. */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -14,15 +14,15 @@ public class SuspicionExpiryScheduler {
 
     private final SuspicionService suspicionService;
 
-    @Scheduled(cron = "${icss.scheduler.suspicion-expiry-cron:0 */1 * * * *}")
-    public void expirePendingSuspicions() {
+    @Scheduled(cron = "${icss.scheduler.suspicion-expiry-cron:*/15 * * * * *}")
+    public void autoEscalatePendingSuspicions() {
         try {
-            int expired = suspicionService.expirePending();
-            if (expired > 0) {
-                log.info("Đã chuyển {} nghi ngờ quá hạn sang EXPIRED", expired);
+            int escalated = suspicionService.autoEscalatePending();
+            if (escalated > 0) {
+                log.info("Đã tự động xử lý {} nghi ngờ quá thời gian chờ xác minh", escalated);
             }
         } catch (Exception e) {
-            log.error("Lỗi khi hết hạn nghi ngờ", e);
+            log.error("Lỗi khi tự nâng nghi ngờ quá hạn thành sự cố", e);
         }
     }
 }

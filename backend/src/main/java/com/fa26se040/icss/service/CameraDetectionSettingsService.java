@@ -145,6 +145,8 @@ public class CameraDetectionSettingsService {
         s.setUpdatedBy(actor != null ? actor.getId() : null);
         CameraDetectionSettings saved = settingsRepository.save(s);
 
+        CameraDetectionSettingsAuditSnapshot newSnap =
+                CameraDetectionSettingsAuditSnapshot.from(camera.getCameraCode(), saved);
         AuditService auditService = auditServiceProvider.getIfAvailable();
         if (auditService != null) {
             auditService.record(
@@ -154,8 +156,8 @@ public class CameraDetectionSettingsService {
                     camera.getArea(),
                     null,
                     oldSnap,
-                    CameraDetectionSettingsAuditSnapshot.from(camera.getCameraCode(), saved),
-                    "Cập nhật cài đặt phát hiện camera " + camera.getCameraCode(),
+                    newSnap,
+                    buildDetectionAuditReason(camera.getCameraCode(), oldSnap, newSnap),
                     auditService.resolveCurrentActor("CAMERA_DETECTION_SETTINGS")
             );
         }
@@ -256,5 +258,39 @@ public class CameraDetectionSettingsService {
             return null;
         }
         return userRepository.findByEmail(auth.getName()).orElse(null);
+    }
+
+    static String buildDetectionAuditReason(
+            String cameraCode,
+            CameraDetectionSettingsAuditSnapshot oldSnap,
+            CameraDetectionSettingsAuditSnapshot newSnap
+    ) {
+        String base = "Cập nhật cài đặt phát hiện camera " + cameraCode;
+        if (oldSnap == null || newSnap == null) {
+            return base;
+        }
+        java.util.List<String> changes = new java.util.ArrayList<>();
+        addBoolChange(changes, "Chạy AI", oldSnap.aiEnabled(), newSnap.aiEnabled());
+        addBoolChange(changes, "Ban ngày", oldSnap.dayEnabled(), newSnap.dayEnabled());
+        addBoolChange(changes, "Ban đêm", oldSnap.nightEnabled(), newSnap.nightEnabled());
+        addBoolChange(changes, "Người lạ", oldSnap.unknownAlertEnabled(), newSnap.unknownAlertEnabled());
+        addBoolChange(changes, "Không có quyền", oldSnap.unauthorizedAlertEnabled(), newSnap.unauthorizedAlertEnabled());
+        addBoolChange(changes, "Đột nhập ngoài giờ", oldSnap.intrusionAlertEnabled(), newSnap.intrusionAlertEnabled());
+        addBoolChange(changes, "Chuyển động lạ", oldSnap.suspiciousMotionEnabled(), newSnap.suspiciousMotionEnabled());
+        addBoolChange(changes, "Nghi ngờ người ẩn nấp sau người khác", oldSnap.tailgatingAlertEnabled(), newSnap.tailgatingAlertEnabled());
+        addBoolChange(changes, "Động vật", oldSnap.animalAlertEnabled(), newSnap.animalAlertEnabled());
+        addBoolChange(changes, "Người hóa trang động vật", oldSnap.disguisedAlertEnabled(), newSnap.disguisedAlertEnabled());
+        if (oldSnap.livenessMode() != newSnap.livenessMode()) {
+            String oldMode = oldSnap.livenessMode() == LivenessMode.ENFORCE ? "Bật" : "Tắt";
+            String newMode = newSnap.livenessMode() == LivenessMode.ENFORCE ? "Bật" : "Tắt";
+            changes.add("Chống giả mạo ảnh in (" + oldMode + " → " + newMode + ")");
+        }
+        return changes.isEmpty() ? base : base + ": " + String.join(", ", changes);
+    }
+
+    private static void addBoolChange(java.util.List<String> changes, String label, boolean oldVal, boolean newVal) {
+        if (oldVal != newVal) {
+            changes.add(label + " (" + (oldVal ? "Bật" : "Tắt") + " → " + (newVal ? "Bật" : "Tắt") + ")");
+        }
     }
 }

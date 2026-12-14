@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Màn Quản lý sự kiện: lịch sự kiện của mọi khu vực. Tạo / sửa / huỷ vẫn đi qua /api/areas/{id}/event-schedules.
- * Quyền đọc giống GET /api/areas/{id}/event-schedules (FACILITY_MANAGER, ADMIN).
+ * Màn Quản lý sự kiện: lịch sự kiện của mọi khu vực (chỉ FACILITY_MANAGER).
+ * Tạo / sửa / huỷ vẫn đi qua /api/areas/{id}/event-schedules.
  */
 @RestController
 @RequestMapping("/api/event-schedules")
@@ -29,7 +29,7 @@ public class EventScheduleController {
     private final EventScheduleQueryService eventScheduleQueryService;
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('FACILITY_MANAGER', 'ADMIN')")
+    @PreAuthorize("hasRole('FACILITY_MANAGER')")
     public ResponseEntity<ApiResponse<Page<EventScheduleResponse>>> getAllEventSchedules(
             @RequestParam(required = false) List<String> status,
             @RequestParam(required = false) UUID areaId,

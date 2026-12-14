@@ -24,10 +24,10 @@ const STATUS_TABS = [
 	...Object.entries(SUSPICION_STATUS_LABELS).map(([key, label]) => ({ key, label })),
 ];
 
-/** Lịch sử nghi ngờ người nấp. ADMIN / GUARD xử lý được mục đang chờ; FACILITY_MANAGER chỉ xem. */
+/** Lịch sử nghi ngờ người ẩn nấp sau người khác. Chỉ GUARD xem và xử lý các mục đang chờ. */
 export default function SuspicionHistoryPage() {
 	const { user } = useAuth();
-	const canHandle = [ROLES.ADMIN, ROLES.GUARD].includes(user?.role);
+	const canHandle = user?.role === ROLES.GUARD;
 
 	const [status, setStatus] = useState("ALL");
 	const [page, setPage] = useState(0);
@@ -68,8 +68,8 @@ export default function SuspicionHistoryPage() {
 	return (
 		<div className="susp-page">
 			<PageHeader
-				title="Lịch sử nghi ngờ người nấp"
-				description="Cảnh báo theo luật (rule-based) khi có người đứng khuất sau người có quyền hoặc xuất hiện đột ngột giữa vùng giám sát. Nghi ngờ chưa phải sự cố."
+				title="Lịch sử nghi ngờ người ẩn nấp sau người khác"
+				description="Cảnh báo theo luật khi có người đứng khuất sau người có quyền hoặc xuất hiện đột ngột giữa vùng giám sát. Nếu không xác nhận trong thời gian chờ, hệ thống tự nâng thành sự cố an ninh."
 				actions={
 					<Button variant="secondary" icon={RefreshCw} onClick={load}>
 						Tải lại

@@ -171,6 +171,17 @@ class SecurityIncidentIdentityUpdateTest {
         assertEquals("SE194249", incident.getSubjectUserCode());
         assertEquals("Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Cấp độ không đủ\nVị trí: Phòng Lab 1", incident.getResolutionNotes());
         assertEquals("security-evidence/2026-11-17/CAM-001/IDENTITY_UPDATE_Track1403_122335.jpg", incident.getImageUrl());
+        verify(cameraAccessLogService).reconcileLateUnauthorizedAccessLog(
+                eq(incident.getId()),
+                eq(CAMERA),
+                eq("SE194249"),
+                eq("Nguyễn Hoàng Minh"),
+                eq("Nguyễn Hoàng Minh (SE194249)"),
+                eq("UNAUTHORIZED_PERSON"),
+                eq("Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Cấp độ không đủ\nVị trí: Phòng Lab 1"),
+                any(),
+                any()
+        );
         verify(incidentRepository, never()).save(any());
         verifyNoInteractions(incidentDispatchService);
         Map<String, Object> payload = sentUpdate();

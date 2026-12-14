@@ -232,4 +232,24 @@ class CameraDetectionSettingsServiceTest {
         assertEquals(12, p.size());
         assertNull(service.edgePayload("CAM-KHONG-CO"));
     }
+
+    @Test
+    @DisplayName("Audit reason ghi rõ từng mục cài đặt phát hiện đã thay đổi")
+    void buildDetectionAuditReason_listsChangedFields() {
+        Camera cam = camera(CameraType.RESTRICTED_AREA, AreaLevel.CONFIDENTIAL);
+        CameraDetectionSettings before = CameraDetectionSettingsService.defaultsFor(cam);
+        CameraDetectionSettings after = CameraDetectionSettingsService.defaultsFor(cam);
+        after.setAiEnabled(false);
+        after.setAnimalAlertEnabled(false);
+        after.setLivenessMode(LivenessMode.OFF);
+
+        String reason = CameraDetectionSettingsService.buildDetectionAuditReason(
+                "CAM-0013",
+                com.fa26se040.icss.dto.accesscontrol.snapshot.CameraDetectionSettingsAuditSnapshot.from("CAM-0013", before),
+                com.fa26se040.icss.dto.accesscontrol.snapshot.CameraDetectionSettingsAuditSnapshot.from("CAM-0013", after)
+        );
+        assertTrue(reason.contains("Chạy AI (Bật → Tắt)"));
+        assertTrue(reason.contains("Động vật (Bật → Tắt)"));
+        assertTrue(reason.contains("Chống giả mạo ảnh in (Bật → Tắt)"));
+    }
 }

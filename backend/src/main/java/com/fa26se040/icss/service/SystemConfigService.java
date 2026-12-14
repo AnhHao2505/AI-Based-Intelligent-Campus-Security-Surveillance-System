@@ -155,6 +155,9 @@ public class SystemConfigService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<AiProfileService> aiProfileServiceProvider;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<SuspicionService> suspicionServiceProvider;
+
     @Value("${ai.service.url:http://localhost:8000}")
     private String aiServiceUrl;
 
@@ -410,6 +413,11 @@ public class SystemConfigService {
             AreaService areaService = areaServiceProvider.getIfAvailable();
             if (areaService != null) {
                 eventAdjustments = areaService.applyAfterHoursChange(now);
+            }
+        } else if (ConfigKey.SUSPICION_TTL_MINUTES.getKey().equals(key) && suspicionServiceProvider != null) {
+            SuspicionService suspicionService = suspicionServiceProvider.getIfAvailable();
+            if (suspicionService != null) {
+                suspicionService.syncPendingDeadlines(Integer.parseInt(value));
             }
         }
 

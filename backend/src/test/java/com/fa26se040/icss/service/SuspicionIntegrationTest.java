@@ -340,7 +340,7 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
         assertThat(incident.get("event_type")).isEqualTo("UNKNOWN_PERSON");
         assertThat(incident.get("image_url")).isEqualTo(row.get("snapshot_path"));
         assertThat((String) incident.get("resolution_notes"))
-                .contains("Nâng cấp từ nghi ngờ người nấp sau người có quyền")
+                .contains("Nâng cấp từ nghi ngờ người ẩn nấp sau người có quyền")
                 .contains(id.toString());
         assertThat(auditCount(id, "ESCALATE")).isEqualTo(1);
 
@@ -409,17 +409,17 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("Bỏ qua: thiếu lý do 400; có lý do -> DISMISSED, ghi audit; thao tác lại 409")
     void dismiss() throws Exception {
         Camera camera = restrictedCamera();
-        User admin = user(Role.ADMIN);
+        User guard = user(Role.GUARD);
         UUID id = pending(camera);
 
         for (String body : List.of("{}", "{\"reason\":\"   \"}")) {
-            mockMvc.perform(post(BASE + "/{id}/dismiss", id).header("Authorization", bearer(admin))
+            mockMvc.perform(post(BASE + "/{id}/dismiss", id).header("Authorization", bearer(guard))
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest());
         }
         assertThat(rows(camera).get(0).get("status")).isEqualTo("PENDING");
 
-        mockMvc.perform(post(BASE + "/{id}/dismiss", id).header("Authorization", bearer(admin))
+        mockMvc.perform(post(BASE + "/{id}/dismiss", id).header("Authorization", bearer(guard))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"  Hai bạn đi cùng nhau  \"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("DISMISSED"))
@@ -427,57 +427,63 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(auditCount(id, "DISMISS")).isEqualTo(1);
         assertThat(incidentCount(camera)).isZero();
-        mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(admin)))
+        mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(guard)))
                 .andExpect(status().isConflict());
     }
 
     @Test
-    @DisplayName("Job hết hạn: PENDING quá expires_at -> EXPIRED, bản ghi còn hạn giữ nguyên; thao tác sau đó 409")
-    void expiry() throws Exception {
-        Camera expiredCamera = restrictedCamera();
+    @DisplayName("Job tự nâng cấp: PENDING quá expires_at -> ESCALATED kèm sự cố mới, bản ghi còn hạn giữ nguyên; thao tác sau đó 409")
+    void autoEscalateOverdue() throws Exception {
+        Camera overdueCamera = restrictedCamera();
         Camera freshCamera = restrictedCamera();
-        receive(event("EV-" + suffix + "-OLD", expiredCamera, OffsetDateTime.now().minusMinutes(11)));
+        receive(event("EV-" + suffix + "-OLD", overdueCamera, OffsetDateTime.now().minusMinutes(11)));
         receive(event("EV-" + suffix + "-NEW", freshCamera, OffsetDateTime.now()));
-        UUID expiredId = (UUID) rows(expiredCamera).get(0).get("id");
+        UUID overdueId = (UUID) rows(overdueCamera).get(0).get("id");
 
-        assertThat(suspicionService.expirePending()).isGreaterThanOrEqualTo(1);
+        assertThat(suspicionService.autoEscalatePending()).isGreaterThanOrEqualTo(1);
 
-        assertThat(rows(expiredCamera).get(0).get("status")).isEqualTo(SuspicionStatus.EXPIRED.name());
+        Map<String, Object> overdueRow = rows(overdueCamera).get(0);
+        assertThat(overdueRow.get("status")).isEqualTo(SuspicionStatus.ESCALATED.name());
+        assertThat(overdueRow.get("incident_id")).isNotNull();
+        assertThat(incidentCount(overdueCamera)).isEqualTo(1);
+        assertThat(auditCount(overdueId, "ESCALATE")).isEqualTo(1);
         assertThat(rows(freshCamera).get(0).get("status")).isEqualTo(SuspicionStatus.PENDING.name());
-        mockMvc.perform(post(BASE + "/{id}/escalate", expiredId).header("Authorization", bearer(user(Role.GUARD))))
+        mockMvc.perform(post(BASE + "/{id}/escalate", overdueId).header("Authorization", bearer(user(Role.GUARD))))
                 .andExpect(status().isConflict());
     }
 
     // ---- Phân quyền ----
 
     @Test
-    @DisplayName("GUARD / ADMIN / FM xem được; FM không nâng cấp / bỏ qua được; người dùng thường và khách bị chặn")
+    @DisplayName("Chỉ GUARD xem và xử lý được; ADMIN, FM, người dùng thường và khách bị chặn")
     void permissions() throws Exception {
         Camera camera = restrictedCamera();
         UUID id = pending(camera);
+        User guard = user(Role.GUARD);
+        User admin = user(Role.ADMIN);
         User fm = user(Role.FACILITY_MANAGER);
         User normal = user(Role.NORMAL_USER);
 
-        for (User viewer : List.of(user(Role.GUARD), user(Role.ADMIN), fm)) {
-            mockMvc.perform(get(BASE).param("status", "PENDING").param("cameraId", camera.getId().toString())
-                            .header("Authorization", bearer(viewer)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.content.length()").value(1))
-                    .andExpect(jsonPath("$.data.content[0].snapshotUrl")
-                            .value(org.hamcrest.Matchers.startsWith("/api/media/security-evidence/")));
-            mockMvc.perform(get(BASE + "/{id}", id).header("Authorization", bearer(viewer)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.cameraCode").value(camera.getCameraCode()));
-        }
+        mockMvc.perform(get(BASE).param("status", "PENDING").param("cameraId", camera.getId().toString())
+                        .header("Authorization", bearer(guard)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].snapshotUrl")
+                        .value(org.hamcrest.Matchers.startsWith("/api/media/security-evidence/")));
+        mockMvc.perform(get(BASE + "/{id}", id).header("Authorization", bearer(guard)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cameraCode").value(camera.getCameraCode()));
 
-        mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(fm)))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(post(BASE + "/{id}/dismiss", id).header("Authorization", bearer(fm))
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get(BASE).header("Authorization", bearer(normal))).andExpect(status().isForbidden());
-        mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(normal)))
-                .andExpect(status().isForbidden());
+        for (User forbiddenViewer : List.of(admin, fm, normal)) {
+            mockMvc.perform(get(BASE).header("Authorization", bearer(forbiddenViewer))).andExpect(status().isForbidden());
+            mockMvc.perform(get(BASE + "/{id}", id).header("Authorization", bearer(forbiddenViewer)))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post(BASE + "/{id}/escalate", id).header("Authorization", bearer(forbiddenViewer)))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post(BASE + "/{id}/dismiss", id).header("Authorization", bearer(forbiddenViewer))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Test\"}"))
+                    .andExpect(status().isForbidden());
+        }
         mockMvc.perform(get(BASE)).andExpect(status().isUnauthorized());
         assertThat(rows(camera).get(0).get("status")).isEqualTo("PENDING");
     }

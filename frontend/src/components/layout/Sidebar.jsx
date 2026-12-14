@@ -19,7 +19,6 @@ import {
 	Sliders,
 	ShieldCheck,
 	UserPlus,
-	Camera,
 	Film,
 	FileText,
 	UserRound,
@@ -185,7 +184,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 		if (isGuard) {
 			items.push(
 				{ to: "/guard", label: "Trung tâm Giám sát", Icon: ShieldAlert },
-				{ to: "/suspicions", label: "Nghi ngờ người nấp", Icon: UserSearch },
+				{ to: "/suspicions", label: "Nghi ngờ người ẩn nấp sau người khác", Icon: UserSearch },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 			);
@@ -204,7 +203,6 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 					label: "Lịch sử vào khu vực và sự cố",
 					Icon: History,
 				},
-				{ to: "/suspicions", label: "Nghi ngờ người nấp", Icon: UserSearch },
 				{
 					to: "/admin/guard-teams",
 					label: "Quản lý Đội bảo vệ",
@@ -231,11 +229,9 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 					label: "Lịch sử vào khu vực và sự cố",
 					Icon: History,
 				},
-				{ to: "/suspicions", label: "Nghi ngờ người nấp", Icon: UserSearch },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
-				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
-				{ to: "/admin/guest-photos", label: "Ảnh khách", Icon: Camera },
+				{ to: "/admin/reason-catalogs", label: "Danh mục lý do", Icon: ClipboardCheck },
 				{
 					to: "/admin/system-configurations",
 					label: "Cấu hình hệ thống",

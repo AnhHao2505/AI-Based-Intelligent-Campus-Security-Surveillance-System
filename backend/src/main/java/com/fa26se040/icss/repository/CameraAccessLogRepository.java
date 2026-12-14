@@ -89,4 +89,15 @@ public interface CameraAccessLogRepository extends JpaRepository<CameraAccessLog
                                         @Param("fullName") String fullName,
                                         @Param("from") OffsetDateTime from,
                                         @Param("to") OffsetDateTime to);
+
+    @Query("SELECT CASE WHEN COUNT(l) > 0 THEN true ELSE false END FROM CameraAccessLog l " +
+           "WHERE l.cameraCode = :cameraCode " +
+           "AND l.accessResult IN ('UNAUTHORIZED_PERSON', 'PERSON_INTRUSION', 'UNAUTHORIZED_ACCESS', 'ACCESS_OUT_OF_TIME', 'INTRUSION') " +
+           "AND l.loggedAt >= :from AND l.loggedAt <= :to " +
+           "AND (:userCode IS NULL OR LOWER(l.userCode) = LOWER(:userCode) OR LOWER(l.fullName) = LOWER(:fullName))")
+    boolean existsUnauthorizedLogInWindow(@Param("cameraCode") String cameraCode,
+                                          @Param("userCode") String userCode,
+                                          @Param("fullName") String fullName,
+                                          @Param("from") OffsetDateTime from,
+                                          @Param("to") OffsetDateTime to);
 }

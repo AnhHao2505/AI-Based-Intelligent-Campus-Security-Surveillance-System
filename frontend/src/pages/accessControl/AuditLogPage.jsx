@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { History, RotateCcw, Link, X } from "lucide-react";
+import { History, RotateCcw, Link, X, SlidersHorizontal, Shield, UserCheck, Calendar } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { getAuditLogs } from "../../services/accessControlService";
 import { getAreas } from "../../services/areaService";
@@ -227,6 +227,25 @@ const TARGET_TYPE_CATEGORY = {
 	GUARD_SHIFT_REQUEST: "warning",
 	SECURITY_INCIDENT: "warning",
 };
+
+// Nhãn tiếng Việt cho các trường cài đặt phát hiện của camera (CameraDetectionSettingsAuditSnapshot)
+const CAMERA_DETECTION_FIELDS = [
+	{ key: "aiEnabled", label: "Chạy AI" },
+	{ key: "dayEnabled", label: "Ban ngày" },
+	{ key: "nightEnabled", label: "Ban đêm" },
+	{ key: "unknownAlertEnabled", label: "Người lạ" },
+	{ key: "unauthorizedAlertEnabled", label: "Không có quyền" },
+	{ key: "intrusionAlertEnabled", label: "Đột nhập ngoài giờ" },
+	{ key: "suspiciousMotionEnabled", label: "Chuyển động lạ" },
+	{ key: "tailgatingAlertEnabled", label: "Nghi ngờ người ẩn nấp sau người khác" },
+	{ key: "animalAlertEnabled", label: "Động vật" },
+	{ key: "disguisedAlertEnabled", label: "Người hóa trang động vật" },
+	{
+		key: "livenessMode",
+		label: "Chống giả mạo ảnh in",
+		format: (v) => (v === "ENFORCE" ? "Bật" : v === "OFF" ? "Tắt" : v || "—"),
+	},
+];
 
 // "yyyy-MM-dd" theo giờ máy, dùng cho ô ngày và nút "Hôm nay"
 const todayInputValue = () => {
@@ -662,18 +681,35 @@ export default function AuditLogPage() {
 						: t === "CORRIDOR"
 							? "Hành lang (AI giờ giới nghiêm)"
 							: t || "—";
+			const formatBool = (v) => (v ? "Bật" : "Tắt");
+			const detectionDiffs = CAMERA_DETECTION_FIELDS.filter((f) => {
+				const hasOld = oldCam[f.key] !== undefined && oldCam[f.key] !== null;
+				const hasNew = newCam[f.key] !== undefined && newCam[f.key] !== null;
+				if (!hasOld && !hasNew) return false;
+				if (hasOld && hasNew) return oldCam[f.key] !== newCam[f.key];
+				return true;
+			});
+
 			return (
 				<div className="audit-detail-rules">
 					{(code || name) && (
 						<div className="audit-detail-row">
 							<span className="audit-row-label">Camera:</span>
-							<strong>{code || name}</strong>
+							<code className="audit-code-pill">{code || name}</code>
+						</div>
+					)}
+					{oldCam.name && newCam.name && oldCam.name !== newCam.name && (
+						<div className="audit-detail-row">
+							<span className="audit-row-label">Tên camera:</span>
+							<span className="audit-diff-old">{oldCam.name}</span>
+							<span className="audit-arrow">→</span>
+							<strong className="audit-val--new">{newCam.name}</strong>
 						</div>
 					)}
 					{oldCam.cameraType !== newCam.cameraType && (
 						<div className="audit-detail-row">
 							<span className="audit-row-label">Chế độ AI:</span>
-							<span>{camTypeLabel(oldCam.cameraType)}</span>
+							<span className="audit-diff-old">{camTypeLabel(oldCam.cameraType)}</span>
 							<span className="audit-arrow">→</span>
 							<strong className="audit-val--new">{camTypeLabel(newCam.cameraType)}</strong>
 						</div>
@@ -681,7 +717,7 @@ export default function AuditLogPage() {
 					{oldCam.status !== newCam.status && (
 						<div className="audit-detail-row">
 							<span className="audit-row-label">Trạng thái:</span>
-							<span>{cameraStatusLabel(oldCam.status)}</span>
+							<span className="audit-diff-old">{cameraStatusLabel(oldCam.status)}</span>
 							<span className="audit-arrow">→</span>
 							<strong className="audit-val--new">{cameraStatusLabel(newCam.status)}</strong>
 						</div>
@@ -689,13 +725,34 @@ export default function AuditLogPage() {
 					{oldCam.operationalStatus !== newCam.operationalStatus && (
 						<div className="audit-detail-row">
 							<span className="audit-row-label">Luồng stream:</span>
-							<span>{opStatusLabel(oldCam.operationalStatus)}</span>
+							<span className="audit-diff-old">{opStatusLabel(oldCam.operationalStatus)}</span>
 							<span className="audit-arrow">→</span>
 							<strong className="audit-val--new">
 								{opStatusLabel(newCam.operationalStatus)}
 							</strong>
 						</div>
 					)}
+					{detectionDiffs.map((f) => {
+						const fmt = f.format || formatBool;
+						const hasOld = oldCam[f.key] !== undefined && oldCam[f.key] !== null;
+						const hasNew = newCam[f.key] !== undefined && newCam[f.key] !== null;
+						return (
+							<div key={f.key} className="audit-detail-row">
+								<span className="audit-row-label">{f.label}:</span>
+								{hasOld && hasNew ? (
+									<>
+										<span className="audit-diff-old">{fmt(oldCam[f.key])}</span>
+										<span className="audit-arrow">→</span>
+										<strong className="audit-val--new">{fmt(newCam[f.key])}</strong>
+									</>
+								) : (
+									<strong className="audit-val--new">
+										{fmt(hasNew ? newCam[f.key] : oldCam[f.key])}
+									</strong>
+								)}
+							</div>
+						);
+					})}
 					{newCam.deleted && !oldCam.deleted && (
 						<div className="audit-detail-row">
 							<span className="audit-row-label">Xóa mềm:</span>
@@ -772,11 +829,81 @@ export default function AuditLogPage() {
 		);
 	};
 
+	const moduleOptions = isAdmin ? MODULE_OPTIONS_ADMIN : MODULE_OPTIONS_FM;
+	const targetTypeOptions = isAdmin
+		? [
+				...TARGET_TYPE_OPTIONS,
+				...TARGET_TYPE_OPTIONS_GUEST,
+				...TARGET_TYPE_OPTIONS_SECURITY,
+				...TARGET_TYPE_OPTIONS_CAMERA,
+			]
+		: TARGET_TYPE_OPTIONS;
+	const activeFilterChips = [
+		filterChangedByUser && {
+			key: "actor",
+			label: `Người thực hiện: ${filterChangedByUser.fullName}`,
+			onClear: () => setFilterChangedByUser(null),
+		},
+		filterSubjectUser && {
+			key: "subject",
+			label: `Đối tượng: ${filterSubjectUser.fullName}`,
+			onClear: () => setFilterSubjectUser(null),
+		},
+		filterModule && {
+			key: "module",
+			label: `Phân hệ: ${moduleOptions.find((m) => m.value === filterModule)?.label || filterModule}`,
+			onClear: () => setFilterModule(""),
+		},
+		filterTargetType && {
+			key: "targetType",
+			label: `Loại: ${targetTypeOptions.find((t) => t.value === filterTargetType)?.label || filterTargetType}`,
+			onClear: () => setFilterTargetType(""),
+		},
+		filterAreaId && {
+			key: "area",
+			label: `Khu vực: ${areasList.find((a) => String(a.id) === String(filterAreaId))?.name || "Đã chọn"}`,
+			onClear: () => setFilterAreaId(""),
+		},
+		(filterFrom || filterTo) && {
+			key: "dates",
+			label: `Ngày: ${filterFrom || "…"} → ${filterTo || "…"}`,
+			onClear: () => {
+				setFilterFrom("");
+				setFilterTo("");
+			},
+		},
+	].filter(Boolean);
+
 	return (
 		<div className="audit-log-page">
 			<PageHeader
 				title="Nhật ký kiểm toán"
-				description="Theo dõi toàn bộ lịch sử thay đổi phân quyền, quy tắc khu vực và các thao tác trong hệ thống."
+				description="Sổ cái truy vết mọi thay đổi phân quyền, cấu hình camera, quy tắc khu vực và tác vụ hệ thống."
+				actions={
+					<div className="audit-header-telemetry">
+						<div className="audit-telemetry-pill">
+							<span className="audit-telemetry-pill__dot" aria-hidden="true" />
+							<span className="audit-telemetry-pill__label">Tổng bản ghi</span>
+							<strong className="audit-telemetry-pill__value tabular-nums">
+								{totalElements.toLocaleString("vi-VN")}
+							</strong>
+						</div>
+						<button
+							type="button"
+							className="audit-refresh-btn"
+							aria-label="Làm mới nhật ký"
+							title="Làm mới nhật ký"
+							onClick={() => loadAuditLogs(currentPage)}
+							disabled={loadingLogs}
+						>
+							<RotateCcw
+								size={15}
+								className={loadingLogs ? "animate-spin" : ""}
+							/>
+							<span>Làm mới</span>
+						</button>
+					</div>
+				}
 			/>
 
 			{filterCorrelationId && (
@@ -800,28 +927,49 @@ export default function AuditLogPage() {
 			)}
 
 			<div className="section-card">
-				{/* Filter Bar */}
-				<div className="audit-filter-bar">
+				{/* Command Filter Dock */}
+				<div className="audit-command-dock">
+					<div className="audit-dock-head">
+						<span className="audit-dock-head__title">
+							<SlidersHorizontal size={14} />
+							<span>Bộ lọc truy vết</span>
+						</span>
+						{hasActiveFilters && (
+							<button
+								type="button"
+								className="audit-dock-reset-link"
+								onClick={handleResetFilters}
+							>
+								<X size={13} />
+								<span>Xoá tất cả ({activeFilterChips.length})</span>
+							</button>
+						)}
+					</div>
+
 					<div className="audit-user-filters">
 						<div className="audit-user-filter">
-							<span className="audit-user-filter__label">Người thực hiện</span>
+							<span className="audit-user-filter__label">
+								<UserCheck size={13} />
+								<span>Người thực hiện</span>
+							</span>
 							<UserSearchCombobox
 								selectedUser={filterChangedByUser}
 								onSelect={(u) => setFilterChangedByUser(u)}
 								onClear={() => setFilterChangedByUser(null)}
-								placeholder="Tìm theo tên/mã người thực hiện..."
+								placeholder="Tìm theo tên hoặc mã người thực hiện..."
 								ariaLabel="Lọc theo người thực hiện"
 							/>
 						</div>
 						<div className="audit-user-filter">
 							<span className="audit-user-filter__label">
-								Người bị tác động
+								<Shield size={13} />
+								<span>Người bị tác động</span>
 							</span>
 							<UserSearchCombobox
 								selectedUser={filterSubjectUser}
 								onSelect={(u) => setFilterSubjectUser(u)}
 								onClear={() => setFilterSubjectUser(null)}
-								placeholder="Tìm theo tên/mã người bị tác động..."
+								placeholder="Tìm theo tên hoặc mã người bị tác động..."
 								ariaLabel="Lọc theo người bị tác động"
 							/>
 						</div>
@@ -833,7 +981,7 @@ export default function AuditLogPage() {
 							aria-label="Phân hệ"
 							value={filterModule}
 							onChange={(e) => setFilterModule(e.target.value)}
-							options={isAdmin ? MODULE_OPTIONS_ADMIN : MODULE_OPTIONS_FM}
+							options={moduleOptions}
 						/>
 
 						<Select
@@ -841,16 +989,7 @@ export default function AuditLogPage() {
 							aria-label="Loại đối tượng"
 							value={filterTargetType}
 							onChange={(e) => setFilterTargetType(e.target.value)}
-							options={
-								isAdmin
-									? [
-											...TARGET_TYPE_OPTIONS,
-											...TARGET_TYPE_OPTIONS_GUEST,
-											...TARGET_TYPE_OPTIONS_SECURITY,
-											...TARGET_TYPE_OPTIONS_CAMERA,
-										]
-									: TARGET_TYPE_OPTIONS
-							}
+							options={targetTypeOptions}
 						/>
 
 						<Select
@@ -868,6 +1007,7 @@ export default function AuditLogPage() {
 						/>
 
 						<div className="audit-date-range">
+							<Calendar size={14} className="audit-date-icon" aria-hidden="true" />
 							<label
 								className="audit-date-label"
 								htmlFor="audit-filter-from"
@@ -877,10 +1017,11 @@ export default function AuditLogPage() {
 							<input
 								id="audit-filter-from"
 								type="date"
-								className="audit-date-input"
+								className="audit-date-input tabular-nums"
 								value={filterFrom}
 								onChange={(e) => setFilterFrom(e.target.value)}
 							/>
+							<span className="audit-date-sep" aria-hidden="true">–</span>
 							<label
 								className="audit-date-label"
 								htmlFor="audit-filter-to"
@@ -890,13 +1031,13 @@ export default function AuditLogPage() {
 							<input
 								id="audit-filter-to"
 								type="date"
-								className="audit-date-input"
+								className="audit-date-input tabular-nums"
 								value={filterTo}
 								onChange={(e) => setFilterTo(e.target.value)}
 							/>
 						</div>
 
-						<div className="audit-time-toggle">
+						<div className="audit-time-toggle" role="group" aria-label="Khoảng thời gian nhanh">
 							<button
 								type="button"
 								className={`toggle-btn ${isAllRange ? "active" : ""}`}
@@ -912,37 +1053,28 @@ export default function AuditLogPage() {
 								Hôm nay
 							</button>
 						</div>
-
-						<div className="audit-filter-actions">
-							<button
-								type="button"
-								className="audit-clear-btn"
-								onClick={handleResetFilters}
-								disabled={!hasActiveFilters}
-								title={hasActiveFilters ? "Xóa tất cả bộ lọc đang chọn" : "Chưa có bộ lọc nào"}
-							>
-								<X size={16} />
-								<span>Xóa bộ lọc</span>
-							</button>
-
-							<button
-								type="button"
-								className="audit-refresh-btn"
-								aria-label="Làm mới"
-								title="Làm mới"
-								onClick={() => loadAuditLogs(currentPage)}
-								disabled={loadingLogs}
-							>
-								<RotateCcw
-									size={16}
-									className={loadingLogs ? "animate-spin" : ""}
-								/>
-							</button>
-						</div>
 					</div>
+
+					{activeFilterChips.length > 0 && (
+						<div className="audit-active-chips" aria-label="Bộ lọc đang áp dụng">
+							{activeFilterChips.map((chip) => (
+								<span key={chip.key} className="audit-active-chip">
+									<span>{chip.label}</span>
+									<button
+										type="button"
+										className="audit-active-chip__close"
+										onClick={chip.onClear}
+										aria-label={`Bỏ lọc ${chip.label}`}
+									>
+										<X size={12} />
+									</button>
+								</span>
+							))}
+						</div>
+					)}
 				</div>
 
-				{/* Table */}
+				{/* Ledger Table */}
 				{loadingLogs ? (
 					<LoadingState text="Đang tải nhật ký thay đổi..." />
 				) : loadError ? (
@@ -959,14 +1091,14 @@ export default function AuditLogPage() {
 				) : (
 					<>
 						<div className="table-wrapper">
-							<table className="data-table">
+							<table className="data-table audit-ledger-table">
 								<thead>
 									<tr>
-										<th>THỜI GIAN</th>
-										<th>NGƯỜI THỰC HIỆN</th>
-										<th>LOẠI SỰ KIỆN</th>
-										<th>HÀNH ĐỘNG & CHI TIẾT</th>
-										<th>ĐỐI TƯỢNG</th>
+										<th style={{ width: "128px" }}>THỜI GIAN</th>
+										<th style={{ width: "185px" }}>NGƯỜI THỰC HIỆN</th>
+										<th style={{ width: "160px" }}>LOẠI SỰ KIỆN</th>
+										<th>HÀNH ĐỘNG &amp; CHI TIẾT</th>
+										<th style={{ width: "210px" }}>ĐỐI TƯỢNG</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -977,21 +1109,21 @@ export default function AuditLogPage() {
 											log.actorType === "SYSTEM" || !log.changedByName;
 										return (
 											<tr key={log.id}>
-												<td>
+												<td className="audit-cell-time">
 													<div className="flex-col-stack">
-														<span className="text-muted">
+														<span className="audit-time-main tabular-nums">
+															{formatTime(log.changedAt)}
+														</span>
+														<span className="audit-date-sub tabular-nums">
 															{formatDate(log.changedAt)}
 														</span>
-														<span>{formatTime(log.changedAt)}</span>
 													</div>
 												</td>
 												<td>
 													{isSystemActor ? (
-														<div className="flex-col-stack">
-															<span
-																className="font-semibold audit-system-actor"
-																title={log.actorSource || undefined}
-															>
+														<div className="audit-actor-box">
+															<span className="audit-system-badge" title={log.actorSource || undefined}>
+																<span className="audit-system-badge__dot" aria-hidden="true" />
 																{renderSystemActor(log.actorSource)}
 															</span>
 														</div>
@@ -1001,55 +1133,50 @@ export default function AuditLogPage() {
 																{log.changedByName}
 															</span>
 															{log.changedByUserCode && (
-																<span className="text-muted">
+																<code className="audit-user-code">
 																	{log.changedByUserCode}
-																</span>
+																</code>
 															)}
 														</div>
 													)}
 												</td>
 												<td>{renderCategoryBadge(log.targetType)}</td>
-												<td>
+												<td className="audit-cell-action">
 													<div className="flex-col-stack">
-														<span className="font-semibold">
+														<span className="audit-action-title">
 															{getActionLabel(log.targetType, log.action)}
 														</span>
 														{changeDetail}
 														{reasonText && (
-															<span
-																className="text-muted-wrap"
+															<div
+																className="audit-reason-quote"
 																title={reasonText}
 															>
-																Lý do: {reasonText}
-															</span>
+																<span className="audit-reason-quote__label">Lý do:</span>{" "}
+																<span>{reasonText}</span>
+															</div>
 														)}
 													</div>
 												</td>
 												<td>
 													{log.areaName || log.subjectUserName ? (
-														<div className="flex-col-stack">
+														<div className="audit-target-meta">
 															{log.areaName && (
-																<>
-																	<span className="font-semibold">
-																		Khu vực:
-																	</span>
-																	<span className="text-muted-wrap">
-																		{log.areaName}
-																	</span>
-																</>
+																<div className="audit-target-item">
+																	<span className="audit-target-item__k">Khu vực</span>
+																	<span className="audit-target-item__v">{log.areaName}</span>
+																</div>
 															)}
 															{log.subjectUserName && (
-																<>
-																	<span className="font-semibold">
-																		Người dùng:
-																	</span>
-																	<span className="text-muted-wrap">
+																<div className="audit-target-item">
+																	<span className="audit-target-item__k">Người dùng</span>
+																	<span className="audit-target-item__v">
 																		{log.subjectUserName}
 																		{log.subjectUserCode
 																			? ` (${log.subjectUserCode})`
 																			: ""}
 																	</span>
-																</>
+																</div>
 															)}
 														</div>
 													) : (
@@ -1064,10 +1191,9 @@ export default function AuditLogPage() {
 						</div>
 
 						{totalPages > 1 && (
-							<div className="pagination-bar">
-								<span className="pagination-info">
-									Trang {currentPage + 1} / {totalPages} ({totalElements} bản
-									ghi)
+							<div className="pagination-bar audit-pagination-bar">
+								<span className="pagination-info tabular-nums">
+									Trang <strong>{currentPage + 1}</strong> / {totalPages} · {totalElements.toLocaleString("vi-VN")} bản ghi
 								</span>
 								<div className="pagination-actions">
 									<Button

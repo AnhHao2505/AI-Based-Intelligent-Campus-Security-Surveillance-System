@@ -256,19 +256,27 @@ export default function AreaListView({
 								Sự kiện
 							</span>
 						)}
-						{area.upcomingScheduleCount > 0 && (
-							<button
-								type="button"
-								className="zone-card__pill-schedule"
-								title="Số lịch sự kiện đã đặt — bấm để xem ở Quản lý sự kiện"
-								onClick={(e) => {
-									e.stopPropagation();
-									navigate(`/admin/events?areaId=${area.id}&status=SCHEDULED`);
-								}}
-							>
-								{area.upcomingScheduleCount} lịch
-							</button>
-						)}
+						{area.upcomingScheduleCount > 0 &&
+							(isFacilityManager ? (
+								<button
+									type="button"
+									className="zone-card__pill-schedule"
+									title="Số lịch sự kiện đã đặt — bấm để xem ở Quản lý sự kiện"
+									onClick={(e) => {
+										e.stopPropagation();
+										navigate(`/admin/events?areaId=${area.id}&status=SCHEDULED`);
+									}}
+								>
+									{area.upcomingScheduleCount} lịch
+								</button>
+							) : (
+								<span
+									className="zone-card__pill-schedule"
+									title="Số lịch sự kiện đã đặt"
+								>
+									{area.upcomingScheduleCount} lịch
+								</span>
+							))}
 					</div>
 					<div
 						className="zone-item-row__location"
