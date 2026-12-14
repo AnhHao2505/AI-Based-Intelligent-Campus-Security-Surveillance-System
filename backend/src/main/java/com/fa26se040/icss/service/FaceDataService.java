@@ -1,10 +1,10 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.AiFaceRegistrationResponseDto;
 import com.fa26se040.icss.dto.FaceDataResponseDto;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.FaceRegistrationAuditSnapshot;
 import com.fa26se040.icss.enums.AuditAction;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.dto.edge.EdgeRpcReplyDto;
 import com.fa26se040.icss.entity.FaceData;
@@ -72,9 +72,14 @@ public class FaceDataService {
     /** V140: USER_FACE_IMAGE_MAX_KB đọc mỗi lần đăng ký (sửa trên màn System Configuration có hiệu lực ngay). */
     private final SystemConfigService systemConfigService;
 
-    /** V140: dung lượng tối đa ảnh khuôn mặt tài khoản (KB), kẹp theo min_value / max_value ở DB. */
+    @Value("${icss.technical.user-face-image-max-kb:550}")
+    private int userFaceImageMaxKb = TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
+
+    /** V191: dung lượng tối đa ảnh khuôn mặt tài khoản (KB), ngoài [100, 1024] dùng mặc định. */
     public int getFaceImageMaxKb() {
-        return systemConfigService.getIntWithinBounds(ConfigKey.USER_FACE_IMAGE_MAX_KB);
+        return (userFaceImageMaxKb >= 100 && userFaceImageMaxKb <= 1024)
+                ? userFaceImageMaxKb
+                : TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
     }
 
     /** Câu báo ảnh quá dung lượng, dùng chung cho đăng ký đơn lẻ và nạp theo lô (nội suy giá trị cấu hình). */

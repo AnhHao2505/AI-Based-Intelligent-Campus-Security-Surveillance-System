@@ -1,6 +1,5 @@
 package com.fa26se040.icss.scheduler;
 
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.scheduler.NotificationScanScheduler.Job;
 import com.fa26se040.icss.service.InAppNotificationService;
 import com.fa26se040.icss.service.SystemConfigService;
@@ -13,6 +12,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,9 +25,8 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-/** V113: nhịp 1 phút chạy 2 job thông báo theo chu kỳ đọc từ cấu hình mỗi nhịp; job lỗi không chặn job kia. */
+/** V113 + V191: nhịp 1 phút chạy 2 job thông báo theo chu kỳ @Value / TechnicalDefaults; job lỗi không chặn job kia. */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class NotificationScanSchedulerTest {
@@ -40,8 +39,8 @@ class NotificationScanSchedulerTest {
 
     @BeforeEach
     void setUp() {
-        when(systemConfigService.getInt(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES)).thenReturn(5);
-        when(systemConfigService.getInt(ConfigKey.NOTIFICATION_PENDING_OVERDUE_SCAN_MINUTES)).thenReturn(60);
+        ReflectionTestUtils.setField(scheduler, "startingSoonScanMinutes", 5);
+        ReflectionTestUtils.setField(scheduler, "pendingOverdueScanMinutes", 60);
     }
 
     @Test
@@ -59,7 +58,7 @@ class NotificationScanSchedulerTest {
         assertEquals(List.of(), scheduler.tick(T0.plusMinutes(4)));
         assertEquals(List.of(Job.STARTING_SOON), scheduler.tick(T0.plusMinutes(5)));
 
-        when(systemConfigService.getInt(ConfigKey.NOTIFICATION_STARTING_SOON_SCAN_MINUTES)).thenReturn(10);
+        ReflectionTestUtils.setField(scheduler, "startingSoonScanMinutes", 10);
         assertEquals(List.of(), scheduler.tick(T0.plusMinutes(10)));
         assertEquals(List.of(Job.STARTING_SOON), scheduler.tick(T0.plusMinutes(15)));
         verify(inAppNotificationService, times(3)).scanAndNotifyExpiringSoonRequests(any());

@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.guest.GuestAuditSnapshot;
 import com.fa26se040.icss.dto.guest.GuestPhotoUrlResponse;
@@ -54,6 +55,15 @@ public class GuestPhotoService {
     private final AiFaceCacheRefreshNotifier aiFaceCacheRefreshNotifier;
     private final FaceDuplicateCheckService duplicateCheck;
 
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.guest-photo-max-kb:2048}")
+    private int guestPhotoMaxKb = TechnicalDefaults.GUEST_PHOTO_MAX_KB;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.guest-consent-notice-version:v1}")
+    private String guestConsentNoticeVersion = TechnicalDefaults.GUEST_CONSENT_NOTICE_VERSION;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.guest-photo-url-ttl-seconds:60}")
+    private int guestPhotoUrlTtlSeconds = TechnicalDefaults.GUEST_PHOTO_URL_TTL_SECONDS;
+
     /** Ảnh đã đọc, đúng định dạng và dung lượng, chưa trích khuôn mặt. */
     public record ImageFile(byte[] bytes, String contentType, String filename) {
     }
@@ -67,11 +77,15 @@ public class GuestPhotoService {
      * có hiệu lực ngay), kẹp theo min_value / max_value ở DB. Dùng cho tạo lượt, gắn / thay ảnh và /eligibility.
      */
     public int getPhotoMaxKb() {
-        return systemConfigService.getIntWithinBounds(ConfigKey.GUEST_PHOTO_MAX_KB);
+        return (guestPhotoMaxKb >= 100 && guestPhotoMaxKb <= 10240)
+                ? guestPhotoMaxKb
+                : TechnicalDefaults.GUEST_PHOTO_MAX_KB;
     }
 
     public String currentConsentVersion() {
-        return systemConfigService.getString(ConfigKey.GUEST_CONSENT_NOTICE_VERSION);
+        return guestConsentNoticeVersion == null || guestConsentNoticeVersion.isBlank()
+                ? TechnicalDefaults.GUEST_CONSENT_NOTICE_VERSION
+                : guestConsentNoticeVersion.trim();
     }
 
     /** BR-GV-15: người gửi xác nhận khách đã đồng ý theo thông báo phiên bản hiện hành. Trả phiên bản hiện hành. */
@@ -268,7 +282,7 @@ public class GuestPhotoService {
         if (!GuestBiometricService.WITH_PHOTO.contains(guest.getBiometricStatus()) || guest.getPhotoObjectKey() == null) {
             throw new GuestException(GuestErrorCode.ERR_GUEST_037);
         }
-        int ttl = systemConfigService.getInt(ConfigKey.GUEST_PHOTO_URL_TTL_SECONDS);
+        int ttl = guestPhotoUrlTtlSeconds;
         String url;
         try {
             url = photoStorage.presignedGetUrl(guest.getPhotoObjectKey(), ttl);

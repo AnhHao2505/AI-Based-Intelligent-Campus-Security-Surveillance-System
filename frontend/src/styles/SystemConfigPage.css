@@ -896,3 +896,58 @@
 .syscfg-search-bar--hidden {
   display: none;
 }
+
+.syscfg-ai-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--theme-info-bg);
+  border: 1px solid var(--theme-info-border);
+  color: var(--theme-info-text);
+  font-size: 0.875rem;
+}
+
+.syscfg-ai-banner__text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 280px;
+}
+
+.syscfg-ai-banner__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--brand-text);
+  background: var(--theme-bg-surface);
+  border: 1px solid var(--brand-subtle-border);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease;
+}
+
+.syscfg-ai-banner__link:hover {
+  background: var(--brand-subtle);
+}
+
+.syscfg-empty-search {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 24px;
+  border-radius: 8px;
+  border: 1px dashed var(--theme-border);
+  background: var(--theme-bg-surface);
+  color: var(--theme-text-secondary);
+  text-align: center;
+}

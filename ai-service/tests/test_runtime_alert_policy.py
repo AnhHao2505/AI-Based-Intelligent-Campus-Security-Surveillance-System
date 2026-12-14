@@ -30,11 +30,13 @@ class TestRuntimeConfig(unittest.TestCase):
     def setUp(self):
         self._saved = {attr: getattr(settings, attr) for attr, _ in RUNTIME_FIELDS.values()}
         self._saved_night_sources = list(settings.NIGHT_ALLOWED_ACCESS_SOURCES)
+        self._saved_after_hour = (settings.DEFAULT_AFTER_HOUR_START, settings.DEFAULT_AFTER_HOUR_END)
 
     def tearDown(self):
         for attr, val in self._saved.items():
             setattr(settings, attr, val)
         settings.NIGHT_ALLOWED_ACCESS_SOURCES = list(self._saved_night_sources)
+        settings.DEFAULT_AFTER_HOUR_START, settings.DEFAULT_AFTER_HOUR_END = self._saved_after_hour
 
     def test_parse_rejects_only_meaningless_values(self):
         values, errors = parse_runtime_config({
@@ -85,7 +87,7 @@ class TestRuntimeConfig(unittest.TestCase):
 
     def test_apply_ignores_invalid_without_touching_pipelines(self):
         pipe = _fake_pipeline()
-        apply_runtime_config({"identity_grace_seconds": 0}, pipe, [])
+        apply_runtime_config({"identity_grace_seconds": -1}, pipe, [])
         self.assertEqual(pipe.analysis_engine.access_grace_period, 1.5)
         self.assertEqual(settings.ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS,
                          self._saved["ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS"])

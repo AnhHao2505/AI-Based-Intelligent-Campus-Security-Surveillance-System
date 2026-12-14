@@ -1,6 +1,7 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse;
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
@@ -202,12 +203,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
                 + "AND script = 'V183__g2_onsite_verification.sql' AND success", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT config_key || ':' || display_order FROM system_configurations "
                 + "WHERE config_group = 'INCIDENT' AND config_key LIKE 'ONSITE_%' ORDER BY display_order", String.class))
-                .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:13", "ONSITE_CROSSCHECK_SECONDS:14", "ONSITE_IMAGE_MAX_MB:15");
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM system_configurations
-                WHERE config_key = 'ONSITE_IMAGE_MAX_MB' AND config_value = '10' AND data_type = 'INTEGER'
-                    AND min_value = 1 AND max_value = 50 AND editable = true
-                """, Integer.class)).isEqualTo(1);
+                .containsExactly("ONSITE_ARRIVAL_DEADLINE_MINUTES:5");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event_types WHERE target_type = 'SECURITY_INCIDENT' "
                 + "AND action IN ('CONFIRM_ON_SITE', 'ON_SITE_ARRIVED_CAMERA', 'REVOKE')", Integer.class)).isEqualTo(3);
         // G2-B gộp vào V183: không còn bản G2-B riêng ở V185 / V186 (V184 là ngưỡng phát hiện động vật của AI Profile,
@@ -433,7 +429,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         MvcResult pending = onSite(empty.getId(), guard, JPEG, "TOO_FAR");
         assertThat(pending.getResponse().getStatus()).as(body(pending)).isEqualTo(200);
         assertThat(body(pending)).contains("\"onSiteCrosscheck\":null");
-        int window = systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        int window = TechnicalDefaults.ONSITE_CROSSCHECK_SECONDS;
         // job đọc DB: cửa sổ chưa qua -> không đụng; qua cửa sổ -> NO_PERSON
         onSiteService.completeDueCrosschecks(OffsetDateTime.now());
         assertThat(jdbc.queryForObject("SELECT on_site_crosscheck FROM security_incidents WHERE id = ?", String.class,
@@ -456,7 +452,7 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("Job đối chiếu đọc DB: xác nhận thủ công ghi thẳng vào DB (không qua API, không có hẹn giờ trong bộ nhớ, như sau khi khởi động lại) vẫn có kết quả khi cửa sổ đã qua; xác nhận qua camera và xác nhận còn trong cửa sổ không bị đụng")
     void crosscheckJob_readsDatabaseWithoutInMemoryTimer() {
-        int window = systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.ONSITE_CROSSCHECK_SECONDS);
+        int window = TechnicalDefaults.ONSITE_CROSSCHECK_SECONDS;
         Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
         User guard = guard("K");
         SecurityIncident overdueNoPerson = claimedG2(camera, guard, true);
@@ -818,19 +814,24 @@ class IncidentOnSiteIntegrationTest extends AbstractIntegrationTest {
         Camera camera = camera(AreaLevel.HIGHLY_CONFIDENTIAL);
         User holder = guard("Image");
         UUID incidentId = claimedG2(camera, holder, true).getId();
-        doReturn(1).when(systemConfigService).getIntWithinBounds(ConfigKey.ONSITE_IMAGE_MAX_MB);
-        byte[] truncated = java.util.Arrays.copyOf(JPEG, JPEG.length - 2);
-        byte[] oversized = java.util.Arrays.copyOf(JPEG, 1024 * 1024 + 1);
-        oversized[oversized.length - 2] = (byte) 0xFF;
-        oversized[oversized.length - 1] = (byte) 0xD9;
+        Object onSiteTarget = AopTestUtils.getUltimateTargetObject(onSiteService);
+        ReflectionTestUtils.setField(onSiteTarget, "onsiteImageMaxMb", 1);
+        try {
+            byte[] truncated = java.util.Arrays.copyOf(JPEG, JPEG.length - 2);
+            byte[] oversized = java.util.Arrays.copyOf(JPEG, 1024 * 1024 + 1);
+            oversized[oversized.length - 2] = (byte) 0xFF;
+            oversized[oversized.length - 1] = (byte) 0xD9;
 
-        for (byte[] image : List.of(truncated, oversized)) {
-            MvcResult response = onSite(incidentId, holder, image, "OTHER");
-            assertThat(response.getResponse().getStatus()).as(body(response)).isEqualTo(400);
-            assertThat(objectMapper.readTree(body(response)).path("data").has("image")).isTrue();
+            for (byte[] image : List.of(truncated, oversized)) {
+                MvcResult response = onSite(incidentId, holder, image, "OTHER");
+                assertThat(response.getResponse().getStatus()).as(body(response)).isEqualTo(400);
+                assertThat(objectMapper.readTree(body(response)).path("data").has("image")).isTrue();
+            }
+            assertThat(onSiteAt(incidentId)).isNull();
+            verify(minioStorageService, never()).uploadStagingObject(any(), any(), any(), any());
+        } finally {
+            ReflectionTestUtils.setField(onSiteTarget, "onsiteImageMaxMb", TechnicalDefaults.ONSITE_IMAGE_MAX_MB);
         }
-        assertThat(onSiteAt(incidentId)).isNull();
-        verify(minioStorageService, never()).uploadStagingObject(any(), any(), any(), any());
     }
 
     @ParameterizedTest

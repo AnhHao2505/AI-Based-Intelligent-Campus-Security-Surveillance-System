@@ -1,18 +1,18 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.BulkImportResponse;
-import com.fa26se040.icss.entity.User;
-import com.fa26se040.icss.enums.ConfigKey;
-import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.MaxRecordsExceededException;
-import com.fa26se040.icss.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -23,40 +23,24 @@ import java.util.zip.ZipOutputStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * UI-19: giới hạn số dòng nạp tài khoản theo lô đọc từ USER_BULK_IMPORT_MAX_ROWS lúc chạy (sửa trên màn
- * System Configuration có hiệu lực ngay). Không @Transactional: SystemConfigService chỉ cập nhật cache sau commit.
- * Dòng thử dùng role bị luồng từ chối ngay (normal: ADMIN, staff: để trống) -> không ghi user / MinIO nào.
+ * UI-19 + V191: giới hạn số dòng nạp tài khoản theo lô đọc từ @Value userBulkImportMaxRows (mặc định TechnicalDefaults = 200).
  */
 class UserBulkImportRowLimitConfigTest extends AbstractIntegrationTest {
 
     @Autowired private UserBulkImportService bulkImportService;
-    @Autowired private SystemConfigService systemConfigService;
-    @Autowired private UserRepository userRepository;
+    @Autowired private JdbcTemplate jdbc;
 
-    private User admin;
     private String suffix;
 
     @BeforeEach
     void setUp() {
         suffix = UUID.randomUUID().toString().substring(0, 8);
-        admin = userRepository.save(User.builder()
-                .userCode("BIL-ADM-" + suffix)
-                .fullName("Bulk import limit admin " + suffix)
-                .email("bil-adm-" + suffix + "@fpt.edu.vn")
-                .role(Role.ADMIN)
-                .accessLevel(1)
-                .isActive(true)
-                .build());
     }
 
     @AfterEach
     void tearDown() {
-        // DB test dùng chung: trả giới hạn về mặc định và vô hiệu hoá user fixture
-        if (systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS) != 200) {
-            systemConfigService.update(ConfigKey.USER_BULK_IMPORT_MAX_ROWS.getKey(), "200", admin.getEmail());
-        }
-        admin.setIsActive(false);
-        userRepository.save(admin);
+        ReflectionTestUtils.setField(bulkImportService,
+                "userBulkImportMaxRows", TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS);
     }
 
     /** ZIP chỉ có metadata.csv: header + n dòng với role cho trước. */
@@ -78,10 +62,9 @@ class UserBulkImportRowLimitConfigTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Đổi USER_BULK_IMPORT_MAX_ROWS 200 -> 5: file 6 dòng bị từ chối (message nêu 5), 5 dòng qua giới hạn — cả 2 luồng")
+    @DisplayName("Đổi userBulkImportMaxRows 200 -> 5: file 6 dòng bị từ chối (message nêu 5), 5 dòng qua giới hạn — cả 2 luồng")
     void rowLimitReadFromConfigAtRuntime() throws Exception {
-        systemConfigService.update(ConfigKey.USER_BULK_IMPORT_MAX_ROWS.getKey(), "5", admin.getEmail());
-        assertEquals(5, systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS), "cache cập nhật ngay sau commit");
+        ReflectionTestUtils.setField(bulkImportService, "userBulkImportMaxRows", 5);
 
         // Luồng người dùng thường
         MaxRecordsExceededException normal6 = assertThrows(MaxRecordsExceededException.class,
@@ -105,9 +88,14 @@ class UserBulkImportRowLimitConfigTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("Mặc định (200): 201 dòng bị từ chối, message nêu 200")
+    @DisplayName("V191: USER_BULK_IMPORT_MAX_ROWS đã gỡ khỏi DB, mặc định TechnicalDefaults (200) -> 201 dòng bị từ chối")
     void defaultLimitIs200() throws Exception {
-        assertEquals(200, systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS));
+        Integer count = jdbc.queryForObject(
+                "SELECT count(*) FROM system_configurations WHERE config_key = 'USER_BULK_IMPORT_MAX_ROWS'",
+                Integer.class);
+        assertEquals(0, count);
+        assertEquals(200, TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS);
+
         MaxRecordsExceededException ex = assertThrows(MaxRecordsExceededException.class,
                 () -> bulkImportService.bulkImportNormalUsers(zip(201, "ADMIN")));
         assertTrue(ex.getMessage().contains("tối đa 200 "), ex.getMessage());

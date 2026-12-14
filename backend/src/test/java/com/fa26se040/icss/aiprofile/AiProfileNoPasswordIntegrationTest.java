@@ -62,7 +62,7 @@ class AiProfileNoPasswordIntegrationTest extends AbstractIntegrationTest {
     private static final String BASE = "/api/ai-profile";
     /** Mật khẩu đăng nhập của tài khoản test tạo riêng trong lớp này (không phải tài khoản thật); không dùng để xác nhận. */
     private static final String LOGIN_PASSWORD = "aisw-test-password-1";
-    private static final String MARKER = AiProfileService.PARAM_UNKNOWN_MARKER_SECONDS;
+    private static final String MARKER = "animal_detection_confidence";
     private static final String GOOD_REASON = "Đổi cấu hình AI cho camera cổng chính";
 
     /** Ba thao tác của AI Profile; SAVE_WITH_MODEL là lưu version vừa đổi tham số vừa đổi model. */
@@ -196,12 +196,14 @@ class AiProfileNoPasswordIntegrationTest extends AbstractIntegrationTest {
         return aiProfileService.getActive();
     }
 
-    private int activeMarker() {
-        return ((Number) active().getParams().get(MARKER)).intValue();
+    private java.math.BigDecimal activeMarker() {
+        return new java.math.BigDecimal(active().getParams().get(MARKER).toString());
     }
 
-    private static int otherMarker(int current) {
-        return current % 10 + 1;
+    private static java.math.BigDecimal otherMarker(java.math.BigDecimal current) {
+        return current.compareTo(new java.math.BigDecimal("0.35")) == 0
+                ? new java.math.BigDecimal("0.45")
+                : new java.math.BigDecimal("0.35");
     }
 
     private long versionCount() {
@@ -327,8 +329,8 @@ class AiProfileNoPasswordIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("Lý do thiếu / rỗng / chỉ khoảng trắng / quá ngắn / quá dài / có ký tự cấm -> 400 VALIDATION_ERROR data.reason cho cả ba thao tác, không tạo version")
     void invalidReason_rejectedForAllOperations() throws Exception {
-        int min = systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH);
-        int max = systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH);
+        int min = com.fa26se040.icss.config.TechnicalDefaults.REASON_MIN_LENGTH;
+        int max = com.fa26se040.icss.config.TechnicalDefaults.REASON_MAX_LENGTH;
         // đảm bảo có version liền trước để URL rollback hợp lệ (lý do vẫn được kiểm trước mọi thứ khác)
         assertEquals(201, run(Op.SAVE_PARAMS, admin, bodyFor(Op.SAVE_PARAMS, GOOD_REASON + " chuẩn bị")).getResponse().getStatus());
 

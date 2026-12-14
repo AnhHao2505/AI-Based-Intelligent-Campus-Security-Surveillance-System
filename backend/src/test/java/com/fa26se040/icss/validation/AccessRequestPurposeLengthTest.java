@@ -3,7 +3,6 @@ package com.fa26se040.icss.validation;
 import com.fa26se040.icss.dto.accessrequest.AccessRequestCreateRequest;
 import com.fa26se040.icss.dto.accessrequest.GroupAccessRequestCreateRequest;
 import com.fa26se040.icss.dto.accessrequest.IndividualAccessRequestCreateRequest;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.RequestType;
 import com.fa26se040.icss.service.ReasonValidator;
 import com.fa26se040.icss.service.SystemConfigService;
@@ -18,37 +17,31 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Việc 7: mục đích đơn truy cập dùng chung giới hạn với ô lý do (REASON_MIN_LENGTH / REASON_MAX_LENGTH), đọc cấu hình
- * mỗi lần kiểm. Validator dựng như trong Spring: ReasonLengthValidator nhận ReasonValidator thật đọc SystemConfigService
- * (mock trả giá trị từ map đổi được giữa chừng, thay cho ADMIN sửa cấu hình).
+ * Việc 7 + V191: mục đích đơn truy cập dùng chung giới hạn với ô lý do trên ReasonValidator.
  */
 class AccessRequestPurposeLengthTest {
 
-    private final Map<ConfigKey, Integer> config = new ConcurrentHashMap<>();
+    private ReasonValidator reasonValidator;
     private ValidatorFactory factory;
     private Validator validator;
 
     @BeforeEach
     void setUp() {
-        config.put(ConfigKey.REASON_MIN_LENGTH, 10);
-        config.put(ConfigKey.REASON_MAX_LENGTH, 500);
-        SystemConfigService systemConfigService = Mockito.mock(SystemConfigService.class,
-                invocation -> "getInt".equals(invocation.getMethod().getName())
-                        ? config.get((ConfigKey) invocation.getArgument(0))
-                        : Mockito.RETURNS_DEFAULTS.answer(invocation));
-        ReasonValidator reasonValidator = new ReasonValidator(systemConfigService);
+        reasonValidator = new ReasonValidator(Mockito.mock(SystemConfigService.class));
+        ReflectionTestUtils.setField(reasonValidator, "reasonMinLength", 10);
+        ReflectionTestUtils.setField(reasonValidator, "reasonMaxLength", 500);
 
         ValidatorFactory defaults = Validation.buildDefaultValidatorFactory();
         ConstraintValidatorFactory fallback = defaults.getConstraintValidatorFactory();
@@ -126,15 +119,15 @@ class AccessRequestPurposeLengthTest {
     }
 
     @Test
-    @DisplayName("PL-04: đổi REASON_MAX_LENGTH 500 -> 50 và REASON_MIN_LENGTH 10 -> 20 -> áp dụng ngay cho mục đích (cá nhân và nhóm)")
+    @DisplayName("PL-04: đổi reasonMaxLength 500 -> 50 và reasonMinLength 10 -> 20 -> áp dụng ngay cho mục đích (cá nhân và nhóm)")
     void configChange_appliesImmediately() {
         String purpose60 = "m".repeat(60);
         String purpose15 = "m".repeat(15);
         assertThat(errors(individual(purpose60))).isEmpty();
         assertThat(errors(group(purpose15))).isEmpty();
 
-        config.put(ConfigKey.REASON_MAX_LENGTH, 50);
-        config.put(ConfigKey.REASON_MIN_LENGTH, 20);
+        ReflectionTestUtils.setField(reasonValidator, "reasonMaxLength", 50);
+        ReflectionTestUtils.setField(reasonValidator, "reasonMinLength", 20);
 
         assertThat(errors(individual(purpose60))).containsExactly(Map.entry("purpose", "Mục đích phải có từ 20 đến 50 ký tự"));
         assertThat(errors(group(purpose60))).containsExactly(Map.entry("purpose", "Mục đích phải có từ 20 đến 50 ký tự"));

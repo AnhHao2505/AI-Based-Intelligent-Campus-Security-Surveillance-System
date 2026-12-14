@@ -1,9 +1,10 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.systemconfig.ReasonLimits;
-import com.fa26se040.icss.enums.ConfigKey;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,17 +27,23 @@ public class ReasonValidator {
 
     /** Mặc định khai báo ở ConfigKey: dùng khi cấu hình hỏng hoặc khi validator dựng ngoài Spring (MockMvc standalone). */
     public static final ReasonLimits DEFAULT_LIMITS = new ReasonLimits(
-            Integer.parseInt(ConfigKey.REASON_MIN_LENGTH.getDefaultValue()),
-            Integer.parseInt(ConfigKey.REASON_MAX_LENGTH.getDefaultValue()));
+            TechnicalDefaults.REASON_MIN_LENGTH,
+            TechnicalDefaults.REASON_MAX_LENGTH);
 
     private final SystemConfigService systemConfigService;
 
-    /** Giới hạn đang hiệu lực. Cặp giá trị không hợp lệ (vd. sửa thẳng trong DB) -> log WARN, dùng mặc định. */
+    @Value("${icss.technical.reason-min-length:10}")
+    private int reasonMinLength = TechnicalDefaults.REASON_MIN_LENGTH;
+
+    @Value("${icss.technical.reason-max-length:500}")
+    private int reasonMaxLength = TechnicalDefaults.REASON_MAX_LENGTH;
+
+    /** Giới hạn đang hiệu lực. Cặp giá trị không hợp lệ -> log WARN, dùng mặc định. */
     public ReasonLimits limits() {
-        int min = systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH);
-        int max = systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH);
+        int min = reasonMinLength;
+        int max = reasonMaxLength;
         if (!isConsistent(min, max)) {
-            log.warn("Cấu hình độ dài lý do không hợp lệ (REASON_MIN_LENGTH={}, REASON_MAX_LENGTH={}), dùng mặc định {}",
+            log.warn("Cấu hình độ dài lý do không hợp lệ (min={}, max={}), dùng mặc định {}",
                     min, max, DEFAULT_LIMITS);
             return DEFAULT_LIMITS;
         }

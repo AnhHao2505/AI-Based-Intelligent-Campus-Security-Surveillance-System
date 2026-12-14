@@ -25,7 +25,7 @@ export const DETECTION_ALERTS = [
 	},
 	{
 		key: "unauthorizedAlertEnabled",
-		label: "Không có quyền",
+		label: "Người không có quyền",
 		code: "UNAUTHORIZED_PERSON",
 		periods: [PERIOD_DAY],
 		hint: "Người đã nhận diện được nhưng không có quyền vào khu vực này.",
@@ -46,7 +46,7 @@ export const DETECTION_ALERTS = [
 	},
 	{
 		key: "tailgatingAlertEnabled",
-		label: "Nghi ngờ người ẩn nấp sau người khác",
+		label: "Nghi ngờ ẩn nấp sau người khác",
 		code: "TAILGATING_SUSPECTED",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
 		hint: "Chỉ bật ở camera mà mọi người đi qua đều phải nhận diện mặt.",

@@ -1,17 +1,21 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AreaLevel;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.RequestStatus;
 import com.fa26se040.icss.enums.RequestType;
 import com.fa26se040.icss.enums.Role;
+import com.fa26se040.icss.security.MemberLookupRateLimiter;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.OffsetDateTime;
@@ -33,24 +37,22 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 class AccessRequestMemberSuggestionTest extends Step5bTestSupport {
 
-    private String originalRateLimit;
+    @Autowired private MemberLookupRateLimiter memberLookupRateLimiter;
+
     /** Tiền tố mã riêng của mỗi test để kết quả không lẫn dữ liệu khác trên DB test dùng chung. */
     private String prefix;
     private User caller;
 
     @BeforeEach
     void setUpSuggestion() {
-        originalRateLimit = systemConfigService.getString(ConfigKey.SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE);
         prefix = "MS" + suffix.toUpperCase();
         caller = codeUser(prefix + "-00", Role.NORMAL_USER, true, false, 2);
     }
 
     @AfterEach
     void restoreRateLimit() {
-        if (originalRateLimit != null && !originalRateLimit.isBlank()) {
-            systemConfigService.update(ConfigKey.SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE.name(), originalRateLimit,
-                    admin.getEmail());
-        }
+        ReflectionTestUtils.setField(memberLookupRateLimiter,
+                "lookupRatePerMinute", TechnicalDefaults.SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE);
     }
 
     private User codeUser(String code, Role role, boolean active, boolean deleted) {
@@ -269,9 +271,10 @@ class AccessRequestMemberSuggestionTest extends Step5bTestSupport {
     }
 
     @Test
-    @DisplayName("#9 dùng chung rate limit với resolve-members: vượt SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE -> 429")
+    @DisplayName("#9 + V191 dùng chung rate limit với resolve-members: vượt lookupRatePerMinute -> 429")
     void rateLimitShared_tooManyRequests() throws Exception {
-        systemConfigService.update(ConfigKey.SECURITY_MEMBER_LOOKUP_RATE_PER_MINUTE.name(), "3", admin.getEmail());
+        ReflectionTestUtils.setField(memberLookupRateLimiter,
+                "lookupRatePerMinute", 3);
 
         assertEquals(200, status(suggest(caller, "s")));
         assertEquals(200, status(suggest(caller, "sv")));

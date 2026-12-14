@@ -1,5 +1,6 @@
 package com.fa26se040.icss.scheduler;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.IncidentEscalation;
 import com.fa26se040.icss.entity.Notification;
 import com.fa26se040.icss.entity.SecurityIncident;
@@ -93,6 +94,9 @@ public class IncidentEscalationJob implements SchedulingConfigurer {
     @Autowired(required = false)
     private com.fa26se040.icss.repository.CameraRepository cameraRepository;
 
+    @Value("${icss.technical.incident-escalation-check-seconds:30}")
+    private int escalationCheckSeconds = TechnicalDefaults.INCIDENT_ESCALATION_CHECK_SECONDS;
+
     @Override
     public void configureTasks(ScheduledTaskRegistrar registrar) {
         if (!enabled) {
@@ -110,12 +114,11 @@ public class IncidentEscalationJob implements SchedulingConfigurer {
     }
 
     int checkIntervalSeconds() {
-        int seconds = systemConfigService.getInt(ConfigKey.INCIDENT_ESCALATION_CHECK_SECONDS);
+        int seconds = escalationCheckSeconds;
         if (seconds <= 0) {
-            // Giá trị sửa thẳng trong DB lọt khỏi min_value -> không để job chạy dồn liên tục
-            int fallback = Integer.parseInt(ConfigKey.INCIDENT_ESCALATION_CHECK_SECONDS.getDefaultValue());
-            log.warn("[INCIDENT-ESCALATION] {}={} không hợp lệ, dùng mặc định {}",
-                    ConfigKey.INCIDENT_ESCALATION_CHECK_SECONDS.getKey(), seconds, fallback);
+            int fallback = TechnicalDefaults.INCIDENT_ESCALATION_CHECK_SECONDS;
+            log.warn("[INCIDENT-ESCALATION] icss.technical.incident-escalation-check-seconds={} không hợp lệ, dùng mặc định {}",
+                    seconds, fallback);
             return fallback;
         }
         return seconds;

@@ -282,7 +282,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150 + G4 P1 + G1 + V178 + V180 + V182 + V184: getAiRuntimeConfigMap gửi 28 khoá (17 khoá cấu hình + 11 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1 + G1 + V178 + V180 + V182 + V184 + V191: getAiRuntimeConfigMap gửi 21 khoá (10 khoá cấu hình + 11 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
@@ -290,7 +290,7 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(28, map.size());
+        assertEquals(21, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(0.25, map.get("animal_detection_confidence"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
@@ -318,15 +318,8 @@ class SystemConfigServiceTest {
         assertFalse(map.containsKey("suspicious_motion_enabled"));
         assertEquals(0.5, map.get("recording_retention_hours"));
         assertEquals(0.0, map.get("incident_no_detection_timeout_seconds"));
-        // V180: 7 tham số nghi ngờ người nấp; SUSPICION_TTL_MINUTES / DEDUP_SECONDS chỉ Backend dùng
-        assertEquals(0.5, map.get("tailgating_occlusion_ratio"));
-        assertEquals(1.0, map.get("tailgating_min_duration_seconds"));
-        assertEquals(5, map.get("tailgating_min_frames"));
-        assertEquals(0.3, map.get("tailgating_edge_margin_ratio"));
-        assertEquals(2.0, map.get("tailgating_reappear_seconds"));
-        assertEquals(0.5, map.get("tailgating_reappear_radius_ratio"));
+        // V191: 7 tham số kỹ thuật tailgating đã chuyển sang config mặc định ở AI Service
         assertEquals(30, map.get("tailgating_cooldown_seconds"));
-        assertEquals(0.5, map.get("tailgating_gap_tolerance_seconds"));
         // V182 (G4 P2+P3): thời gian tối đa edge chờ khung không còn phát hiện trước khi thay model
         assertEquals(120, map.get("model_swap_max_wait_seconds"));
     }

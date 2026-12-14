@@ -1,10 +1,10 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.BulkImportRowResult;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.UserAccountAuditSnapshot;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.exception.AuditWriteException;
 import com.fa26se040.icss.exception.FaceErrorCode;
@@ -56,6 +56,9 @@ public class UserBulkImportHelper {
     /** PR-AUDIT: field injection để giữ constructor; null thì không ghi audit. */
     @Autowired(required = false)
     private AuditService auditService;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.user-face-image-max-kb:550}")
+    private int userFaceImageMaxKb = TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public BulkImportRowResult processSingleRow(
@@ -110,7 +113,7 @@ public class UserBulkImportHelper {
                     FaceErrorCode.ERR_FACE_002.getCode());
         }
         // V140: cùng giới hạn USER_FACE_IMAGE_MAX_KB với đăng ký đơn lẻ (FaceDataService.registerFace)
-        int maxKb = systemConfigService.getIntWithinBounds(ConfigKey.USER_FACE_IMAGE_MAX_KB);
+        int maxKb = userFaceImageMaxKb;
         if (imageBytes.length > (long) maxKb * 1024) {
             return buildError(rowIndex, userCode, fullName, email, roleStr, FaceDataService.faceImageTooLargeMessage(maxKb, imageBytes.length),
                     FaceErrorCode.ERR_FACE_003.getCode());

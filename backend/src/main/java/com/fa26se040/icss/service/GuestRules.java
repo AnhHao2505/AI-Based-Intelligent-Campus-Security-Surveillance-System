@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AreaLevel;
@@ -31,6 +32,12 @@ public class GuestRules {
     private final SystemConfigService systemConfigService;
     private final GuestVisitRepository guestVisitRepository;
 
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.guest-purpose-min-length:10}")
+    private int guestPurposeMinLength = TechnicalDefaults.GUEST_PURPOSE_MIN_LENGTH;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.guest-purpose-max-length:500}")
+    private int guestPurposeMaxLength = TechnicalDefaults.GUEST_PURPOSE_MAX_LENGTH;
+
     public int hostMinLevel() {
         return systemConfigService.getInt(ConfigKey.GUEST_HOST_MIN_LEVEL);
     }
@@ -43,14 +50,13 @@ public class GuestRules {
      * hoặc min ≥ max -> WARN + mặc định của ConfigKey (10 / 500), không để form khách bị khoá hẳn.
      */
     public com.fa26se040.icss.dto.guest.GuestPurposeLimits purposeLimits() {
-        int min = systemConfigService.getIntWithinBounds(ConfigKey.GUEST_PURPOSE_MIN_LENGTH);
-        int max = systemConfigService.getIntWithinBounds(ConfigKey.GUEST_PURPOSE_MAX_LENGTH);
-        if (min >= max || max > PURPOSE_STORAGE_MAX_LENGTH) {
-            int defMin = Integer.parseInt(ConfigKey.GUEST_PURPOSE_MIN_LENGTH.getDefaultValue());
-            int defMax = Integer.parseInt(ConfigKey.GUEST_PURPOSE_MAX_LENGTH.getDefaultValue());
-            log.warn("Config GUEST_PURPOSE_MIN_LENGTH [{}] / GUEST_PURPOSE_MAX_LENGTH [{}] invalid. Using defaults: {} / {}",
-                    min, max, defMin, defMax);
-            return new com.fa26se040.icss.dto.guest.GuestPurposeLimits(defMin, defMax);
+        int min = guestPurposeMinLength;
+        int max = guestPurposeMaxLength;
+        if (min < 1 || min >= max || max > PURPOSE_STORAGE_MAX_LENGTH) {
+            log.warn("Config guest purpose length [{}, {}] invalid. Using defaults: {} / {}",
+                    min, max, TechnicalDefaults.GUEST_PURPOSE_MIN_LENGTH, TechnicalDefaults.GUEST_PURPOSE_MAX_LENGTH);
+            return new com.fa26se040.icss.dto.guest.GuestPurposeLimits(
+                    TechnicalDefaults.GUEST_PURPOSE_MIN_LENGTH, TechnicalDefaults.GUEST_PURPOSE_MAX_LENGTH);
         }
         return new com.fa26se040.icss.dto.guest.GuestPurposeLimits(min, max);
     }

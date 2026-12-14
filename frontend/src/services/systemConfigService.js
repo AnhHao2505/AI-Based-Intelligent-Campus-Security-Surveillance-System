@@ -49,6 +49,14 @@ export async function getRouteSettings() {
 }
 
 /**
+ * Giới hạn số dòng nhập tài khoản theo lô và dung lượng tối đa ảnh khuôn mặt (V191).
+ * @returns {Promise<{bulkMaxRows: number, faceImageMaxKb: number}>}
+ */
+export async function getUserImportLimits() {
+  return apiGet('/api/system-configurations/user-import-limits');
+}
+
+/**
  * Cập nhật giá trị của một cấu hình hệ thống (Yêu cầu quyền ADMIN)
  * @param {string} configKey - Mã khóa cấu hình
  * @param {string} configValue - Giá trị mới dạng chuỗi
@@ -78,6 +86,7 @@ export default {
   getAfterHoursWindow,
   getGuestPurposeLimits,
   getRouteSettings,
+  getUserImportLimits,
   updateSystemConfig,
   getSystemConfigHistory,
 };

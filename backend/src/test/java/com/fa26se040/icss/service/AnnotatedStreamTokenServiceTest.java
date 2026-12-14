@@ -2,12 +2,12 @@ package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.enums.CameraStatus;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.exception.CameraErrorCode;
 import com.fa26se040.icss.exception.CameraException;
 import com.fa26se040.icss.repository.CameraRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -26,11 +26,8 @@ class AnnotatedStreamTokenServiceTest {
 
     private final CameraRepository cameraRepository = mock(CameraRepository.class);
 
-    /** V121: thời hạn đọc từ ANNOTATED_STREAM_TOKEN_SECONDS. */
-    private static SystemConfigService ttlConfig(long seconds) {
-        SystemConfigService config = mock(SystemConfigService.class);
-        when(config.getInt(ConfigKey.ANNOTATED_STREAM_TOKEN_SECONDS)).thenReturn((int) seconds);
-        return config;
+    private static SystemConfigService ttlConfig() {
+        return mock(SystemConfigService.class);
     }
 
     private Camera camera(CameraStatus status) {
@@ -57,7 +54,7 @@ class AnnotatedStreamTokenServiceTest {
     @DisplayName("T4: Issue token tạo token và hạn dùng đúng TTL")
     void testIssueTokenTTL() {
         long ttlSeconds = 60L;
-        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig(ttlSeconds));
+        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig());
 
         long before = Instant.now().getEpochSecond();
         AnnotatedStreamTokenService.TokenResponse response = service.issue(TEST_CAMERA);
@@ -74,7 +71,7 @@ class AnnotatedStreamTokenServiceTest {
     @Test
     @DisplayName("issueForCamera: camera đang hoạt động -> token ký theo mã camera trong DB")
     void issueForCamera_activeCamera_signsWithStoredCameraCode() {
-        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig(60L));
+        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig());
         when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("cam-001"))
                 .thenReturn(Optional.of(camera(CameraStatus.ACTIVE)));
 
@@ -87,7 +84,7 @@ class AnnotatedStreamTokenServiceTest {
     @Test
     @DisplayName("issueForCamera: camera không tồn tại -> ERR_CAM_002")
     void issueForCamera_cameraNotFound_throwsErrCam002() {
-        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig(60L));
+        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig());
         when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-404")).thenReturn(Optional.empty());
 
         CameraException ex = assertThrows(CameraException.class, () -> service.issueForCamera("CAM-404"));
@@ -98,7 +95,7 @@ class AnnotatedStreamTokenServiceTest {
     @Test
     @DisplayName("issueForCamera: camera DECOMMISSIONED -> ERR_STREAM_003")
     void issueForCamera_decommissionedCamera_throwsErrStream003() {
-        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig(60L));
+        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig());
         when(cameraRepository.findByCameraCodeAndDeletedAtIsNull(TEST_CAMERA))
                 .thenReturn(Optional.of(camera(CameraStatus.DECOMMISSIONED)));
 
@@ -108,15 +105,15 @@ class AnnotatedStreamTokenServiceTest {
     }
 
     @Test
-    @DisplayName("V121: thời hạn đọc mỗi lần cấp; giá trị <= 0 (sửa thẳng DB) -> dùng mặc định 60 của ConfigKey")
+    @DisplayName("V121 + V191: giá trị <= 0 dùng mặc định 60 của TechnicalDefaults")
     void ttlReadOnEveryIssue_invalidFallsBackToDefault() {
         Instant now = Instant.parse("2026-11-13T03:00:00Z");
-        SystemConfigService config = ttlConfig(45);
-        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, config,
+        AnnotatedStreamTokenService service = new AnnotatedStreamTokenService(cameraRepository, TEST_KEY, ttlConfig(),
                 java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
+        ReflectionTestUtils.setField(service, "annotatedStreamTokenSeconds", 45);
         assertEquals(now.getEpochSecond() + 45, service.issue(TEST_CAMERA).expiresAt());
 
-        when(config.getInt(ConfigKey.ANNOTATED_STREAM_TOKEN_SECONDS)).thenReturn(-1);
+        ReflectionTestUtils.setField(service, "annotatedStreamTokenSeconds", -1);
         assertEquals(now.getEpochSecond() + 60, service.issue(TEST_CAMERA).expiresAt());
     }
 }

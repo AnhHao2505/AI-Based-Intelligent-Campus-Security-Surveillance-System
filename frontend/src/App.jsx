@@ -27,6 +27,7 @@ import AccessAndIncidentHistoryPage from "./pages/accessHistory/AccessAndInciden
 import EventManagementPage from "./pages/events/EventManagementPage";
 import NotificationsPage from "./pages/notifications/NotificationsPage";
 import ManageAccountPage from "./pages/accounts/ManageAccountPage";
+import AiModelManagementPage from "./pages/system/AiModelManagementPage";
 import SystemConfigPage from "./pages/system/SystemConfigPage";
 import ReasonCatalogPage from "./pages/system/ReasonCatalogPage";
 import GuardTeamManagementPage from "./pages/guardTeams/GuardTeamManagementPage";
@@ -54,6 +55,7 @@ const ROUTE_TITLES = {
 	"/admin/guard-teams": "Quản lý Đội bảo vệ",
 	"/admin/guard-schedules": "Quản lý Đội bảo vệ",
 	"/guard": "Trung tâm Giám sát",
+	"/suspicions": "Lịch sử nghi ngờ",
 	"/access-requests": "Yêu cầu truy cập",
 	"/access-history": "Lịch sử vào khu vực của tôi",
 	"/admin/access-history": "Lịch sử vào khu vực và sự cố",
@@ -65,6 +67,7 @@ const ROUTE_TITLES = {
 	"/fm/access-levels": "Cấp truy cập người dùng",
 	"/admin/access-levels": "Cấp truy cập người dùng",
 	"/admin/audit-logs": "Nhật ký Kiểm toán",
+	"/admin/ai-models": "Quản lý model AI",
 	"/admin/system-configurations": "Cấu hình Hệ thống",
 	"/admin/reason-catalogs": "Danh mục lý do",
 	"/login": "Đăng nhập",
@@ -505,6 +508,14 @@ function App() {
 							/>
 
 
+							<Route
+								path="/admin/ai-models"
+								element={
+									<ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.FACILITY_MANAGER]}>
+										<AiModelManagementPage />
+									</ProtectedRoute>
+								}
+							/>
 							<Route
 								path="/admin/system-configurations"
 								element={

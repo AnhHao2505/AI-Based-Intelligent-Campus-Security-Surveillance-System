@@ -1,6 +1,7 @@
 package com.fa26se040.icss.security;
 
 import com.fa26se040.icss.AbstractIntegrationTest;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.Role;
@@ -354,9 +355,9 @@ class AuthLoginIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ giới hạn theo IP
 
     @Test
-    @DisplayName("Giới hạn IP: quá LOGIN_IP_RATE_PER_MINUTE lần gọi API xác thực từ 1 IP -> 429 câu không nhắc tài khoản; IP khác không bị ảnh hưởng")
+    @DisplayName("Giới hạn IP: quá TechnicalDefaults.LOGIN_IP_RATE_PER_MINUTE lần gọi API xác thực từ 1 IP -> 429 câu không nhắc tài khoản; IP khác không bị ảnh hưởng")
     void ipRateLimit_returns429_otherIpUnaffected() throws Exception {
-        int limit = systemConfigService.getInt(ConfigKey.LOGIN_IP_RATE_PER_MINUTE);
+        int limit = TechnicalDefaults.LOGIN_IP_RATE_PER_MINUTE;
         String ip = randomIp();
         for (int i = 0; i < limit; i++) {
             assertThat(login(unknownEmail(), password, ip).getResponse().getStatus()).isEqualTo(401);

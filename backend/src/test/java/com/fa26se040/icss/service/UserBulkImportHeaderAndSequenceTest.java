@@ -2,7 +2,6 @@ package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.dto.BulkImportResponse;
 import com.fa26se040.icss.dto.BulkImportRowResult;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.Role;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DataFormatter;
@@ -44,7 +43,6 @@ class UserBulkImportHeaderAndSequenceTest {
     @BeforeEach
     void setUp() {
         SystemConfigService systemConfigService = mock(SystemConfigService.class);
-        when(systemConfigService.getInt(ConfigKey.USER_BULK_IMPORT_MAX_ROWS)).thenReturn(200);
         helper = mock(UserBulkImportHelper.class);
         when(helper.processSingleRow(anyInt(), anyString(), anyString(), anyString(), any(Role.class), any(), any(), any(), any()))
                 .thenAnswer(inv -> BulkImportRowResult.builder()

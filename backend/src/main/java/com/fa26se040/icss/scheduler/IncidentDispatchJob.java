@@ -1,6 +1,6 @@
 package com.fa26se040.icss.scheduler;
 
-import com.fa26se040.icss.enums.ConfigKey;
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.repository.IncidentDispatchQueryRepository;
 import com.fa26se040.icss.service.IncidentDispatchService;
 import com.fa26se040.icss.service.SecurityIncidentService;
@@ -42,6 +42,9 @@ public class IncidentDispatchJob implements SchedulingConfigurer {
     @Value("${icss.scheduler.incident-dispatch-enabled:true}")
     private boolean enabled;
 
+    @Value("${icss.technical.dispatch-check-seconds:5}")
+    private int dispatchCheckSeconds = TechnicalDefaults.DISPATCH_CHECK_SECONDS;
+
     @Override
     public void configureTasks(ScheduledTaskRegistrar registrar) {
         if (!enabled) {
@@ -59,11 +62,10 @@ public class IncidentDispatchJob implements SchedulingConfigurer {
     }
 
     int checkIntervalSeconds() {
-        int seconds = systemConfigService.getInt(ConfigKey.DISPATCH_CHECK_SECONDS);
+        int seconds = dispatchCheckSeconds;
         if (seconds <= 0) {
-            int fallback = Integer.parseInt(ConfigKey.DISPATCH_CHECK_SECONDS.getDefaultValue());
-            log.warn("[INCIDENT-DISPATCH] {}={} không hợp lệ, dùng mặc định {}",
-                    ConfigKey.DISPATCH_CHECK_SECONDS.getKey(), seconds, fallback);
+            int fallback = TechnicalDefaults.DISPATCH_CHECK_SECONDS;
+            log.warn("[INCIDENT-DISPATCH] icss.technical.dispatch-check-seconds={} không hợp lệ, dùng mặc định {}", seconds, fallback);
             return fallback;
         }
         return seconds;

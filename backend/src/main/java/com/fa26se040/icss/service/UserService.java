@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.ImportBatchAuditSnapshot;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.UserAccountAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
@@ -103,6 +104,9 @@ public class UserService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AiAccessCacheInvalidationNotifier aiAccessCacheInvalidationNotifier;
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.user-bulk-import-max-rows:200}")
+    private int userBulkImportMaxRows = com.fa26se040.icss.config.TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS;
+
     // BE-06: độ dài mật khẩu tạm = max(12, PASSWORD_MIN_LENGTH)
     private final SystemConfigService systemConfigService;
     // Lọc theo lô ở màn Cấp truy cập: tên file và luồng của lô đọc từ audit IMPORT / USER_IMPORT_BATCH
@@ -960,7 +964,7 @@ public class UserService {
         String cleanQ = (q != null && !q.trim().isEmpty()) ? q.trim() : null;
         boolean filterByBatch = importBatchId != null;
         Set<Role> roles = EnumSet.complementOf(EnumSet.of(Role.ADMIN, Role.FACILITY_MANAGER));
-        int max = systemConfigService.getInt(com.fa26se040.icss.enums.ConfigKey.USER_BULK_IMPORT_MAX_ROWS);
+        int max = userBulkImportMaxRows;
         long total = userRepository.countAccessLevelAssignable(cleanQ, accessLevel, filterByBatch, importBatchId, roles, actor.getId());
         if (total > max) {
             throw new IllegalArgumentException("Kết quả lọc có " + total + " người, vượt giới hạn " + max

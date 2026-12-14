@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.enums.ConfigKey;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -50,7 +51,7 @@ public class FaceDuplicateCheckService {
     static final long FACE_REGISTRATION_LOCK_KEY = 0x1C55_FACE_0001L;
 
     private final JdbcTemplate jdbcTemplate;
-    private final AiProfileService aiProfileService;
+    private final SystemConfigService systemConfigService;
 
     /** USER: người dùng; GUEST: khách của lượt khác; GUEST_SAME_VISIT: khách khác trong cùng lượt. */
     public enum Kind { USER, GUEST, GUEST_SAME_VISIT }
@@ -82,7 +83,7 @@ public class FaceDuplicateCheckService {
 
     /** Ngưỡng cosine dùng chung với bên nhận diện. */
     public double threshold() {
-        return aiProfileService.getActiveDouble(AiProfileService.PARAM_FACE_MATCH_THRESHOLD);
+        return systemConfigService.getDoubleWithinBounds(ConfigKey.AI_FACE_MATCH_THRESHOLD);
     }
 
     /**

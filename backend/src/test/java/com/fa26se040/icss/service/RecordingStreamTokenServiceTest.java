@@ -1,7 +1,5 @@
 package com.fa26se040.icss.service;
 
-import com.fa26se040.icss.enums.ConfigKey;
-import com.fa26se040.icss.enums.Role;
 import com.fa26se040.icss.exception.UnauthorizedException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -9,6 +7,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -22,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /** BE-03 & Security: token xem video ghi hình — ký theo path + source + user + role, hết hạn theo cấu hình. */
 class RecordingStreamTokenServiceTest {
@@ -31,11 +29,8 @@ class RecordingStreamTokenServiceTest {
     private static final String PATH = "CAM-001/2026/11/12/10-00-00.mp4";
     private static final Instant NOW = Instant.parse("2026-11-12T03:00:00Z");
 
-    /** V121: thời hạn đọc từ RECORDING_STREAM_TOKEN_SECONDS. */
     static SystemConfigService ttlConfig(int seconds) {
-        SystemConfigService config = mock(SystemConfigService.class);
-        when(config.getInt(ConfigKey.RECORDING_STREAM_TOKEN_SECONDS)).thenReturn(seconds);
-        return config;
+        return mock(SystemConfigService.class);
     }
 
     private RecordingStreamTokenService at(Instant instant) {
@@ -120,13 +115,13 @@ class RecordingStreamTokenServiceTest {
     }
 
     @Test
-    @DisplayName("V121: thời hạn đọc mỗi lần cấp; giá trị <= 0 (sửa thẳng DB) -> dùng mặc định 300 của ConfigKey")
+    @DisplayName("V121 + V191: giá trị <= 0 dùng mặc định 300 của TechnicalDefaults")
     void ttlReadOnEveryIssue_invalidFallsBackToDefault() {
-        SystemConfigService config = ttlConfig(120);
-        RecordingStreamTokenService service = new RecordingStreamTokenService(KEY, config, Clock.fixed(NOW, ZoneOffset.UTC));
+        RecordingStreamTokenService service = new RecordingStreamTokenService(KEY, ttlConfig(120), Clock.fixed(NOW, ZoneOffset.UTC));
+        ReflectionTestUtils.setField(service, "recordingStreamTokenSeconds", 120);
         assertEquals(NOW.getEpochSecond() + 120, service.issue(PATH, "recording").expiresAt());
 
-        when(config.getInt(ConfigKey.RECORDING_STREAM_TOKEN_SECONDS)).thenReturn(0);
+        ReflectionTestUtils.setField(service, "recordingStreamTokenSeconds", 0);
         assertEquals(NOW.getEpochSecond() + 300, service.issue(PATH, "recording").expiresAt());
     }
 

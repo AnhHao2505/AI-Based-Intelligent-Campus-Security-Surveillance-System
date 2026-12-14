@@ -119,6 +119,7 @@ def _parse_night_allowed_sources(raw: Any) -> Tuple[Optional[List[str]], Optiona
 _ZERO_ALLOWED_KEYS = frozenset({
     "incident_start_delay_seconds",
     "incident_no_detection_timeout_seconds",
+    "identity_grace_seconds",
     "identity_hold_seconds",
 })
 # G4 PA3: số nguyên giây chờ khung trống người trước khi thay model (0 = thay ngay), khớp min/max bên Backend
@@ -149,7 +150,7 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
             values[key] = int(val)
             continue
         # Khoá được phép bằng 0: độ trễ sự cố (ghi hình ngay / ngắt ngay) và khoá AI Profile mà Backend cho min = 0
-        # (ai_profile_param_specs V170 / V175): identity_hold_seconds 0 = chốt ngay.
+        # (ai_profile_param_specs V170 / V175 / V190): identity_grace_seconds 0 = đánh giá ngay, identity_hold_seconds 0 = chốt ngay.
         if key in _ZERO_ALLOWED_KEYS:
             if not math.isfinite(val) or val < 0:
                 errors.append((key, f"{key}={raw} phải là số không âm (>= 0)"))

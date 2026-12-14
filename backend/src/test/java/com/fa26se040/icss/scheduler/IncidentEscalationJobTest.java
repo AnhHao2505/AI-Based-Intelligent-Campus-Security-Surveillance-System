@@ -414,14 +414,15 @@ class IncidentEscalationJobTest {
     }
 
     @Test
-    @DisplayName("BR-IE-09: lần chạy kế = lần trước xong + INCIDENT_ESCALATION_CHECK_SECONDS đọc lại mỗi lần")
+    @DisplayName("BR-IE-09 + V191: lần chạy kế = lần trước xong + escalationCheckSeconds")
     void trigger_readsCheckSecondsEveryTime() {
         Instant last = Instant.parse("2026-10-17T03:00:00Z");
         TriggerContext context = mock(TriggerContext.class);
         when(context.lastCompletion()).thenReturn(last);
-        when(systemConfigService.getInt(ConfigKey.INCIDENT_ESCALATION_CHECK_SECONDS)).thenReturn(30, 10);
-
+        ReflectionTestUtils.setField(job, "escalationCheckSeconds", 30);
         assertEquals(last.plusSeconds(30), job.nextExecution(context));
+
+        ReflectionTestUtils.setField(job, "escalationCheckSeconds", 10);
         assertEquals(last.plusSeconds(10), job.nextExecution(context));
     }
 
@@ -432,17 +433,17 @@ class IncidentEscalationJobTest {
         TriggerContext context = mock(TriggerContext.class);
         when(context.lastCompletion()).thenReturn(null);
         when(context.getClock()).thenReturn(Clock.fixed(start, ZoneOffset.UTC));
-        when(systemConfigService.getInt(ConfigKey.INCIDENT_ESCALATION_CHECK_SECONDS)).thenReturn(30);
+        ReflectionTestUtils.setField(job, "escalationCheckSeconds", 30);
 
         assertEquals(start.plusSeconds(30), job.nextExecution(context));
     }
 
     @Test
-    @DisplayName("Chu kỳ ≤ 0 (sửa thẳng DB) -> dùng mặc định trong ConfigKey")
+    @DisplayName("Chu kỳ ≤ 0 -> dùng mặc định trong TechnicalDefaults")
     void trigger_invalidSecondsFallsBackToDefault() {
-        when(systemConfigService.getInt(ConfigKey.INCIDENT_ESCALATION_CHECK_SECONDS)).thenReturn(0);
+        ReflectionTestUtils.setField(job, "escalationCheckSeconds", 0);
 
-        assertEquals(Integer.parseInt(ConfigKey.INCIDENT_ESCALATION_CHECK_SECONDS.getDefaultValue()), job.checkIntervalSeconds());
+        assertEquals(com.fa26se040.icss.config.TechnicalDefaults.INCIDENT_ESCALATION_CHECK_SECONDS, job.checkIntervalSeconds());
     }
 
     @Test

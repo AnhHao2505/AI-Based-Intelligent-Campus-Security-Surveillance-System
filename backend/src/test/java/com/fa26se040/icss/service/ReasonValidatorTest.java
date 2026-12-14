@@ -1,7 +1,6 @@
 package com.fa26se040.icss.service;
 
 import com.fa26se040.icss.dto.systemconfig.ReasonLimits;
-import com.fa26se040.icss.enums.ConfigKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -9,14 +8,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.lenient;
 
-/** Checklist 6.1: biên độ dài lý do theo cấu hình REASON_MIN_LENGTH / REASON_MAX_LENGTH, đo sau khi trim. */
+/** Checklist 6.1 + V191: biên độ dài lý do đọc từ @Value reasonMinLength / reasonMaxLength, đo sau khi trim. */
 @ExtendWith(MockitoExtension.class)
 class ReasonValidatorTest {
 
@@ -32,8 +31,8 @@ class ReasonValidatorTest {
     }
 
     private void limits(int min, int max) {
-        lenient().when(systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH)).thenReturn(min);
-        lenient().when(systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH)).thenReturn(max);
+        ReflectionTestUtils.setField(reasonValidator, "reasonMinLength", min);
+        ReflectionTestUtils.setField(reasonValidator, "reasonMaxLength", max);
     }
 
     private static String text(int length) {

@@ -1,13 +1,16 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.User;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.guest.GuestTestSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.OffsetDateTime;
@@ -18,21 +21,21 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * Việc 7: mục đích đơn truy cập kiểm theo REASON_MIN_LENGTH / REASON_MAX_LENGTH qua HTTP thật (@Valid trên controller).
- * ADMIN sửa REASON_MAX_LENGTH qua API là có hiệu lực ngay cho mục đích, không restart. Chỉ xét lỗi của trường
- * {@code purpose}; khu vực / khung giờ không cần hợp lệ vì @Valid chạy trước nghiệp vụ.
+ * Việc 7 + V191: mục đích đơn truy cập kiểm theo ReasonValidator (@Value / TechnicalDefaults) qua HTTP thật (@Valid trên controller).
  */
 class AccessRequestPurposeLengthIntegrationTest extends GuestTestSupport {
+
+    @Autowired private ReasonValidator reasonValidator;
 
     @BeforeEach
     @AfterEach
     void resetReasonLimits() {
-        setConfig(ConfigKey.REASON_MAX_LENGTH, ConfigKey.REASON_MAX_LENGTH.getDefaultValue());
-        setConfig(ConfigKey.REASON_MIN_LENGTH, ConfigKey.REASON_MIN_LENGTH.getDefaultValue());
+        Object target = AopTestUtils.getUltimateTargetObject(reasonValidator);
+        ReflectionTestUtils.setField(target, "reasonMaxLength", TechnicalDefaults.REASON_MAX_LENGTH);
+        ReflectionTestUtils.setField(target, "reasonMinLength", TechnicalDefaults.REASON_MIN_LENGTH);
     }
 
     private Map<String, Object> body(String purpose, boolean group) {
@@ -78,7 +81,7 @@ class AccessRequestPurposeLengthIntegrationTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("PLI-02: ADMIN đổi REASON_MAX_LENGTH 500 -> 50 qua API -> mục đích 60 ký tự bị 400 ngay (cá nhân và nhóm)")
+    @DisplayName("PLI-02 + V191: đổi reasonMaxLength 500 -> 50 -> mục đích 60 ký tự bị 400 ngay (cá nhân và nhóm)")
     void maxLengthChange_appliesImmediately() throws Exception {
         String purpose60 = "Mục đích sáu mươi ký tự ".repeat(3).substring(0, 60);
         assertEquals(60, purpose60.length());
@@ -86,9 +89,7 @@ class AccessRequestPurposeLengthIntegrationTest extends GuestTestSupport {
             assertEquals(null, purposeError(create(hostL2, purpose60, group)), "trước khi đổi cấu hình, group=" + group);
         }
 
-        MvcResult change = send(patch("/api/system-configurations/{key}", ConfigKey.REASON_MAX_LENGTH.getKey()), admin,
-                Map.of("configValue", "50", "reason", "Giảm độ dài tối đa của lý do")).andReturn();
-        assertEquals(200, status(change), change.getResponse().getContentAsString());
+        ReflectionTestUtils.setField(reasonValidator, "reasonMaxLength", 50);
 
         for (boolean group : List.of(false, true)) {
             MvcResult r = create(hostL2, purpose60, group);

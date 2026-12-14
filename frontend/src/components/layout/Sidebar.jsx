@@ -16,6 +16,7 @@ import {
 	PinOff,
 	CalendarClock,
 	CalendarDays,
+	Cpu,
 	Sliders,
 	ShieldCheck,
 	UserPlus,
@@ -184,7 +185,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 		if (isGuard) {
 			items.push(
 				{ to: "/guard", label: "Trung tâm Giám sát", Icon: ShieldAlert },
-				{ to: "/suspicions", label: "Nghi ngờ người ẩn nấp sau người khác", Icon: UserSearch },
+				{ to: "/suspicions", label: "Lịch sử nghi ngờ", Icon: UserSearch },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 			);
@@ -232,6 +233,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 				{ to: "/admin/reason-catalogs", label: "Danh mục lý do", Icon: ClipboardCheck },
+				{ to: "/admin/ai-models", label: "Quản lý model AI", Icon: Cpu },
 				{
 					to: "/admin/system-configurations",
 					label: "Cấu hình hệ thống",

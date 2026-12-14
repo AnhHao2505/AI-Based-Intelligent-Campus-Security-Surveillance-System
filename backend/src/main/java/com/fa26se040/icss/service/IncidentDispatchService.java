@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.config.WebSocketSessionRegistry;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
 import com.fa26se040.icss.entity.Area;
@@ -66,6 +67,9 @@ public class IncidentDispatchService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.fa26se040.icss.repository.BuildingRepository buildingRepository;
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.dispatch-load-window-minutes:60}")
+    private int dispatchLoadWindowMinutes = TechnicalDefaults.DISPATCH_LOAD_WINDOW_MINUTES;
 
     /** Kênh lời mời riêng của một bảo vệ (W-a). Interceptor đã chỉ cho chính bảo vệ đó subscribe /topic/guards/{id}/**. */
     public static String offerTopic(UUID guardId) {
@@ -164,9 +168,9 @@ public class IncidentDispatchService {
             return new ArrayList<>(candidates);
         }
         List<UUID> ids = candidates.stream().map(User::getId).toList();
-        int windowMinutes = systemConfigService.getInt(ConfigKey.DISPATCH_LOAD_WINDOW_MINUTES);
+        int windowMinutes = dispatchLoadWindowMinutes;
         if (windowMinutes <= 0) {
-            windowMinutes = Integer.parseInt(ConfigKey.DISPATCH_LOAD_WINDOW_MINUTES.getDefaultValue());
+            windowMinutes = TechnicalDefaults.DISPATCH_LOAD_WINDOW_MINUTES;
         }
         Map<UUID, Long> claims = new HashMap<>();
         for (Object[] row : dispatchQueryRepository.countClaimsSince(ids, now.minusMinutes(windowMinutes))) {

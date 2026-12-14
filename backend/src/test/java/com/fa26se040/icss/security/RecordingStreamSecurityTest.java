@@ -116,7 +116,6 @@ class RecordingStreamSecurityTest {
 
         when(cameraRecordingService.streamVideo(anyString(), anyString(), any(), anyBoolean()))
                 .thenReturn(ResponseEntity.ok().build());
-        when(systemConfigService.getInt(com.fa26se040.icss.enums.ConfigKey.RECORDING_STREAM_TOKEN_SECONDS)).thenReturn(300);
     }
 
     @AfterEach

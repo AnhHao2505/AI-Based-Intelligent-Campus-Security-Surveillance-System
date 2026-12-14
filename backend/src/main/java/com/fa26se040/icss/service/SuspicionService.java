@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.SuspicionAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
 import com.fa26se040.icss.dto.incident.IncidentDetailResponse;
@@ -68,6 +69,9 @@ public class SuspicionService {
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.suspicion-dedup-seconds:30}")
+    private int suspicionDedupSeconds = TechnicalDefaults.SUSPICION_DEDUP_SECONDS;
+
     /**
      * Nhận một tin TAILGATING_SUSPECTED. Trả bản ghi vừa tạo hoặc vừa gộp vào; rỗng nếu tin trùng hoặc camera đã ngừng.
      *
@@ -95,7 +99,7 @@ public class SuspicionService {
         OffsetDateTime detectedAt = parseDetectedAt(event.getDetectedAt(), now);
         Map<String, Object> evidenceEvent = toEvidenceEvent(event, trigger, detectedAt);
 
-        int dedupSeconds = systemConfigService.getInt(ConfigKey.SUSPICION_DEDUP_SECONDS);
+        int dedupSeconds = suspicionDedupSeconds;
         if (dedupSeconds > 0) {
             List<SurveillanceSuspicion> candidates = suspicionRepository.findMergeCandidates(
                     camera.getId(), SuspicionStatus.PENDING, detectedAt.minusSeconds(dedupSeconds), now);

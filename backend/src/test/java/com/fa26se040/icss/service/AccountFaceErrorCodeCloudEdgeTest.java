@@ -62,7 +62,6 @@ class AccountFaceErrorCodeCloudEdgeTest {
                 faceDuplicateCheckService, systemConfigService);
         ReflectionTestUtils.setField(faceDataService, "edgeMqttControlService", edgeMqttControlService);
         ReflectionTestUtils.setField(faceDataService, "aiServiceUrl", "");
-        lenient().when(systemConfigService.getIntWithinBounds(ConfigKey.USER_FACE_IMAGE_MAX_KB)).thenReturn(350);
         lenient().when(edgeMqttControlService.isConnected()).thenReturn(true);
         lenient().when(minioStorageService.getFacesBucket()).thenReturn("face-profiles");
     }

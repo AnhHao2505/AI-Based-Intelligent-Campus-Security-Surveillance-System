@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.report.SecurityReportSummaryDto;
 import com.fa26se040.icss.dto.report.SecurityReportSummaryDto.*;
 import com.fa26se040.icss.entity.Camera;
@@ -7,7 +8,6 @@ import com.fa26se040.icss.entity.GuardShift;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
 import com.fa26se040.icss.enums.AccessResult;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.enums.GuestVisitStatus;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentSeverity;
@@ -45,8 +45,11 @@ public class SecurityReportService {
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String CAMPUS_NAME = "Đại học FPT - Cơ sở Tân Uyên";
-    private static final int DEFAULT_MAX_RANGE_DAYS = 366;
+    private static final int DEFAULT_MAX_RANGE_DAYS = TechnicalDefaults.REPORT_MAX_RANGE_DAYS;
     private static final String UNKNOWN_SUBJECT_LABEL = "Người lạ / Chưa rõ";
+
+    @org.springframework.beans.factory.annotation.Value("${icss.technical.report-max-range-days:366}")
+    private int maxRangeDaysConfig = TechnicalDefaults.REPORT_MAX_RANGE_DAYS;
 
     private final SecurityIncidentRepository securityIncidentRepository;
     private final AccessLogStatsQueryRepository accessLogStatsQueryRepository;
@@ -401,9 +404,7 @@ public class SecurityReportService {
         if (startDate.isAfter(endDate)) {
             throw new IllegalArgumentException("Ngày bắt đầu không được lớn hơn ngày kết thúc");
         }
-        int maxDays = systemConfigService != null
-                ? systemConfigService.getIntWithinBounds(ConfigKey.REPORT_MAX_RANGE_DAYS)
-                : DEFAULT_MAX_RANGE_DAYS;
+        int maxDays = maxRangeDaysConfig;
         if (maxDays < 1) {
             maxDays = DEFAULT_MAX_RANGE_DAYS;
         }

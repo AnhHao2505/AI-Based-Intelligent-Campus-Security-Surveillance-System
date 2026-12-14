@@ -186,9 +186,7 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
         assertThat(configs).extracting(m -> m.get("config_key") + "=" + m.get("data_type") + "/" + m.get("config_group") + "/" + m.get("display_order"))
                 .containsExactly(
                         "DISPATCH_ENABLED=BOOLEAN/INCIDENT/1",
-                        "DISPATCH_LOAD_WINDOW_MINUTES=INTEGER/INCIDENT/2",
-                        "DISPATCH_CHECK_SECONDS=INTEGER/INCIDENT/3",
-                        "INCIDENT_SEVERITY_DEFAULT=STRING/INCIDENT/4");
+                        "INCIDENT_SEVERITY_DEFAULT=STRING/INCIDENT/2");
 
         Integer auditTypes = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM audit_event_types WHERE action = 'UPDATE' AND module = 'SYSTEM' "

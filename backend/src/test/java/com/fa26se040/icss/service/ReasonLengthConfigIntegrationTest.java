@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.entity.AccessRequest;
 import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.User;
@@ -15,6 +16,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.OffsetDateTime;
@@ -29,24 +32,25 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * Checklist 6.1 (V82): độ dài lý do đọc từ REASON_MIN_LENGTH / REASON_MAX_LENGTH mỗi lần kiểm. ADMIN sửa là có hiệu lực
- * ngay (không restart) ở cả 3 cách kiểm: {@code @ReasonLength} trên DTO, kiểm chéo ở DTO (từ chối đơn) và kiểm trong service
- * (vô hiệu hoá khu vực). Sửa cấu hình sai (min ≥ max, max > độ dài cột) -> 400, giá trị giữ nguyên.
+ * Checklist 6.1 (V82 + V191): độ dài lý do đọc từ ReasonValidator (@Value / TechnicalDefaults). Thay đổi tham số trên
+ * ReasonValidator có hiệu lực ngay ở cả 3 cách kiểm: {@code @ReasonLength} trên DTO, kiểm chéo ở DTO (từ chối đơn)
+ * và kiểm trong service (vô hiệu hoá khu vực). Hai khoá DB đã được V191 chuyển sang code.
  */
 class ReasonLengthConfigIntegrationTest extends GuestTestSupport {
 
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private ReasonValidator reasonValidator;
 
     /** Đúng 15 / 20 ký tự (String.length), có dấu tiếng Việt như lý do thật. */
     private static final String REASON_15 = "Lý do mười lăm.";
     private static final String REASON_20 = "Lý do đủ hai mươi kt";
 
-    /** Đặt lại mặc định: max trước rồi min để luôn thoả min < max, kể cả khi lần chạy trước dừng giữa chừng. */
     @BeforeEach
     @AfterEach
     void resetReasonLimits() {
-        setConfig(ConfigKey.REASON_MAX_LENGTH, ConfigKey.REASON_MAX_LENGTH.getDefaultValue());
-        setConfig(ConfigKey.REASON_MIN_LENGTH, ConfigKey.REASON_MIN_LENGTH.getDefaultValue());
+        Object target = AopTestUtils.getUltimateTargetObject(reasonValidator);
+        ReflectionTestUtils.setField(target, "reasonMinLength", TechnicalDefaults.REASON_MIN_LENGTH);
+        ReflectionTestUtils.setField(target, "reasonMaxLength", TechnicalDefaults.REASON_MAX_LENGTH);
     }
 
     private MvcResult patchConfig(User actor, ConfigKey key, String value, String reason) throws Exception {
@@ -99,18 +103,18 @@ class ReasonLengthConfigIntegrationTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("ADMIN đổi REASON_MIN_LENGTH 10 -> 20: lý do 15 ký tự bị 400, 20 ký tự qua, không restart (DTO, kiểm chéo DTO, service)")
+    @DisplayName("Đổi reasonMinLength 10 -> 20: lý do 15 ký tự bị 400, 20 ký tự qua (DTO, kiểm chéo DTO, service)")
     void raiseMinimum_appliesImmediately() throws Exception {
-        MvcResult raise = patchConfig(admin, ConfigKey.REASON_MIN_LENGTH, "20", "Nâng độ dài tối thiểu của lý do");
-        assertEquals(200, status(raise), raise.getResponse().getContentAsString());
+        Object target = AopTestUtils.getUltimateTargetObject(reasonValidator);
+        ReflectionTestUtils.setField(target, "reasonMinLength", 20);
         assertLimits(hostL1, 20, 500);
 
         // 1. @ReasonLength trên DTO (SystemConfigUpdateRequest)
-        MvcResult dtoShort = patchConfig(admin, ConfigKey.REASON_MAX_LENGTH, "500", REASON_15);
+        MvcResult dtoShort = patchConfig(admin, ConfigKey.INCIDENT_ESCALATE_FM_MINUTES, "5", REASON_15);
         assertEquals(400, status(dtoShort));
         assertEquals("VALIDATION_ERROR", errorCode(dtoShort));
         assertEquals("Lý do phải có từ 20 đến 500 ký tự", json(dtoShort).path("data").path("reason").asText());
-        assertEquals(200, status(patchConfig(admin, ConfigKey.REASON_MAX_LENGTH, "500", REASON_20)));
+        assertEquals(200, status(patchConfig(admin, ConfigKey.INCIDENT_ESCALATE_FM_MINUTES, "5", REASON_20)));
 
         // 2. Kiểm chéo ở DTO: FM từ chối đơn (AccessRequestReviewRequest)
         AccessRequest request = pendingRequest(contactArea, hostL2);
@@ -139,29 +143,23 @@ class ReasonLengthConfigIntegrationTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("Sửa cấu hình độ dài lý do sai -> 400 kèm thông báo rõ, giá trị giữ 10 / 500")
+    @DisplayName("V191: REASON_MIN_LENGTH / REASON_MAX_LENGTH đã gỡ khỏi DB, cặp giá trị sai trên ReasonValidator tự fallback 10 / 500")
     void invalidLimits_rejected() throws Exception {
-        String reason = "Thử giá trị độ dài lý do không hợp lệ";
+        Integer dbRows = jdbc.queryForObject(
+                "SELECT count(*) FROM system_configurations WHERE config_key IN ('REASON_MIN_LENGTH', 'REASON_MAX_LENGTH')",
+                Integer.class);
+        assertEquals(0, dbRows);
 
-        MvcResult minNotBelowMax = patchConfig(admin, ConfigKey.REASON_MIN_LENGTH, "500", reason);
-        assertEquals(400, status(minNotBelowMax));
-        assertEquals("Độ dài tối thiểu của lý do (500) phải nhỏ hơn độ dài tối đa đang cấu hình (500)", message(minNotBelowMax));
-
-        MvcResult minZero = patchConfig(admin, ConfigKey.REASON_MIN_LENGTH, "0", reason);
-        assertEquals(400, status(minZero));
-        assertEquals("Độ dài tối thiểu của lý do phải từ 1 ký tự trở lên", message(minZero));
-
-        MvcResult maxOverColumn = patchConfig(admin, ConfigKey.REASON_MAX_LENGTH, "501", reason);
-        assertEquals(400, status(maxOverColumn));
-        assertEquals("Độ dài tối đa của lý do không được vượt quá 500 ký tự (độ dài cột lưu lý do trong cơ sở dữ liệu)",
-                message(maxOverColumn));
-
-        MvcResult maxNotAboveMin = patchConfig(admin, ConfigKey.REASON_MAX_LENGTH, "10", reason);
-        assertEquals(400, status(maxNotAboveMin));
-        assertEquals("Độ dài tối đa của lý do (10) phải lớn hơn độ dài tối thiểu đang cấu hình (10)", message(maxNotAboveMin));
-
+        Object target = AopTestUtils.getUltimateTargetObject(reasonValidator);
+        ReflectionTestUtils.setField(target, "reasonMinLength", 500);
+        ReflectionTestUtils.setField(target, "reasonMaxLength", 500);
         assertLimits(admin, 10, 500);
-        assertTrue(systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH) == 10
-                && systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH) == 500);
+
+        ReflectionTestUtils.setField(target, "reasonMinLength", 0);
+        assertLimits(admin, 10, 500);
+
+        ReflectionTestUtils.setField(target, "reasonMinLength", 10);
+        ReflectionTestUtils.setField(target, "reasonMaxLength", 501);
+        assertLimits(admin, 10, 500);
     }
 }

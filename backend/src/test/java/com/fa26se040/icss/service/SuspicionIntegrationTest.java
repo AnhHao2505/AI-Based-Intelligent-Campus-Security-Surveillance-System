@@ -221,13 +221,9 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
     // ---- Migration ----
 
     @Test
-    @DisplayName("V180: 10 khoá cấu hình có min/max, mặc định trùng ConfigKey; công tắc theo camera mặc định tắt")
+    @DisplayName("V180 + V191: giữ 2 khoá UI tailgating (COOLDOWN, SUSPICION_TTL); 8 khoá kỹ thuật đã gỡ khỏi system_configurations")
     void migration() {
-        for (ConfigKey key : List.of(ConfigKey.AI_TAILGATING_OCCLUSION_RATIO, ConfigKey.AI_TAILGATING_MIN_DURATION_SECONDS,
-                ConfigKey.AI_TAILGATING_MIN_FRAMES, ConfigKey.AI_TAILGATING_EDGE_MARGIN_RATIO,
-                ConfigKey.AI_TAILGATING_REAPPEAR_SECONDS, ConfigKey.AI_TAILGATING_REAPPEAR_RADIUS_RATIO,
-                ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS, ConfigKey.AI_TAILGATING_GAP_TOLERANCE_SECONDS,
-                ConfigKey.SUSPICION_TTL_MINUTES, ConfigKey.SUSPICION_DEDUP_SECONDS)) {
+        for (ConfigKey key : List.of(ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS, ConfigKey.SUSPICION_TTL_MINUTES)) {
             Map<String, Object> row = jdbc.queryForMap("SELECT config_value, min_value, max_value, config_group, editable "
                     + "FROM system_configurations WHERE config_key = ?", key.getKey());
             assertThat(row.get("config_value")).as(key.getKey()).isEqualTo(key.getDefaultValue());
@@ -236,6 +232,11 @@ class SuspicionIntegrationTest extends AbstractIntegrationTest {
             assertThat(row.get("config_group")).isEqualTo("AI_CONFIG");
             assertThat(row.get("editable")).isEqualTo(true);
         }
+        Integer technicalCount = jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key IN ("
+                + "'AI_TAILGATING_OCCLUSION_RATIO', 'AI_TAILGATING_MIN_DURATION_SECONDS', 'AI_TAILGATING_MIN_FRAMES', "
+                + "'AI_TAILGATING_EDGE_MARGIN_RATIO', 'AI_TAILGATING_REAPPEAR_SECONDS', 'AI_TAILGATING_REAPPEAR_RADIUS_RATIO', "
+                + "'AI_TAILGATING_GAP_TOLERANCE_SECONDS', 'SUSPICION_DEDUP_SECONDS')", Integer.class);
+        assertThat(technicalCount).isZero();
         assertThat(jdbc.queryForObject("SELECT column_default FROM information_schema.columns WHERE table_name = "
                 + "'camera_detection_settings' AND column_name = 'tailgating_alert_enabled'", String.class)).isEqualTo("false");
     }

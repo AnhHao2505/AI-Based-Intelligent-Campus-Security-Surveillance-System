@@ -1,23 +1,18 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.accesscontrol.snapshot.IncidentDeadLetterPurgeAuditSnapshot;
 import com.fa26se040.icss.dto.audit.AuditActor;
-import com.fa26se040.icss.entity.SystemConfiguration;
 import com.fa26se040.icss.enums.AuditAction;
 import com.fa26se040.icss.enums.AuditTargetType;
 import com.fa26se040.icss.exception.AuditWriteException;
-import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.repository.IncidentDeadLetterRepository;
-import com.fa26se040.icss.repository.SystemConfigurationChangeLogRepository;
-import com.fa26se040.icss.repository.SystemConfigurationRepository;
-import com.fa26se040.icss.repository.UserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
-import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -33,33 +28,23 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * V161: mốc cắt = now - INCIDENT_DEAD_LETTER_RETENTION_DAYS, đọc qua getIntWithinBounds (SystemConfigService thật,
- * metadata min/max như dòng cấu hình trong DB).
+ * V161 + V191: mốc cắt = now - retentionDaysConfig (giới hạn 7..365, ngoài khoảng fallback TechnicalDefaults).
  */
 class IncidentDeadLetterRetentionServiceTest {
 
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-12-03T02:45:00+07:00");
 
-    private static SystemConfigService configWith(String value, Integer min, Integer max) {
-        SystemConfiguration row = SystemConfiguration.builder()
-                .configKey(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS.getKey())
-                .configValue(value)
-                .dataType("INTEGER")
-                .minValue(min != null ? BigDecimal.valueOf(min) : null)
-                .maxValue(max != null ? BigDecimal.valueOf(max) : null)
-                .build();
-        SystemConfigurationRepository repo = mock(SystemConfigurationRepository.class);
-        when(repo.findAll()).thenReturn(List.of(row));
-        SystemConfigService service = new SystemConfigService(repo, mock(SystemConfigurationChangeLogRepository.class),
-                mock(UserRepository.class), null, null, null);
-        service.refreshCache();
+    private static IncidentDeadLetterRetentionService serviceWith(int days, IncidentDeadLetterRepository repo, AuditService audit) {
+        IncidentDeadLetterRetentionService service = new IncidentDeadLetterRetentionService(
+                repo, mock(SystemConfigService.class), audit);
+        ReflectionTestUtils.setField(service, "retentionDaysConfig", days);
         return service;
     }
 
-    private static OffsetDateTime cutoffUsed(SystemConfigService config) {
+    private static OffsetDateTime cutoffUsed(int days) {
         IncidentDeadLetterRepository repository = mock(IncidentDeadLetterRepository.class);
         when(repository.deleteReviewedBefore(any())).thenReturn(2);
-        int deleted = new IncidentDeadLetterRetentionService(repository, config, mock(AuditService.class)).purgeExpiredReviewed(NOW);
+        int deleted = serviceWith(days, repository, mock(AuditService.class)).purgeExpiredReviewed(NOW);
         assertEquals(2, deleted);
         ArgumentCaptor<OffsetDateTime> captor = ArgumentCaptor.forClass(OffsetDateTime.class);
         verify(repository).deleteReviewedBefore(captor.capture());
@@ -67,34 +52,31 @@ class IncidentDeadLetterRetentionServiceTest {
     }
 
     @Test
-    @DisplayName("Mốc cắt = now - số ngày đọc từ cấu hình; đổi cấu hình thì mốc cắt đổi theo")
+    @DisplayName("Mốc cắt = now - số ngày cấu hình; đổi số ngày thì mốc cắt đổi theo")
     void cutoff_followsConfiguredDays() {
-        SystemConfigService fortyFive = configWith("45", 7, 365);
-        SystemConfigService ten = configWith("10", 7, 365);
+        OffsetDateTime cutoffA = cutoffUsed(45);
+        OffsetDateTime cutoffB = cutoffUsed(10);
 
-        OffsetDateTime cutoffA = cutoffUsed(fortyFive);
-        OffsetDateTime cutoffB = cutoffUsed(ten);
-
-        assertEquals(NOW.minusDays(fortyFive.getIntWithinBounds(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS)), cutoffA);
-        assertEquals(NOW.minusDays(ten.getIntWithinBounds(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS)), cutoffB);
+        assertEquals(NOW.minusDays(45), cutoffA);
+        assertEquals(NOW.minusDays(10), cutoffB);
         assertNotEquals(cutoffA, cutoffB);
     }
 
     @Test
-    @DisplayName("Giá trị ngoài khoảng min/max trong DB -> dùng mặc định của ConfigKey (getIntWithinBounds)")
-    void outOfBounds_usesConfigKeyDefault() {
-        int fallback = Integer.parseInt(ConfigKey.INCIDENT_DEAD_LETTER_RETENTION_DAYS.getDefaultValue());
+    @DisplayName("Giá trị ngoài khoảng 7..365 -> dùng mặc định của TechnicalDefaults")
+    void outOfBounds_usesTechnicalDefault() {
+        int fallback = TechnicalDefaults.INCIDENT_DEAD_LETTER_RETENTION_DAYS;
 
-        assertEquals(NOW.minusDays(fallback), cutoffUsed(configWith("3", 7, 365)));
-        assertEquals(NOW.minusDays(fallback), cutoffUsed(configWith("400", 7, 365)));
+        assertEquals(NOW.minusDays(fallback), cutoffUsed(3));
+        assertEquals(NOW.minusDays(fallback), cutoffUsed(400));
     }
 
     @Test
-    @DisplayName("Giá trị < 1 (dòng cấu hình thiếu min/max) -> cảnh báo và bỏ qua lần dọn, không xóa gì")
+    @DisplayName("Giá trị < 1 -> cảnh báo và bỏ qua lần dọn, không xóa gì")
     void nonPositive_skipsPurge() {
         IncidentDeadLetterRepository repository = mock(IncidentDeadLetterRepository.class);
 
-        int deleted = new IncidentDeadLetterRetentionService(repository, configWith("0", null, null), mock(AuditService.class)).purgeExpiredReviewed(NOW);
+        int deleted = serviceWith(0, repository, mock(AuditService.class)).purgeExpiredReviewed(NOW);
 
         assertEquals(0, deleted);
         verify(repository, never()).deleteReviewedBefore(any());
@@ -106,9 +88,8 @@ class IncidentDeadLetterRetentionServiceTest {
         IncidentDeadLetterRepository repository = mock(IncidentDeadLetterRepository.class);
         when(repository.deleteReviewedBefore(any())).thenReturn(3);
         AuditService auditService = mock(AuditService.class);
-        SystemConfigService config = configWith("45", 7, 365);
 
-        int deleted = new IncidentDeadLetterRetentionService(repository, config, auditService).purgeExpiredReviewed(NOW);
+        int deleted = serviceWith(45, repository, auditService).purgeExpiredReviewed(NOW);
 
         assertEquals(3, deleted);
         ArgumentCaptor<IncidentDeadLetterPurgeAuditSnapshot> newSnapshot = ArgumentCaptor.forClass(IncidentDeadLetterPurgeAuditSnapshot.class);
@@ -129,7 +110,7 @@ class IncidentDeadLetterRetentionServiceTest {
         when(repository.deleteReviewedBefore(any())).thenReturn(0);
         AuditService auditService = mock(AuditService.class);
 
-        int deleted = new IncidentDeadLetterRetentionService(repository, configWith("30", 7, 365), auditService).purgeExpiredReviewed(NOW);
+        int deleted = serviceWith(30, repository, auditService).purgeExpiredReviewed(NOW);
 
         assertEquals(0, deleted);
         verifyNoInteractions(auditService);
@@ -145,6 +126,6 @@ class IncidentDeadLetterRetentionServiceTest {
                 .thenThrow(new AuditWriteException("audit down"));
 
         assertThrows(AuditWriteException.class, () ->
-                new IncidentDeadLetterRetentionService(repository, configWith("30", 7, 365), auditService).purgeExpiredReviewed(NOW));
+                serviceWith(30, repository, auditService).purgeExpiredReviewed(NOW));
     }
 }

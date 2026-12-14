@@ -183,12 +183,16 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         return aiProfileService.getActive();
     }
 
-    private int activeMarker() {
-        return ((Number) active().getParams().get(AiProfileService.PARAM_UNKNOWN_MARKER_SECONDS)).intValue();
+    private static final String TEST_PARAM = "animal_detection_confidence";
+
+    private BigDecimal activeMarker() {
+        return new BigDecimal(active().getParams().get(TEST_PARAM).toString());
     }
 
-    private static int otherMarker(int current) {
-        return current % 10 + 1;
+    private static BigDecimal otherMarker(BigDecimal current) {
+        return current.compareTo(new BigDecimal("0.35")) == 0
+                ? new BigDecimal("0.45")
+                : new BigDecimal("0.35");
     }
 
     private Map<String, Object> createBody(int base, Map<String, Object> params, String reason) {
@@ -219,13 +223,13 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ TC-AIP-01
 
     @Test
-    @DisplayName("TC-AIP-01: ADMIN tạo version -> version + 1 ACTIVE, cũ SUPERSEDED, audit ACTIVATE, FM nhận thông báo, payload MQTT đủ khoá cũ + khoá mới")
+    @DisplayName("TC-AIP-01: ADMIN tạo version -> version + 1 ACTIVE, cũ SUPERSEDED, audit ACTIVATE, FM nhận thông báo, payload MQTT đủ khoá")
     void createVersion_activatesAndPublishes() throws Exception {
         AiProfileVersion before = active();
-        int marker = otherMarker(activeMarker());
+        BigDecimal nextVal = otherMarker(activeMarker());
 
         MvcResult r = call(post(BASE + "/versions"), admin, createBody(before.getVersionNo(),
-                Map.of("unknown_marker_seconds", marker), "Tăng thời gian giữ nhãn người lạ để kiểm thử"));
+                Map.of(TEST_PARAM, nextVal), "Điều chỉnh ngưỡng phát hiện động vật để kiểm thử"));
 
         assertEquals(201, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         JsonNode data = json(r).path("data");
@@ -236,7 +240,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
 
         AiProfileVersion now = active();
         assertEquals(created, now.getVersionNo());
-        assertEquals(marker, ((Number) now.getParams().get("unknown_marker_seconds")).intValue());
+        assertEquals(0, nextVal.compareTo(new BigDecimal(now.getParams().get(TEST_PARAM).toString())));
         assertEquals("SUPERSEDED", jdbc.queryForObject("SELECT status FROM ai_profile_versions WHERE version_no = ?",
                 String.class, before.getVersionNo()));
         assertEquals(1, auditCount("ACTIVATE", created));
@@ -250,23 +254,20 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
             assertTrue(sent.containsKey(key), "Thiếu khoá cũ " + key + " trong " + sent);
         }
         assertEquals(created, sent.get("ai_profile_version"));
-        assertEquals(marker, sent.get("unknown_marker_seconds"));
-        assertEquals(((Number) now.getParams().get("identity_grace_seconds")).doubleValue(), sent.get("identity_grace_seconds"));
-        assertEquals(((Number) now.getParams().get("identity_hold_seconds")).doubleValue(), sent.get("identity_hold_seconds"));
-        assertEquals(((Number) now.getParams().get("face_match_threshold")).doubleValue(), sent.get("face_match_threshold"));
-        // G1: 3 tham số thời gian gửi edge; alert_target_seconds chỉ để kiểm, không gửi
-        assertEquals(((Number) now.getParams().get("access_check_timeout_seconds")).doubleValue(), sent.get("access_check_timeout_seconds"));
-        assertEquals(((Number) now.getParams().get("suspicious_motion_min_duration")).doubleValue(), sent.get("suspicious_motion_min_duration"));
-        assertEquals(((Number) now.getParams().get("suspicious_motion_confirm_seconds")).doubleValue(), sent.get("suspicious_motion_confirm_seconds"));
+        assertEquals(systemConfigService.getIntWithinBounds(ConfigKey.AI_UNKNOWN_MARKER_SECONDS), sent.get("unknown_marker_seconds"));
+        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_IDENTITY_GRACE_SECONDS), sent.get("identity_grace_seconds"));
+        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_IDENTITY_HOLD_SECONDS), sent.get("identity_hold_seconds"));
+        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_FACE_MATCH_THRESHOLD), sent.get("face_match_threshold"));
+        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_FACE_CONFIDENCE), sent.get("face_confidence"));
+        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_SUSPICIOUS_MOTION_MIN_DURATION), sent.get("suspicious_motion_min_duration"));
+        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS), sent.get("suspicious_motion_confirm_seconds"));
+        assertEquals(com.fa26se040.icss.config.TechnicalDefaults.ACCESS_CHECK_TIMEOUT_SECONDS,
+                ((Number) sent.get("access_check_timeout_seconds")).doubleValue(), 1e-9);
         assertFalse(sent.containsKey("alert_target_seconds"), sent.toString());
-        // V184: ngưỡng phát hiện động vật gửi edge theo version ACTIVE
         assertEquals(((Number) now.getParams().get("animal_detection_confidence")).doubleValue(), sent.get("animal_detection_confidence"));
-        // V180: 8 tham số nghi ngờ người nấp đi kèm từ system_configurations, không thuộc AI Profile
         List<String> tailgatingKeys = sent.keySet().stream()
                 .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
-        assertEquals(8, tailgatingKeys.size(), sent.toString());
-        // G4 P2+P3: thêm khối model (id, sha256, format, imgsz, class_policies) của version ACTIVE và
-        // model_swap_max_wait_seconds (V182)
+        assertEquals(1, tailgatingKeys.size(), sent.toString());
         assertEquals(LEGACY_PAYLOAD_KEYS.size() + 8 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
         assertEquals(systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS),
                 sent.get("model_swap_max_wait_seconds"));
@@ -277,18 +278,19 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(now.getClassPolicies(), sentModel.get("class_policies"));
         assertFalse(sent.containsKey("suspicious_motion_enabled"), sent.toString());
 
-        // GET /active (FM) kèm spec min / max; imgsz chỉ đọc lấy theo model
+        // GET /active (FM): sau V192 chỉ còn 3 param của model; imgsz chỉ đọc lấy theo model
         JsonNode activeJson = json(call(get(BASE + "/active"), fm, null)).path("data");
         assertEquals(created, activeJson.path("versionNo").asInt());
-        JsonNode match = null;
+        assertEquals(3, activeJson.path("params").size());
+        JsonNode animal = null;
         JsonNode imgsz = null;
         for (JsonNode p : activeJson.path("params")) {
-            if ("face_match_threshold".equals(p.path("key").asText())) match = p;
+            if ("animal_detection_confidence".equals(p.path("key").asText())) animal = p;
             if ("imgsz".equals(p.path("key").asText())) imgsz = p;
         }
-        assertNotNull(match);
-        assertEquals(0.50, match.path("minValue").asDouble(), 1e-9);
-        assertEquals(0.65, match.path("maxValue").asDouble(), 1e-9);
+        assertNotNull(animal);
+        assertEquals(0.25, animal.path("minValue").asDouble(), 1e-9);
+        assertEquals(0.65, animal.path("maxValue").asDouble(), 1e-9);
         assertNotNull(imgsz);
         assertEquals(640, imgsz.path("value").asInt());
         assertEquals(false, imgsz.path("editable").asBoolean());
@@ -297,16 +299,18 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         JsonNode detail = json(call(get(BASE + "/versions/" + created), fm, null)).path("data");
         assertEquals(before.getVersionNo(), detail.path("previousVersionNo").asInt());
         assertEquals(1, detail.path("diff").size());
-        assertEquals("unknown_marker_seconds", detail.path("diff").get(0).path("key").asText());
+        assertEquals(TEST_PARAM, detail.path("diff").get(0).path("key").asText());
         assertEquals(created, json(call(get(BASE + "/versions?size=1"), fm, null))
                 .path("data").path("content").get(0).path("versionNo").asInt());
     }
 
     @Test
-    @DisplayName("V171: 3 khoá ngưỡng đã xoá khỏi system_configurations; v1 lấy giá trị cũ, đúng 1 version ACTIVE")
+    @DisplayName("V192: AI Profile chỉ giữ 3 param model; face_match/face_confidence và tham số hành vi AI nằm ở system_configurations (AI_CONFIG)")
     void migration_movedThresholds() {
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key IN "
-                + "('AI_FACE_MATCH_THRESHOLD', 'AI_DETECTION_CONFIDENCE', 'AI_FACE_CONFIDENCE')", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key = 'AI_DETECTION_CONFIDENCE'", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key IN "
+                + "('AI_FACE_MATCH_THRESHOLD', 'AI_FACE_CONFIDENCE') AND config_group = 'AI_CONFIG'", Integer.class));
+        assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM ai_profile_param_specs", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM ai_profile_versions WHERE status = 'ACTIVE'", Integer.class));
         Map<String, Object> v1 = jdbc.queryForMap("SELECT change_reason, class_policies::text AS cp FROM ai_profile_versions WHERE version_no = 1");
         assertEquals("Initial version migrated from system configuration", v1.get("change_reason"));
@@ -327,7 +331,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(0, new BigDecimal("0.25").compareTo((BigDecimal) spec.get("min_value")));
         assertEquals(0, new BigDecimal("0.65").compareTo((BigDecimal) spec.get("max_value")));
         assertEquals("B", spec.get("group_code"));
-        assertEquals("Ngưỡng phát hiện động vật", spec.get("label_vi"));
+        assertEquals("Độ nhạy phát hiện động vật", spec.get("label_vi"));
         assertEquals(true, spec.get("editable"));
 
         assertEquals(1, jdbc.queryForObject("""
@@ -346,14 +350,8 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("V175-V177 (G1): 4 spec thời gian mới, version 'G1: add timing parameters' có đủ 4 giá trị, EVIDENCE_RETENTION_DAYS, display_order V174 = 17")
+    @DisplayName("V175-V192: lịch sử G1 vẫn giữ trên versions cũ; tham số hành vi & CAMERA_RECORDING đã tách đúng nhóm")
     void migration_g1() {
-        Map<String, Object> spec = jdbc.queryForMap("SELECT min_value, max_value, group_code, editable FROM ai_profile_param_specs WHERE param_key = 'alert_target_seconds'");
-        assertEquals(0, new BigDecimal("1.0").compareTo((BigDecimal) spec.get("min_value")));
-        assertEquals(0, new BigDecimal("10.0").compareTo((BigDecimal) spec.get("max_value")));
-        assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM ai_profile_param_specs WHERE param_key IN "
-                + "('access_check_timeout_seconds', 'alert_target_seconds', 'suspicious_motion_min_duration', 'suspicious_motion_confirm_seconds') "
-                + "AND tooltip_vi LIKE '%Khuyến nghị%'", Integer.class));
         Map<String, Object> g1 = jdbc.queryForMap("SELECT version_no, based_on_version_no, status, params::text AS p FROM ai_profile_versions "
                 + "WHERE change_reason = 'G1: add timing parameters' ORDER BY version_no LIMIT 1");
         for (String key : List.of("access_check_timeout_seconds", "alert_target_seconds",
@@ -361,61 +359,54 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
             assertTrue(g1.get("p").toString().contains(key), key + " thiếu trong " + g1.get("p"));
         }
         int g1No = ((Number) g1.get("version_no")).intValue();
-        // Lucas chốt 11/12: alert_target_seconds = 4.0 = tổng mặc định grace 1.5 + hold 1.0 + timeout 1.5 (trường hợp xấu nhất)
         assertEquals(0, new BigDecimal("4.0").compareTo(jdbc.queryForObject(
                 "SELECT (params ->> 'alert_target_seconds')::numeric FROM ai_profile_versions WHERE version_no = ?",
                 BigDecimal.class, g1No)));
         assertEquals(g1No - 1, ((Number) g1.get("based_on_version_no")).intValue());
         assertEquals("SUPERSEDED", jdbc.queryForObject("SELECT status FROM ai_profile_versions WHERE version_no = ?", String.class, g1No - 1));
 
-        // V178 xoá khoá toàn hệ thống AI_SUSPICIOUS_MOTION_ENABLED (V174/V176), chỉ còn công tắc theo camera
+        // V178 xoá khoá toàn hệ thống AI_SUSPICIOUS_MOTION_ENABLED, V192 chuyển EVIDENCE_RETENTION_DAYS sang CAMERA_RECORDING (display_order = 3)
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM system_configurations WHERE config_key = 'AI_SUSPICIOUS_MOTION_ENABLED'", Integer.class));
         Map<String, Object> evidence = jdbc.queryForMap("SELECT data_type, min_value, max_value, config_group, display_order FROM system_configurations "
                 + "WHERE config_key = 'EVIDENCE_RETENTION_DAYS'");
         assertEquals("INTEGER", evidence.get("data_type"));
-        assertEquals("AI_CONFIG", evidence.get("config_group"));
-        assertEquals(18, ((Number) evidence.get("display_order")).intValue());
+        assertEquals("CAMERA_RECORDING", evidence.get("config_group"));
+        assertEquals(3, ((Number) evidence.get("display_order")).intValue());
     }
 
     @Test
-    @DisplayName("G1: grace + hold + timeout > alert_target -> 400 VALIDATION_ERROR gắn cả 3 khoá, nêu tổng và giới hạn, không tạo version")
-    void timingBudget_overLimit_rejected() throws Exception {
+    @DisplayName("V192: gửi tham số hành vi/kỹ thuật đã tách khỏi AI Profile vào POST /versions -> 400 VALIDATION_ERROR theo từng khoá")
+    void removedProfileKeys_rejectedOnCreateVersion() throws Exception {
         AiProfileVersion before = active();
         Map<String, Object> params = new LinkedHashMap<>();
-        params.put("identity_grace_seconds", 2.0);
+        params.put("identity_grace_seconds", 1.5);
         params.put("identity_hold_seconds", 1.0);
         params.put("access_check_timeout_seconds", 1.5);
-        params.put("alert_target_seconds", 3.0);
+        params.put("alert_target_seconds", 4.0);
+        params.put("unknown_marker_seconds", 5);
 
         MvcResult r = call(post(BASE + "/versions"), admin,
-                createBody(before.getVersionNo(), params, "Thử vượt tổng thời gian chờ cho phép"));
+                createBody(before.getVersionNo(), params, "Thử gửi khoá đã tách khỏi AI Profile"));
 
         assertEquals(400, r.getResponse().getStatus(), r.getResponse().getContentAsString(StandardCharsets.UTF_8));
         JsonNode body = json(r);
         assertEquals("VALIDATION_ERROR", body.path("errorCode").asText());
-        for (String key : List.of("identity_grace_seconds", "identity_hold_seconds", "access_check_timeout_seconds", "alert_target_seconds")) {
-            String msg = body.path("data").path(key).asText();
-            assertTrue(msg.contains("4.5") && msg.contains("alert_target_seconds = 3"), key + ": " + msg);
+        for (String key : params.keySet()) {
+            assertTrue(body.path("data").has(key), "Thiếu lỗi khoá " + key);
         }
         assertEquals(before.getVersionNo(), active().getVersionNo());
     }
 
     @Test
-    @DisplayName("G1: tổng đúng bằng alert_target -> tạo được version; sửa khoá ngoài 4 khoá thời gian không bị luật tổng chặn")
-    void timingBudget_atLimit_created_andUnrelatedEditNotBlocked() throws Exception {
-        BigDecimal currentHold = new BigDecimal(active().getParams().get("identity_hold_seconds").toString());
-        // Hai bộ có tổng đúng 3.0; chọn bộ khác version đang chạy để không bị AI_PROFILE_NO_CHANGE
-        double hold = currentHold.compareTo(new BigDecimal("0.5")) == 0 ? 1.0 : 0.5;
-        double timeout = hold == 0.5 ? 1.5 : 1.0;
-        int created = createVersion(Map.of("identity_grace_seconds", 1.0, "identity_hold_seconds", hold,
-                "access_check_timeout_seconds", timeout, "alert_target_seconds", 3.0));
+    @DisplayName("V192: sửa detection_confidence và animal_detection_confidence độc lập trong AI Profile thành công")
+    void modelConfidenceParams_editableIndependently() throws Exception {
+        BigDecimal currentDet = new BigDecimal(active().getParams().get("detection_confidence").toString());
+        double newDet = currentDet.compareTo(new BigDecimal("0.45")) == 0 ? 0.50 : 0.45;
+        int created = createVersion(Map.of("detection_confidence", newDet));
         assertEquals(created, active().getVersionNo());
 
-        // Version đang chạy có tổng = 3.0 = giới hạn; đổi khoá ngoài 4 khoá thời gian (không đụng ngưỡng khớp mặt mà test
-        // khác dựa vào) vẫn được
-        BigDecimal confirm = new BigDecimal(active().getParams().get("suspicious_motion_confirm_seconds").toString());
-        double newConfirm = confirm.compareTo(new BigDecimal("1.5")) == 0 ? 1.0 : 1.5;
-        assertEquals(created + 1, createVersion(Map.of("suspicious_motion_confirm_seconds", newConfirm)));
+        BigDecimal newAnimal = otherMarker(activeMarker());
+        assertEquals(created + 1, createVersion(Map.of("animal_detection_confidence", newAnimal)));
     }
 
     // ------------------------------------------------------------------ TC-AIP-02, 03
@@ -424,7 +415,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("TC-AIP-02: lý do < 10 ký tự -> 400 VALIDATION_ERROR data.reason cho tạo version và rollback; không tạo version, không gửi cấu hình")
     void shortReason_noVersion() throws Exception {
         AiProfileVersion before = active();
-        Map<String, Object> params = Map.of("unknown_marker_seconds", otherMarker(activeMarker()));
+        Map<String, Object> params = Map.of(TEST_PARAM, otherMarker(activeMarker()));
 
         MvcResult shortReason = call(post(BASE + "/versions"), admin,
                 createBody(before.getVersionNo(), params, "ngắn"));
@@ -442,11 +433,11 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("TC-AIP-02c: câu lỗi độ dài lý do lấy REASON_MIN_LENGTH / REASON_MAX_LENGTH đang cấu hình")
+    @DisplayName("TC-AIP-02c: câu lỗi độ dài lý do lấy TechnicalDefaults.REASON_MIN_LENGTH / REASON_MAX_LENGTH")
     void reasonLengthFollowsConfig() throws Exception {
         AiProfileVersion before = active();
-        int min = systemConfigService.getInt(ConfigKey.REASON_MIN_LENGTH);
-        int max = systemConfigService.getInt(ConfigKey.REASON_MAX_LENGTH);
+        int min = com.fa26se040.icss.config.TechnicalDefaults.REASON_MIN_LENGTH;
+        int max = com.fa26se040.icss.config.TechnicalDefaults.REASON_MAX_LENGTH;
         MvcResult tooLong = call(post(BASE + "/versions/" + before.getVersionNo() + "/rollback"), admin,
                 Map.of("baseVersionNo", before.getVersionNo(), "reason", "x".repeat(max + 1)));
         assertEquals(400, tooLong.getResponse().getStatus());
@@ -472,14 +463,14 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         assertEquals(400, r.getResponse().getStatus());
         JsonNode body = json(r);
         assertEquals("VALIDATION_ERROR", body.path("errorCode").asText());
-        assertEquals("Giá trị phải từ 0.5 đến 0.65", body.path("data").path("face_match_threshold").asText());
+        assertTrue(body.path("data").has("face_match_threshold"));
         assertEquals("Giá trị phải từ 0.3 đến 0.65", body.path("data").path("detection_confidence").asText());
         assertEquals("Giá trị phải từ 0.25 đến 0.65", body.path("data").path("animal_detection_confidence").asText());
         assertTrue(body.path("data").has("foo"));
         assertTrue(body.path("data").has("imgsz"));
 
         MvcResult same = call(post(BASE + "/versions"), admin, createBody(before.getVersionNo(),
-                Map.of("unknown_marker_seconds", activeMarker()), "Lý do hợp lệ đủ mười ký tự"));
+                Map.of(TEST_PARAM, activeMarker()), "Lý do hợp lệ đủ mười ký tự"));
         assertEquals(400, same.getResponse().getStatus());
         assertEquals("AI_PROFILE_NO_CHANGE", json(same).path("errorCode").asText());
 
@@ -493,10 +484,9 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     void rollback_copiesParams() throws Exception {
         int target = active().getVersionNo();
         Map<String, Object> targetParams = active().getParams();
-        BigDecimal hold = new BigDecimal(active().getParams().get("identity_hold_seconds").toString());
-        BigDecimal newHold = hold.compareTo(new BigDecimal("2.0")) == 0 ? new BigDecimal("2.5") : new BigDecimal("2.0");
-        // G1: tổng grace + hold + timeout <= alert_target_seconds, nên nâng mục tiêu lên mức tối đa cùng lúc
-        int changed = createVersion(Map.of("identity_hold_seconds", newHold, "alert_target_seconds", 10));
+        BigDecimal det = new BigDecimal(active().getParams().get("detection_confidence").toString());
+        BigDecimal newDet = det.compareTo(new BigDecimal("0.45")) == 0 ? new BigDecimal("0.50") : new BigDecimal("0.45");
+        int changed = createVersion(Map.of("detection_confidence", newDet));
         assertEquals(target + 1, changed);
 
         MvcResult r = call(post(BASE + "/versions/" + target + "/rollback"), admin,
@@ -525,11 +515,11 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     @DisplayName("TC-AIP-07: baseVersionNo cũ -> 409 AI_PROFILE_VERSION_CONFLICT; DB chặn UPDATE params và DELETE")
     void staleBase_conflict_andTriggerBlocksChanges() throws Exception {
         int stale = active().getVersionNo();
-        createVersion(Map.of("unknown_marker_seconds", otherMarker(activeMarker())));
+        createVersion(Map.of(TEST_PARAM, otherMarker(activeMarker())));
         int current = active().getVersionNo();
 
         MvcResult r = call(post(BASE + "/versions"), admin, createBody(stale,
-                Map.of("unknown_marker_seconds", otherMarker(activeMarker())), "Lý do hợp lệ đủ mười ký tự"));
+                Map.of(TEST_PARAM, otherMarker(activeMarker())), "Lý do hợp lệ đủ mười ký tự"));
         assertEquals(409, r.getResponse().getStatus());
         assertEquals("AI_PROFILE_VERSION_CONFLICT", json(r).path("errorCode").asText());
         assertTrue(json(r).path("message").asText().contains("version " + current), json(r).path("message").asText());
@@ -557,7 +547,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
     void roles() throws Exception {
         int base = active().getVersionNo();
         assertEquals(403, call(post(BASE + "/versions"), fm, createBody(base,
-                Map.of("unknown_marker_seconds", otherMarker(activeMarker())), "Lý do hợp lệ đủ mười ký tự"))
+                Map.of(TEST_PARAM, otherMarker(activeMarker())), "Lý do hợp lệ đủ mười ký tự"))
                 .getResponse().getStatus());
         assertEquals(403, call(post(BASE + "/versions"), fm, Map.of("params", "sai-dinh-dang")).getResponse().getStatus());
         assertEquals(403, call(post(BASE + "/versions/" + base + "/rollback"), fm,
@@ -716,5 +706,14 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         runtimeService.checkApplyFailures(OffsetDateTime.now());
         assertEquals(1, notificationCount(admin, NotificationType.AI_PROFILE_APPLY_FAILED, activeVersion.getId()));
         assertEquals(auditAfterFirst, auditCount("APPLY_FAILED", activeNo));
+    }
+
+    @Test
+    @DisplayName("V190-V192: AI_IDENTITY_GRACE_SECONDS cho phép min_value = 0.0 trong system_configurations (AI_CONFIG)")
+    void migration_identityGraceMinZero() {
+        Map<String, Object> spec = jdbc.queryForMap(
+                "SELECT min_value, max_value, config_group FROM system_configurations WHERE config_key = 'AI_IDENTITY_GRACE_SECONDS'");
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) spec.get("min_value")));
+        assertEquals("AI_CONFIG", spec.get("config_group"));
     }
 }

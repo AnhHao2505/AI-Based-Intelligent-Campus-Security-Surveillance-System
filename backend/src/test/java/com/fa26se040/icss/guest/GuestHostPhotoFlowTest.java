@@ -4,7 +4,6 @@ import com.fa26se040.icss.TestFaces;
 import com.fa26se040.icss.entity.*;
 import com.fa26se040.icss.enums.*;
 import com.fa26se040.icss.repository.FaceDataRepository;
-import com.fa26se040.icss.service.AiProfileService;
 import com.fa26se040.icss.service.GuestFaceEmbeddingClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
@@ -15,7 +14,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.OffsetDateTime;
@@ -42,25 +40,24 @@ public class GuestHostPhotoFlowTest extends GuestTestSupport {
     private FaceDataRepository faceDataRepository;
 
     private final List<UUID> createdFaceData = new ArrayList<>();
+    private String originalThreshold;
 
     @AfterEach
     void removeFaceData() {
         createdFaceData.forEach(faceDataRepository::deleteById);
         createdFaceData.clear();
-        reset(aiProfileService);
+        if (originalThreshold != null) {
+            systemConfigService.update(ConfigKey.AI_FACE_MATCH_THRESHOLD.getKey(), originalThreshold, REASON, admin.getEmail());
+            originalThreshold = null;
+        }
     }
 
-    /**
-     * G4 P1 (V171): ngưỡng khớp mặt nằm trong AI Profile (face_match_threshold), không còn là khoá cấu hình hệ thống.
-     * Giả lập giá trị trên spy thay vì tạo version thật: bảng ai_profile_versions chỉ thêm, không dọn lại được, và version
-     * mới sẽ đổi ngưỡng cho mọi test khác dùng chung DB test.
-     */
-    @SpyBean
-    private AiProfileService aiProfileService;
-
+    /** V192: AI_FACE_MATCH_THRESHOLD đọc từ system_configurations qua SystemConfigService. */
     private void setThreshold(String value) {
-        doReturn(Double.parseDouble(value)).when(aiProfileService)
-                .getActiveDouble(AiProfileService.PARAM_FACE_MATCH_THRESHOLD);
+        if (originalThreshold == null) {
+            originalThreshold = systemConfigService.getString(ConfigKey.AI_FACE_MATCH_THRESHOLD);
+        }
+        systemConfigService.update(ConfigKey.AI_FACE_MATCH_THRESHOLD.getKey(), value, REASON, admin.getEmail());
     }
 
     // ------------------------------------------------------------------ helpers
@@ -458,7 +455,7 @@ public class GuestHostPhotoFlowTest extends GuestTestSupport {
     }
 
     @Test
-    @DisplayName("D1: ngưỡng đọc từ AI Profile (face_match_threshold) — cosine ≈ 0.58: ngưỡng 0.64 cho qua, ngưỡng 0.52 chặn")
+    @DisplayName("D1: ngưỡng đọc từ AI_FACE_MATCH_THRESHOLD (SystemConfiguration) — cosine ≈ 0.58: ngưỡng 0.64 cho qua, ngưỡng 0.52 chặn")
     void threshold_fromSystemConfiguration() throws Exception {
         List<Float> face = TestFaces.random();
         userWithFace("thr", face, true);

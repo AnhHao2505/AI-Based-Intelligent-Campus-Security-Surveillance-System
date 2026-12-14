@@ -1,5 +1,6 @@
 package com.fa26se040.icss.controller;
 
+import com.fa26se040.icss.config.TechnicalDefaults;
 import com.fa26se040.icss.dto.common.ApiResponse;
 import com.fa26se040.icss.dto.guest.GuestPurposeLimits;
 import com.fa26se040.icss.dto.systemconfig.AfterHoursWindowResponse;
@@ -8,12 +9,14 @@ import com.fa26se040.icss.dto.systemconfig.RouteSettingsResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigChangeLogResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigResponse;
 import com.fa26se040.icss.dto.systemconfig.SystemConfigUpdateRequest;
+import com.fa26se040.icss.dto.systemconfig.UserImportLimitsResponse;
 import com.fa26se040.icss.enums.ConfigKey;
 import com.fa26se040.icss.service.GuestRules;
 import com.fa26se040.icss.service.ReasonValidator;
 import com.fa26se040.icss.service.SystemConfigService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -39,6 +42,18 @@ public class SystemConfigController {
     private final SystemConfigService systemConfigService;
     private final ReasonValidator reasonValidator;
     private final GuestRules guestRules;
+
+    @Value("${icss.technical.walking-speed-mps:1.45}")
+    private double walkingSpeedMps = TechnicalDefaults.WALKING_SPEED_MPS;
+
+    @Value("${icss.technical.floor-change-seconds:14}")
+    private int floorChangeSeconds = TechnicalDefaults.FLOOR_CHANGE_SECONDS;
+
+    @Value("${icss.technical.user-bulk-import-max-rows:200}")
+    private int userBulkImportMaxRows = TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS;
+
+    @Value("${icss.technical.user-face-image-max-kb:550}")
+    private int userFaceImageMaxKb = TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
 
     /** LT-06 / BR-224: chỉ ADMIN đọc toàn bộ cấu hình. Role khác đọc qua endpoint hẹp (/reason-limits, /after-hours-window). */
     @GetMapping
@@ -88,10 +103,23 @@ public class SystemConfigController {
     @GetMapping("/route-settings")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<RouteSettingsResponse>> getRouteSettings() {
-        RouteSettingsResponse settings = new RouteSettingsResponse(
-                systemConfigService.getDoubleWithinBounds(ConfigKey.WALKING_SPEED_MPS),
-                systemConfigService.getIntWithinBounds(ConfigKey.FLOOR_CHANGE_SECONDS));
+        RouteSettingsResponse settings = new RouteSettingsResponse(walkingSpeedMps, floorChangeSeconds);
         return ResponseEntity.ok(ApiResponse.success(settings, "Lấy tham số ước tính thời gian di chuyển thành công"));
+    }
+
+    /**
+     * Giới hạn số dòng nhập tài khoản theo lô và dung lượng tối đa ảnh khuôn mặt (đọc từ cấu hình Backend, tránh viết cứng ở Frontend).
+     */
+    @GetMapping("/user-import-limits")
+    @PreAuthorize("hasAnyRole('ADMIN', 'FACILITY_MANAGER')")
+    public ResponseEntity<ApiResponse<UserImportLimitsResponse>> getUserImportLimits() {
+        int maxRows = userBulkImportMaxRows > 0 ? userBulkImportMaxRows : TechnicalDefaults.USER_BULK_IMPORT_MAX_ROWS;
+        int maxKb = (userFaceImageMaxKb >= 100 && userFaceImageMaxKb <= 1024)
+                ? userFaceImageMaxKb
+                : TechnicalDefaults.USER_FACE_IMAGE_MAX_KB;
+        return ResponseEntity.ok(ApiResponse.success(
+                new UserImportLimitsResponse(maxRows, maxKb),
+                "Lấy giới hạn nhập tài khoản thành công"));
     }
 
     @PatchMapping("/{configKey}")
