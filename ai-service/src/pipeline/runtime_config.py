@@ -79,7 +79,7 @@ RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "incident_no_detection_timeout_seconds": ("INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS", ("pipeline", "incident_no_detection_timeout_seconds")),
     # V131: thời lượng mỗi phân đoạn video ghi hình camera định kỳ (giây)
     "recording_segment_seconds": ("RECORDING_SEGMENT_SECONDS", None),
-    # G4 / G1-a: thời gian giữ dấu đỏ "Đi qua nhanh" trên AI View; visualizer đọc thẳng settings mỗi frame
+    # G4 / G1-a: thời gian giữ dấu đỏ "Mất dấu trước khi xác thực xong" trên AI View; visualizer đọc thẳng settings mỗi frame
     "unknown_marker_seconds": ("UNKNOWN_MARKER_SECONDS", None),
     # V180: nghi ngờ người nấp sau người có quyền; TailgatingDetector đọc thẳng settings mỗi frame
     "tailgating_occlusion_ratio": ("AI_TAILGATING_OCCLUSION_RATIO", None),

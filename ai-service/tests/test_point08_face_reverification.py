@@ -45,6 +45,8 @@ def test_reverification_requires_two_consecutive_matches_to_switch_identity(
     assert p is not None
     assert p.face_info.matched_code == "USER_A"
     assert p.face_info.score == 0.75
+    # G1 applies the ENTRY result on the next frame; let it land before the test sets its own flags.
+    pipeline.process_frame(frame, current_time=0.5)
     p.roi_entry_logged = True
     p.alert_unauthorized_sent = True
 
@@ -139,6 +141,8 @@ def test_reverification_same_identity_higher_score_updates_score_without_resetti
     pipeline.face_matcher.match_face.return_value = ("USER_A", "Nguyen Van A", 0.75, True, "NORMAL_USER")
     pipeline.process_frame(frame, current_time=0.0)
     p = pipeline.analysis_engine.active_tracks.get(1)
+    # G1 applies the ENTRY result on the next frame; let it land before the test sets its own flags.
+    pipeline.process_frame(frame, current_time=0.5)
     p.alert_unauthorized_sent = True
 
     # Cùng mã USER_A nhưng điểm cao hơn 0.88
@@ -192,7 +196,7 @@ def test_identity_switch_calls_exit_then_entry_sequentially_in_one_task(
 
     # Theo dõi thứ tự các cuộc gọi tới check_camera_access
     call_log = []
-    def record_access_call(cam, code, roi_label=None, event_direction=None, skip_cache=False):
+    def record_access_call(cam, code, roi_label=None, event_direction=None, duration_seconds=None, skip_cache=False):
         call_log.append((code, event_direction))
         return (True, "Hợp lệ", "Khu vực test", "ACCESS_REQUEST")
 

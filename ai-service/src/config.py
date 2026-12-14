@@ -198,7 +198,7 @@ class Settings(BaseSettings):
     ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS: float = Field(default=1.5, validation_alias="ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS")
     ACCESS_RESOLUTION_HOLD_SECONDS: float = Field(default=1.0, validation_alias="ACCESS_RESOLUTION_HOLD_SECONDS")
     CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS: float = Field(default=3.0, validation_alias="CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS")
-    # G4 / G1-a: thời gian giữ dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View (backend gửi qua unknown_marker_seconds)
+    # G4 / G1-a: thời gian giữ dấu đỏ "Mất dấu trước khi xác thực xong" trên AI View (backend gửi qua unknown_marker_seconds)
     UNKNOWN_MARKER_SECONDS: float = Field(default=3.0, validation_alias="UNKNOWN_MARKER_SECONDS")
     # Cấu hình ghi hình sự cố an ninh (Incident Recording)
     INCIDENT_RECORDING_START_DELAY_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_START_DELAY_SECONDS")

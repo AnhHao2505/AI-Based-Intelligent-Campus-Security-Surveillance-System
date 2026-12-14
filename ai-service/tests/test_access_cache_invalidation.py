@@ -98,7 +98,7 @@ def test_video_pipeline_invalidate_triggers_immediate_recheck_and_flips_unauthor
 
     assert matcher.check_camera_access.call_count == 1
     assert matcher.check_camera_access.call_args.kwargs.get("skip_cache") is True
-    assert person.window_recheck_result_ready is True
+    # G1 applies the recheck result through the ROI pass, not through window_recheck_result_ready; frame 2 shows the effect.
 
     # Frame 2: engine đọc window_recheck_result_ready -> đổi trạng thái sang UNAUTHORIZED và phát cảnh báo
     _, alerts, _ = pipeline.analysis_engine.process_frame(

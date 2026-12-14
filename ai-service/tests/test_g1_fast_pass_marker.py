@@ -1,6 +1,6 @@
 """
-G1-a: dấu đỏ "Đi qua nhanh, chưa kịp xác thực" trên AI View.
-- Cảnh báo đi qua nhanh (Early Exit / biến mất / cắt ngang) -> marker {bbox cuối trong ROI, thời điểm}.
+G1-a: dấu đỏ "Mất dấu trước khi xác thực xong" trên AI View.
+- Cảnh báo mất dấu -> marker với khung bằng chứng thật và thời điểm phát.
 - Hiển thị trong UNKNOWN_MARKER_SECONDS rồi tắt; IDENTITY_UPDATE AUTHORIZED của phiên đó -> xoá sớm.
 - Người không vào ROI -> không có marker.
 """
@@ -13,7 +13,6 @@ from src.config import settings
 from src.core.entity import BoundingBox, FaceDetectionResult, Point
 from src.core.frame_analysis_engine import FrameAnalysisEngine, TRACK_COASTING_SECONDS
 from src.pipeline.video_pipeline import VideoPipeline
-from src.utils.geometry import is_point_in_polygon
 from src.utils.visualizer import FrameVisualizer
 
 CAM = "CAM-G1-MARK"
@@ -41,7 +40,8 @@ def _step(engine, t, tracks):
 def _fast_pass(engine):
     _step(engine, 0.0, [(1, LEFT)])
     _step(engine, 0.1, [(1, INSIDE)])
-    return _step(engine, 0.4, [(1, RIGHT)])
+    assert _step(engine, 0.4, [(1, RIGHT)]) == []
+    return _step(engine, 2.0, [])
 
 
 def _face(t, authorized):
@@ -53,14 +53,14 @@ def _face(t, authorized):
 def test_marker_at_last_roi_bbox_and_expires():
     engine = _engine()
     alerts = _fast_pass(engine)
-    markers = engine.active_fast_pass_markers(0.4)
+    markers = engine.active_fast_pass_markers(2.0)
     assert len(markers) == 1
     m = markers[0]
     assert (m["bbox"].x1, m["bbox"].y1, m["bbox"].x2, m["bbox"].y2) == (270, 150, 330, 250)
-    assert m["time"] == 0.4 and m["track_id"] == 1
+    assert m["time"] == 2.0 and m["track_id"] == 1
     assert alerts[0].roi_session_id in engine.fast_pass_markers
-    assert len(engine.active_fast_pass_markers(0.4 + 2.9)) == 1
-    assert engine.active_fast_pass_markers(0.4 + 3.0) == []
+    assert len(engine.active_fast_pass_markers(2.0 + 2.9)) == 1
+    assert engine.active_fast_pass_markers(2.0 + 3.0) == []
     assert engine.fast_pass_markers == {}
 
 
@@ -68,28 +68,28 @@ def test_marker_seconds_read_live_from_settings(monkeypatch):
     engine = _engine()
     _fast_pass(engine)
     monkeypatch.setattr(settings, "UNKNOWN_MARKER_SECONDS", 1.0)
-    assert engine.active_fast_pass_markers(1.5) == []
+    assert engine.active_fast_pass_markers(3.0) == []
 
 
 def test_authorized_identity_update_removes_marker_early():
     engine = _engine()
     _fast_pass(engine)
-    engine.associate_face(1, _face(0.5, authorized=True))
-    alerts = _step(engine, 0.5, [(1, RIGHT)])
+    engine.associate_face(1, _face(2.1, authorized=True))
+    alerts = _step(engine, 2.1, [(1, RIGHT)])
     assert [a.identity_outcome for a in alerts] == ["AUTHORIZED"]
-    assert engine.active_fast_pass_markers(0.5) == []
+    assert engine.active_fast_pass_markers(2.1) == []
 
 
 def test_unauthorized_identity_update_keeps_marker():
     engine = _engine()
     _fast_pass(engine)
-    engine.associate_face(1, _face(0.5, authorized=False))
-    alerts = _step(engine, 0.5, [(1, RIGHT)])
+    engine.associate_face(1, _face(2.1, authorized=False))
+    alerts = _step(engine, 2.1, [(1, RIGHT)])
     assert [a.identity_outcome for a in alerts] == ["UNAUTHORIZED"]
-    assert len(engine.active_fast_pass_markers(0.5)) == 1
+    assert len(engine.active_fast_pass_markers(2.1)) == 1
 
 
-def test_vanished_marker_and_crossing_marker_inside_roi():
+def test_vanished_marker_and_crossing_marker_uses_real_box():
     engine = _engine()
     _step(engine, 0.0, [(1, INSIDE)])
     _step(engine, 0.3, [(1, INSIDE)])
@@ -100,9 +100,11 @@ def test_vanished_marker_and_crossing_marker_inside_roi():
     engine2 = _engine()
     _step(engine2, 0.0, [(2, LEFT)])
     _step(engine2, 0.1, [(2, RIGHT)])          # cắt ngang ROI giữa 2 frame
-    markers = engine2.active_fast_pass_markers(0.1)
+    assert engine2.active_fast_pass_markers(0.1) == []
+    _step(engine2, 1.8, [])
+    markers = engine2.active_fast_pass_markers(1.8)
     assert len(markers) == 1
-    assert is_point_in_polygon(markers[0]["bbox"].bottom_center, ROI)
+    assert markers[0]["bbox"] == RIGHT
 
 
 def test_no_marker_when_person_never_enters_roi():
@@ -119,11 +121,13 @@ def test_visualizer_draws_red_box_and_pipeline_uses_engine_markers():
     out = FrameVisualizer.draw_fast_pass_markers(frame.copy(), [{"bbox": INSIDE, "time": 0.0}])
     assert tuple(out[200, 270]) == (0, 0, 255)      # cạnh trái của khung: đỏ (BGR)
     assert out[200, 300].sum() == 0                  # giữa khung: không tô
+    assert out[228, 350].sum() == 0                  # không có nhãn phía trên/trong khung
+    assert out[256, 350].sum() > 0                   # nhãn nằm dưới khung
 
     engine = _engine()
     _fast_pass(engine)
     fake_pipeline = SimpleNamespace(analysis_engine=engine)
-    drawn = VideoPipeline._draw_fast_pass_markers(fake_pipeline, frame.copy(), 0.5)
+    drawn = VideoPipeline._draw_fast_pass_markers(fake_pipeline, frame.copy(), 2.1)
     assert tuple(drawn[200, 270]) == (0, 0, 255)
     expired = VideoPipeline._draw_fast_pass_markers(fake_pipeline, frame.copy(), 10.0)
     assert expired.sum() == 0

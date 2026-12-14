@@ -173,12 +173,15 @@ def test_public_area_roi_stranger_no_false_alert():
     assert len(alerts) == 0, f"Khu vực công cộng ban ngày không được báo động người lạ qua cổng! Nhận: {alerts}"
 
     # Bây giờ kiểm tra với khu vực nội bộ / hạn chế (is_public_area=False, ví dụ bốt gác an ninh)
-    engine.alert_gate = AlertGate()   # camera bốt gác: bật đủ
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
+    engine.alert_gate = AlertGate()   # camera bốt gác có engine riêng, bật đủ
     booth_roi = RoiPolygonConfig(
         label="Bốt gác an ninh",
         vertices=[Point(0, 0), Point(500, 0), Point(500, 500), Point(0, 500)]
     )
 
+    engine.process_frame([(1, box)], roi_polygons=[booth_roi], camera_code="CAM-BOOTH",
+                         frame_size=(1000, 1000), current_time=t_day + 2.0)
     _, alerts_booth, _ = engine.process_frame(
         detected_tracks=[(1, box)],
         camera_code="CAM-BOOTH",

@@ -481,6 +481,11 @@ class FaceMatcher:
             last_error = str(e)
             logger.warning(f"⚠️ [FaceMatcher] Không thể kết nối Backend để xét checkEntry cho {user_code} (check_entry_ms={check_entry_ms:.1f}ms): {e}")
 
+        return self.access_unavailable(camera_code, user_code, now, last_error)
+
+    def access_unavailable(self, camera_code: str, user_code: str, now: float, last_error: str) -> AccessCheckResult:
+        """Use the same cached decision policy for HTTP failures and an expired ROI check."""
+        cache_key = f"{camera_code}:{user_code}"
         # 3. Fallback Chính sách BUG-02 khi Backend lỗi / timeout (Lucas K8):
         # (ii) Stale-if-error: nếu có quyết định cũ trong access_cache (kể cả hết TTL)
         with self._access_cache_lock:
