@@ -16,6 +16,7 @@ import {
 	groupParams,
 	initialEditValues,
 	isParamModified,
+	timingBudget,
 	mapAiProfileError,
 	runtimeBanner,
 	runtimeStatusView,
@@ -138,7 +139,7 @@ describe("AI Profile: map mã lỗi backend ra thông điệp", () => {
 		const m = mapAiProfileError(apiError(409, AI_PROFILE_ERROR.VERSION_CONFLICT, "AI Profile đã được đổi sang version 8 ..."), keys);
 		assert.equal(m.kind, "conflict");
 		assert.equal(m.message, VERSION_CONFLICT_MESSAGE);
-		assert.equal(m.message, "Có người vừa lưu version mới. Tải lại để xem");
+		assert.equal(m.message, "Có người vừa lưu phiên bản mới. Tải lại để xem");
 	});
 
 	it("VALIDATION_ERROR → đỏ dưới từng ô theo param_key, reason về đúng ô", () => {
@@ -197,8 +198,8 @@ describe("AI Profile: trạng thái áp dụng trên camera", () => {
 		assert.deepEqual(runtimeStatusView({ status: "APPLIED", runningProfileVersion: 7 }, ctx), { tone: "success", label: "v7", detail: null });
 		assert.deepEqual(runtimeStatusView({ status: "PENDING" }, ctx), { tone: "warning", label: "Đang chờ v7 (tối đa 180 s)", detail: null });
 		assert.deepEqual(runtimeStatusView({ status: "WAITING_CAMERA" }, ctx), { tone: "neutral", label: "Chờ camera trực tuyến", detail: null });
-		assert.deepEqual(runtimeStatusView({ status: "UNKNOWN_VERSION" }, ctx), { tone: "neutral", label: "Edge chưa báo version", detail: null });
-		assert.deepEqual(runtimeStatusView({ status: "FAILED", reason: "model không nạp được" }, ctx), { tone: "danger", label: "Lỗi áp dụng", detail: "model không nạp được" });
+		assert.deepEqual(runtimeStatusView({ status: "UNKNOWN_VERSION" }, ctx), { tone: "neutral", label: "Thiết bị biên chưa báo phiên bản", detail: null });
+		assert.deepEqual(runtimeStatusView({ status: "FAILED", reason: "model không nạp được" }, ctx), { tone: "danger", label: "Lỗi áp dụng", detail: "mô hình không nạp được" });
 	});
 
 	it("banner chỉ hiện khi có FAILED: 'x/y camera chưa áp dụng v{N}'", () => {
@@ -213,9 +214,9 @@ describe("AI Profile: trạng thái áp dụng trên camera", () => {
 });
 
 describe("AI Profile: lịch sử, quyền, chi tiết sự cố", () => {
-	it("badge ACTIVE và 'Rollback từ vX'", () => {
-		assert.deepEqual(versionBadges({ status: "ACTIVE", rollbackOfVersionNo: null }), [{ variant: "success", text: "ACTIVE" }]);
-		assert.deepEqual(versionBadges({ status: "SUPERSEDED", rollbackOfVersionNo: 3 }), [{ variant: "warning", text: "Rollback từ v3" }]);
+	it("badge ACTIVE và 'Khôi phục từ phiên bản X'", () => {
+		assert.deepEqual(versionBadges({ status: "ACTIVE", rollbackOfVersionNo: null }), [{ variant: "success", text: "Phiên bản đã kích hoạt" }]);
+		assert.deepEqual(versionBadges({ status: "SUPERSEDED", rollbackOfVersionNo: 3 }), [{ variant: "warning", text: "Khôi phục từ phiên bản 3" }]);
 		assert.deepEqual(versionBadges({ status: "SUPERSEDED", rollbackOfVersionNo: null }), []);
 	});
 
@@ -237,5 +238,40 @@ describe("AI Profile: lịch sử, quyền, chi tiết sự cố", () => {
 		assert.deepEqual(describeIncidentAiProfile(undefined), { text: "Không rõ", versionNo: null });
 		assert.deepEqual(describeIncidentAiProfile(7), { text: "v7", versionNo: 7 });
 		assert.equal(aiProfileVersionPath(7), "/admin/system-configurations?tab=ai-models&aiProfileVersion=7");
+	});
+});
+
+describe("Tổng thời gian chờ", () => {
+	const params = [
+		{ key: "identity_grace_seconds", value: 1 },
+		{ key: "identity_hold_seconds", value: 1.2 },
+		{ key: "access_check_timeout_seconds", value: 1.5 },
+		{ key: "alert_target_seconds", value: 5 },
+	];
+	const edited = { ...initialEditValues(params), identity_grace_seconds: "2,6" };
+	const keys = params.map((p) => p.key);
+	it("chỉ gửi thời gian đã thay đổi, giữ giới hạn của version ACTIVE", () => {
+		assert.deepEqual(buildCreatePayload({ params, edited }).params, { identity_grace_seconds: 2.6 });
+	});
+
+	it("so sánh đúng số thập phân và dùng giá trị mặc định cho phiên bản cũ", () => {
+		const legacy = [
+			{ key: "identity_grace_seconds", value: 1.4 },
+			{ key: "identity_hold_seconds", value: 1.1 },
+		];
+		assert.deepEqual(timingBudget(legacy, { identity_grace_seconds: "1.5", identity_hold_seconds: "1" }),
+			{ sum: "4", limit: "4", blocksSave: false });
+		assert.equal(timingBudget(legacy, { identity_grace_seconds: "1.4000000000001" }).blocksSave, true);
+		assert.equal(timingBudget(params, { alert_target_seconds: "3.6" }).blocksSave, true);
+	});
+	it("lỗi chung trên ba ô hiển thị giới hạn ACTIVE và tổng mới, không lộ tên khoá", () => {
+		const data = Object.fromEntries(keys.slice(0, 3).map((key) => [key, "vượt giới hạn alert_target_seconds"]));
+		const err = { code: AI_PROFILE_ERROR.VALIDATION_ERROR, data: { data } };
+		const result = mapAiProfileError(err, keys, { params, edited });
+		assert.equal(result.kind, "timingBudget");
+		assert.equal(result.message, "Tổng của Thời gian chờ xác định danh tính, Thời gian giữ thêm và Thời gian chờ kiểm tra quyền không được vượt quá 5 giây (hiện là 5,3 giây).");
+		assert.deepEqual(result.paramErrors, {});
+		delete data.identity_hold_seconds;
+		assert.equal(mapAiProfileError(err, keys, { params, edited }).kind, "validation");
 	});
 });

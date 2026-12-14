@@ -3,15 +3,14 @@ import AiProfileConfirmDialog from "./AiProfileConfirmDialog";
 import { isSwitchReasonValid, switchReasonError } from "../../utils/reasonRules";
 
 /**
- * Hai hộp thoại xác nhận của AI Profile: "Lưu thành version mới" (đổi tham số, có hoặc không kèm đổi model) và "Rollback".
- * Không có ô mật khẩu: xác nhận bằng lý do. Cả hai luồng dùng cùng luật lý do (utils/reasonRules): nút xác nhận khoá khi
+ * Lưu phiên bản mới (có thể kèm đổi mô hình) và khôi phục phiên bản dùng cùng quy tắc lý do.
+ * Nút xác nhận khoá khi
  * lý do chưa hợp lệ (ký tự + độ dài theo cấu hình), lỗi hiện dưới ô lý do; lỗi từ backend (dialog.errors.reason) được ưu tiên.
  * Tách riêng khỏi AiProfileSection để phần truyền props này kiểm được bằng render tĩnh.
  *
  * @param {{rows: Array}|null} saveDialog bảng thay đổi; null = hộp thoại lưu đóng
  * @param {{versionNo: number}|null} rollbackTarget version cần khôi phục; null = hộp thoại rollback đóng
  * @param {boolean} modelChanged lưu kèm đổi model (chỉ đổi lời dẫn)
- * @param {number} activeVersionNo version ACTIVE hiện tại
  * @param {{reason: string, errors: Object, submitting: boolean}} dialog trạng thái ô lý do dùng chung
  * @param {{min: number, max: number, loaded: boolean}} reasonLimits kết quả useReasonLimits()
  */
@@ -19,7 +18,6 @@ export default function AiProfileReasonDialogs({
 	saveDialog,
 	rollbackTarget,
 	modelChanged,
-	activeVersionNo,
 	dialog,
 	reasonLimits,
 	onChangeReason,
@@ -38,11 +36,11 @@ export default function AiProfileReasonDialogs({
 		<>
 			<AiProfileConfirmDialog
 				isOpen={Boolean(saveDialog)}
-				title="Lưu thành version mới"
+				title="Lưu thành phiên bản mới"
 				intro={
 					modelChanged
-						? "Xác nhận đổi model và các thay đổi dưới đây sẽ được kích hoạt thành version mới và gửi tới thiết bị biên."
-						: "Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành version mới và gửi tới thiết bị biên."
+						? "Xác nhận đổi mô hình và các thay đổi dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
+						: "Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
 				}
 				rows={saveDialog?.rows || []}
 				reason={dialog.reason}
@@ -57,17 +55,13 @@ export default function AiProfileReasonDialogs({
 
 			<AiProfileConfirmDialog
 				isOpen={Boolean(rollbackTarget)}
-				title={rollbackTarget ? `Rollback về v${rollbackTarget.versionNo}` : "Rollback"}
-				intro={
-					rollbackTarget
-						? `Tham số của v${rollbackTarget.versionNo} sẽ được khôi phục thành một version mới (version hiện tại v${activeVersionNo} không bị xoá).`
-						: null
-				}
+				title={rollbackTarget ? `Khôi phục phiên bản ${rollbackTarget.versionNo}` : "Khôi phục phiên bản này"}
+				intro="Hệ thống sẽ tạo một phiên bản mới từ cấu hình này."
 				reason={dialog.reason}
 				submitDisabled={rollback.submitDisabled}
 				errors={rollback.errors}
 				submitting={dialog.submitting}
-				submitLabel="Rollback"
+				submitLabel="Khôi phục phiên bản này"
 				onChangeReason={onChangeReason}
 				onSubmit={onSubmitRollback}
 				onClose={onClose}

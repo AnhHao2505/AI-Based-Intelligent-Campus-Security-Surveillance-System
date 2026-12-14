@@ -152,12 +152,16 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     final Map<String, IncidentModel> merged = {};
 
     for (final inc in _historyIncidents) {
-      if (!provider.isAlertCleared(inc.id)) {
+      if (!inc.isMergedPlaceholder &&
+          !provider.isIncidentDeleted(inc.id) &&
+          !provider.isAlertCleared(inc.id)) {
         merged[inc.id] = inc;
       }
     }
     for (final inc in activeQueue) {
-      if (!provider.isAlertCleared(inc.id)) {
+      if (!inc.isMergedPlaceholder &&
+          !provider.isIncidentDeleted(inc.id) &&
+          !provider.isAlertCleared(inc.id)) {
         merged[inc.id] = inc;
       }
     }
@@ -885,7 +889,7 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            'Đã giải quyết bởi ${incident.resolvedByName ?? 'Bảo vệ'} (${incident.outcome ?? 'Đã xác minh'})',
+                            incident.resolvedSummaryText,
                             style: const TextStyle(
                               fontSize: 11.5,
                               color: Color(0xFF10B981),

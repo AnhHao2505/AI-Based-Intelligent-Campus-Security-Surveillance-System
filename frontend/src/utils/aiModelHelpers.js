@@ -4,7 +4,7 @@
 // AiProfileService.validateClassPolicies (person = EVALUATE_ACCESS, lớp khác IGNORE / LOG_ONLY / ALERT).
 // Dung lượng tối đa lấy từ cấu hình AI_MODEL_MAX_UPLOAD_MB, KHÔNG viết cứng ở đây.
 
-import { canManageAiProfile } from "./aiProfileHelpers.js";
+import { aiDisplayText, canManageAiProfile } from "./aiProfileHelpers.js";
 
 export const AI_MODEL_STATUS = {
 	BUILT_IN: "BUILT_IN",
@@ -72,7 +72,7 @@ export const ACTION_EVALUATE_ACCESS = "EVALUATE_ACCESS";
 /** Hành động chọn được cho lớp khác person (OTHER_CLASS_ACTIONS ở backend), lớp mới mặc định IGNORE. */
 export const CLASS_ACTION_OPTIONS = [
 	{ value: "IGNORE", label: "Bỏ qua" },
-	{ value: "LOG_ONLY", label: "Chỉ ghi log" },
+	{ value: "LOG_ONLY", label: "Chỉ ghi nhật ký" },
 	{ value: "ALERT", label: "Cảnh báo" },
 ];
 export const DEFAULT_NEW_CLASS_ACTION = "IGNORE";
@@ -80,35 +80,35 @@ export const DEFAULT_NEW_CLASS_ACTION = "IGNORE";
 const ACTION_LABELS = {
 	[ACTION_EVALUATE_ACCESS]: "Xét quyền ra vào",
 	IGNORE: "Bỏ qua",
-	LOG_ONLY: "Chỉ ghi log",
+	LOG_ONLY: "Chỉ ghi nhật ký",
 	ALERT: "Cảnh báo",
 };
 
 export const ONNX_RECOMMENDATION =
-	"Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). File .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.";
+	"Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). Tệp .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.";
 export const UPLOAD_ACCEPT = ".onnx,.pt";
 const UPLOAD_EXTENSIONS = ["onnx", "pt"];
 
 export const MODEL_MESSAGES = {
-	DUPLICATE: "Model đã tồn tại",
-	ALREADY_CONVERTED: "File .pt này đã có bản .onnx, hãy kiểm tra lại bản .onnx đó",
-	BUSY: "Model đang chờ thiết bị biên xử lý, vui lòng chờ kết quả",
-	NO_EDGE_ONLINE: "Không có edge trực tuyến để kiểm tra",
-	BUILT_IN: "Model dựng sẵn không xoá / kiểm tra lại được",
-	RETIRED: "Model đã bị xoá",
-	ROLLBACK_MODEL_NOT_USABLE: "Model của version này không còn dùng được",
-	NO_PERSON: `Model mới không có lớp "${PERSON_CLASS}" nên không dùng để xét quyền ra vào được. Vui lòng chọn model khác.`,
+	DUPLICATE: "Mô hình đã tồn tại",
+	ALREADY_CONVERTED: "Tệp .pt này đã có bản .onnx, hãy kiểm tra lại bản .onnx đó",
+	BUSY: "Mô hình đang chờ thiết bị biên xử lý, vui lòng chờ kết quả",
+	NO_EDGE_ONLINE: "Không có thiết bị biên trực tuyến để kiểm tra",
+	BUILT_IN: "Mô hình dựng sẵn không xoá / kiểm tra lại được",
+	RETIRED: "Mô hình đã bị xoá",
+	ROLLBACK_MODEL_NOT_USABLE: "Mô hình của phiên bản này không còn dùng được",
+	NO_PERSON: `Mô hình mới không có lớp "${PERSON_CLASS}" nên không dùng để xét quyền ra vào được. Vui lòng chọn mô hình khác.`,
 };
 
 const EM_DASH = "—";
 
 const STATUS_VIEW = {
 	BUILT_IN: { variant: "brand", label: "Dựng sẵn" },
-	UPLOADED: { variant: "neutral", label: "Chưa kiểm tra" },
+	UPLOADED: { variant: "neutral", label: "Chờ kiểm tra" },
 	CONVERTING: { variant: "warning", label: "Đang chuyển sang .onnx" },
 	CONVERTED: { variant: "neutral", label: "Đã chuyển sang .onnx" },
 	VALIDATING: { variant: "warning", label: "Đang kiểm tra" },
-	VALIDATED: { variant: "success", label: "Đạt" },
+	VALIDATED: { variant: "success", label: "Chạy thử thành công", tooltip: "Mô hình đã chạy thử thành công trên ảnh mẫu. Độ chính xác trên video thực tế chưa được đánh giá." },
 	REJECTED: { variant: "danger", label: "Bị từ chối" },
 	RETIRED: { variant: "neutral", label: "Đã xoá" },
 };
@@ -170,26 +170,20 @@ export function shortHash(sha, length = 8) {
 	return typeof sha === "string" && sha ? sha.slice(0, length) : EM_DASH;
 }
 
-/** "yolo26n (a1b2c3d4)": tên + 8 ký tự đầu sha256; thiếu cả hai thì "—". */
-export function modelLabel(name, sha256) {
-	if (!name && !sha256) return EM_DASH;
-	if (!sha256) return name;
-	return `${name || EM_DASH} (${shortHash(sha256)})`;
+export function modelLabel(name, sha256, duplicate = false) {
+	return name && duplicate && sha256 ? name + " (mã " + shortHash(sha256) + ")" : name || EM_DASH;
 }
 
-/** Ô chọn model của version: model chọn được, model đang chạy lên đầu (dù trạng thái nào), mới nhất trước. */
 export function selectableModelOptions(models, activeModel) {
-	const activeId = activeModel?.id || null;
-	const options = (models || [])
-		.filter((m) => isModelSelectable(m) || m.id === activeId)
-		.map((m) => ({
-			value: m.id,
-			label: `${m.name} · ${(m.format || "").toLowerCase() || EM_DASH} · ${shortHash(m.sha256)}${m.id === activeId ? " (đang chạy)" : ""}`,
-		}));
-	if (activeId && !options.some((o) => o.value === activeId)) {
-		options.unshift({ value: activeId, label: `${activeModel.name || activeId} (đang chạy)` });
-	}
-	return options.sort((a, b) => (a.value === activeId ? -1 : b.value === activeId ? 1 : 0));
+	const choices = (models || []).filter((m) => isModelSelectable(m) || m.id === activeModel?.id);
+	if (activeModel?.id && !choices.some((m) => m.id === activeModel.id)) choices.unshift(activeModel);
+	const counts = new Map();
+	for (const m of choices) counts.set(m.name, (counts.get(m.name) || 0) + 1);
+	return choices.map((m) => ({
+		value: m.id,
+		disabled: !isModelSelectable(m),
+		label: modelLabel(m.name, m.sha256, counts.get(m.name) > 1) + (m.id === activeModel?.id ? " (đang chạy)" : ""),
+	})).sort((a, b) => Number(b.value === activeModel?.id) - Number(a.value === activeModel?.id));
 }
 
 /** "12.3 ms" / "—". */
@@ -216,7 +210,7 @@ export function lastCheckView(model) {
 	return {
 		tone: failed ? "warning" : "success",
 		label: failed ? "Kiểm tra lỗi" : "Kiểm tra đạt",
-		message: model.lastCheckMessage || null,
+		message: aiDisplayText(model.lastCheckMessage) || null,
 		edgeId: model.lastCheckEdgeId || null,
 		at: model.lastCheckAt || null,
 	};
@@ -240,10 +234,10 @@ function extensionOf(fileName) {
  * @returns {{file?: string}} lỗi theo ô
  */
 export function validateUploadInput({ file, maxMb }) {
-	if (!file) return { file: "Vui lòng chọn file model (.onnx hoặc .pt)" };
-	if (!UPLOAD_EXTENSIONS.includes(extensionOf(file.name))) return { file: "Chỉ nhận file model .onnx hoặc .pt" };
+	if (!file) return { file: "Vui lòng chọn tệp mô hình (.onnx hoặc .pt)" };
+	if (!UPLOAD_EXTENSIONS.includes(extensionOf(file.name))) return { file: "Chỉ nhận tệp mô hình .onnx hoặc .pt" };
 	if (maxMb && Number(file.size) > maxMb * 1024 * 1024) {
-		return { file: `File model vượt quá dung lượng tối đa ${maxMb} MB` };
+		return { file: `Tệp mô hình vượt quá dung lượng tối đa ${maxMb} MB` };
 	}
 	return {};
 }
@@ -271,7 +265,7 @@ function errorDataOf(err) {
 export function mapAiModelError(err, ctx = {}) {
 	const code = errorCodeOf(err);
 	const data = errorDataOf(err);
-	const backendMessage = typeof err?.message === "string" && err.message ? err.message : "Đã có lỗi xảy ra. Vui lòng thử lại.";
+	const backendMessage = typeof err?.message === "string" && err.message ? aiDisplayText(err.message) : "Đã có lỗi xảy ra. Vui lòng thử lại.";
 	const base = { kind: "generic", code, message: backendMessage, fieldErrors: {}, linkModelId: null, linkModelName: null };
 
 	switch (code) {
@@ -287,9 +281,9 @@ export function mapAiModelError(err, ctx = {}) {
 			return { ...base, kind: "alreadyConverted", message: MODEL_MESSAGES.ALREADY_CONVERTED, linkModelId: data.convertedModelId || null };
 		case AI_MODEL_ERROR.IN_USE: {
 			const count = Number(ctx.model?.versionCount);
-			const who = Number.isFinite(count) && count > 0 ? `${count} version AI Profile` : "version AI Profile";
-			const active = ctx.model?.usedByActiveVersion ? " (gồm version đang chạy)" : "";
-			return { ...base, kind: "inUse", message: `Model đang được ${who}${active} dùng, không xoá được` };
+			const who = Number.isFinite(count) && count > 0 ? `${count} phiên bản cấu hình AI` : "phiên bản cấu hình AI";
+			const active = ctx.model?.usedByActiveVersion ? " (gồm phiên bản đang chạy)" : "";
+			return { ...base, kind: "inUse", message: `Mô hình đang được ${who}${active} dùng, không xoá được` };
 		}
 		case AI_MODEL_ERROR.BUSY:
 			return { ...base, kind: "busy", message: MODEL_MESSAGES.BUSY };
@@ -303,8 +297,8 @@ export function mapAiModelError(err, ctx = {}) {
 			const fieldErrors = {};
 			const others = [];
 			Object.entries(data).forEach(([key, text]) => {
-				if (key === "file" || key === "name" || key === "note") fieldErrors[key] = String(text);
-				else others.push(String(text));
+				if (key === "file" || key === "name" || key === "note") fieldErrors[key] = aiDisplayText(String(text));
+				else others.push(aiDisplayText(String(text)));
 			});
 			return {
 				...base,
@@ -387,7 +381,7 @@ export function imgszChange(oldImgsz, newImgsz) {
 	return {
 		value: after,
 		changed,
-		note: changed ? `Model mới dùng imgsz ${after} px (model đang chạy ${before} px); hệ thống tự ghi theo model mới.` : null,
+		note: changed ? `Mô hình mới dùng ảnh đầu vào ${after} px (mô hình đang chạy ${before} px); hệ thống tự ghi theo mô hình mới.` : null,
 	};
 }
 
@@ -400,14 +394,14 @@ export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draft
 	const rows = [
 		{
 			key: "model",
-			label: "Model",
-			current: modelLabel(activeModel?.name, activeModel?.sha256),
-			next: modelLabel(newModel.name, newModel.sha256),
+			label: "Mô hình",
+			current: modelLabel(activeModel?.name, activeModel?.sha256, activeModel?.name === newModel?.name),
+			next: modelLabel(newModel.name, newModel.sha256, activeModel?.name === newModel?.name),
 		},
 	];
 	const imgsz = imgszChange(activeModel?.imgsz, newModel.imgsz);
 	if (imgsz.changed) {
-		rows.push({ key: "imgsz", label: "Kích thước ảnh đầu vào (imgsz)", current: `${activeModel.imgsz} px`, next: `${newModel.imgsz} px` });
+		rows.push({ key: "imgsz", label: "Kích thước ảnh đầu vào", current: `${activeModel.imgsz} px`, next: `${newModel.imgsz} px` });
 	}
 	const previous = new Map((oldPolicies || []).map((p) => [policyClassName(p), p.action]));
 	(draftRows || []).forEach((r) => {
@@ -423,7 +417,7 @@ export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draft
 	const kept = new Set((draftRows || []).map((r) => r.className));
 	previous.forEach((action, name) => {
 		if (!name || kept.has(name)) return;
-		rows.push({ key: `class:${name}`, label: `Lớp "${name}"`, current: classActionLabel(action), next: "Không có trong model mới" });
+		rows.push({ key: `class:${name}`, label: `Lớp "${name}"`, current: classActionLabel(action), next: "Không có trong mô hình mới" });
 	});
 	return rows;
 }
@@ -436,8 +430,8 @@ export function classPolicyErrorsOf(fields) {
 	const byClass = {};
 	const general = [];
 	Object.entries(fields || {}).forEach(([key, text]) => {
-		if (key.startsWith("classPolicies.")) byClass[key.slice("classPolicies.".length)] = String(text);
-		else if (key.startsWith("classPolicies[")) general.push(String(text));
+		if (key.startsWith("classPolicies.")) byClass[key.slice("classPolicies.".length)] = aiDisplayText(String(text));
+		else if (key.startsWith("classPolicies[")) general.push(aiDisplayText(String(text)));
 	});
 	return { byClass, general };
 }

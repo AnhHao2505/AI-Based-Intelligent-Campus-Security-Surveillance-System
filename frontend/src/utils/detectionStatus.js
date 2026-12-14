@@ -18,14 +18,14 @@ const PERIOD_LABELS = { [PERIOD_DAY]: "Ban ngày", [PERIOD_NIGHT]: "Ban đêm" }
 export const DETECTION_ALERTS = [
 	{
 		key: "unknownAlertEnabled",
-		label: "Cảnh báo người lạ",
+		label: "Người lạ",
 		code: "UNKNOWN_PERSON",
 		periods: [PERIOD_DAY],
 		hint: "Người không khớp khuôn mặt nào trong hệ thống đi vào vùng giám sát.",
 	},
 	{
 		key: "unauthorizedAlertEnabled",
-		label: "Cảnh báo không có quyền",
+		label: "Không có quyền",
 		code: "UNAUTHORIZED_PERSON",
 		periods: [PERIOD_DAY],
 		hint: "Người đã nhận diện được nhưng không có quyền vào khu vực này.",
@@ -42,28 +42,28 @@ export const DETECTION_ALERTS = [
 		label: "Chuyển động lạ",
 		code: "SUSPICIOUS_MOVING_OBJECT",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang, vật thể lạ).",
+		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang thành đồ vật).",
 	},
 	{
 		key: "tailgatingAlertEnabled",
-		label: "Nghi ngờ người nấp",
+		label: "Nghi ngờ người ẩn nấp sau người khác",
 		code: "TAILGATING_SUSPECTED",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
 		hint: "Chỉ bật ở camera mà mọi người đi qua đều phải nhận diện mặt.",
 	},
 	{
 		key: "animalAlertEnabled",
-		label: "Động vật xâm nhập",
+		label: "Động vật",
 		code: "ANIMAL_INTRUSION",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
 		hint: "Chó, mèo, chim... đi vào vùng giám sát.",
 	},
 	{
 		key: "disguisedAlertEnabled",
-		label: "Người hoá trang / che mặt",
+		label: "Người hóa trang động vật",
 		code: "DISGUISED_PERSON",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Người ở gần camera nhưng không thấy mặt, hoặc mặc đồ thú. Tắt thì người che mặt được xét như người lạ. Ban đêm, người che mặt tính là Đột nhập ngoài giờ.",
+		hint: "Người cố tình hóa trang thành động vật. Tắt thì được xét như người lạ. Ban đêm, người che mặt tính là Đột nhập ngoài giờ.",
 	},
 ];
 
@@ -103,5 +103,5 @@ export function summarizeDetection(settings) {
 	if (settings.aiEnabled === false) {
 		return { state: "off", headline: "Đã tắt Chạy AI", detail: "Chỉ xem trực tiếp và ghi hình, không phân tích", alertText };
 	}
-	return { state: "on", headline: "Chạy AI đang bật", detail: `${scheduleText(settings)} · ${alertText}`, alertText };
+	return { state: "on", headline: "", detail: `${scheduleText(settings)} · ${alertText}`, alertText };
 }

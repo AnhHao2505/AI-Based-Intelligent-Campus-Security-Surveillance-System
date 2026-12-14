@@ -24,7 +24,6 @@ describe("AiProfileSection: nối hộp thoại xác nhận bằng lý do (ba lu
 			"saveDialog={saveDialog}",
 			"rollbackTarget={rollbackTarget}",
 			"modelChanged={modelChanged}",
-			"activeVersionNo={active.versionNo}",
 			"dialog={dialog}",
 			"reasonLimits={reasonLimits}",
 			"onSubmitSave={handleSubmitSave}",

@@ -333,6 +333,12 @@ class MapProvider extends ChangeNotifier {
 
       _gpsStatus = GpsStatus.ready;
 
+      // Nếu luồng GPS đã đang chạy bình thường, không huỷ/tạo lại stream để tránh
+      // Geolocator gọi removeNmeaListener đồng bộ trên main thread gây ANR khi máy tải nặng.
+      if (_locationSubscription != null) {
+        return;
+      }
+
       late LocationSettings locationSettings;
       if (defaultTargetPlatform == TargetPlatform.android) {
         // Dùng FusedLocationProvider (forceLocationManager: false) để bắt GPS + Wi-Fi + Cell

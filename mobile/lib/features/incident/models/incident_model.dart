@@ -192,6 +192,8 @@ class IncidentModel {
         return 'Vật thể chuyển động bất thường';
       case 'ANIMAL_INTRUSION':
         return 'Động vật xâm nhập khu vực';
+      case 'DISGUISED_PERSON':
+        return 'Người hóa trang động vật';
       case 'FACE_SPOOF':
       case 'FACE_SPOOFING':
         return 'Giả mạo khuôn mặt';
@@ -213,6 +215,45 @@ class IncidentModel {
   bool get isNew => status == 'NEW';
   bool get isClaimed => status == 'CLAIMED';
   bool get isResolved => status.startsWith('RESOLVED');
+
+  /// Bản ghi tạm đã được gộp vào sự cố khác (không nên hiển thị như một sự cố riêng).
+  bool get isMergedPlaceholder =>
+      (resolutionNotes ?? '').trimLeft().toLowerCase().startsWith('đã gộp vào sự cố');
+
+  /// Nhãn tiếng Việt cho kết quả xử lý (outcome).
+  String get outcomeDisplay {
+    switch (outcome?.toUpperCase()) {
+      case 'DISMISSED':
+        return 'Bác bỏ';
+      case 'VERIFIED':
+        return 'Đã xác minh';
+      default:
+        return status == 'RESOLVED_DISMISSED' ? 'Bác bỏ' : 'Đã xác minh';
+    }
+  }
+
+  /// True khi sự cố do hệ thống AI tự đóng (không có bảo vệ xử lý).
+  bool get isAutoClosedByAi {
+    final hasResolver = resolvedByName != null && resolvedByName!.trim().isNotEmpty;
+    if (hasResolver) return false;
+    final notes = (resolutionNotes ?? '').toLowerCase();
+    return notes.contains('tự đóng: ai') || notes.contains('ai xác minh');
+  }
+
+  /// Chuỗi mô tả trạng thái đã đóng sự cố (phân biệt AI tự đóng với bảo vệ giải quyết).
+  String get resolvedSummaryText {
+    if (isAutoClosedByAi) {
+      return 'Hệ thống AI tự đóng ($outcomeDisplay)';
+    }
+    final resolver = resolvedByName?.trim();
+    if (resolver != null && resolver.isNotEmpty) {
+      return 'Đã giải quyết bởi $resolver ($outcomeDisplay)';
+    }
+    if (status == 'RESOLVED_DISMISSED') {
+      return 'Hệ thống tự đóng ($outcomeDisplay)';
+    }
+    return 'Đã giải quyết bởi Bảo vệ ($outcomeDisplay)';
+  }
 
   /// Sự cố phát sinh từ camera Hành lang (CORRIDOR, không gắn Area).
   bool get isCorridor =>

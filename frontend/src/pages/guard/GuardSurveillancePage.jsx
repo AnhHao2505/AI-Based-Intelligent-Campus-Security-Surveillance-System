@@ -1195,7 +1195,7 @@ export function SecuritySurveillancePage() {
 						try {
 							const update = JSON.parse(message.body);
 							setActiveAlerts((prev) => {
-								if (update.mergedIntoIncidentId) {
+								if (update.mergedIntoIncidentId || update.deleted || update.status === "DELETED") {
 									return prev.filter(
 										(a) =>
 											a.id !== update.incidentId &&
@@ -1269,6 +1269,9 @@ export function SecuritySurveillancePage() {
 									(prev.id === update.incidentId ||
 										String(prev.id) === String(update.incidentId))
 								) {
+									if (update.mergedIntoIncidentId || update.deleted || update.status === "DELETED") {
+										return null;
+									}
 									return {
 										...prev,
 										...incidentWorkflowFields(update),

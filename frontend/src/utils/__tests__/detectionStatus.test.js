@@ -76,7 +76,7 @@ describe("summarizeDetection", () => {
 	it("Chạy AI bật: nêu lịch và số cảnh báo đang bật theo cài đặt đã lưu", () => {
 		assert.deepEqual(summarizeDetection(base), {
 			state: "on",
-			headline: "Chạy AI đang bật",
+			headline: "",
 			detail: "Ban ngày + Ban đêm · 6/7 cảnh báo",
 			alertText: "6/7 cảnh báo",
 		});

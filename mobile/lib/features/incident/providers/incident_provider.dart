@@ -62,6 +62,10 @@ class IncidentProvider extends ChangeNotifier {
   int get clearedCount => _clearedAlertIds.length;
   bool isAlertCleared(String id) => _clearedAlertIds.contains(id);
 
+  /// Danh sách ID sự cố tạm đã bị backend xoá (AI xác minh muộn hợp lệ / gộp trùng)
+  final Set<String> _deletedIncidentIds = <String>{};
+  bool isIncidentDeleted(String id) => _deletedIncidentIds.contains(id);
+
   /// Guard có đang xử lý 1 sự cố nào không
   bool get isHandlingIncident => _activeIncident != null;
 
@@ -427,6 +431,9 @@ class IncidentProvider extends ChangeNotifier {
     if (incidentId == null) return;
 
     final newStatus = (update['status'] ?? '').toString();
+    final isDeleted = update['deleted'] == true ||
+        newStatus == 'DELETED' ||
+        update['mergedIntoIncidentId'] != null;
     final isArrivalUpdate = update['onSiteAt'] != null && !update.containsKey('claimedById');
     final isReleaseUpdate = newStatus == 'NEW' &&
         update.containsKey('claimedById') &&
@@ -457,8 +464,8 @@ class IncidentProvider extends ChangeNotifier {
     _applyIdentityFields(incidentId, update);
     final currentUser = await StorageHelper.getUser();
 
-    // Sự cố đã có người tiếp nhận hoặc đã xử lý xong → gỡ thông báo hệ thống của sự cố đó.
-    if (newStatus == 'CLAIMED' || newStatus.startsWith('RESOLVED')) {
+    // Sự cố đã có người tiếp nhận, xử lý xong hoặc bị xoá → gỡ thông báo hệ thống của sự cố đó.
+    if (newStatus == 'CLAIMED' || newStatus.startsWith('RESOLVED') || isDeleted) {
       LocalNotificationService.instance.cancelIncident(incidentId);
       // K8: và gỡ lời mời của sự cố đó
       _removeOffer(incidentId);
@@ -510,8 +517,11 @@ class IncidentProvider extends ChangeNotifier {
       }
     }
 
-    // 2. Nếu sự cố đã được Resolved
-    if (newStatus.startsWith('RESOLVED')) {
+    // 2. Nếu sự cố đã được Resolved hoặc bị backend xoá hẳn (xác minh muộn / gộp trùng)
+    if (newStatus.startsWith('RESOLVED') || isDeleted) {
+      if (isDeleted) {
+        _deletedIncidentIds.add(incidentId);
+      }
       _alertQueue.removeWhere((i) => i.id == incidentId);
       if (_activeIncident?.id == incidentId) {
         _activeIncident = null;

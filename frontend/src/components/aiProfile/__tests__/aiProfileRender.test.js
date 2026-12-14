@@ -61,9 +61,18 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 	it("thẻ trên cùng: Đang chạy v{N} · model (format, sha256 8 ký tự) · kích hoạt bởi", () => {
 		const out = html(params.AiProfileActiveCard, { active: ACTIVE });
 		assert.match(out, /Đang chạy v7/);
-		assert.match(out, /model yolo26n \(pt, 9b09cc8b\)/);
+		assert.match(out, /Mô hình yolo26n \(pt, 9b09cc8b\)/);
 		assert.match(out, /kích hoạt bởi Quản trị viên \(AD-001\) lúc /);
 		assert.doesNotMatch(out, /9b09cc8bf3/);
+	});
+
+	it("ẩn mục tiêu tổng thời gian, vẫn hiện ô chờ xác định danh tính", () => {
+		const target = { key: "alert_target_seconds", label: "Mục tiêu tổng thời gian ra cảnh báo", groupCode: "A", value: 5, editable: true };
+		const active = { ...ACTIVE, params: [...ACTIVE.params, target] };
+		const out = html(params.AiProfileParamsForm, { active, edited: {}, canManage: true });
+		assert.doesNotMatch(out, /alert_target_seconds|Mục tiêu tổng thời gian ra cảnh báo/);
+		assert.match(out, /identity_grace_seconds/);
+		assert.ok(active.params.includes(target));
 	});
 
 	it("ADMIN: form theo specs (nhãn, tooltip, đơn vị, min/max từ API), imgsz chỉ đọc, có nút lưu", () => {
@@ -71,7 +80,7 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 			active: ACTIVE, edited: { face_match_threshold: "0.55", identity_grace_seconds: "1.5", detection_confidence: "0.4", imgsz: "640" },
 			canManage: true, dirty: true, onChange() {}, onSave() {}, onReset() {}, onReload() {},
 		});
-		assert.match(out, /Các tham số này được lưu theo version; mỗi lần lưu cần nhập lý do\./);
+		assert.match(out, /Các tham số này được lưu theo phiên bản; mỗi lần lưu cần nhập lý do\./);
 		assert.match(out, /Nhận diện danh tính/);
 		assert.match(out, /Phát hiện người/);
 		assert.match(out, /Ngưỡng trùng khớp danh tính/);
@@ -82,11 +91,12 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 		// imgsz: chỉ đọc (disabled + tag), không có hint giới hạn
 		const imgszInput = out.match(/<input[^>]*name="imgsz"[^>]*>/)[0];
 		assert.match(imgszInput, /disabled/);
+		assert.match(out, /Kích thước ảnh đầu vào mô hình/);
 		assert.match(out, /Chỉ đọc/);
 		// Tham số sửa được không bị khoá
 		const faceInput = out.match(/<input[^>]*name="face_match_threshold"[^>]*>/)[0];
 		assert.doesNotMatch(faceInput, /disabled/);
-		assert.match(out, /Lưu thành version mới/);
+		assert.match(out, /Lưu thành phiên bản mới/);
 	});
 
 	it("FACILITY_MANAGER: form ở chế độ chỉ đọc, không có nút lưu / hoàn tác", () => {
@@ -94,7 +104,7 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 			active: ACTIVE, edited: { face_match_threshold: "0.55", identity_grace_seconds: "1.5", detection_confidence: "0.4", imgsz: "640" },
 			canManage: false, dirty: true, onChange() {}, onSave() {}, onReset() {}, onReload() {},
 		});
-		assert.doesNotMatch(out, /Lưu thành version mới/);
+		assert.doesNotMatch(out, /Lưu thành phiên bản mới/);
 		assert.doesNotMatch(out, /Hoàn tác/);
 		for (const name of ["face_match_threshold", "identity_grace_seconds", "detection_confidence", "imgsz", "animal_detection_confidence"]) {
 			assert.match(out.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`))[0], /disabled/);
@@ -120,17 +130,17 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 		const out = html(params.AiProfileParamsForm, {
 			active: ACTIVE, edited: { face_match_threshold: "0.9", identity_grace_seconds: "1.5", detection_confidence: "0.4", imgsz: "640" },
 			errors: { face_match_threshold: "Giá trị phải từ 0.5 đến 0.65" },
-			alert: { kind: "conflict", message: "Có người vừa lưu version mới. Tải lại để xem" },
+			alert: { kind: "conflict", message: "Có người vừa lưu phiên bản mới. Tải lại để xem" },
 			canManage: true, dirty: true, onChange() {}, onSave() {}, onReset() {}, onReload() {},
 		});
 		assert.match(out, /Giá trị phải từ 0\.5 đến 0\.65/);
-		assert.match(out, /Có người vừa lưu version mới\. Tải lại để xem/);
+		assert.match(out, /Có người vừa lưu phiên bản mới\. Tải lại để xem/);
 		assert.match(out, />Tải lại</);
 	});
 
 	it("dialog xác nhận: bảng Tham số | Hiện tại | Mới, ô lý do, KHÔNG có ô mật khẩu", () => {
 		const out = html(confirm.default, {
-			isOpen: true, title: "Lưu thành version mới", intro: "Xác nhận...",
+			isOpen: true, title: "Lưu thành phiên bản mới", intro: "Xác nhận...",
 			rows: [{ key: "face_match_threshold", label: "Ngưỡng trùng khớp danh tính", current: "0.55", next: "0.6" }],
 			reason: "", errors: {}, onChangeReason() {}, onSubmit() {}, onClose() {},
 		});
@@ -179,14 +189,14 @@ function buttonFor(out, label) {
 describe("AiProfileReasonDialogs: cả ba luồng xác nhận bằng lý do, không mật khẩu", () => {
 	const LIMITS = { min: 10, max: 500, loaded: true };
 	const base = {
-		saveDialog: null, rollbackTarget: null, modelChanged: false, activeVersionNo: 7,
+		saveDialog: null, rollbackTarget: null, modelChanged: false,
 		dialog: { reason: "", errors: {}, submitting: false }, reasonLimits: LIMITS,
 		onChangeReason() {}, onSubmitSave() {}, onSubmitRollback() {}, onClose() {},
 	};
 	const FLOWS = [
 		{ name: "lưu version (chỉ tham số)", label: "Lưu &amp; kích hoạt", subject: "Lý do thay đổi", props: { saveDialog: { rows: [] } } },
 		{ name: "lưu version kèm đổi model", label: "Lưu &amp; kích hoạt", subject: "Lý do thay đổi", props: { saveDialog: { rows: [] }, modelChanged: true } },
-		{ name: "rollback", label: "Rollback", subject: "Lý do khôi phục", props: { rollbackTarget: { versionNo: 6 } } },
+		{ name: "khôi phục phiên bản", label: "Khôi phục phiên bản này", subject: "Lý do khôi phục", props: { rollbackTarget: { versionNo: 6 } } },
 	];
 	const render = (flow, dialog, extra = {}) => html(reasonDialogs.default, { ...base, ...flow.props, dialog: { ...base.dialog, ...dialog }, ...extra });
 
@@ -238,13 +248,19 @@ describe("AiProfileReasonDialogs: cả ba luồng xác nhận bằng lý do, kh�
 		assert.doesNotMatch(out, /data-testid="aip-reason-error"/);
 	});
 
-	it("chỉ hiện hộp thoại đang mở: lưu mở thì không có nút Rollback và ngược lại", () => {
+	it("mỗi thao tác hiện đúng hộp thoại và lời dẫn theo phiên bản", () => {
 		const save = render(FLOWS[0], { reason: "" });
-		assert.match(save, /Lưu thành version mới/);
-		assert.doesNotMatch(save, /Rollback về/);
+		assert.match(save, /Lưu thành phiên bản mới/);
+		assert.match(save, /thay đổi tham số dưới đây sẽ được kích hoạt thành phiên bản mới/);
+		assert.doesNotMatch(save, /Khôi phục phiên bản/);
+
+		const switchModel = render(FLOWS[1], { reason: "" });
+		assert.match(switchModel, /đổi mô hình và các thay đổi dưới đây sẽ được kích hoạt thành phiên bản mới/);
+
 		const rollback = render(FLOWS[2], { reason: "" });
-		assert.match(rollback, /Rollback về v6/);
-		assert.match(rollback, /version hiện tại v7 không bị xoá/);
+		assert.match(rollback, /Khôi phục phiên bản 6/);
+		assert.match(rollback, /Hệ thống sẽ tạo một phiên bản mới từ cấu hình này\./);
+		assert.doesNotMatch(rollback, /Lưu thành phiên bản mới/);
 	});
 });
 
@@ -264,13 +280,13 @@ const RUNTIME = {
 describe("Khối 2: trạng thái áp dụng", () => {
 	it("bảng hiện đủ 5 trạng thái, cột mã camera / version / trạng thái / báo lúc / lỗi", () => {
 		const out = html(runtimePanel.AiProfileRuntimePanel, { runtime: RUNTIME, canManage: true, onRepublish() {} });
-		for (const title of ["Mã camera", "Version đang chạy", "Trạng thái", "Báo lúc", "Lỗi"]) assert.match(out, new RegExp(`>${title}<`));
+		for (const title of ["Mã camera", "Phiên bản camera đang dùng", "Trạng thái", "Báo lúc", "Lỗi"]) assert.match(out, new RegExp(`>${title}<`));
 		assert.match(out, /data-status="APPLIED"[^>]*>.*?<span class="ui-badge__label">v7</);
 		assert.match(out, /Đang chờ v7 \(tối đa 180 s\)/);
 		assert.match(out, /Chờ camera trực tuyến/);
-		assert.match(out, /Edge chưa báo version/);
+		assert.match(out, /Thiết bị biên chưa báo phiên bản/);
 		assert.match(out, /Lỗi áp dụng/);
-		assert.match(out, /Model không nạp được/);
+		assert.match(out, /Mô hình không nạp được/);
 		assert.match(out, /ui-badge--success/);
 		assert.match(out, /ui-badge--warning/);
 		assert.match(out, /ui-badge--danger/);
@@ -309,18 +325,18 @@ describe("Khối 3: lịch sử version", () => {
 		number: 0, totalPages: 1, totalElements: 2, size: 10,
 	};
 
-	it("ADMIN: badge ACTIVE / Rollback từ vX, nút Rollback chỉ ở version không ACTIVE", () => {
+	it("ADMIN: badge ACTIVE / Khôi phục từ phiên bản X, nút Rollback chỉ ở version không ACTIVE", () => {
 		const out = html(history.AiProfileHistoryPanel, { page: PAGE, role: "ADMIN", onDetail() {}, onRollback() {}, onPageChange() {} });
-		assert.match(out, />ACTIVE</);
-		assert.match(out, />Rollback từ v5</);
+		assert.match(out, />Phiên bản đã kích hoạt</);
+		assert.match(out, />Khôi phục từ phiên bản 5</);
 		assert.match(out, /Giảm báo nhầm người lạ/);
-		assert.equal((out.match(/>Rollback</g) || []).length, 1);
+		assert.equal((out.match(/>Khôi phục phiên bản này</g) || []).length, 1);
 		assert.equal((out.match(/>Chi tiết</g) || []).length, 2);
 	});
 
 	it("FACILITY_MANAGER: xem chi tiết được nhưng không có nút Rollback", () => {
 		const out = html(history.AiProfileHistoryPanel, { page: PAGE, role: "FACILITY_MANAGER", onDetail() {}, onRollback() {}, onPageChange() {} });
-		assert.doesNotMatch(out, />Rollback</);
+		assert.doesNotMatch(out, />Khôi phục phiên bản này</);
 		assert.equal((out.match(/>Chi tiết</g) || []).length, 2);
 	});
 
@@ -338,6 +354,44 @@ describe("Khối 3: lịch sử version", () => {
 		assert.match(out, /<td>Ngưỡng trùng khớp danh tính<\/td><td>0\.55<\/td><td class="aip-change-table__new">0\.6<\/td>/);
 		assert.match(out, /<td>Ngưỡng phát hiện động vật<\/td><td>0\.25<\/td><td class="aip-change-table__new">0\.6<\/td>/);
 		const first = html(history.AiProfileVersionDetailModal, { isOpen: true, detail: { ...detail, previousVersionNo: null, diff: [] }, onClose() {} });
-		assert.match(first, /Version đầu tiên/);
+		assert.match(first, /Phiên bản đầu tiên/);
 	});
+});
+
+it("cập nhật tổng ba thời gian chờ khi nhập, chỉ chặn lưu nếu vượt giới hạn", () => {
+	const active = { params: [
+		{ key: "identity_grace_seconds", value: 1.5 },
+		{ key: "identity_hold_seconds", value: 1 },
+		{ key: "access_check_timeout_seconds", value: 1.5 },
+		{ key: "alert_target_seconds", value: 5 },
+	].map((p) => ({ ...p, groupCode: "A", label: p.key })) };
+	const render = (value) => html(params.AiProfileParamsForm, {
+		active, edited: { identity_hold_seconds: value }, canManage: true, dirty: true,
+	});
+	const over = render("2.1");
+	assert.match(over, /Tổng ba thời gian chờ: 5,1 giây. Giới hạn của cấu hình: 5 giây./);
+	assert.match(over, /role="alert">Tổng thời gian chờ vượt giới hạn/);
+	assert.match(buttonFor(over, "Lưu thành phiên bản mới"), /disabled/);
+	for (const value of ["2", "1.9"]) {
+		assert.doesNotMatch(render(value), /vượt giới hạn|<button[^>]*disabled|alert_target_seconds/);
+	}
+});
+
+it("tổng đã vượt giới hạn vẫn cho lưu khi chỉ đổi tham số khác hoặc trả ô chờ về giá trị đã lưu", () => {
+	const active = { params: [
+		{ key: "identity_grace_seconds", value: 2 },
+		{ key: "identity_hold_seconds", value: 2 },
+		{ key: "access_check_timeout_seconds", value: 1.5 },
+		{ key: "alert_target_seconds", value: 5 },
+		{ key: "face_match_threshold", value: 0.5 },
+	].map((p) => ({ ...p, groupCode: "A", label: p.key })) };
+	for (const edited of [
+		{ face_match_threshold: "0.55" },
+		{ face_match_threshold: "0.55", identity_grace_seconds: "2.00" },
+	]) {
+		const out = html(params.AiProfileParamsForm, { active, edited, canManage: true, dirty: true });
+		assert.match(out, /Tổng ba thời gian chờ: 5,5 giây\. Giới hạn của cấu hình: 5 giây\./);
+		assert.match(out, /Lưu thành phiên bản mới/);
+		assert.doesNotMatch(out, /vượt giới hạn|<button[^>]*disabled/);
+	}
 });
