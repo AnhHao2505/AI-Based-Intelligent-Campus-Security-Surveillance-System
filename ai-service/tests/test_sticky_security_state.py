@@ -348,7 +348,7 @@ def test_early_exit_fail_secure_triggers_unknown():
     """
     Kiểm tra cơ chế Phản xạ nhanh (Early Exit Fail-Secure):
     Kẻ gian chạy vội qua ROI vào phòng chỉ mất 0.8s khi chưa xác thực danh tính.
-    Ngay khoảnh khắc rời khỏi ROI vào phòng, hệ thống lập tức chốt ĐỎ (UNKNOWN) và phát cảnh báo!
+    Người còn thấy ngoài ROI chờ hết hạn xác thực rồi nhận cảnh báo người lạ thường.
     """
     engine = FrameAnalysisEngine(unknown_alert_cooldown=30.0, access_grace_period=2.0)
     polygon = RoiPolygonConfig(
@@ -364,17 +364,15 @@ def test_early_exit_fail_secure_triggers_unknown():
     assert len(alerts1) == 0
 
     # Frame 2: Tại t = 100.8s (mới chỉ 0.8s, chưa hết 2s!), chạy vọt ra khỏi ROI vào phòng
-    # Hệ thống phải kích hoạt Early Exit: Chốt ĐỎ (UNKNOWN) và bắn cảnh báo ngay lập tức!
+    # Còn thấy người ngoài ROI nên tiếp tục xác thực.
     persons2, alerts2, events2 = engine.process_frame([(202, bbox_in_room)], roi_polygons=[polygon], current_time=100.8, frame_size=(1000, 1000))
-    assert persons2[0].security_display_state == "UNKNOWN", f"Expected UNKNOWN on early exit, got {persons2[0].security_display_state}"
-    assert len(alerts2) == 1
-    assert alerts2[0].event_type == "UNKNOWN_PERSON"
-    assert "[UNKNOWN_PERSON]" in alerts2[0].details
+    assert persons2[0].security_display_state == "VERIFYING"
+    assert alerts2 == []
 
     # Frame 3: Tiếp tục ở trong phòng ngoài ROI tại t = 101.5s -> Vẫn giữ nguyên UNKNOWN (Sticky State) không spam alert
-    persons3, alerts3, _ = engine.process_frame([(202, bbox_in_room)], roi_polygons=[polygon], current_time=101.5, frame_size=(1000, 1000))
+    persons3, alerts3, _ = engine.process_frame([(202, bbox_in_room)], roi_polygons=[polygon], current_time=102.1, frame_size=(1000, 1000))
     assert persons3[0].security_display_state == "UNKNOWN"
-    assert len(alerts3) == 0  # Cooldown ngăn duplicate
+    assert [a.event_type for a in alerts3] == ["UNKNOWN_PERSON"]
 
 
 def test_immediate_authorized_on_face_match_in_roi():
@@ -417,7 +415,7 @@ def test_fast_jump_across_roi_with_track_switch_triggers_early_exit():
     Kiem tra loi nhay vot qua ROI khien ByteTrack doi Track ID va khoang cach > 450px:
     - Frame 1: Nguoi la buoc vao ROI -> Track 301 (VERIFYING)
     - Frame 2: Nhay xa vao phong (680px > 450px threshold cu), ByteTrack doi thanh Track 302
-    - He thong PHAI ke thua danh tinh qua Single Person Continuity, nhan dien Early Exit va ban canh bao UNKNOWN_PERSON!
+    - Lượt theo track mới và chỉ chốt người lạ khi hết thời gian chờ.
     """
     engine = FrameAnalysisEngine(unknown_alert_cooldown=30.0, access_grace_period=2.0)
     polygon = RoiPolygonConfig(
@@ -441,11 +439,11 @@ def test_fast_jump_across_roi_with_track_switch_triggers_early_exit():
     assert len(persons2) == 1
     p2 = persons2[0]
     assert p2.track_id == 302
-    # Phai kich hoat Early Exit va chuyen sang UNKNOWN (Do)!
-    assert p2.security_display_state == "UNKNOWN", f"Expected UNKNOWN, got {p2.security_display_state}"
-    assert len(alerts2) == 1
-    assert alerts2[0].event_type == "UNKNOWN_PERSON"
-    assert "[UNKNOWN_PERSON]" in alerts2[0].details
+    assert p2.security_display_state == "VERIFYING"
+    assert alerts2 == []
+    _, alerts3, _ = engine.process_frame([(302, bbox_deep_room)], roi_polygons=[polygon],
+                                         current_time=102.1, frame_size=(1920, 1080))
+    assert [a.event_type for a in alerts3] == ["UNKNOWN_PERSON"]
 
 
 def test_unauthorized_person_entering_roi_never_triggers_unknown_alert():
@@ -617,6 +615,9 @@ def test_late_resolution_in_room_updates_state_without_second_alert():
     # Bước vào phòng lúc 100.3s (duration 0.3s >= 0.2s)
     bbox_room = BoundingBox(450, 880, 550, 980, confidence=0.9)
     _, alerts_exit, _ = engine.process_frame([(601, bbox_room)], roi_polygons=[polygon], current_time=100.3, camera_code="CAM-LAB1", frame_size=(1000, 1000))
+    assert alerts_exit == []
+    _, alerts_exit, _ = engine.process_frame([(601, bbox_room)], roi_polygons=[polygon], current_time=101.6,
+                                             camera_code="CAM-LAB1", frame_size=(1000, 1000))
     assert len(alerts_exit) == 1
     assert alerts_exit[0].event_type == "UNKNOWN_PERSON"
 
@@ -634,7 +635,7 @@ def test_late_resolution_in_room_updates_state_without_second_alert():
     persons_upgraded, alerts_upgraded, _ = engine.process_frame(
         [(601, bbox_room)],
         roi_polygons=[polygon],
-        current_time=101.0,
+        current_time=101.7,
         camera_code="CAM-LAB1",
         frame_size=(1000, 1000)
     )
@@ -676,6 +677,8 @@ def test_late_resolution_night_unauthorized_source_alerts_person_intrusion():
 
     bbox_room = BoundingBox(450, 880, 550, 980, confidence=0.9)
     _, alerts_exit, _ = engine.process_frame([(701, bbox_room)], roi_polygons=[polygon], current_time=t0 + 0.3, camera_code="CAM-SERVER", frame_size=(1000, 1000))
+    assert alerts_exit == []
+    _, alerts_exit, _ = engine.process_frame([(701, bbox_room)], roi_polygons=[polygon], current_time=t0 + 1.6, camera_code="CAM-SERVER", frame_size=(1000, 1000))
     assert len(alerts_exit) == 1
     assert alerts_exit[0].event_type == "PERSON_INTRUSION"
 
@@ -694,7 +697,7 @@ def test_late_resolution_night_unauthorized_source_alerts_person_intrusion():
     persons_upgraded, alerts_upgraded, _ = engine.process_frame(
         [(701, bbox_room)],
         roi_polygons=[polygon],
-        current_time=t0 + 1.0,
+        current_time=t0 + 1.7,
         camera_code="CAM-SERVER",
         frame_size=(1000, 1000)
     )
@@ -735,6 +738,8 @@ def test_late_resolution_night_guard_upgrades_to_authorized():
 
     bbox_room = BoundingBox(450, 880, 550, 980, confidence=0.9)
     _, alerts_exit, _ = engine.process_frame([(702, bbox_room)], roi_polygons=[polygon], current_time=t0 + 0.3, camera_code="CAM-SERVER", frame_size=(1000, 1000))
+    assert alerts_exit == []
+    _, alerts_exit, _ = engine.process_frame([(702, bbox_room)], roi_polygons=[polygon], current_time=t0 + 1.6, camera_code="CAM-SERVER", frame_size=(1000, 1000))
     assert len(alerts_exit) == 1
     assert alerts_exit[0].event_type == "PERSON_INTRUSION"
 
@@ -753,7 +758,7 @@ def test_late_resolution_night_guard_upgrades_to_authorized():
     persons_upgraded, alerts_upgraded, _ = engine.process_frame(
         [(702, bbox_room)],
         roi_polygons=[polygon],
-        current_time=t0 + 1.0,
+        current_time=t0 + 1.7,
         camera_code="CAM-SERVER",
         frame_size=(1000, 1000)
     )

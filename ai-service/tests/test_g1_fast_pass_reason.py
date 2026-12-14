@@ -1,9 +1,4 @@
-"""
-G1 (TH2): người chưa nhận ra mặt đi qua ROI nhanh (Early Exit) hoặc biến mất trong ROI trước khi xác thực xong ->
-cảnh báo người lạ với lý do "Đi qua nhanh, chưa kịp xác thực" (ngoài giờ: PERSON_INTRUSION, cùng lý do).
-- Đã nhận ra mặt, đang chờ backend xét quyền -> KHÔNG phát cảnh báo "đi qua nhanh" (giữ logic chờ / fail-closed cũ).
-- Sau cảnh báo "đi qua nhanh", track còn trong khung và nhận ra mặt -> IDENTITY_UPDATE cùng roi_session_id.
-"""
+"""Lý do mất dấu chỉ xuất hiện sau coasting và dùng lại phiên khi xác thực muộn."""
 from src.core.entity import BoundingBox, FaceDetectionResult, Point
 from src.core.frame_analysis_engine import FAST_PASS_REASON, FrameAnalysisEngine, TRACK_COASTING_SECONDS
 
@@ -42,7 +37,8 @@ def _face(t, code, authorized, checked=True):
 def _fast_pass(engine, tid=1):
     assert _step(engine, 0.0, [(tid, LEFT)]) == []
     assert _step(engine, 0.1, [(tid, INSIDE)]) == []
-    return _step(engine, 0.4, [(tid, RIGHT)])
+    assert _step(engine, 0.4, [(tid, RIGHT)]) == []
+    return _step(engine, 2.0, [])
 
 
 def test_early_exit_unknown_has_fast_pass_reason():
@@ -51,7 +47,7 @@ def test_early_exit_unknown_has_fast_pass_reason():
     assert [a.event_type for a in alerts] == ["UNKNOWN_PERSON"]
     assert alerts[0].details == f"[UNKNOWN_PERSON] Lý do: {FAST_PASS_REASON}\nVị trí: Phòng Lab"
     assert alerts[0].roi_session_id
-    assert FAST_PASS_REASON == "Đi qua nhanh, chưa kịp xác thực"
+    assert FAST_PASS_REASON == "Mất dấu trước khi xác thực xong"
 
 
 def test_early_exit_after_hours_is_intrusion_with_same_reason():
@@ -84,8 +80,8 @@ def test_identity_update_authorized_after_fast_pass():
     engine = _engine()
     alerts = _fast_pass(engine)
     session = alerts[0].roi_session_id
-    engine.associate_face(1, _face(0.5, "SV-001", authorized=True))
-    alerts = _step(engine, 0.5, [(1, RIGHT)])
+    engine.associate_face(1, _face(2.1, "SV-001", authorized=True))
+    alerts = _step(engine, 2.1, [(1, RIGHT)])
     assert [a.event_type for a in alerts] == ["IDENTITY_UPDATE"]
     assert alerts[0].identity_outcome == "AUTHORIZED"
     assert alerts[0].roi_session_id == session
@@ -96,8 +92,8 @@ def test_identity_update_unauthorized_after_fast_pass():
     engine = _engine()
     alerts = _fast_pass(engine)
     session = alerts[0].roi_session_id
-    engine.associate_face(1, _face(0.5, "SV-002", authorized=False))
-    alerts = _step(engine, 0.5, [(1, RIGHT)])
+    engine.associate_face(1, _face(2.1, "SV-002", authorized=False))
+    alerts = _step(engine, 2.1, [(1, RIGHT)])
     assert [a.event_type for a in alerts] == ["IDENTITY_UPDATE"]
     assert alerts[0].identity_outcome == "UNAUTHORIZED"
     assert alerts[0].roi_session_id == session

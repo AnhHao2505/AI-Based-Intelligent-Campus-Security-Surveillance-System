@@ -192,7 +192,7 @@ def test_late_identity_outside_roi_does_not_fire_second_alert():
     assert [(a.event_type, a.identity_outcome, a.user_code) for a in collected] == [("IDENTITY_UPDATE", "UNAUTHORIZED", "U004")]
 
 
-def test_leaving_roi_during_hold_fires_unknown_immediately():
+def test_leaving_roi_during_hold_continues_verification():
     engine = _engine()
     roi = [Point(0, 0), Point(200, 0), Point(200, 200), Point(0, 200)]
     outside = BoundingBox(250, 250, 300, 350)
@@ -200,7 +200,8 @@ def test_leaving_roi_during_hold_fires_unknown_immediately():
     engine.associate_face(1, _face(0.5))
     _step(engine, 0.5, roi_polygon=roi)
     assert _step(engine, 1.8, roi_polygon=roi)[0] == []
-    assert _step(engine, 2.0, bbox=outside, roi_polygon=roi)[0] == ["UNKNOWN_PERSON"]
+    assert _step(engine, 2.0, bbox=outside, roi_polygon=roi)[0] == []
+    assert _step(engine, 2.6, bbox=outside, roi_polygon=roi)[0] == ["UNKNOWN_PERSON"]
 
 
 def test_face_seen_before_roi_entry_does_not_extend_hold():
@@ -443,6 +444,6 @@ def test_negative_stranger_deleted_after_max_inactive_then_other_person_creates_
     engine.associate_face(32, other_face)
     _, second_alerts, _ = engine.process_frame([(32, BBOX)], roi_polygon=roi, camera_code="CAM-005", current_time=t0 + 15.0, area_name="Văn Phòng")
     assert [a.event_type for a in second_alerts] == ["PERSON_INTRUSION"]
-    assert second_alerts[0].roi_session_id is None
+    assert second_alerts[0].roi_session_id is not None
     assert second_alerts[0].roi_session_id != stranger_session
     assert "Anh Hào (FM-007)" in second_alerts[0].details

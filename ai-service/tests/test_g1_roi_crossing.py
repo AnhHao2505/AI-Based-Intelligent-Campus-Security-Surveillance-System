@@ -2,7 +2,7 @@
 G1 (TH8): luật cắt ngang vùng.
 - Hàm hình học thuần (không OpenCV): đoạn thẳng đi xuyên polygon, cạnh vào / ra.
 - Engine: cùng track_id ở 2 frame liên tiếp, chân đều ngoài ROI mà bước đi cắt ngang ROI -> coi như đã vào và rời ROI
-  -> cảnh báo "đi qua nhanh" (không áp ROI_MIN_DWELL_SECONDS). Vào một phía ra phía khác -> không áp dwell.
+  -> công nhận lượt và chờ mất dấu. Vào một phía ra phía khác không cần đủ dwell.
   Chạm mép rồi quay ra cùng phía -> vẫn yêu cầu ROI_MIN_DWELL_SECONDS.
 """
 from src.core.entity import BoundingBox, FaceDetectionResult, Point
@@ -91,7 +91,8 @@ def _step(engine, t, tracks, **kw):
 def test_crossing_between_two_frames_alerts_fast_pass():
     engine = _engine()
     assert _step(engine, 0.0, [(1, LEFT)]) == []
-    alerts = _step(engine, 0.1, [(1, RIGHT)])
+    assert _step(engine, 0.1, [(1, RIGHT)]) == []
+    alerts = _step(engine, 1.7, [])
     assert [a.event_type for a in alerts] == ["UNKNOWN_PERSON"]
     assert f"Lý do: {FAST_PASS_REASON}" in alerts[0].details
     p = engine.active_tracks[1]
@@ -120,7 +121,8 @@ def test_pass_through_short_dwell_alerts_without_min_dwell():
     engine = _engine()
     _step(engine, 0.0, [(1, LEFT)])
     _step(engine, 0.10, [(1, INSIDE)])
-    alerts = _step(engine, 0.15, [(1, RIGHT)])  # ở trong ROI 0.05s < ROI_MIN_DWELL_SECONDS
+    assert _step(engine, 0.15, [(1, RIGHT)]) == []  # ở trong ROI 0.05s < ROI_MIN_DWELL_SECONDS
+    alerts = _step(engine, 1.8, [])
     assert 0.05 < ROI_MIN_DWELL_SECONDS
     assert [a.event_type for a in alerts] == ["UNKNOWN_PERSON"]
 
@@ -136,7 +138,8 @@ def test_touch_edge_and_back_same_side_after_min_dwell_alerts():
     engine = _engine()
     _step(engine, 0.0, [(1, LEFT)])
     _step(engine, 0.10, [(1, NEAR_LEFT)])
-    alerts = _step(engine, 0.10 + ROI_MIN_DWELL_SECONDS + 0.05, [(1, LEFT)])
+    assert _step(engine, 0.10 + ROI_MIN_DWELL_SECONDS + 0.05, [(1, LEFT)]) == []
+    alerts = _step(engine, 2.0, [])
     assert [a.event_type for a in alerts] == ["UNKNOWN_PERSON"]
 
 
@@ -156,3 +159,4 @@ def test_crossing_public_area_daytime_no_alert():
     engine.alert_gate = AlertGate(unknown=False, unauthorized=False)
     _step(engine, 0.0, [(1, LEFT)], is_public_area=True)
     assert _step(engine, 0.1, [(1, RIGHT)], is_public_area=True) == []
+    assert _step(engine, 2.0, [], is_public_area=True) == []

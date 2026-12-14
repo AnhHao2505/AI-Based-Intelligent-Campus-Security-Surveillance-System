@@ -51,7 +51,11 @@ def test_crossing_sends_entry_check_with_track_id():
     engine = _engine()
     alerts, events = _cross(engine, _face(checked=False))
     assert alerts == []
-    assert _entry_events(events) == [{
+    entry, = _entry_events(events)
+    pass_id = entry.pop("pass_id")
+    assert entry.pop("access_face").matched_code == "SV-001"
+    assert pass_id in engine.roi_passes
+    assert [entry] == [{
         "user_code": "SV-001", "roi_label": "Vùng ROI", "direction": "ENTRY", "duration": 0.0,
         "track_id": 1, "force_recheck": True,
     }]
