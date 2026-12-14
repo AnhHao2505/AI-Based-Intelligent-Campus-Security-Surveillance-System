@@ -152,12 +152,16 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     final Map<String, IncidentModel> merged = {};
 
     for (final inc in _historyIncidents) {
-      if (!inc.isMergedPlaceholder && !provider.isAlertCleared(inc.id)) {
+      if (!inc.isMergedPlaceholder &&
+          !provider.isIncidentDeleted(inc.id) &&
+          !provider.isAlertCleared(inc.id)) {
         merged[inc.id] = inc;
       }
     }
     for (final inc in activeQueue) {
-      if (!inc.isMergedPlaceholder && !provider.isAlertCleared(inc.id)) {
+      if (!inc.isMergedPlaceholder &&
+          !provider.isIncidentDeleted(inc.id) &&
+          !provider.isAlertCleared(inc.id)) {
         merged[inc.id] = inc;
       }
     }

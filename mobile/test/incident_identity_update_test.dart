@@ -90,6 +90,26 @@ void main() {
     expect(provider.peerClaimNotice, isNull);
   });
 
+  test('Xoá sự cố tạm (DELETED / merged): gỡ khỏi hàng đợi, đánh dấu đã xoá và hiện câu báo', () async {
+    provider.receiveIncidentForTest(unknownIncident('inc-del'));
+    await settle();
+
+    provider.receiveUpdateForTest({
+      'incidentId': 'inc-del',
+      'status': 'DELETED',
+      'deleted': true,
+      'autoResolved': true,
+      'identityUpdate': true,
+      'resolvedByName': null,
+      'identityNotice': 'Sự cố người lạ tại Phòng Lab 1 đã bị xoá: AI xác minh Minh (SE1) có quyền ra vào.',
+    });
+    await settle();
+
+    expect(provider.alertQueue, isEmpty);
+    expect(provider.isIncidentDeleted('inc-del'), isTrue);
+    expect(provider.peerClaimNotice, contains('đã bị xoá'));
+  });
+
   test('Hiển thị AI tự đóng, kết quả tiếng Việt Bác bỏ và lọc bản ghi gộp', () {
     final aiAutoClosed = IncidentModel.fromJson({
       'id': 'inc-ai',

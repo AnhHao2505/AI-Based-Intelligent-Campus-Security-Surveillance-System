@@ -199,4 +199,28 @@ public interface SecurityIncidentRepository extends JpaRepository<SecurityIncide
         List<SecurityIncident> findClaimedInAreaByEventTypes(
                         @Param("areaId") UUID areaId,
                         @Param("eventTypes") List<String> eventTypes);
+
+        @Modifying(flushAutomatically = true)
+        @Query(value = "DELETE FROM incident_dispatch_offers WHERE incident_id = :incidentId", nativeQuery = true)
+        void deleteDispatchOffersByIncidentId(@Param("incidentId") UUID incidentId);
+
+        @Modifying(flushAutomatically = true)
+        @Query(value = "DELETE FROM incident_escalations WHERE incident_id = :incidentId", nativeQuery = true)
+        void deleteEscalationsByIncidentId(@Param("incidentId") UUID incidentId);
+
+        @Modifying(flushAutomatically = true)
+        @Query(value = "DELETE FROM incident_related_events WHERE incident_id = :incidentId", nativeQuery = true)
+        void deleteRelatedEventsByIncidentId(@Param("incidentId") UUID incidentId);
+
+        @Modifying(flushAutomatically = true)
+        @Query(value = "UPDATE camera_recordings SET incident_id = NULL WHERE incident_id = :incidentId", nativeQuery = true)
+        void unlinkRecordingsByIncidentId(@Param("incidentId") UUID incidentId);
+
+        @Modifying(flushAutomatically = true)
+        @Query(value = "UPDATE surveillance_suspicions SET incident_id = NULL WHERE incident_id = :incidentId", nativeQuery = true)
+        void unlinkSuspicionsByIncidentId(@Param("incidentId") UUID incidentId);
+
+        @Modifying(flushAutomatically = true)
+        @Query(value = "DELETE FROM security_incidents WHERE id = :incidentId", nativeQuery = true)
+        void deleteIncidentById(@Param("incidentId") UUID incidentId);
 }

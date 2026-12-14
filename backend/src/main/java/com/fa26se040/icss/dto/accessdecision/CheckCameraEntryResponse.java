@@ -48,6 +48,9 @@ public class CheckCameraEntryResponse {
     @JsonIgnore
     private Boolean userKnownAbsent;
 
+    @JsonIgnore
+    private UUID sourceReferenceId;
+
     public static CheckCameraEntryResponse denied(String cameraCode, String userCode, String reason) {
         String effectiveUserCode = (userCode != null && !userCode.isBlank()) ? userCode : "UNKNOWN";
         return CheckCameraEntryResponse.builder()

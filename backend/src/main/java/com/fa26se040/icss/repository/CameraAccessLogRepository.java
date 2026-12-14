@@ -68,4 +68,25 @@ public interface CameraAccessLogRepository extends JpaRepository<CameraAccessLog
            "WHERE l.user.id = :userId AND a.deletedAt IS NULL " +
            "ORDER BY a.name ASC")
     List<AccessAreaOption> findDistinctAreaOptionsByUserId(@Param("userId") UUID userId);
+
+    List<CameraAccessLog> findBySourceReferenceId(UUID sourceReferenceId);
+
+    @Query("SELECT l FROM CameraAccessLog l " +
+           "WHERE l.cameraCode = :cameraCode " +
+           "AND l.loggedAt = :loggedAt " +
+           "AND l.userCode = 'UNKNOWN' " +
+           "AND l.accessResult IN ('UNKNOWN_PERSON', 'PERSON_INTRUSION')")
+    List<CameraAccessLog> findUnknownLogsAt(@Param("cameraCode") String cameraCode,
+                                            @Param("loggedAt") OffsetDateTime loggedAt);
+
+    @Query("SELECT CASE WHEN COUNT(l) > 0 THEN true ELSE false END FROM CameraAccessLog l " +
+           "WHERE l.cameraCode = :cameraCode " +
+           "AND l.accessResult = 'AUTHORIZED_PERSON' " +
+           "AND l.loggedAt >= :from AND l.loggedAt <= :to " +
+           "AND (:userCode IS NULL OR LOWER(l.userCode) = LOWER(:userCode) OR LOWER(l.fullName) = LOWER(:fullName))")
+    boolean existsAuthorizedLogInWindow(@Param("cameraCode") String cameraCode,
+                                        @Param("userCode") String userCode,
+                                        @Param("fullName") String fullName,
+                                        @Param("from") OffsetDateTime from,
+                                        @Param("to") OffsetDateTime to);
 }

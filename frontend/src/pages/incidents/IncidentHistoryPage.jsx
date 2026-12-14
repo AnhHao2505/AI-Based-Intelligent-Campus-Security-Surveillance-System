@@ -157,6 +157,12 @@ export default function IncidentHistoryPage({
 
 	useStompSubscription(evidenceModal ? INCIDENT_UPDATES_TOPIC : null, (update) => {
 		if (!update?.incidentId || update.incidentId !== evidenceModal?.incident.id) return;
+		if (update.deleted || update.status === "DELETED" || update.mergedIntoIncidentId) {
+			setIncidents((rows) => rows.filter((row) => row.id !== update.incidentId));
+			setEvidenceModal((current) => current?.incident.id === update.incidentId ? null : current);
+			loadIncidents({ silent: true });
+			return;
+		}
 		const patch = incidentWorkflowFields(update);
 		setIncidents((rows) => rows.map((row) => row.id === update.incidentId ? { ...row, ...patch } : row));
 		setEvidenceModal((current) => current?.incident.id === update.incidentId

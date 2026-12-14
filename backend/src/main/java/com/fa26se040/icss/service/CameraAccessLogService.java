@@ -33,6 +33,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -207,6 +208,7 @@ public class CameraAccessLogService {
                 .userAccessLevel(userAccessLevel)
                 .accessResult(result)
                 .accessSource(entryResponse.getSource())
+                .sourceReferenceId(entryResponse.getSourceReferenceId())
                 .reasonDetails(reasonDetails)
                 .loggedAt(at)
                 .build();
@@ -376,6 +378,92 @@ public class CameraAccessLogService {
 
     public void clearDebounceCache() {
         debounceCache.clear();
+    }
+
+    /**
+     * Đối soát nhật ký ra vào khi AI xác minh danh tính muộn (AUTHORIZED) cho sự cố tạm:
+     * - Nếu đã có lượt AUTHORIZED_PERSON trong cửa sổ thời gian đó (do AccessDecisionService vừa ghi) -> xoá lượt UNKNOWN thừa.
+     * - Nếu chưa có lượt AUTHORIZED_PERSON -> chuyển đổi lượt UNKNOWN tạm thành AUTHORIZED_PERSON.
+     */
+    @Transactional
+    public void reconcileLateAuthorizedAccessLog(
+            UUID incidentId,
+            String cameraCode,
+            String userCode,
+            String resolvedFullName,
+            String who,
+            OffsetDateTime detectedAt,
+            OffsetDateTime now
+    ) {
+        if (incidentId == null) {
+            return;
+        }
+        java.util.List<CameraAccessLog> tempLogs = cameraAccessLogRepository.findBySourceReferenceId(incidentId);
+        if ((tempLogs == null || tempLogs.isEmpty()) && cameraCode != null && detectedAt != null) {
+            tempLogs = cameraAccessLogRepository.findUnknownLogsAt(cameraCode, detectedAt);
+        }
+        if (tempLogs == null || tempLogs.isEmpty()) {
+            return;
+        }
+
+        OffsetDateTime effectiveNow = now != null ? now : OffsetDateTime.now();
+        OffsetDateTime windowStart = (detectedAt != null ? detectedAt : effectiveNow).minusSeconds(2);
+        OffsetDateTime windowEnd = effectiveNow.plusSeconds(2);
+        String cleanGuestName = resolvedFullName != null
+                ? resolvedFullName.replace(" (Khách)", "").trim()
+                : null;
+        boolean alreadyHasAuthorized = cameraCode != null && cameraAccessLogRepository.existsAuthorizedLogInWindow(
+                cameraCode,
+                userCode,
+                cleanGuestName != null && !cleanGuestName.isBlank() ? cleanGuestName : resolvedFullName,
+                windowStart,
+                windowEnd
+        );
+
+        if (alreadyHasAuthorized) {
+            cameraAccessLogRepository.deleteAll(tempLogs);
+            log.info("Đã xoá {} bản ghi access log UNKNOWN thừa của sự cố [{}] do đã có lượt AUTHORIZED_PERSON",
+                    tempLogs.size(), incidentId);
+            return;
+        }
+
+        User user = null;
+        if (userCode != null && !userCode.isBlank()) {
+            user = userRepository.findByUserCodeAndDeletedAtIsNull(userCode).orElse(null);
+        }
+        for (CameraAccessLog entry : tempLogs) {
+            entry.setAccessResult(AccessResult.AUTHORIZED_PERSON);
+            entry.setUser(user);
+            entry.setUserCode(user != null ? user.getUserCode() : (userCode != null ? userCode : entry.getUserCode()));
+            entry.setFullName(user != null ? user.getFullName() : (resolvedFullName != null ? resolvedFullName : who));
+            entry.setUserAccessLevel(user != null ? user.getAccessLevel() : null);
+            entry.setSourceReferenceId(null);
+            entry.setReasonDetails("Xác minh danh tính muộn: " + (who != null ? who : "người dùng") + " có quyền ra vào.");
+            CameraAccessLog saved = cameraAccessLogRepository.save(entry);
+            try {
+                messagingTemplate.convertAndSend(
+                        "/topic/cameras/" + saved.getCameraCode() + "/access-logs",
+                        CameraAccessLogResponse.from(saved)
+                );
+            } catch (Exception e) {
+                log.warn("Không thể gửi cập nhật WebSocket access log sau xác minh muộn: {}", e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Xoá nhật ký ra vào tạm gắn với sự cố vừa bị gộp/huỷ để tránh sót bản ghi UNKNOWN dư thừa.
+     */
+    @Transactional
+    public void deleteAccessLogByIncidentId(UUID incidentId) {
+        if (incidentId == null) {
+            return;
+        }
+        java.util.List<CameraAccessLog> tempLogs = cameraAccessLogRepository.findBySourceReferenceId(incidentId);
+        if (tempLogs != null && !tempLogs.isEmpty()) {
+            cameraAccessLogRepository.deleteAll(tempLogs);
+            log.info("Đã xoá {} bản ghi access log tạm gắn với sự cố [{}]", tempLogs.size(), incidentId);
+        }
     }
 
     /**

@@ -401,6 +401,7 @@ public class SecurityIncidentService {
                         .fullName(isFaceSpoof ? "Giả mạo ảnh in" : personInfo.fullName)
                         .allowed(false)
                         .source(AccessSource.NONE)
+                        .sourceReferenceId(saved.getId())
                         .reason(logReason)
                         .build();
                 cameraAccessLogService.recordAccessLog(logEntry, detectedAt);
@@ -834,6 +835,15 @@ public class SecurityIncidentService {
         }
 
         OffsetDateTime now = OffsetDateTime.now();
+        UUID incidentId = incident.getId();
+        String eventId = incident.getEventId();
+        String cameraCode = incident.getCameraCode();
+        OffsetDateTime detectedAt = incident.getDetectedAt();
+        String rawUserCode = dto.getUserCode() != null && !dto.getUserCode().isBlank() ? dto.getUserCode().trim() : null;
+        String resolvedName = dto.getUserName() != null && !dto.getUserName().isBlank()
+                ? dto.getUserName().trim()
+                : who;
+
         String autoNote = "Tự đóng: AI xác minh danh tính muộn, " + who + " có quyền ra vào.";
         String oldNotes = incident.getResolutionNotes();
         incident.setStatus(IncidentStatus.RESOLVED_DISMISSED);
@@ -842,33 +852,45 @@ public class SecurityIncidentService {
         incident.setResolutionNotes(oldNotes == null || oldNotes.isBlank() ? autoNote : oldNotes + "\n" + autoNote);
         incident.setResolvedBy(null);
         incident.setResolvedAt(now);
-        SecurityIncident saved = incidentRepository.saveAndFlush(incident);
+        IncidentDetailResponse deletedResponse = mapToDetailResponse(incident, cam);
 
         if (incidentDispatchService != null) {
-            incidentDispatchService.cancelPendingOffersForClosedIncident(saved.getId(), now);
+            incidentDispatchService.cancelPendingOffersForClosedIncident(incidentId, now);
         }
-        UUID incidentId = saved.getId();
-        // Bắt lỗi riêng: lệnh dừng ghi hình (MQTT tới Edge) lỗi không được chặn cập nhật /topic/incidents/updates đăng ký sau
-        runAfterCommitLogged(incidentId, () -> triggerIncidentRecordingStop(incidentId));
+        if (cameraAccessLogService != null) {
+            try {
+                cameraAccessLogService.reconcileLateAuthorizedAccessLog(
+                        incidentId, cameraCode, rawUserCode, resolvedName, who, detectedAt, now);
+            } catch (Exception ex) {
+                rethrowIfTransactionRollbackOnly(ex);
+                log.warn("[IDENTITY_UPDATE] Đối soát access log cho sự cố [{}] lỗi: {}", incidentId, ex.getMessage());
+            }
+        }
 
-        Map<String, Object> payload = baseIdentityPayload(saved);
-        payload.put("status", saved.getStatus().name());
-        payload.put("outcome", saved.getOutcome().name());
-        payload.put("resolutionCategory", saved.getResolutionCategory().name());
-        payload.put("resolutionNotes", hideInternalIds(saved.getResolutionNotes()));
+        // Bắt lỗi riêng: lệnh dừng ghi hình (MQTT tới Edge) lỗi không được chặn cập nhật /topic/incidents/updates đăng ký sau.
+        // Truyền sẵn eventId vì bản ghi SecurityIncident sẽ bị xoá trước khi afterCommit chạy.
+        runAfterCommitLogged(incidentId, () -> triggerIncidentRecordingStop(incidentId, eventId));
+        deleteTemporaryIncidentWithDependencies(incidentId);
+
+        Map<String, Object> payload = baseIdentityPayload(incident);
+        payload.put("status", "DELETED");
+        payload.put("deleted", true);
+        payload.put("outcome", IncidentOutcome.DISMISSED.name());
+        payload.put("resolutionCategory", IncidentResolutionCategory.FALSE_ALARM.name());
+        payload.put("resolutionNotes", hideInternalIds(deletedResponse.getResolutionNotes()));
         payload.put("resolvedById", null);
         payload.put("resolvedByName", null);
         payload.put("resolvedByCode", null);
-        payload.put("resolvedAt", saved.getResolvedAt());
+        payload.put("resolvedAt", now);
         payload.put("autoResolved", true);
-        if (saved.getImageUrl() != null) {
-            payload.put("imageUrl", saved.getImageUrl());
+        if (incident.getImageUrl() != null) {
+            payload.put("imageUrl", incident.getImageUrl());
         }
-        payload.put("identityNotice", "Sự cố người lạ tại " + areaName + " đã tự đóng: AI xác minh " + who
+        payload.put("identityNotice", "Sự cố người lạ tại " + areaName + " đã bị xoá: AI xác minh " + who
                 + " có quyền ra vào.");
         sendIncidentUpdateAfterCommit(payload);
-        log.info("[IDENTITY_UPDATE] Tự đóng sự cố [{}]: {} có quyền ra vào", saved.getId(), who);
-        return mapToDetailResponse(saved, cam);
+        log.info("[IDENTITY_UPDATE] Xoá sự cố tạm [{}]: {} có quyền ra vào", incidentId, who);
+        return deletedResponse;
     }
 
     private IncidentDetailResponse applyUnauthorizedIdentity(SecurityIncident incident, IncidentEventDto dto, String code,
@@ -898,23 +920,33 @@ public class SecurityIncidentService {
             if (existingOpen.isPresent()) {
                 SecurityIncident primary = existingOpen.get();
                 mergeIntoOpenIncident(primary, refTime, newImageUrl, dto.getEventId());
+                IncidentDetailResponse primaryResponse = mapToDetailResponse(primary, cam);
 
                 OffsetDateTime closedAt = OffsetDateTime.now();
-                incident.setStatus(IncidentStatus.RESOLVED_DISMISSED);
-                incident.setResolvedAt(closedAt);
-                incident.setResolutionNotes("Đã gộp vào sự cố #" + primary.getId());
-                SecurityIncident closedTemp = incidentRepository.saveAndFlush(incident);
-
+                UUID tempId = incident.getId();
+                String tempEventId = incident.getEventId();
                 if (incidentDispatchService != null) {
-                    incidentDispatchService.cancelPendingOffersForClosedIncident(closedTemp.getId(), closedAt);
+                    incidentDispatchService.cancelPendingOffersForClosedIncident(tempId, closedAt);
                 }
+                if (cameraAccessLogService != null) {
+                    try {
+                        cameraAccessLogService.deleteAccessLogByIncidentId(tempId);
+                    } catch (Exception ex) {
+                        rethrowIfTransactionRollbackOnly(ex);
+                        log.warn("[IDENTITY_UPDATE] Xoá access log tạm cho sự cố gộp [{}] lỗi: {}", tempId, ex.getMessage());
+                    }
+                }
+                runAfterCommitLogged(tempId, () -> triggerIncidentRecordingStop(tempId, tempEventId));
+                deleteTemporaryIncidentWithDependencies(tempId);
 
-                Map<String, Object> closePayload = baseIdentityPayload(closedTemp);
+                Map<String, Object> closePayload = baseIdentityPayload(incident);
+                closePayload.put("status", "DELETED");
+                closePayload.put("deleted", true);
                 closePayload.put("mergedIntoIncidentId", primary.getId());
                 sendIncidentUpdateAfterCommit(closePayload);
-                log.info("[IDENTITY_UPDATE] Gộp sự cố tạm [{}] ({}) vào sự cố đang mở [{}] ({})",
-                        closedTemp.getId(), targetEventType, primary.getId(), cleanCode);
-                return mapToDetailResponse(primary, cam);
+                log.info("[IDENTITY_UPDATE] Gộp & xoá sự cố tạm [{}] ({}) vào sự cố đang mở [{}] ({})",
+                        tempId, targetEventType, primary.getId(), cleanCode);
+                return primaryResponse;
             }
         }
 
@@ -1036,6 +1068,18 @@ public class SecurityIncidentService {
         }
         IncidentOnSiteService onSite = incidentOnSiteServiceProvider.getIfAvailable();
         return onSite != null ? onSite.relatedEvents(incident.getId()) : List.of();
+    }
+
+    private void deleteTemporaryIncidentWithDependencies(UUID incidentId) {
+        if (incidentId == null) {
+            return;
+        }
+        incidentRepository.deleteDispatchOffersByIncidentId(incidentId);
+        incidentRepository.deleteEscalationsByIncidentId(incidentId);
+        incidentRepository.deleteRelatedEventsByIncidentId(incidentId);
+        incidentRepository.unlinkRecordingsByIncidentId(incidentId);
+        incidentRepository.unlinkSuspicionsByIncidentId(incidentId);
+        incidentRepository.deleteIncidentById(incidentId);
     }
 
     private void mergeIntoOpenIncident(SecurityIncident primary, OffsetDateTime detectedAt, String imageUrl, String repeatEventId) {
@@ -1998,6 +2042,25 @@ public class SecurityIncidentService {
         triggerIncidentRecordingStop(incidentId != null ? incidentId.toString() : null);
     }
 
+    /** Dừng ghi hình khi đã biết sẵn eventId (dùng khi sự cố tạm bị xoá khỏi DB trước lúc afterCommit chạy). */
+    public void triggerIncidentRecordingStop(UUID incidentId, String eventId) {
+        String idStr = incidentId != null ? incidentId.toString() : null;
+        if (eventId == null || eventId.isBlank()) {
+            triggerIncidentRecordingStop(idStr);
+            return;
+        }
+        if (edgeMqttControlService != null && edgeMqttControlService.isConnected()) {
+            edgeMqttControlService.publishIncidentStopCommand(eventId, false);
+            if (idStr != null && !eventId.equals(idStr)) {
+                edgeMqttControlService.publishIncidentStopCommand(idStr, false);
+            }
+            if (aiServiceUrl == null || aiServiceUrl.isBlank()) {
+                return;
+            }
+        }
+        triggerIncidentRecordingStopRest(idStr);
+    }
+
     public void triggerIncidentRecordingStop(String incidentId) {
         String effectiveIncidentKey = incidentId;
         if (incidentId != null && !incidentId.isBlank()) {
@@ -2021,7 +2084,10 @@ public class SecurityIncidentService {
                 return;
             }
         }
-        if (aiServiceUrl == null || aiServiceUrl.isBlank()) return;
+        triggerIncidentRecordingStopRest(incidentId);
+    }
+
+    private void triggerIncidentRecordingStopRest(String incidentId) {
         if (aiServiceUrl == null || aiServiceUrl.isBlank()) return;
         String url = aiServiceUrl + "/api/v1/incident-recording/stop";
         CompletableFuture.runAsync(() -> {
