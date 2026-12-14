@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// AiProfileSection tải dữ liệu khi mount (useEffect) nên render tĩnh chỉ ra màn "đang tải"; frontend chưa có jsdom.
+// Phần truyền props xuống hộp thoại được kiểm ở aiProfileRender.test.js (AiProfileReasonDialogs). File này kiểm tĩnh
+// phần còn lại: Section có nối đủ props và payload của cả ba luồng không còn mật khẩu hay không.
+const DIR = path.dirname(fileURLToPath(import.meta.url));
+const source = readFileSync(path.join(DIR, "..", "AiProfileSection.jsx"), "utf8");
+
+/** Khối JSX `<AiProfileReasonDialogs ... />` (một thẻ tự đóng). */
+function dialogsElement() {
+	const start = source.indexOf("<AiProfileReasonDialogs");
+	assert.ok(start >= 0, "AiProfileSection không còn render AiProfileReasonDialogs");
+	return source.slice(start, source.indexOf("/>", start) + 2);
+}
+
+describe("AiProfileSection: nối hộp thoại xác nhận bằng lý do (ba luồng)", () => {
+	it("render AiProfileReasonDialogs và truyền đủ props: trạng thái hộp thoại, giới hạn lý do, ba handler", () => {
+		const element = dialogsElement();
+		for (const prop of [
+			"saveDialog={saveDialog}",
+			"rollbackTarget={rollbackTarget}",
+			"modelChanged={modelChanged}",
+			"activeVersionNo={active.versionNo}",
+			"dialog={dialog}",
+			"reasonLimits={reasonLimits}",
+			"onSubmitSave={handleSubmitSave}",
+			"onSubmitRollback={handleSubmitRollback}",
+			"onClose={closeDialogs}",
+		]) {
+			assert.ok(element.includes(prop), `thiếu ${prop}`);
+		}
+		assert.match(element, /onChangeReason=\{/);
+		assert.match(source, /const reasonLimits = useReasonLimits\(\);/);
+	});
+
+	it("không còn dùng AiProfileConfirmDialog trực tiếp (tránh vòng qua luật lý do)", () => {
+		assert.doesNotMatch(source, /<AiProfileConfirmDialog/);
+		assert.doesNotMatch(source, /import AiProfileConfirmDialog/);
+	});
+
+	it("không còn trạng thái, payload, props hay lỗi mật khẩu", () => {
+		assert.doesNotMatch(source, /password/i);
+		assert.doesNotMatch(source, /onChangePassword|requirePassword|passwordError/);
+	});
+
+	it("rollback và lưu version dựng body bằng helper không có mật khẩu", () => {
+		assert.match(source, /rollbackAiProfileVersion\(\s*rollbackTarget\.versionNo,\s*buildRollbackPayload\(\{ baseVersionNo: active\.versionNo, reason: dialog\.reason\.trim\(\) \}\)/);
+		assert.match(source, /buildCreatePayload\(\{[^}]*reason: dialog\.reason\.trim\(\)/s);
+	});
+});

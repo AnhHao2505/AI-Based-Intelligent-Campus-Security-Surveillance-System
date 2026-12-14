@@ -4,7 +4,6 @@
 
 export const AI_PROFILE_ERROR = {
   VERSION_CONFLICT: 'AI_PROFILE_VERSION_CONFLICT',
-  PASSWORD_INVALID: 'AI_PROFILE_PASSWORD_INVALID',
   NO_CHANGE: 'AI_PROFILE_NO_CHANGE',
   NO_ACTIVE: 'AI_PROFILE_NO_ACTIVE',
   VALIDATION_ERROR: 'VALIDATION_ERROR',
@@ -151,41 +150,46 @@ export function buildChangeRows(params, edited) {
  * G4 P2+P3: đổi model thì gửi thêm modelId và classPolicies [{class_name, action}] (tên field của
  * AiProfileCreateVersionRequest); không đổi model thì không gửi hai khoá này (backend chép của version ACTIVE).
  */
-export function buildCreatePayload({ baseVersionNo, params, edited, reason, password, modelId = null, classPolicies = null }) {
+export function buildCreatePayload({ baseVersionNo, params, edited, reason, modelId = null, classPolicies = null }) {
   const changed = {};
   (params || []).forEach((p) => {
     if (isParamModified(p, edited[p.key])) changed[p.key] = toNumber(edited[p.key]);
   });
-  const body = { baseVersionNo, params: changed, password, reason };
+  const body = { baseVersionNo, params: changed, reason };
   if (modelId) body.modelId = modelId;
   if (Array.isArray(classPolicies)) body.classPolicies = classPolicies;
   return body;
 }
 
 /**
+ * Body POST /versions/{n}/rollback: chỉ version gốc và lý do (không có mật khẩu).
+ * @returns {{baseVersionNo: number, reason: string}}
+ */
+export function buildRollbackPayload({ baseVersionNo, reason }) {
+  return { baseVersionNo, reason };
+}
+
+/**
  * Quy lỗi API AI Profile về một dạng để giao diện hiển thị đúng chỗ.
- * kind: 'conflict' (409) | 'password' | 'noChange' | 'validation' | 'noActive' | 'model' | 'generic'.
+ * kind: 'conflict' (409) | 'noChange' | 'validation' | 'noActive' | 'model' | 'generic'.
  * - validation: lỗi theo ô nằm ở err.data.data (apiClient gắn cả body vào err.data): khoá tham số → paramErrors,
- *   'reason' / 'password' → reasonError / passwordError, khoá khác → message chung.
+ *   'reason' → reasonError, khoá khác → message chung.
  * - model (AI_MODEL_NOT_USABLE / AI_MODEL_RETIRED, G4 P2+P3): modelError = data.modelId hoặc thông điệp backend.
  * - validation có khoá 'modelId' → modelError; 'classPolicies.<lớp>' → classPolicyErrors[lớp];
  *   'classPolicies[i]' → message chung.
- * - generic (gồm mã khoá do sai mật khẩu nhiều lần nếu backend thêm): hiện thông điệp backend nguyên văn.
+ * - generic: hiện thông điệp backend nguyên văn.
  */
 export function mapAiProfileError(err, paramKeys = []) {
   const code = err?.code || err?.data?.code || err?.data?.errorCode || null;
   const status = err?.status ?? null;
   const backendMessage = typeof err?.message === 'string' && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
   const base = {
-    code, status, message: backendMessage, paramErrors: {}, reasonError: null, passwordError: null,
+    code, status, message: backendMessage, paramErrors: {}, reasonError: null,
     modelError: null, classPolicyErrors: {},
   };
 
   if (code === AI_PROFILE_ERROR.VERSION_CONFLICT || (status === 409 && !code)) {
     return { ...base, kind: 'conflict', message: VERSION_CONFLICT_MESSAGE };
-  }
-  if (code === AI_PROFILE_ERROR.PASSWORD_INVALID) {
-    return { ...base, kind: 'password', passwordError: backendMessage };
   }
   if (code === AI_PROFILE_ERROR.NO_CHANGE) {
     return { ...base, kind: 'noChange', message: NO_CHANGE_MESSAGE };
@@ -204,13 +208,12 @@ export function mapAiProfileError(err, paramKeys = []) {
     const result = { ...base, kind: 'validation' };
     Object.entries(fields).forEach(([key, text]) => {
       if (key === 'reason') result.reasonError = String(text);
-      else if (key === 'password') result.passwordError = String(text);
       else if (known.has(key)) result.paramErrors[key] = String(text);
       else if (key === 'modelId') result.modelError = String(text);
       else if (key.startsWith('classPolicies.')) result.classPolicyErrors = { ...result.classPolicyErrors, [key.slice('classPolicies.'.length)]: String(text) };
       else otherMessages.push(String(text));
     });
-    const located = result.reasonError || result.passwordError || result.modelError
+    const located = result.reasonError || result.modelError
       || Object.keys(result.paramErrors).length > 0 || Object.keys(result.classPolicyErrors).length > 0;
     if (otherMessages.length > 0) result.message = otherMessages.join('. ');
     else if (located) result.message = '';

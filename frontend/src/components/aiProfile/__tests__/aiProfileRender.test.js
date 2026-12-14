@@ -14,6 +14,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 let server;
 let params;
 let confirm;
+let reasonDialogs;
 let runtimePanel;
 let history;
 
@@ -29,6 +30,7 @@ before(async () => {
 	});
 	params = await server.ssrLoadModule("/src/components/aiProfile/AiProfileParamsCard.jsx");
 	confirm = await server.ssrLoadModule("/src/components/aiProfile/AiProfileConfirmDialog.jsx");
+	reasonDialogs = await server.ssrLoadModule("/src/components/aiProfile/AiProfileReasonDialogs.jsx");
 	runtimePanel = await server.ssrLoadModule("/src/components/aiProfile/AiProfileRuntimePanel.jsx");
 	history = await server.ssrLoadModule("/src/components/aiProfile/AiProfileHistoryPanel.jsx");
 });
@@ -69,7 +71,7 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 			active: ACTIVE, edited: { face_match_threshold: "0.55", identity_grace_seconds: "1.5", detection_confidence: "0.4", imgsz: "640" },
 			canManage: true, dirty: true, onChange() {}, onSave() {}, onReset() {}, onReload() {},
 		});
-		assert.match(out, /Các tham số này được lưu theo version; mỗi lần lưu cần xác nhận mật khẩu\./);
+		assert.match(out, /Các tham số này được lưu theo version; mỗi lần lưu cần nhập lý do\./);
 		assert.match(out, /Nhận diện danh tính/);
 		assert.match(out, /Phát hiện người/);
 		assert.match(out, /Ngưỡng trùng khớp danh tính/);
@@ -126,30 +128,123 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 		assert.match(out, />Tải lại</);
 	});
 
-	it("dialog xác nhận: bảng Tham số | Hiện tại | Mới, ô lý do, ô mật khẩu", () => {
+	it("dialog xác nhận: bảng Tham số | Hiện tại | Mới, ô lý do, KHÔNG có ô mật khẩu", () => {
 		const out = html(confirm.default, {
 			isOpen: true, title: "Lưu thành version mới", intro: "Xác nhận...",
 			rows: [{ key: "face_match_threshold", label: "Ngưỡng trùng khớp danh tính", current: "0.55", next: "0.6" }],
-			reason: "", password: "", errors: {}, onChangeReason() {}, onChangePassword() {}, onSubmit() {}, onClose() {},
+			reason: "", errors: {}, onChangeReason() {}, onSubmit() {}, onClose() {},
 		});
 		assert.match(out, /<th>Tham số<\/th><th>Hiện tại<\/th><th>Mới<\/th>/);
 		assert.match(out, /<td>Ngưỡng trùng khớp danh tính<\/td><td>0\.55<\/td><td class="aip-change-table__new">0\.6<\/td>/);
 		assert.match(out, /<textarea/);
-		assert.match(out, /type="password"/);
-		assert.match(out, /Mật khẩu của bạn/);
+		assert.doesNotMatch(out, /type="password"/);
+		assert.doesNotMatch(out, /Mật khẩu/);
 	});
 
-	it("dialog: lỗi lý do (câu của backend, không giới hạn viết cứng) và lỗi mật khẩu hiện đúng ô", () => {
+	it("dialog: nút xác nhận khoá khi submitDisabled, mở khi không", () => {
+		const props = {
+			isOpen: true, title: "Lưu thành version mới", rows: [], reason: "ngắn", submitLabel: "Lưu & kích hoạt",
+			errors: { reason: "Lý do thay đổi phải có từ 10 đến 500 ký tự (hiện có 4)." },
+			onChangeReason() {}, onSubmit() {}, onClose() {},
+		};
+		const locked = html(confirm.default, { ...props, submitDisabled: true });
+		assert.match(locked, /data-testid="aip-reason-error">Lý do thay đổi phải có từ 10 đến 500 ký tự/);
+		assert.match(buttonFor(locked, "Lưu &amp; kích hoạt"), /disabled/);
+
+		const open = html(confirm.default, { ...props, reason: "Đổi cấu hình cho camera cổng", errors: {}, submitDisabled: false });
+		assert.doesNotMatch(buttonFor(open, "Lưu &amp; kích hoạt"), /disabled/);
+	});
+
+	it("dialog: lỗi lý do (câu của backend, không giới hạn viết cứng) và lỗi chung hiện đúng ô", () => {
 		const out = html(confirm.default, {
-			isOpen: true, title: "t", rows: [], reason: "ngắn", password: "x",
-			errors: { reason: "Lý do thay đổi phải từ 10 đến 500 ký tự", password: "Mật khẩu xác nhận không đúng", general: "Bạn đã nhập sai quá nhiều lần" },
-			onChangeReason() {}, onChangePassword() {}, onSubmit() {}, onClose() {},
+			isOpen: true, title: "t", rows: [], reason: "ngắn",
+			errors: { reason: "Lý do thay đổi phải từ 10 đến 500 ký tự", general: "Có lỗi khác từ backend" },
+			onChangeReason() {}, onSubmit() {}, onClose() {},
 		});
 		assert.match(out, /data-testid="aip-reason-error">Lý do thay đổi phải từ 10 đến 500 ký tự</);
-		assert.match(out, /Mật khẩu xác nhận không đúng/);
-		assert.match(out, /Bạn đã nhập sai quá nhiều lần/);
+		assert.match(out, /Có lỗi khác từ backend/);
 		// Component không tự đặt giới hạn: không có minLength / maxLength trên ô lý do
 		assert.doesNotMatch(out.match(/<textarea[^>]*>/)[0], /minlength|maxlength/i);
+	});
+});
+
+/** Tag <button> có nội dung chữ đúng bằng label (bỏ thẻ con); ném lỗi nếu không thấy. */
+function buttonFor(out, label) {
+	const found = out.split("<button").slice(1).map((seg) => "<button" + seg.split("</button>")[0])
+		.find((tag) => tag.replace(/<[^>]+>/g, "").trim() === label);
+	assert.ok(found, `Không thấy nút "${label}"`);
+	return found;
+}
+
+describe("AiProfileReasonDialogs: cả ba luồng xác nhận bằng lý do, không mật khẩu", () => {
+	const LIMITS = { min: 10, max: 500, loaded: true };
+	const base = {
+		saveDialog: null, rollbackTarget: null, modelChanged: false, activeVersionNo: 7,
+		dialog: { reason: "", errors: {}, submitting: false }, reasonLimits: LIMITS,
+		onChangeReason() {}, onSubmitSave() {}, onSubmitRollback() {}, onClose() {},
+	};
+	const FLOWS = [
+		{ name: "lưu version (chỉ tham số)", label: "Lưu &amp; kích hoạt", subject: "Lý do thay đổi", props: { saveDialog: { rows: [] } } },
+		{ name: "lưu version kèm đổi model", label: "Lưu &amp; kích hoạt", subject: "Lý do thay đổi", props: { saveDialog: { rows: [] }, modelChanged: true } },
+		{ name: "rollback", label: "Rollback", subject: "Lý do khôi phục", props: { rollbackTarget: { versionNo: 6 } } },
+	];
+	const render = (flow, dialog, extra = {}) => html(reasonDialogs.default, { ...base, ...flow.props, dialog: { ...base.dialog, ...dialog }, ...extra });
+
+	for (const flow of FLOWS) {
+		it(`${flow.name}: không có ô mật khẩu, có ô lý do`, () => {
+			const out = render(flow, { reason: "Đổi cấu hình cho camera cổng" });
+			assert.doesNotMatch(out, /type="password"/);
+			assert.doesNotMatch(out, /Mật khẩu/);
+			assert.match(out, /<textarea/);
+		});
+
+		it(`${flow.name}: nút khoá khi lý do trống / quá ngắn / quá dài / có ký tự cấm, báo đúng lỗi; mở khi hợp lệ`, () => {
+			const empty = render(flow, { reason: "" });
+			assert.match(buttonFor(empty, flow.label), /disabled/);
+			assert.doesNotMatch(empty, /data-testid="aip-reason-error"/);
+
+			const spaces = render(flow, { reason: "            " });
+			assert.match(buttonFor(spaces, flow.label), /disabled/);
+
+			const short = render(flow, { reason: "ngắn" });
+			assert.match(buttonFor(short, flow.label), /disabled/);
+			assert.match(short, new RegExp(`aip-reason-error">${flow.subject} phải có từ 10 đến 500 ký tự \\(hiện có 4\\)\\.<`));
+
+			const long = render(flow, { reason: "a".repeat(501) });
+			assert.match(buttonFor(long, flow.label), /disabled/);
+			assert.match(long, /từ 10 đến 500 ký tự \(hiện có 501\)/);
+
+			for (const bad of ["Đổi cấu hình <b>đậm</b> nhé", "Dòng một\ndòng hai đủ dài", "Đường dẫn C:\\x\\y đủ dài", "..........."]) {
+				const out = render(flow, { reason: bad });
+				assert.match(buttonFor(out, flow.label), /disabled/, JSON.stringify(bad));
+				assert.match(out, /aip-reason-error">Lý do chỉ được dùng chữ cái, chữ số, dấu cách/, JSON.stringify(bad));
+			}
+
+			const good = render(flow, { reason: "Đổi cấu hình cho camera cổng chính" });
+			assert.doesNotMatch(buttonFor(good, flow.label), /disabled/);
+			assert.doesNotMatch(good, /data-testid="aip-reason-error"/);
+		});
+
+		it(`${flow.name}: lỗi lý do từ backend được ưu tiên và hiện dưới ô lý do`, () => {
+			const out = render(flow, { reason: "Đổi cấu hình cho camera cổng chính", errors: { reason: "Câu lỗi từ backend" } });
+			assert.match(out, /aip-reason-error">Câu lỗi từ backend</);
+		});
+	}
+
+	it("chưa đọc được giới hạn độ dài: chỉ khoá theo ký tự, không báo lỗi độ dài (backend quyết định)", () => {
+		const unloaded = { min: 10, max: 500, loaded: false };
+		const out = render(FLOWS[0], { reason: "ngắn" }, { reasonLimits: unloaded });
+		assert.doesNotMatch(buttonFor(out, FLOWS[0].label), /disabled/);
+		assert.doesNotMatch(out, /data-testid="aip-reason-error"/);
+	});
+
+	it("chỉ hiện hộp thoại đang mở: lưu mở thì không có nút Rollback và ngược lại", () => {
+		const save = render(FLOWS[0], { reason: "" });
+		assert.match(save, /Lưu thành version mới/);
+		assert.doesNotMatch(save, /Rollback về/);
+		const rollback = render(FLOWS[2], { reason: "" });
+		assert.match(rollback, /Rollback về v6/);
+		assert.match(rollback, /version hiện tại v7 không bị xoá/);
 	});
 });
 

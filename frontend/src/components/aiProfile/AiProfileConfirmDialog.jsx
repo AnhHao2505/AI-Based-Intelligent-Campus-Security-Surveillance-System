@@ -1,11 +1,12 @@
 import React, { useId } from "react";
 import { AlertCircle, ShieldCheck } from "lucide-react";
-import { Button, Input, Modal } from "../ui";
+import { Button, Modal } from "../ui";
 
 /**
  * Dialog xác nhận dùng chung cho "Lưu thành version mới" và "Rollback":
- * (tuỳ chọn) bảng thay đổi Tham số | Hiện tại | Mới, ô Lý do, ô Mật khẩu.
- * Giới hạn độ dài lý do KHÔNG viết cứng ở đây: backend kiểm và trả câu lỗi, hiển thị dưới ô Lý do (errors.reason).
+ * (tuỳ chọn) bảng thay đổi Tham số | Hiện tại | Mới, ô Lý do. Không có ô mật khẩu: xác nhận bằng lý do.
+ * Giới hạn độ dài lý do KHÔNG viết cứng ở đây: câu lỗi (errors.reason) do người gọi truyền vào (luật ở utils/reasonRules.js
+ * hoặc câu lỗi của backend), hiển thị dưới ô Lý do. submitDisabled khoá nút xác nhận khi lý do chưa hợp lệ.
  */
 export default function AiProfileConfirmDialog({
 	isOpen,
@@ -13,12 +14,11 @@ export default function AiProfileConfirmDialog({
 	intro,
 	rows = null,
 	reason,
-	password,
+	submitDisabled = false,
 	errors = {},
 	submitting = false,
 	submitLabel = "Xác nhận",
 	onChangeReason,
-	onChangePassword,
 	onSubmit,
 	onClose,
 }) {
@@ -37,7 +37,7 @@ export default function AiProfileConfirmDialog({
 					<Button variant="secondary" onClick={onClose} disabled={submitting}>
 						Hủy
 					</Button>
-					<Button variant="primary" onClick={onSubmit} loading={submitting}>
+					<Button variant="primary" onClick={onSubmit} loading={submitting} disabled={submitDisabled}>
 						{submitLabel}
 					</Button>
 				</>
@@ -48,6 +48,7 @@ export default function AiProfileConfirmDialog({
 				data-testid="aip-confirm-dialog"
 				onSubmit={(e) => {
 					e.preventDefault();
+					if (submitDisabled) return;
 					onSubmit?.();
 				}}
 			>
@@ -94,17 +95,6 @@ export default function AiProfileConfirmDialog({
 						</p>
 					)}
 				</div>
-
-				<Input
-					type="password"
-					label="Mật khẩu của bạn"
-					required
-					autoComplete="current-password"
-					value={password}
-					onChange={(e) => onChangePassword(e.target.value)}
-					error={errors.password}
-					disabled={submitting}
-				/>
 
 				{errors.general && (
 					<div className="syscfg-alert syscfg-alert--error" role="alert" data-testid="aip-dialog-error">

@@ -7,6 +7,7 @@ import {
 	aiProfileVersionPath,
 	buildChangeRows,
 	buildCreatePayload,
+	buildRollbackPayload,
 	canManageAiProfile,
 	canRollback,
 	describeActiveProfile,
@@ -75,9 +76,22 @@ describe("AI Profile: form theo param specs", () => {
 	it("body POST /versions: chỉ tham số đổi, số (không phải chuỗi), kèm baseVersionNo", () => {
 		const edited = { ...initialEditValues(PARAMS), face_match_threshold: "0,6", unknown_marker_seconds: "4" };
 		assert.deepEqual(
-			buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited, reason: "Giảm báo nhầm", password: "pw" }),
-			{ baseVersionNo: 7, params: { face_match_threshold: 0.6, unknown_marker_seconds: 4 }, password: "pw", reason: "Giảm báo nhầm" },
+			buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited, reason: "Giảm báo nhầm" }),
+			{ baseVersionNo: 7, params: { face_match_threshold: 0.6, unknown_marker_seconds: 4 }, reason: "Giảm báo nhầm" },
 		);
+	});
+
+	it("body POST /versions và /rollback không bao giờ có trường password (kể cả khi người gọi truyền vào)", () => {
+		const legacy = buildCreatePayload({ baseVersionNo: 7, params: PARAMS, edited: initialEditValues(PARAMS), reason: "Giảm báo nhầm", password: "pw" });
+		assert.equal("password" in legacy, false);
+		assert.deepEqual(buildRollbackPayload({ baseVersionNo: 7, reason: "Khôi phục", password: "pw" }), { baseVersionNo: 7, reason: "Khôi phục" });
+		const body = buildCreatePayload({
+			baseVersionNo: 7, params: PARAMS, edited: initialEditValues(PARAMS), reason: "Đổi model nhẹ hơn",
+			modelId: "m-2", classPolicies: [{ class_name: "person", action: "EVALUATE_ACCESS" }],
+		});
+		assert.equal("password" in body, false);
+		assert.equal(body.modelId, "m-2");
+		assert.equal(body.reason, "Đổi model nhẹ hơn");
 	});
 
 	it("kiểm khoảng điểm tin cậy động vật và lưu thay đổi dưới dạng số", () => {
@@ -127,19 +141,17 @@ describe("AI Profile: map mã lỗi backend ra thông điệp", () => {
 		assert.equal(m.message, "Có người vừa lưu version mới. Tải lại để xem");
 	});
 
-	it("VALIDATION_ERROR → đỏ dưới từng ô theo param_key, reason / password về đúng ô", () => {
+	it("VALIDATION_ERROR → đỏ dưới từng ô theo param_key, reason về đúng ô", () => {
 		const m = mapAiProfileError(
 			apiError(400, "VALIDATION_ERROR", "Tham số AI Profile không hợp lệ", {
 				face_match_threshold: "Giá trị phải từ 0.5 đến 0.65",
 				reason: "Lý do thay đổi phải từ 10 đến 500 ký tự",
-				password: "Vui lòng nhập mật khẩu để xác nhận",
 			}),
 			keys,
 		);
 		assert.equal(m.kind, "validation");
 		assert.deepEqual(m.paramErrors, { face_match_threshold: "Giá trị phải từ 0.5 đến 0.65" });
 		assert.equal(m.reasonError, "Lý do thay đổi phải từ 10 đến 500 ký tự");
-		assert.equal(m.passwordError, "Vui lòng nhập mật khẩu để xác nhận");
 		assert.equal(m.message, "");
 	});
 
@@ -149,10 +161,18 @@ describe("AI Profile: map mã lỗi backend ra thông điệp", () => {
 		assert.deepEqual(m.paramErrors, {});
 	});
 
-	it("AI_PROFILE_PASSWORD_INVALID → báo ở ô mật khẩu (400, không 401/403)", () => {
-		const m = mapAiProfileError(apiError(400, AI_PROFILE_ERROR.PASSWORD_INVALID, "Mật khẩu xác nhận không đúng"), keys);
-		assert.equal(m.kind, "password");
-		assert.equal(m.passwordError, "Mật khẩu xác nhận không đúng");
+	it("không còn lỗi mật khẩu: mã cũ AI_PROFILE_PASSWORD_INVALID rơi vào lỗi chung, không có kind 'password' / passwordError", () => {
+		assert.equal("PASSWORD_INVALID" in AI_PROFILE_ERROR, false);
+		const m = mapAiProfileError(apiError(400, "AI_PROFILE_PASSWORD_INVALID", "Mật khẩu xác nhận không đúng"), keys);
+		assert.equal(m.kind, "generic");
+		assert.equal("passwordError" in m, false);
+	});
+
+	it("VALIDATION_ERROR data.reason (ký tự cấm) → lỗi dưới ô lý do, không thông điệp chung", () => {
+		const text = "Lý do chỉ được dùng chữ cái, chữ số ...";
+		const m = mapAiProfileError(apiError(400, "VALIDATION_ERROR", "x", { reason: text }), keys);
+		assert.equal(m.reasonError, text);
+		assert.equal(m.message, "");
 	});
 
 	it("AI_PROFILE_NO_CHANGE → 'Không có thay đổi'", () => {
