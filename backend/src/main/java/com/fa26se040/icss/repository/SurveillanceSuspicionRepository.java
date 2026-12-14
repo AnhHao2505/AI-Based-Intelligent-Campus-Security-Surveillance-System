@@ -41,6 +41,10 @@ public interface SurveillanceSuspicionRepository extends JpaRepository<Surveilla
     Optional<SurveillanceSuspicion> findByIdForUpdate(@Param("id") UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM SurveillanceSuspicion s WHERE s.status = :status")
+    List<SurveillanceSuspicion> findByStatusForUpdate(@Param("status") SuspicionStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM SurveillanceSuspicion s WHERE s.status = :status AND s.expiresAt <= :now")
     List<SurveillanceSuspicion> findExpiredForUpdate(@Param("status") SuspicionStatus status,
                                                      @Param("now") OffsetDateTime now);

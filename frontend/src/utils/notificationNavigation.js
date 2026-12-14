@@ -56,11 +56,13 @@ export function navigateForNotification(notif, userRole, navigate) {
     return {};
   }
 
-  // A-05 & LT-05: thông báo khu vực / lịch sự kiện
+  // A-05 & LT-05: thông báo khu vực / lịch sự kiện (Quản lý sự kiện chỉ dành cho FACILITY_MANAGER)
   if (refType === 'AREA') {
-    if (role === 'FACILITY_MANAGER' || role === 'ADMIN') {
+    if (role === 'FACILITY_MANAGER') {
       const eventsPath = `/admin/events${refId ? `?areaId=${encodeURIComponent(refId)}` : ''}`;
       navigate(EVENT_SCHEDULE_NOTIFICATION_TYPES.has(notif.type) ? eventsPath : '/admin/areas');
+    } else if (role === 'ADMIN') {
+      navigate('/admin/areas');
     }
     return {};
   }

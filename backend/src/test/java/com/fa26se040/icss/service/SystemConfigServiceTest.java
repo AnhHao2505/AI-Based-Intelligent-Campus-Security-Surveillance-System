@@ -533,4 +533,37 @@ class SystemConfigServiceTest {
             assertEquals(isAiRuntime && !isAfterHour && !backendOnly, SystemConfigService.AI_RUNTIME_KEYS.contains(key), key);
         }
     }
+
+    @Test
+    @DisplayName("V188: cập nhật SUSPICION_TTL_MINUTES kích hoạt đồng bộ động hạn chờ cho nghi ngờ PENDING")
+    void updateSuspicionTtl_SyncsPendingDeadlines() {
+        String key = ConfigKey.SUSPICION_TTL_MINUTES.getKey();
+        SystemConfiguration ttlConfig = SystemConfiguration.builder()
+                .configKey(key)
+                .configValue("10")
+                .dataType("INTEGER")
+                .minValue(BigDecimal.ONE)
+                .maxValue(new BigDecimal("1440"))
+                .configGroup("AI_CONFIG")
+                .displayOrder(27)
+                .description("Thời gian chờ xác minh")
+                .editable(true)
+                .build();
+
+        SuspicionService mockSuspicion = mock(SuspicionService.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<SuspicionService> provider =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(mockSuspicion);
+        ReflectionTestUtils.setField(systemConfigService, "suspicionServiceProvider", provider);
+        when(systemConfigurationRepository.findById(key)).thenReturn(Optional.of(ttlConfig));
+        when(userRepository.findByEmail(adminUser.getEmail())).thenReturn(Optional.of(adminUser));
+        when(systemConfigurationRepository.save(any(SystemConfiguration.class))).thenAnswer(i -> i.getArgument(0));
+
+        SystemConfigResponse response = systemConfigService.update(
+                key, "3", "Giảm thời gian chờ trước khi tự nâng sự cố", adminUser.getEmail());
+
+        assertEquals("3", response.configValue());
+        verify(mockSuspicion).syncPendingDeadlines(3);
+    }
 }

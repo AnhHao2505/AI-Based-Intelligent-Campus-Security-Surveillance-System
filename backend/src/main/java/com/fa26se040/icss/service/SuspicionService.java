@@ -122,7 +122,7 @@ public class SuspicionService {
                 .snapshotPath(cleanPath(event.getImageUrl()))
                 .cropPath(cleanPath(event.getCropImageUrl()))
                 .detectedAt(detectedAt)
-                .expiresAt(detectedAt.plusMinutes(systemConfigService.getInt(ConfigKey.SUSPICION_TTL_MINUTES)))
+                .expiresAt(detectedAt.plusMinutes(systemConfigService.getIntWithinBounds(ConfigKey.SUSPICION_TTL_MINUTES)))
                 .build());
         SuspicionResponse response = toResponse(saved);
         pushAfterCommit(response);
@@ -220,6 +220,37 @@ public class SuspicionService {
             processed++;
         }
         return processed;
+    }
+
+    /**
+     * Khi cấu hình SUSPICION_TTL_MINUTES thay đổi động, đồng bộ lại hạn chờ (expires_at) của các nghi ngờ PENDING
+     * đang chờ xử lý để WebSocket đếm ngược và scheduler tự nâng sự cố áp dụng ngay cấu hình mới.
+     */
+    @Transactional
+    public void syncPendingDeadlines(int ttlMinutes) {
+        if (ttlMinutes <= 0) {
+            return;
+        }
+        List<SurveillanceSuspicion> pendingList = suspicionRepository.findByStatusForUpdate(SuspicionStatus.PENDING);
+        if (pendingList == null || pendingList.isEmpty()) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        boolean hasOverdue = false;
+        for (SurveillanceSuspicion suspicion : pendingList) {
+            OffsetDateTime base = suspicion.getDetectedAt() != null ? suspicion.getDetectedAt() : now;
+            OffsetDateTime newDeadline = base.plusMinutes(ttlMinutes);
+            suspicion.setExpiresAt(newDeadline);
+            suspicionRepository.saveAndFlush(suspicion);
+            if (!newDeadline.isAfter(now)) {
+                hasOverdue = true;
+            } else {
+                pushAfterCommit(toResponse(suspicion));
+            }
+        }
+        if (hasOverdue) {
+            autoEscalatePending();
+        }
     }
 
     private IncidentDetailResponse ingestIncidentFromSuspicion(SurveillanceSuspicion suspicion, String detailsPrefix) {

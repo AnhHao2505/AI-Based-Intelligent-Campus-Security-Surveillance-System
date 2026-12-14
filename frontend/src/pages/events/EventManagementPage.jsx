@@ -16,21 +16,12 @@ import {
 	PageHeader,
 	Pagination,
 	Select,
-	StatusTabs,
 } from "../../components/ui";
-import ReasonCatalogPage from "../system/ReasonCatalogPage";
 import EventScheduleFormModal from "../../components/event/EventScheduleFormModal";
 import EventStopModal from "../../components/event/EventStopModal";
 import "../../styles/EventManagementPage.css";
 
 const PAGE_SIZE = 10;
-
-const TAB_SCHEDULES = "schedules";
-const TAB_REASONS = "reasons";
-const TAB_ITEMS = [
-	{ key: TAB_SCHEDULES, label: "Lịch sự kiện" },
-	{ key: TAB_REASONS, label: "Danh mục lý do" },
-];
 
 const STATUS_FILTER_OPTIONS = [
 	{ value: "", label: "Tất cả trạng thái" },
@@ -38,24 +29,13 @@ const STATUS_FILTER_OPTIONS = [
 ];
 
 /**
- * Quản lý sự kiện (Q1): một màn, một bảng, mọi trạng thái; lọc trạng thái / tìm kiếm / khu vực / khoảng ngày.
- * FACILITY_MANAGER: tạo, sửa + huỷ (SCHEDULED), dừng (STARTED). ADMIN: chỉ xem (F8).
+ * Quản lý sự kiện (Q1): chỉ FACILITY_MANAGER sử dụng — tạo, sửa, huỷ (SCHEDULED), dừng (STARTED).
  * Lịch sử thay đổi xem ở Nhật ký kiểm toán (Q9).
- * ADMIN còn có tab "Danh mục lý do" (lý do chuẩn hoá cho thao tác lịch sự kiện), mở bằng ?tab=reasons.
  */
 export default function EventManagementPage() {
 	const { user } = useAuth();
 	const canManage = user?.role === ROLES.FACILITY_MANAGER;
-	const canManageReasons = user?.role === ROLES.ADMIN;
-	const [searchParams, setSearchParams] = useSearchParams();
-	const activeTab = canManageReasons && searchParams.get("tab") === TAB_REASONS ? TAB_REASONS : TAB_SCHEDULES;
-
-	const handleTabChange = (nextKey) => {
-		const next = new URLSearchParams(searchParams);
-		if (nextKey === TAB_SCHEDULES) next.delete("tab");
-		else next.set("tab", nextKey);
-		setSearchParams(next, { replace: true });
-	};
+	const [searchParams] = useSearchParams();
 
 	const [searchInput, setSearchInput] = useState("");
 	const [keyword, setKeyword] = useState("");
@@ -307,11 +287,7 @@ export default function EventManagementPage() {
 		<div className="evm-container">
 			<PageHeader
 				title="Quản lý sự kiện"
-				description={
-					canManage
-						? "Đặt lịch mở khu Bảo mật cho sự kiện, theo dõi và dừng sự kiện đang diễn ra. Lịch sử thay đổi xem ở Nhật ký kiểm toán."
-						: "Xem lịch sự kiện của các khu Bảo mật và quản lý danh mục lý do. Lịch sử thay đổi xem ở Nhật ký kiểm toán."
-				}
+				description="Đặt lịch mở khu Bảo mật cho sự kiện, theo dõi và dừng sự kiện đang diễn ra. Lịch sử thay đổi xem ở Nhật ký kiểm toán."
 				actions={
 					canManage ? (
 						<Button variant="primary" icon={CalendarPlus} onClick={() => setFormState({ mode: "create", schedule: null })}>
@@ -321,22 +297,6 @@ export default function EventManagementPage() {
 				}
 			/>
 
-			{canManageReasons && (
-				<div className="evm-tabs-bar">
-					<StatusTabs
-						items={TAB_ITEMS}
-						value={activeTab}
-						onChange={handleTabChange}
-						ariaLabel="Lịch sự kiện và danh mục lý do"
-					/>
-				</div>
-			)}
-
-			{activeTab === TAB_REASONS ? (
-				<div role="tabpanel">
-					<ReasonCatalogPage embedded />
-				</div>
-			) : (
 				<>
 				<div className="evm-card">
 					<div className="evm-toolbar">
@@ -441,7 +401,6 @@ export default function EventManagementPage() {
 					)}
 				</Modal>
 				</>
-			)}
 		</div>
 	);
 }

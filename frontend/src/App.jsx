@@ -28,6 +28,7 @@ import EventManagementPage from "./pages/events/EventManagementPage";
 import NotificationsPage from "./pages/notifications/NotificationsPage";
 import ManageAccountPage from "./pages/accounts/ManageAccountPage";
 import SystemConfigPage from "./pages/system/SystemConfigPage";
+import ReasonCatalogPage from "./pages/system/ReasonCatalogPage";
 import GuardTeamManagementPage from "./pages/guardTeams/GuardTeamManagementPage";
 import IncidentPolicyPage from "./pages/system/IncidentPolicyPage";
 import UserAccessLevelPage from "./pages/accessControl/UserAccessLevelPage";
@@ -65,6 +66,7 @@ const ROUTE_TITLES = {
 	"/admin/access-levels": "Cấp truy cập người dùng",
 	"/admin/audit-logs": "Nhật ký Kiểm toán",
 	"/admin/system-configurations": "Cấu hình Hệ thống",
+	"/admin/reason-catalogs": "Danh mục lý do",
 	"/login": "Đăng nhập",
 	"/admin/incident-policies": "Chính sách sự cố",
 	"/admin/reports": "Báo cáo an ninh",
@@ -403,11 +405,11 @@ function App() {
 								}
 							/>
 
-							{/* Quản lý sự kiện: FM tạo / sửa / huỷ / dừng; ADMIN chỉ xem (API đọc cho phép ADMIN) */}
+							{/* Quản lý sự kiện: chỉ FACILITY_MANAGER */}
 							<Route
 								path="/admin/events"
 								element={
-									<ProtectedRoute allowedRoles={[ROLES.FACILITY_MANAGER, ROLES.ADMIN]}>
+									<ProtectedRoute allowedRoles={[ROLES.FACILITY_MANAGER]}>
 										<EventManagementPage />
 									</ProtectedRoute>
 								}
@@ -511,12 +513,12 @@ function App() {
 									</ProtectedRoute>
 								}
 							/>
-							{/* Danh mục lý do đã gộp thành tab của Quản lý sự kiện; giữ đường dẫn cũ cho liên kết / dấu trang */}
+							{/* Danh mục lý do cho thao tác lịch sự kiện (chỉ ADMIN) */}
 							<Route
 								path="/admin/reason-catalogs"
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.ADMIN]}>
-										<Navigate to="/admin/events?tab=reasons" replace />
+										<ReasonCatalogPage />
 									</ProtectedRoute>
 								}
 							/>

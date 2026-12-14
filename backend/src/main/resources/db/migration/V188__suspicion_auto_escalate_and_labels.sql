@@ -4,7 +4,7 @@
 
 UPDATE system_configurations
 SET description = 'Thời gian chờ xác minh trước khi tự nâng nghi ngờ người ẩn nấp sau người khác thành sự cố (phút)',
-    tooltip = 'Nếu bảo vệ không nâng cấp hoặc bác bỏ trong khoảng thời gian này, hệ thống sẽ tự động nâng nghi ngờ thành sự cố an ninh thật để không bỏ lọt.'
+    tooltip = 'Nếu bảo vệ không nâng cấp hoặc bác bỏ trong khoảng thời gian này, hệ thống sẽ tự động nâng nghi ngờ thành sự cố an ninh thật để không bỏ lọt. Áp dụng động ngay cho cả nghi ngờ mới và đang chờ.'
 WHERE config_key = 'SUSPICION_TTL_MINUTES';
 
 UPDATE audit_event_types

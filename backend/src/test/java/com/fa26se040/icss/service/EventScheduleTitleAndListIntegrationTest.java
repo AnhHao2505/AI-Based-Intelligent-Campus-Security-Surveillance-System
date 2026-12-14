@@ -229,12 +229,12 @@ class EventScheduleTitleAndListIntegrationTest extends Step5bTestSupport {
     }
 
     @Test
-    @DisplayName("B4: GET /api/event-schedules — NORMAL_USER, GUARD -> 403; FACILITY_MANAGER, ADMIN -> 200")
+    @DisplayName("B4: GET /api/event-schedules — NORMAL_USER, GUARD, ADMIN -> 403; FACILITY_MANAGER -> 200")
     void listAllPermissions() throws Exception {
         assertEquals(403, status(send(get("/api/event-schedules"), userL1, null).andReturn()));
         assertEquals(403, status(send(get("/api/event-schedules"), guard, null).andReturn()));
+        assertEquals(403, status(send(get("/api/event-schedules"), admin, null).andReturn()));
         assertEquals(200, status(send(get("/api/event-schedules"), fm, null).andReturn()));
-        assertEquals(200, status(send(get("/api/event-schedules"), admin, null).andReturn()));
     }
 
     // ================================================================== Dừng sự kiện (nút Dừng, Q7 / F6)

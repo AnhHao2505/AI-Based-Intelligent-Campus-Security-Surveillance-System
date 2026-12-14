@@ -231,7 +231,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 				},
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
-				{ to: "/admin/events", label: "Quản lý sự kiện", Icon: CalendarDays },
+				{ to: "/admin/reason-catalogs", label: "Danh mục lý do", Icon: ClipboardCheck },
 				{
 					to: "/admin/system-configurations",
 					label: "Cấu hình hệ thống",

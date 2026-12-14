@@ -53,8 +53,7 @@ const ACTIVE_FILTER_OPTIONS = [
 ];
 
 /**
- * Danh mục lý do chuẩn hoá cho thao tác lịch sự kiện (chỉ ADMIN).
- * Hiển thị như một tab của màn Quản lý sự kiện (embedded); không còn là màn riêng ở menu.
+ * Danh mục lý do chuẩn hoá cho thao tác lịch sự kiện (chỉ ADMIN, truy cập qua /admin/reason-catalogs).
  */
 export default function ReasonCatalogPage({ embedded = false }) {
 	const [reasons, setReasons] = useState([]);
