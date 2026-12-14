@@ -68,7 +68,7 @@ export default function SuspicionHistoryPage() {
 	return (
 		<div className="susp-page">
 			<PageHeader
-				title="Lịch sử nghi ngờ người ẩn nấp sau người khác"
+				title="Lịch sử nghi ngờ"
 				description="Cảnh báo theo luật khi có người đứng khuất sau người có quyền hoặc xuất hiện đột ngột giữa vùng giám sát. Nếu không xác nhận trong thời gian chờ, hệ thống tự nâng thành sự cố an ninh."
 				actions={
 					<Button variant="secondary" icon={RefreshCw} onClick={load}>

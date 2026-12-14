@@ -184,7 +184,7 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 		if (isGuard) {
 			items.push(
 				{ to: "/guard", label: "Trung tâm Giám sát", Icon: ShieldAlert },
-				{ to: "/suspicions", label: "Nghi ngờ người ẩn nấp sau người khác", Icon: UserSearch },
+				{ to: "/suspicions", label: "Lịch sử nghi ngờ", Icon: UserSearch },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 			);

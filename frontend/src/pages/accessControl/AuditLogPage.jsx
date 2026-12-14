@@ -234,10 +234,10 @@ const CAMERA_DETECTION_FIELDS = [
 	{ key: "dayEnabled", label: "Ban ngày" },
 	{ key: "nightEnabled", label: "Ban đêm" },
 	{ key: "unknownAlertEnabled", label: "Người lạ" },
-	{ key: "unauthorizedAlertEnabled", label: "Không có quyền" },
+	{ key: "unauthorizedAlertEnabled", label: "Người không có quyền" },
 	{ key: "intrusionAlertEnabled", label: "Đột nhập ngoài giờ" },
 	{ key: "suspiciousMotionEnabled", label: "Chuyển động lạ" },
-	{ key: "tailgatingAlertEnabled", label: "Nghi ngờ người ẩn nấp sau người khác" },
+	{ key: "tailgatingAlertEnabled", label: "Nghi ngờ ẩn nấp sau người khác" },
 	{ key: "animalAlertEnabled", label: "Động vật" },
 	{ key: "disguisedAlertEnabled", label: "Người hóa trang động vật" },
 	{

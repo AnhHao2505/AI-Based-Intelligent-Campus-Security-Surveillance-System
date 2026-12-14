@@ -54,6 +54,7 @@ const ROUTE_TITLES = {
 	"/admin/guard-teams": "Quản lý Đội bảo vệ",
 	"/admin/guard-schedules": "Quản lý Đội bảo vệ",
 	"/guard": "Trung tâm Giám sát",
+	"/suspicions": "Lịch sử nghi ngờ",
 	"/access-requests": "Yêu cầu truy cập",
 	"/access-history": "Lịch sử vào khu vực của tôi",
 	"/admin/access-history": "Lịch sử vào khu vực và sự cố",
