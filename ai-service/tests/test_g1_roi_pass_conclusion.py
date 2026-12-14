@@ -443,7 +443,9 @@ def test_visible_c4_upgrades_to_disguised_once_in_the_same_pass():
     assert analysis.roi_passes[pass_id].conclusion == "C4"
     assert person.alert_disguised_sent
     assert step(analysis, 5.0, [(1, DISGUISE_BOX)])[0] == []
-    assert step(analysis, 5.0 + analysis.unknown_alert_cooldown, [(1, DISGUISE_BOX)])[0] == []
+    # Same as main: a person who is still standing there after unknown_alert_cooldown gets one reminder alert.
+    reminder, = step(analysis, 5.0 + analysis.unknown_alert_cooldown, [(1, DISGUISE_BOX)])[0]
+    assert reminder.event_type == "DISGUISED_PERSON"
 
 
 @pytest.mark.parametrize("blocked_by", ["no-evidence", "already-sent", "gate", "after-hours", "spoof", "outside"])
