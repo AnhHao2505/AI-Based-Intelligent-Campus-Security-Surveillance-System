@@ -452,6 +452,90 @@ public class CameraAccessLogService {
     }
 
     /**
+     * Đối soát nhật ký ra vào khi AI xác minh danh tính muộn (UNAUTHORIZED / PERSON_INTRUSION) cho sự cố hiện có:
+     * - Nếu đã có lượt từ chối danh tính rõ ràng trong cửa sổ (do AccessDecisionService vừa ghi) -> xoá lượt UNKNOWN tạm thừa.
+     * - Nếu chưa có -> cập nhật lượt UNKNOWN tạm sang UNAUTHORIZED_PERSON / PERSON_INTRUSION kèm đúng danh tính.
+     */
+    @Transactional
+    public void reconcileLateUnauthorizedAccessLog(
+            UUID incidentId,
+            String cameraCode,
+            String userCode,
+            String resolvedFullName,
+            String who,
+            String targetEventType,
+            String reasonDetails,
+            OffsetDateTime detectedAt,
+            OffsetDateTime now
+    ) {
+        if (incidentId == null) {
+            return;
+        }
+        java.util.List<CameraAccessLog> tempLogs = cameraAccessLogRepository.findBySourceReferenceId(incidentId);
+        if ((tempLogs == null || tempLogs.isEmpty()) && cameraCode != null && detectedAt != null) {
+            tempLogs = cameraAccessLogRepository.findUnknownLogsAt(cameraCode, detectedAt);
+        }
+        if (tempLogs == null || tempLogs.isEmpty()) {
+            return;
+        }
+
+        OffsetDateTime effectiveNow = now != null ? now : OffsetDateTime.now();
+        OffsetDateTime windowStart = (detectedAt != null ? detectedAt : effectiveNow).minusSeconds(2);
+        OffsetDateTime windowEnd = effectiveNow.plusSeconds(2);
+        String cleanGuestName = resolvedFullName != null
+                ? resolvedFullName.replace(" (Khách)", "").trim()
+                : null;
+        boolean alreadyHasUnauthorized = cameraCode != null && cameraAccessLogRepository.existsUnauthorizedLogInWindow(
+                cameraCode,
+                userCode,
+                cleanGuestName != null && !cleanGuestName.isBlank() ? cleanGuestName : resolvedFullName,
+                windowStart,
+                windowEnd
+        );
+
+        if (alreadyHasUnauthorized) {
+            cameraAccessLogRepository.deleteAll(tempLogs);
+            log.info("Đã xoá {} bản ghi access log UNKNOWN thừa của sự cố [{}] do đã có lượt UNAUTHORIZED/INTRUSION",
+                    tempLogs.size(), incidentId);
+            return;
+        }
+
+        User user = null;
+        if (userCode != null && !userCode.isBlank()) {
+            user = userRepository.findByUserCodeAndDeletedAtIsNull(userCode).orElse(null);
+        }
+        AccessResult targetResult = "PERSON_INTRUSION".equalsIgnoreCase(targetEventType)
+                ? AccessResult.PERSON_INTRUSION
+                : AccessResult.UNAUTHORIZED_PERSON;
+        String cleanReason = stripRoiEntryPrefix(reasonDetails);
+        if (cleanReason != null && cleanReason.contains("Lý do:")) {
+            cleanReason = cleanReason.substring(cleanReason.indexOf("Lý do:") + 6).trim();
+        }
+        if (cleanReason == null || cleanReason.isBlank()) {
+            cleanReason = "Xác minh danh tính muộn: " + (who != null ? who : "đối tượng") + " không có quyền ra vào.";
+        }
+
+        for (CameraAccessLog entry : tempLogs) {
+            entry.setAccessResult(targetResult);
+            entry.setUser(user);
+            entry.setUserCode(user != null ? user.getUserCode() : (userCode != null ? userCode : entry.getUserCode()));
+            entry.setFullName(user != null ? user.getFullName() : (resolvedFullName != null ? resolvedFullName : who));
+            entry.setUserAccessLevel(user != null ? user.getAccessLevel() : null);
+            entry.setSourceReferenceId(null);
+            entry.setReasonDetails(cleanReason);
+            CameraAccessLog saved = cameraAccessLogRepository.save(entry);
+            try {
+                messagingTemplate.convertAndSend(
+                        "/topic/cameras/" + saved.getCameraCode() + "/access-logs",
+                        CameraAccessLogResponse.from(saved)
+                );
+            } catch (Exception e) {
+                log.warn("Không thể gửi cập nhật WebSocket access log (UNAUTHORIZED) sau xác minh muộn: {}", e.getMessage());
+            }
+        }
+    }
+
+    /**
      * Xoá nhật ký ra vào tạm gắn với sự cố vừa bị gộp/huỷ để tránh sót bản ghi UNKNOWN dư thừa.
      */
     @Transactional

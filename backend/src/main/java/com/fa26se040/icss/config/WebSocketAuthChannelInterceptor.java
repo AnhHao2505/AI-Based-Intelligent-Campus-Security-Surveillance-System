@@ -38,8 +38,7 @@ import java.util.stream.Collectors;
  *   <li>/topic/buildings/{BUILDING}/alerts — SecurityIncidentService.createIncident (sự cố mới theo toà nhà)</li>
  *   <li>/topic/guards/{guardUserId}/alerts — SecurityIncidentService.createIncident (gửi riêng bảo vệ đang trực — on-duty guards, BR-IE-02)</li>
  *   <li>/topic/incidents/updates — SecurityIncidentService (claim / resolve sự cố)</li>
- *   <li>/topic/suspicions — SuspicionService (nghi ngờ mới / đổi trạng thái, V180). Chỉ ADMIN, GUARD;
- *       FACILITY_MANAGER chỉ xem lịch sử qua API</li>
+ *   <li>/topic/suspicions — SuspicionService (nghi ngờ mới / đổi trạng thái, V180). Chỉ GUARD được nghe</li>
  * </ul>
  */
 @Slf4j
@@ -63,9 +62,9 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
     /** Role được subscribe kênh riêng của bất kỳ bảo vệ nào, và được dùng wildcard trong destination. */
     static final Set<String> GUARD_CHANNEL_OVERSEER_ROLES = Set.of(ROLE_ADMIN, ROLE_FACILITY_MANAGER);
 
-    /** V180: kênh nghi ngờ và role được nghe. */
+    /** V180: kênh nghi ngờ và role được nghe (chỉ GUARD). */
     static final String SUSPICIONS_TOPIC = "/topic/suspicions";
-    static final Set<String> SUSPICION_SUBSCRIBER_ROLES = Set.of(ROLE_ADMIN, ROLE_GUARD);
+    static final Set<String> SUSPICION_SUBSCRIBER_ROLES = Set.of(ROLE_GUARD);
     private static final AntPathMatcher DESTINATION_MATCHER = new AntPathMatcher();
 
     /** Kênh riêng của một bảo vệ: /topic/guards/{guardUserId} và mọi đường dẫn con (vd. /alerts). */

@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * V180: nghi ngờ người nấp sau người có quyền. GUARD / ADMIN xem và xử lý; FACILITY_MANAGER chỉ xem.
+ * V180: nghi ngờ người ẩn nấp sau người có quyền. Chỉ GUARD mới được xem và xử lý (không cấp quyền cho ADMIN / FACILITY_MANAGER).
  * Hai endpoint POST cũng khai báo trong RoleRestrictedEndpoints.
  */
 @RestController
@@ -33,7 +33,7 @@ public class SuspicionController {
     private final SuspicionService suspicionService;
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'GUARD', 'FACILITY_MANAGER')")
+    @PreAuthorize("hasRole('GUARD')")
     public ResponseEntity<ApiResponse<Page<SuspicionResponse>>> search(
             @RequestParam(required = false) SuspicionStatus status,
             @RequestParam(required = false) UUID cameraId,
@@ -45,20 +45,20 @@ public class SuspicionController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'GUARD', 'FACILITY_MANAGER')")
+    @PreAuthorize("hasRole('GUARD')")
     public ResponseEntity<ApiResponse<SuspicionResponse>> get(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(suspicionService.get(id), "Lấy chi tiết nghi ngờ thành công"));
     }
 
     @PostMapping("/{id}/escalate")
-    @PreAuthorize("hasAnyRole('ADMIN', 'GUARD')")
+    @PreAuthorize("hasRole('GUARD')")
     public ResponseEntity<ApiResponse<SuspicionResponse>> escalate(@PathVariable UUID id, Authentication authentication) {
         return ResponseEntity.ok(ApiResponse.success(suspicionService.escalate(id, authentication.getName()),
                 "Đã nâng nghi ngờ thành sự cố"));
     }
 
     @PostMapping("/{id}/dismiss")
-    @PreAuthorize("hasAnyRole('ADMIN', 'GUARD')")
+    @PreAuthorize("hasRole('GUARD')")
     public ResponseEntity<ApiResponse<SuspicionResponse>> dismiss(
             @PathVariable UUID id,
             @Valid @RequestBody SuspicionDismissRequest request,

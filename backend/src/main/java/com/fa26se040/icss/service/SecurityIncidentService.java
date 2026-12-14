@@ -979,6 +979,25 @@ public class SecurityIncidentService {
             incident.setSeverity(raised);
         }
         SecurityIncident saved = incidentRepository.saveAndFlush(incident);
+        if (cameraAccessLogService != null) {
+            try {
+                cameraAccessLogService.reconcileLateUnauthorizedAccessLog(
+                        saved.getId(),
+                        saved.getCameraCode(),
+                        cleanCode,
+                        saved.getSubjectFullName(),
+                        who,
+                        targetEventType,
+                        cleanDetails,
+                        saved.getDetectedAt(),
+                        OffsetDateTime.now()
+                );
+            } catch (Exception ex) {
+                rethrowIfTransactionRollbackOnly(ex);
+                log.warn("[IDENTITY_UPDATE] Đối soát access log (UNAUTHORIZED) cho sự cố [{}] lỗi: {}",
+                        saved.getId(), ex.getMessage());
+            }
+        }
 
         Map<String, Object> payload = baseIdentityPayload(saved);
         payload.put("eventType", saved.getEventType());

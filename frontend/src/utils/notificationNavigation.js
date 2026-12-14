@@ -79,8 +79,8 @@ export function navigateForNotification(notif, userRole, navigate) {
     const visitQuery = refId ? `?visitId=${encodeURIComponent(refId)}` : '';
     if (notif.type === 'GUEST_VISIT_PENDING') {
       navigate(`/admin/access-requests?tab=guests${refId ? `&visitId=${encodeURIComponent(refId)}` : ''}`);
-    } else if (notif.type === 'GUEST_PHOTO_REQUIRED' && role === 'ADMIN') {
-      navigate('/admin/guest-photos');
+    } else if (notif.type === 'GUEST_PHOTO_REQUIRED' && role === 'FACILITY_MANAGER') {
+      navigate(`/admin/access-requests?tab=guests${refId ? `&visitId=${encodeURIComponent(refId)}` : ''}`);
     } else {
       navigate(`/guest-visits${visitQuery}`);
     }

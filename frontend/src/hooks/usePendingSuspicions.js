@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchSuspicions, SUSPICIONS_TOPIC } from "../services/suspicionService";
 import { useStompSubscription } from "./useStompSubscription";
 import { playSuspicionAlert } from "../utils/alertSound";
@@ -7,7 +7,7 @@ import { applyPendingUpdate, remainingMs } from "../utils/suspicionHelpers";
 const PAGE_SIZE = 50;
 
 /**
- * Danh sách nghi ngờ đang chờ xử lý, cập nhật qua /topic/suspicions (chỉ ADMIN và GUARD được subscribe).
+ * Danh sách nghi ngờ đang chờ xử lý, cập nhật qua /topic/suspicions (chỉ GUARD được subscribe).
  * @param {boolean} soundEnabled - có phát âm báo khi có nghi ngờ mới không
  */
 export default function usePendingSuspicions(soundEnabled) {
@@ -15,6 +15,7 @@ export default function usePendingSuspicions(soundEnabled) {
 	const [error, setError] = useState("");
 	const [now, setNow] = useState(() => Date.now());
 	const knownIdsRef = useRef(new Set());
+	const lastOverdueReloadRef = useRef(0);
 
 	const reload = useCallback(
 		() =>
@@ -60,7 +61,15 @@ export default function usePendingSuspicions(soundEnabled) {
 		return () => clearInterval(timer);
 	}, [list.length]);
 
-	const items = useMemo(() => list.filter((s) => remainingMs(s, now) > 0), [list, now]);
+	// Khi có bản ghi chạm 0:00, đồng bộ lại nếu job backend vừa tự nâng thành sự cố
+	useEffect(() => {
+		const hasOverdue = list.some((s) => remainingMs(s, now) === 0);
+		if (!hasOverdue) return;
+		if (now - lastOverdueReloadRef.current >= 5000) {
+			lastOverdueReloadRef.current = now;
+			reload();
+		}
+	}, [list, now, reload]);
 
-	return { items, now, error, reload, apply };
+	return { items: list, now, error, reload, apply };
 }

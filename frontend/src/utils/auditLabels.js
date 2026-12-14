@@ -88,7 +88,7 @@ export const TARGET_TYPE_LABELS = {
 	// V162
 	INCIDENT_DEAD_LETTER: "Tin MQTT sự cố lỗi",
 	// V180
-	SURVEILLANCE_SUSPICION: "Nghi ngờ người nấp",
+	SURVEILLANCE_SUSPICION: "Nghi ngờ người ẩn nấp sau người khác",
 };
 
 // PR-AUDIT: lý do nội bộ của LOGIN_FAILED (chỉ ADMIN xem; người đăng nhập luôn nhận câu chung BR-AU-32)

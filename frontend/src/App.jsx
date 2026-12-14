@@ -22,7 +22,6 @@ import SuspicionHistoryPage from "./pages/suspicions/SuspicionHistoryPage";
 import AccessRequestPage from "./pages/accessRequest/AccessRequestPage";
 import ApprovalPage from "./pages/approvals/ApprovalPage";
 import GuestVisitPage from "./pages/guestVisit/GuestVisitPage";
-import GuestPhotoPage from "./pages/guestVisit/GuestPhotoPage";
 import AccessHistoryPage from "./pages/accessHistory/AccessHistoryPage";
 import AccessAndIncidentHistoryPage from "./pages/accessHistory/AccessAndIncidentHistoryPage";
 import EventManagementPage from "./pages/events/EventManagementPage";
@@ -62,7 +61,6 @@ const ROUTE_TITLES = {
 	"/profile": "Hồ sơ cá nhân",
 	"/admin/access-requests": "Phê duyệt yêu cầu",
 	"/guest-visits": "Khách của tôi",
-	"/admin/guest-photos": "Ảnh khách",
 	"/fm/access-levels": "Cấp truy cập người dùng",
 	"/admin/access-levels": "Cấp truy cập người dùng",
 	"/admin/audit-logs": "Nhật ký Kiểm toán",
@@ -319,15 +317,6 @@ function App() {
 							/>
 
 							<Route
-								path="/admin/guest-photos"
-								element={
-									<ProtectedRoute allowedRoles={[ROLES.ADMIN]}>
-										<GuestPhotoPage />
-									</ProtectedRoute>
-								}
-							/>
-
-							<Route
 								path="/admin/guard-teams"
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.FACILITY_MANAGER]}>
@@ -356,9 +345,7 @@ function App() {
 							<Route
 								path="/suspicions"
 								element={
-									<ProtectedRoute
-										allowedRoles={[ROLES.GUARD, ROLES.ADMIN, ROLES.FACILITY_MANAGER]}
-									>
+									<ProtectedRoute allowedRoles={[ROLES.GUARD]}>
 										<SuspicionHistoryPage />
 									</ProtectedRoute>
 								}

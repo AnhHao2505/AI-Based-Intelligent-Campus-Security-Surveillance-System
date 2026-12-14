@@ -793,4 +793,62 @@ class CameraAccessLogServiceTest {
         verify(cameraAccessLogRepository).save(tempLog);
         verify(messagingTemplate).convertAndSend(eq("/topic/cameras/CAM-0013/access-logs"), any(CameraAccessLogResponse.class));
     }
+
+    @Test
+    @DisplayName("reconcileLateUnauthorizedAccessLog: đã có lượt UNAUTHORIZED/INTRUSION gần đó -> xoá lượt UNKNOWN tạm thừa")
+    void reconcileLateUnauthorizedAccessLog_deletesDuplicateUnknownWhenUnauthorizedExists() {
+        UUID incidentId = UUID.randomUUID();
+        OffsetDateTime detectedAt = OffsetDateTime.now().minusSeconds(2);
+        CameraAccessLog tempLog = CameraAccessLog.builder()
+                .id(UUID.randomUUID())
+                .cameraCode("CAM-0013")
+                .userCode("UNKNOWN")
+                .accessResult(AccessResult.UNKNOWN_PERSON)
+                .sourceReferenceId(incidentId)
+                .loggedAt(detectedAt)
+                .build();
+        when(cameraAccessLogRepository.findBySourceReferenceId(incidentId)).thenReturn(List.of(tempLog));
+        when(cameraAccessLogRepository.existsUnauthorizedLogInWindow(
+                eq("CAM-0013"), eq("SE194249"), eq("Nguyễn Hoàng Minh"), any(), any())).thenReturn(true);
+
+        cameraAccessLogService.reconcileLateUnauthorizedAccessLog(
+                incidentId, "CAM-0013", "SE194249", "Nguyễn Hoàng Minh", "Nguyễn Hoàng Minh (SE194249)",
+                "UNAUTHORIZED_PERSON", "Cấp độ không đủ", detectedAt, OffsetDateTime.now());
+
+        verify(cameraAccessLogRepository).deleteAll(List.of(tempLog));
+        verify(cameraAccessLogRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("reconcileLateUnauthorizedAccessLog: chưa có lượt từ chối -> chuyển đổi lượt UNKNOWN thành UNAUTHORIZED_PERSON / PERSON_INTRUSION")
+    void reconcileLateUnauthorizedAccessLog_convertsUnknownToUnauthorizedOrIntrusion() {
+        UUID incidentId = UUID.randomUUID();
+        OffsetDateTime detectedAt = OffsetDateTime.now().minusSeconds(2);
+        CameraAccessLog tempLog = CameraAccessLog.builder()
+                .id(UUID.randomUUID())
+                .cameraCode("CAM-0013")
+                .userCode("UNKNOWN")
+                .accessResult(AccessResult.UNKNOWN_PERSON)
+                .sourceReferenceId(incidentId)
+                .loggedAt(detectedAt)
+                .build();
+        when(cameraAccessLogRepository.findBySourceReferenceId(incidentId)).thenReturn(List.of(tempLog));
+        when(cameraAccessLogRepository.existsUnauthorizedLogInWindow(
+                eq("CAM-0013"), eq("SE194249"), eq("Nguyễn Hoàng Minh"), any(), any())).thenReturn(false);
+        when(userRepository.findByUserCodeAndDeletedAtIsNull("SE194249")).thenReturn(Optional.of(user));
+        when(cameraAccessLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        cameraAccessLogService.reconcileLateUnauthorizedAccessLog(
+                incidentId, "CAM-0013", "SE194249", "Nguyễn Hoàng Minh", "Nguyễn Hoàng Minh (SE194249)",
+                "PERSON_INTRUSION", "Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Đột nhập ngoài giờ hoạt động",
+                detectedAt, OffsetDateTime.now());
+
+        assertEquals(AccessResult.PERSON_INTRUSION, tempLog.getAccessResult());
+        assertEquals("SE170123", tempLog.getUserCode());
+        assertEquals("Nguyễn Văn Minh", tempLog.getFullName());
+        assertEquals("Đột nhập ngoài giờ hoạt động", tempLog.getReasonDetails());
+        assertNull(tempLog.getSourceReferenceId());
+        verify(cameraAccessLogRepository).save(tempLog);
+        verify(messagingTemplate).convertAndSend(eq("/topic/cameras/CAM-0013/access-logs"), any(CameraAccessLogResponse.class));
+    }
 }

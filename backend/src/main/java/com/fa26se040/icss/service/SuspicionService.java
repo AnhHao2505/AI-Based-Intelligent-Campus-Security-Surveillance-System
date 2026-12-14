@@ -43,8 +43,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * V180: nghi ngờ người nấp sau người có quyền. Nhận tin AI, gộp, cho GUARD / ADMIN nâng thành sự cố hoặc bỏ qua,
- * và hết hạn. Chỗ DUY NHẤT gọi sang module sự cố là {@link #escalate}.
+ * V180: nghi ngờ người ẩn nấp sau người có quyền. Nhận tin AI, gộp, chỉ cho GUARD nâng thành sự cố hoặc bỏ qua,
+ * và tự nâng thành sự cố khi quá thời gian chờ. Chỗ DUY NHẤT gọi sang module sự cố là {@link #ingestIncidentFromSuspicion}.
  */
 @Slf4j
 @Service
@@ -148,16 +148,10 @@ public class SuspicionService {
         User actor = requireUser(actorEmail);
         SuspicionAuditSnapshot before = SuspicionAuditSnapshot.from(suspicion);
 
-        IncidentDetailResponse incident = securityIncidentService.ingestIncident(IncidentEventDto.builder()
-                // Cố định theo nghi ngờ: gọi lại không sinh sự cố thứ hai
-                .eventId(ESCALATED_EVENT_ID_PREFIX + suspicion.getId())
-                .cameraCode(suspicion.getCamera().getCameraCode())
-                .eventType(escalatedEventType(suspicion))
-                .imageUrl(suspicion.getSnapshotPath())
-                .detectedAt(suspicion.getDetectedAt().toString())
-                // Không đặt trong ngoặc đơn: module sự cố đọc "(...)" là mã người và ẩn "(UUID)" khi hiển thị
-                .details("Nâng cấp từ nghi ngờ người nấp sau người có quyền. Mã nghi ngờ: " + suspicion.getId())
-                .build());
+        IncidentDetailResponse incident = ingestIncidentFromSuspicion(
+                suspicion,
+                "Nâng cấp từ nghi ngờ người ẩn nấp sau người có quyền. Mã nghi ngờ: "
+        );
         if (incident == null) {
             throw new ConcurrentReviewException("Camera đang ngừng hoặc thuộc khu công cộng, không tạo được sự cố");
         }
@@ -167,7 +161,7 @@ public class SuspicionService {
         suspicion.setHandledBy(actor);
         suspicion.setHandledAt(OffsetDateTime.now());
         suspicionRepository.saveAndFlush(suspicion);
-        audit(AuditAction.ESCALATE, suspicion, before, "Nâng nghi ngờ thành sự cố", actor);
+        audit(AuditAction.ESCALATE, suspicion, before, "Nâng nghi ngờ thành sự cố", AuditActor.user(actor));
 
         SuspicionResponse response = toResponse(suspicion);
         pushAfterCommit(response);
@@ -185,23 +179,60 @@ public class SuspicionService {
         suspicion.setHandledBy(actor);
         suspicion.setHandledAt(OffsetDateTime.now());
         suspicionRepository.saveAndFlush(suspicion);
-        audit(AuditAction.DISMISS, suspicion, before, suspicion.getDismissReason(), actor);
+        audit(AuditAction.DISMISS, suspicion, before, suspicion.getDismissReason(), AuditActor.user(actor));
 
         SuspicionResponse response = toResponse(suspicion);
         pushAfterCommit(response);
         return response;
     }
 
-    /** PENDING quá expires_at -> EXPIRED. Trả số bản ghi vừa hết hạn. */
+    /**
+     * PENDING quá thời gian chờ (expires_at) -> tự động nâng thành sự cố an ninh thật; nếu camera ngừng hoặc thuộc
+     * khu công cộng không sinh được sự cố thì tự đóng với lý do hệ thống. Trả số bản ghi vừa xử lý.
+     */
     @Transactional
-    public int expirePending() {
-        List<SurveillanceSuspicion> expired =
+    public int autoEscalatePending() {
+        List<SurveillanceSuspicion> overdue =
                 suspicionRepository.findExpiredForUpdate(SuspicionStatus.PENDING, OffsetDateTime.now());
-        for (SurveillanceSuspicion suspicion : expired) {
-            suspicion.setStatus(SuspicionStatus.EXPIRED);
+        int processed = 0;
+        for (SurveillanceSuspicion suspicion : overdue) {
+            SuspicionAuditSnapshot before = SuspicionAuditSnapshot.from(suspicion);
+            IncidentDetailResponse incident = ingestIncidentFromSuspicion(
+                    suspicion,
+                    "Tự động nâng cấp từ nghi ngờ người ẩn nấp sau người có quyền sau khi quá thời gian chờ xác minh. Mã nghi ngờ: "
+            );
+            AuditActor systemActor = AuditActor.system("SUSPICION_AUTO_ESCALATE");
+            suspicion.setHandledBy(null);
+            suspicion.setHandledAt(OffsetDateTime.now());
+            if (incident != null) {
+                suspicion.setStatus(SuspicionStatus.ESCALATED);
+                suspicion.setIncidentId(incident.getId());
+                suspicionRepository.saveAndFlush(suspicion);
+                audit(AuditAction.ESCALATE, suspicion, before,
+                        "Hệ thống tự nâng nghi ngờ thành sự cố do quá thời gian chờ", systemActor);
+            } else {
+                suspicion.setStatus(SuspicionStatus.DISMISSED);
+                suspicion.setDismissReason("Hệ thống tự đóng quá hạn chờ: camera ngừng hoạt động hoặc thuộc khu công cộng");
+                suspicionRepository.saveAndFlush(suspicion);
+                audit(AuditAction.DISMISS, suspicion, before, suspicion.getDismissReason(), systemActor);
+            }
             pushAfterCommit(toResponse(suspicion));
+            processed++;
         }
-        return expired.size();
+        return processed;
+    }
+
+    private IncidentDetailResponse ingestIncidentFromSuspicion(SurveillanceSuspicion suspicion, String detailsPrefix) {
+        return securityIncidentService.ingestIncident(IncidentEventDto.builder()
+                // Cố định theo nghi ngờ: gọi lại không sinh sự cố thứ hai
+                .eventId(ESCALATED_EVENT_ID_PREFIX + suspicion.getId())
+                .cameraCode(suspicion.getCamera().getCameraCode())
+                .eventType(escalatedEventType(suspicion))
+                .imageUrl(suspicion.getSnapshotPath())
+                .detectedAt(suspicion.getDetectedAt().toString())
+                // Không đặt trong ngoặc đơn: module sự cố đọc "(...)" là mã người và ẩn "(UUID)" khi hiển thị
+                .details(detailsPrefix + suspicion.getId())
+                .build());
     }
 
     /**
@@ -219,17 +250,17 @@ public class SuspicionService {
 
     private SurveillanceSuspicion lockPending(UUID id) {
         SurveillanceSuspicion suspicion = suspicionRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
-        if (suspicion.getStatus() != SuspicionStatus.PENDING || !suspicion.getExpiresAt().isAfter(OffsetDateTime.now())) {
-            throw new ConcurrentReviewException("Nghi ngờ này không còn chờ xử lý (đã được xử lý hoặc đã hết hạn).");
+        if (suspicion.getStatus() != SuspicionStatus.PENDING) {
+            throw new ConcurrentReviewException("Nghi ngờ này không còn chờ xử lý (đã được xử lý hoặc tự nâng thành sự cố).");
         }
         return suspicion;
     }
 
     private void audit(AuditAction action, SurveillanceSuspicion suspicion, SuspicionAuditSnapshot before,
-                       String reason, User actor) {
+                       String reason, AuditActor actor) {
         auditService.record(AuditTargetType.SURVEILLANCE_SUSPICION, action, suspicion.getId().toString(),
                 suspicion.getCamera().getArea(), null, before, SuspicionAuditSnapshot.from(suspicion), reason,
-                AuditActor.user(actor));
+                actor);
     }
 
     private User requireUser(String email) {

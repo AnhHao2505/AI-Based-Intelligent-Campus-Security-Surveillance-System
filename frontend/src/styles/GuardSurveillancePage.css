@@ -873,6 +873,24 @@ body.soc-theater-active .sidebar {
   border-radius: 3px;
 }
 
+.cam-chip-btn.has-suspicion:not(.has-incident) {
+  border-color: rgba(245, 158, 11, 0.85);
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.cam-chip-suspicion-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #f59e0b;
+  color: #111827;
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
 .cam-chip-btn.flashing {
   animation: chipPulseCritical 1.2s infinite;
 }
@@ -1084,6 +1102,30 @@ body.soc-theater-active .sidebar {
 .video-viewport-card.card-flashing .cctv-player-wrapper {
   border-color: var(--theme-danger) !important;
   animation: cctvRedAlertFlash 1s 4 alternate !important;
+}
+
+/* Nghi ngờ người ẩn nấp sau người khác: tô viền hổ phách nổi bật nhưng dịu hơn đỏ Critical */
+.video-viewport-card.card-has-suspicion:not(.card-has-incident) {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.42) !important;
+}
+
+.video-viewport-card.card-has-suspicion:not(.card-has-incident) .cctv-player-wrapper {
+  border-color: #f59e0b !important;
+  animation: cctvSuspicionAmberPulse 2s ease-in-out infinite !important;
+}
+
+@keyframes cctvSuspicionAmberPulse {
+  0%,
+  100% {
+    border-color: #f59e0b;
+    box-shadow: 0 0 14px rgba(245, 158, 11, 0.48), inset 0 0 10px rgba(245, 158, 11, 0.18);
+  }
+
+  50% {
+    border-color: #fbbf24;
+    box-shadow: 0 0 22px rgba(245, 158, 11, 0.72), inset 0 0 16px rgba(245, 158, 11, 0.28);
+  }
 }
 
 @keyframes cctvRedAlertFlash {

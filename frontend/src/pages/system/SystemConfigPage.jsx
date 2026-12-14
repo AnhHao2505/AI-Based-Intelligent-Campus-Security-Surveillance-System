@@ -73,7 +73,7 @@ const CONFIG_SUBGROUPS = {
 			],
 		},
 		{
-			title: "Nghi ngờ người nấp",
+			title: "Nghi ngờ người ẩn nấp sau người khác",
 			prefixes: ["AI_TAILGATING_", "SUSPICION_"],
 		},
 		{
