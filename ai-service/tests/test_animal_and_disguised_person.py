@@ -564,3 +564,52 @@ def test_is_face_masked_ignores_forehead_shadow_but_catches_black_and_white_mask
     assert PoseOrientationChecker.is_face_masked(white_mask_face) is True
 
 
+def test_animal_face_disguise_flags_low_score_scrfd_match_with_overlapping_animal():
+    from types import SimpleNamespace
+    from src.core.entity import FaceDetectionResult
+    from src.pipeline.track_context import FaceScanJob, TrackContext, new_identify_stats
+    from src.pipeline.video_pipeline import VideoPipeline
+
+    pipeline = VideoPipeline.__new__(VideoPipeline)
+    pipeline.camera_code = "CAM-TEST"
+    fake_boxes = [_FakeBox([10, 20, 210, 420], conf=0.615, cls_id=16, track_id=1)]
+    called = []
+
+    def _call(frame, **kwargs):
+        called.append(kwargs)
+        return [_FakeResult(fake_boxes)]
+
+    pipeline.human_detector = SimpleNamespace(
+        model=_call,
+        class_names={0: "person", 16: "dog"},
+        device="cpu",
+        _precision_kwargs={},
+        _imgsz_kwargs={},
+    )
+    person_bbox = BoundingBox(10, 20, 210, 420, confidence=0.84, class_id=0, class_name="person", object_type="person")
+    ctx = TrackContext(stats=new_identify_stats(1000.0))
+    job = FaceScanJob(
+        track_id=1,
+        bbox=person_bbox,
+        ctx=ctx,
+        in_roi=True,
+        roi_label="ROI",
+        existing=None,
+        is_parent_inherited=False,
+        is_reverifying=False,
+    )
+    frame = np.zeros((480, 320, 3), dtype=np.uint8)
+
+    # Low-score SCRFD false hit on realistic animal mask -> flagged True & cached for 1.0s
+    low_face = FaceDetectionResult(bbox=BoundingBox(70, 60, 150, 150), score=0.46)
+    assert pipeline._is_animal_face_disguise(frame, job, low_face, 1000.0) is True
+    assert pipeline._is_animal_face_disguise(frame, job, low_face, 1000.3) is True
+    assert len(called) == 1
+
+    # High-score clear real human face (>= 0.70) skips animal-mask check completely
+    clear_face = FaceDetectionResult(bbox=BoundingBox(70, 60, 150, 150), score=0.84)
+    assert pipeline._is_animal_face_disguise(frame, job, clear_face, 1002.0) is False
+    assert len(called) == 1
+
+
+
