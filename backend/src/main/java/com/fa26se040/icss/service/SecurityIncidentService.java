@@ -15,6 +15,7 @@ import com.fa26se040.icss.entity.IncidentDispatchPolicy;
 import com.fa26se040.icss.entity.IncidentEscalation;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.AccessResult;
 import com.fa26se040.icss.enums.AccessSource;
 import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.AuditAction;
@@ -210,6 +211,12 @@ public class SecurityIncidentService {
                 log.info("Bỏ qua sự cố trùng event_id [{}]: đã có sự cố [{}]", eventDto.getEventId(), existing.get().getId());
                 return mapToDetailResponse(existing.get(), null);
             }
+            Optional<SecurityIncident> upgraded = incidentRepository.findByUpgradeEventId(eventDto.getEventId());
+            if (upgraded.isPresent()) {
+                log.info("Bỏ qua sự cố trùng upgrade_event_id [{}]: đã nâng cấp sự cố [{}]",
+                        eventDto.getEventId(), upgraded.get().getId());
+                return mapToDetailResponse(upgraded.get(), null);
+            }
             IncidentOnSiteService onSite = incidentOnSiteServiceProvider == null
                     ? null : incidentOnSiteServiceProvider.getIfAvailable();
             if (onSite != null && onSite.hasRelatedEvent(eventDto.getEventId())) {
@@ -268,13 +275,18 @@ public class SecurityIncidentService {
         }
 
         // Quy chuẩn an ninh khuôn viên: Khu vực Cấp 1 (PUBLIC) hoặc Hành lang (CORRIDOR, dùng chuẩn PUBLIC) cho phép tự do
-        // ra vào trong giờ hoạt động -> Không tạo cảnh báo UNKNOWN_PERSON và UNAUTHORIZED_PERSON trong giờ
+        // ra vào trong giờ hoạt động -> Không tạo cảnh báo UNKNOWN_PERSON và UNAUTHORIZED_PERSON trong giờ.
+        // V194: TAILGATING phụ thuộc công tắc tailgating_alert_enabled từng camera nên KHÔNG bị chặn bởi isPublicArea;
+        // tin nâng cấp mang supersedes_session_id của một sự cố đang mở (vd TAILGATING -> UNAUTHORIZED_PERSON) cũng được phép nâng cấp.
+        String camCode = eventDto.getCameraCode() != null ? eventDto.getCameraCode() : "CAM-UNKNOWN";
+        Optional<SecurityIncident> openPriorForUpgrade = findOpenPriorForSupersede(eventDto.getSupersedesSessionId(), camCode);
         AreaLevel effectiveAreaLevel = area != null ? area.getAreaLevel() : AreaLevel.PUBLIC;
         Integer effectiveAccessLevel = area != null ? area.getAreaAccessLevel() : 1;
         boolean isPublicArea = effectiveAreaLevel == AreaLevel.PUBLIC
                 || (effectiveAccessLevel != null && effectiveAccessLevel <= 1);
 
-        if (isPublicArea && ("UNKNOWN_PERSON".equals(normalizedEventType) || "UNAUTHORIZED_PERSON".equals(normalizedEventType))) {
+        if (isPublicArea && openPriorForUpgrade.isEmpty()
+                && ("UNKNOWN_PERSON".equals(normalizedEventType) || "UNAUTHORIZED_PERSON".equals(normalizedEventType))) {
             log.info("Vị trí [{}] thuộc chuẩn PUBLIC - Bỏ qua cảnh báo [{}] trong giờ hoạt động bình thường.",
                     locationName, normalizedEventType);
             return null;
@@ -304,20 +316,33 @@ public class SecurityIncidentService {
                 case "ANIMAL_INTRUSION" -> "Phát hiện động vật xâm nhập vào " + locationName + ".";
                 case "DISGUISED_PERSON" -> "Phát hiện người nghi vấn hoá trang / che mặt tại " + locationName + ".";
                 case "FACE_SPOOF" -> "Phát hiện giả mạo khuôn mặt tại " + locationName + ".";
+                case "TAILGATING" -> "Phát hiện hành vi bám đuôi / đi kèm sau người có quyền tại " + locationName + ".";
                 default -> "Phát hiện sự cố an ninh tại " + locationName + ".";
             };
         }
 
-        String camCode = eventDto.getCameraCode() != null ? eventDto.getCameraCode() : "CAM-UNKNOWN";
         boolean isFaceSpoof = "FACE_SPOOF".equals(normalizedEventType);
-        ExtractedPersonInfo extractedSubjectInfo = isFaceSpoof ? null : extractPersonInfo(cleanDetails);
-        String extractedSubjectCode = isFaceSpoof ? null : subjectUserCodeOf(extractedSubjectInfo);
+        boolean isTailgating = "TAILGATING".equals(normalizedEventType);
+        ExtractedPersonInfo extractedSubjectInfo = (isFaceSpoof || isTailgating) ? null : extractPersonInfo(cleanDetails);
+        String extractedSubjectCode = (isFaceSpoof || isTailgating) ? null : subjectUserCodeOf(extractedSubjectInfo);
         // Khách không có trong bảng users nên parser không ra mã: lấy họ tên khách (không lưu mã nội bộ của khách)
         String extractedSubjectFullName = isFaceSpoof
                 ? "Giả mạo ảnh in"
-                : (extractedSubjectCode != null
-                        ? subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode)
-                        : guestSubjectFullNameOf(cleanDetails));
+                : (isTailgating
+                        ? "Bám đuôi trái phép"
+                        : (extractedSubjectCode != null
+                                ? subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode)
+                                : guestSubjectFullNameOf(cleanDetails)));
+
+        if (openPriorForUpgrade.isPresent()) {
+            IncidentDetailResponse upgradedResponse = upgradeSupersededIncident(
+                    openPriorForUpgrade.get(), eventDto, normalizedEventType, cleanDetails,
+                    incidentResolutionNotes, extractedSubjectCode, extractedSubjectFullName,
+                    imageUrl, detectedAt, camera, locationName, effectiveAreaLevel);
+            if (upgradedResponse != null) {
+                return upgradedResponse;
+            }
+        }
         if (extractedSubjectCode != null && !extractedSubjectCode.isBlank()
                 && ("UNAUTHORIZED_PERSON".equals(normalizedEventType) || "PERSON_INTRUSION".equals(normalizedEventType))) {
             int dedupMinutes = systemConfigService != null
@@ -377,28 +402,33 @@ public class SecurityIncidentService {
         response.setMqttPublishedAt(parseOptionalTimestamp(eventDto.getMqttPublishedAt()));
         response.setMqttReceivedAt(parseOptionalTimestamp(eventDto.getMqttReceivedAt()));
 
-        // 1b. Tự động đồng bộ sự cố người lạ / vi phạm / sai giờ / ngoài giờ sang Nhật ký ra vào của Camera (Tab 4 Camera Detail)
+        // 1b. Tự động đồng bộ sự cố người lạ / vi phạm / sai giờ / ngoài giờ / bám đuôi sang Nhật ký ra vào của Camera (Tab 4 Camera Detail)
         if (cameraAccessLogService != null && eventDto.getCameraCode() != null) {
             try {
-                ExtractedPersonInfo personInfo = isFaceSpoof ? null : extractPersonInfo(cleanDetails);
+                ExtractedPersonInfo personInfo = (isFaceSpoof || isTailgating) ? null : extractPersonInfo(cleanDetails);
                 String logReason = cleanDetails;
                 if (cleanDetails.contains("Lý do:")) {
                     logReason = cleanDetails.substring(cleanDetails.indexOf("Lý do:") + 6).trim();
                 } else if (isFaceSpoof) {
                     logReason = "Giả mạo khuôn mặt bằng ảnh in";
+                } else if (isTailgating) {
+                    logReason = "Bám đuôi / đi kèm sau người có quyền";
                 } else if (!personInfo.isExistingUser || logReason.isBlank()) {
                     logReason = "Phát hiện người chưa đăng ký tại khu vực giám sát.";
                 }
                 if (isFaceSpoof && !logReason.toLowerCase().contains("giả mạo") && !logReason.toLowerCase().contains("ảnh in")) {
                     logReason = "[FACE_SPOOF] " + logReason;
                 }
+                if (isTailgating && !logReason.toLowerCase().contains("bám đuôi") && !logReason.toLowerCase().contains("tailgating")) {
+                    logReason = "[TAILGATING] " + logReason;
+                }
 
                 CheckCameraEntryResponse logEntry = CheckCameraEntryResponse.builder()
                         .cameraCode(eventDto.getCameraCode())
                         .areaId(area != null ? area.getId() : null)
                         .areaName(locationName)
-                        .userCode(isFaceSpoof ? "UNKNOWN" : personInfo.userCode)
-                        .fullName(isFaceSpoof ? "Giả mạo ảnh in" : personInfo.fullName)
+                        .userCode(isFaceSpoof || isTailgating ? "UNKNOWN" : personInfo.userCode)
+                        .fullName(isFaceSpoof ? "Giả mạo ảnh in" : (isTailgating ? "Bám đuôi trái phép" : personInfo.fullName))
                         .allowed(false)
                         .source(AccessSource.NONE)
                         .sourceReferenceId(saved.getId())
@@ -868,29 +898,30 @@ public class SecurityIncidentService {
         }
 
         // Bắt lỗi riêng: lệnh dừng ghi hình (MQTT tới Edge) lỗi không được chặn cập nhật /topic/incidents/updates đăng ký sau.
-        // Truyền sẵn eventId vì bản ghi SecurityIncident sẽ bị xoá trước khi afterCommit chạy.
         runAfterCommitLogged(incidentId, () -> triggerIncidentRecordingStop(incidentId, eventId));
-        deleteTemporaryIncidentWithDependencies(incidentId);
+        incident.setAiSuperseded(true);
+        SecurityIncident savedDismissed = incidentRepository.saveAndFlush(incident);
+        IncidentDetailResponse closedResponse = mapToDetailResponse(savedDismissed, cam);
 
-        Map<String, Object> payload = baseIdentityPayload(incident);
-        payload.put("status", "DELETED");
-        payload.put("deleted", true);
+        Map<String, Object> payload = baseIdentityPayload(savedDismissed);
+        payload.put("status", IncidentStatus.RESOLVED_DISMISSED.name());
+        payload.put("aiSuperseded", true);
         payload.put("outcome", IncidentOutcome.DISMISSED.name());
         payload.put("resolutionCategory", IncidentResolutionCategory.FALSE_ALARM.name());
-        payload.put("resolutionNotes", hideInternalIds(deletedResponse.getResolutionNotes()));
+        payload.put("resolutionNotes", hideInternalIds(closedResponse.getResolutionNotes()));
         payload.put("resolvedById", null);
         payload.put("resolvedByName", null);
         payload.put("resolvedByCode", null);
         payload.put("resolvedAt", now);
         payload.put("autoResolved", true);
-        if (incident.getImageUrl() != null) {
-            payload.put("imageUrl", incident.getImageUrl());
+        if (savedDismissed.getImageUrl() != null) {
+            payload.put("imageUrl", savedDismissed.getImageUrl());
         }
-        payload.put("identityNotice", "Sự cố người lạ tại " + areaName + " đã bị xoá: AI xác minh " + who
+        payload.put("identityNotice", "Sự cố tại " + areaName + " đã tự đóng: AI xác minh " + who
                 + " có quyền ra vào.");
         sendIncidentUpdateAfterCommit(payload);
-        log.info("[IDENTITY_UPDATE] Xoá sự cố tạm [{}]: {} có quyền ra vào", incidentId, who);
-        return deletedResponse;
+        log.info("[IDENTITY_UPDATE] Tự đóng mềm sự cố tạm [{}]: {} có quyền ra vào", incidentId, who);
+        return closedResponse;
     }
 
     private IncidentDetailResponse applyUnauthorizedIdentity(SecurityIncident incident, IncidentEventDto dto, String code,
@@ -937,14 +968,24 @@ public class SecurityIncidentService {
                     }
                 }
                 runAfterCommitLogged(tempId, () -> triggerIncidentRecordingStop(tempId, tempEventId));
-                deleteTemporaryIncidentWithDependencies(tempId);
+                incident.setStatus(IncidentStatus.RESOLVED_DISMISSED);
+                incident.setOutcome(IncidentOutcome.DISMISSED);
+                incident.setResolutionCategory(IncidentResolutionCategory.FALSE_ALARM);
+                incident.setResolvedBy(null);
+                incident.setResolvedAt(closedAt);
+                incident.setAiSuperseded(true);
+                incident.setMergedIntoIncidentId(primary.getId());
+                incident.setResolutionNotes("Đã gộp vào sự cố #" + primary.getId() + " (" + who + ").");
+                incidentRepository.saveAndFlush(incident);
 
                 Map<String, Object> closePayload = baseIdentityPayload(incident);
-                closePayload.put("status", "DELETED");
-                closePayload.put("deleted", true);
+                closePayload.put("status", IncidentStatus.RESOLVED_DISMISSED.name());
+                closePayload.put("aiSuperseded", true);
+                closePayload.put("autoResolved", true);
                 closePayload.put("mergedIntoIncidentId", primary.getId());
+                closePayload.put("resolvedAt", closedAt);
                 sendIncidentUpdateAfterCommit(closePayload);
-                log.info("[IDENTITY_UPDATE] Gộp & xoá sự cố tạm [{}] ({}) vào sự cố đang mở [{}] ({})",
+                log.info("[IDENTITY_UPDATE] Gộp & đóng mềm sự cố tạm [{}] ({}) vào sự cố đang mở [{}] ({})",
                         tempId, targetEventType, primary.getId(), cleanCode);
                 return primaryResponse;
             }
@@ -1089,16 +1130,168 @@ public class SecurityIncidentService {
         return onSite != null ? onSite.relatedEvents(incident.getId()) : List.of();
     }
 
-    private void deleteTemporaryIncidentWithDependencies(UUID incidentId) {
-        if (incidentId == null) {
-            return;
+    private Optional<SecurityIncident> findOpenPriorForSupersede(String supersedesSessionId, String cameraCode) {
+        if (supersedesSessionId == null || supersedesSessionId.isBlank() || cameraCode == null || cameraCode.isBlank()) {
+            return Optional.empty();
         }
-        incidentRepository.deleteDispatchOffersByIncidentId(incidentId);
-        incidentRepository.deleteEscalationsByIncidentId(incidentId);
-        incidentRepository.deleteRelatedEventsByIncidentId(incidentId);
-        incidentRepository.unlinkRecordingsByIncidentId(incidentId);
-        incidentRepository.unlinkSuspicionsByIncidentId(incidentId);
-        incidentRepository.deleteIncidentById(incidentId);
+        return incidentRepository
+                .findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(supersedesSessionId.trim(), cameraCode.trim())
+                .filter(p -> p.getStatus() == IncidentStatus.NEW || p.getStatus() == IncidentStatus.CLAIMED);
+    }
+
+    private IncidentDetailResponse upgradeSupersededIncident(
+            SecurityIncident prior,
+            IncidentEventDto eventDto,
+            String normalizedEventType,
+            String cleanDetails,
+            String incidentResolutionNotes,
+            String extractedSubjectCode,
+            String extractedSubjectFullName,
+            String imageUrl,
+            OffsetDateTime detectedAt,
+            Camera camera,
+            String locationName,
+            AreaLevel effectiveAreaLevel
+    ) {
+        String eventId = eventDto.getEventId();
+        boolean isFaceSpoof = "FACE_SPOOF".equals(normalizedEventType);
+        boolean isTailgating = "TAILGATING".equals(normalizedEventType);
+        String cleanCode = extractedSubjectCode != null && !extractedSubjectCode.isBlank()
+                ? truncate(extractedSubjectCode, 50)
+                : null;
+
+        if (prior.getStatus() == IncidentStatus.NEW
+                && cleanCode != null
+                && ("UNAUTHORIZED_PERSON".equals(normalizedEventType) || "PERSON_INTRUSION".equals(normalizedEventType))) {
+            int dedupMinutes = systemConfigService != null
+                    ? systemConfigService.getIntWithinBounds(com.fa26se040.icss.enums.ConfigKey.INCIDENT_DEDUP_WINDOW_MINUTES)
+                    : 5;
+            OffsetDateTime dedupWindowStart = detectedAt.minusMinutes(dedupMinutes);
+            Optional<SecurityIncident> existingOpen = incidentRepository
+                    .findFirstByCameraCodeAndEventTypeAndSubjectUserCodeAndStatusInAndDetectedAtAfterOrderByDetectedAtDesc(
+                            prior.getCameraCode(),
+                            normalizedEventType,
+                            cleanCode,
+                            List.of(IncidentStatus.NEW, IncidentStatus.CLAIMED),
+                            dedupWindowStart)
+                    .filter(open -> !open.getId().equals(prior.getId()));
+            if (existingOpen.isPresent()) {
+                SecurityIncident primary = existingOpen.get();
+                mergeIntoOpenIncident(primary, detectedAt, imageUrl, eventId);
+                IncidentDetailResponse primaryResponse = mapToDetailResponse(primary, camera);
+
+                OffsetDateTime closedAt = OffsetDateTime.now();
+                UUID priorId = prior.getId();
+                String priorEventId = prior.getEventId();
+                if (incidentDispatchService != null) {
+                    incidentDispatchService.cancelPendingOffersForClosedIncident(priorId, closedAt);
+                }
+                if (cameraAccessLogService != null) {
+                    try {
+                        cameraAccessLogService.deleteAccessLogByIncidentId(priorId);
+                    } catch (Exception ex) {
+                        rethrowIfTransactionRollbackOnly(ex);
+                        log.warn("[SUPERSEDE] Xoá access log tạm cho sự cố [{}] lỗi: {}", priorId, ex.getMessage());
+                    }
+                }
+                runAfterCommitLogged(priorId, () -> triggerIncidentRecordingStop(priorId, priorEventId));
+                prior.setStatus(IncidentStatus.RESOLVED_DISMISSED);
+                prior.setOutcome(IncidentOutcome.DISMISSED);
+                prior.setResolutionCategory(IncidentResolutionCategory.FALSE_ALARM);
+                prior.setResolvedBy(null);
+                prior.setResolvedAt(closedAt);
+                prior.setAiSuperseded(true);
+                prior.setMergedIntoIncidentId(primary.getId());
+                if (eventId != null && !eventId.isBlank()) {
+                    prior.setUpgradeEventId(truncate(eventId, 64));
+                }
+                prior.setResolutionNotes("Đã gộp vào sự cố #" + primary.getId() + ".");
+                incidentRepository.saveAndFlush(prior);
+
+                Map<String, Object> closePayload = baseIdentityPayload(prior);
+                closePayload.put("status", IncidentStatus.RESOLVED_DISMISSED.name());
+                closePayload.put("aiSuperseded", true);
+                closePayload.put("autoResolved", true);
+                closePayload.put("mergedIntoIncidentId", primary.getId());
+                closePayload.put("resolvedAt", closedAt);
+                sendIncidentUpdateAfterCommit(closePayload);
+                log.info("[SUPERSEDE] Gộp & đóng mềm sự cố [{}] vào [{}]", priorId, primary.getId());
+                return primaryResponse;
+            }
+        }
+
+        if (eventId != null && !eventId.isBlank()) {
+            prior.setUpgradeEventId(truncate(eventId, 64));
+        }
+        if (eventDto.getRoiSessionId() != null && !eventDto.getRoiSessionId().isBlank()) {
+            prior.setAiSessionId(truncate(eventDto.getRoiSessionId(), 64));
+        }
+        prior.setEventType(normalizedEventType);
+        if (incidentResolutionNotes != null && !incidentResolutionNotes.isBlank()) {
+            prior.setResolutionNotes(incidentResolutionNotes);
+        }
+        if (isFaceSpoof) {
+            prior.setSubjectUserCode(null);
+            prior.setSubjectFullName("Giả mạo ảnh in");
+        } else if (!isTailgating && cleanCode != null) {
+            prior.setSubjectUserCode(cleanCode);
+            if (extractedSubjectFullName != null && !extractedSubjectFullName.isBlank()) {
+                prior.setSubjectFullName(truncate(extractedSubjectFullName, 150));
+            }
+        }
+        if (imageUrl != null && !imageUrl.isBlank()) {
+            prior.setImageUrl(imageUrl);
+        }
+        IncidentSeverity raised = resolveSeverity(normalizedEventType, effectiveAreaLevel, locationName, detectedAt);
+        if (raised != null && (prior.getSeverity() == null || raised.ordinal() > prior.getSeverity().ordinal())) {
+            prior.setSeverity(raised);
+        }
+        if (IncidentOnSiteService.requiresOnSite(normalizedEventType, effectiveAreaLevel)) {
+            prior.setRequiresOnSite(true);
+        }
+        SecurityIncident saved = incidentRepository.saveAndFlush(prior);
+
+        if (cameraAccessLogService != null) {
+            try {
+                if ("UNAUTHORIZED_PERSON".equals(normalizedEventType) || "PERSON_INTRUSION".equals(normalizedEventType)) {
+                    String who = (saved.getSubjectFullName() != null && cleanCode != null)
+                            ? saved.getSubjectFullName() + " (" + cleanCode + ")"
+                            : (cleanCode != null ? cleanCode : "đối tượng vi phạm");
+                    cameraAccessLogService.reconcileLateUnauthorizedAccessLog(
+                            saved.getId(), saved.getCameraCode(), cleanCode, saved.getSubjectFullName(), who,
+                            normalizedEventType, cleanDetails, saved.getDetectedAt(), OffsetDateTime.now());
+                } else if ("FACE_SPOOF".equals(normalizedEventType) || "DISGUISED_PERSON".equals(normalizedEventType)) {
+                    AccessResult result = "FACE_SPOOF".equals(normalizedEventType)
+                            ? AccessResult.FACE_SPOOF
+                            : AccessResult.DISGUISED_PERSON;
+                    cameraAccessLogService.reconcileSupersededAccessLog(
+                            saved.getId(), saved.getCameraCode(), result, cleanDetails, saved.getDetectedAt());
+                }
+            } catch (Exception ex) {
+                rethrowIfTransactionRollbackOnly(ex);
+                log.warn("[SUPERSEDE] Đối soát access log cho sự cố [{}] lỗi: {}", saved.getId(), ex.getMessage());
+            }
+        }
+
+        Map<String, Object> payload = baseIdentityPayload(saved);
+        payload.put("eventType", saved.getEventType());
+        payload.put("resolutionNotes", hideInternalIds(saved.getResolutionNotes()));
+        payload.put("subjectUserCode", displaySubjectCode(saved.getSubjectUserCode()));
+        payload.put("subjectFullName", saved.getSubjectFullName());
+        if (saved.getImageUrl() != null) {
+            payload.put("imageUrl", saved.getImageUrl());
+        }
+        String label = switch (normalizedEventType) {
+            case "FACE_SPOOF" -> "Giả mạo khuôn mặt";
+            case "DISGUISED_PERSON" -> "Người hoá trang / che mặt";
+            case "UNAUTHORIZED_PERSON" -> "Không có quyền";
+            case "PERSON_INTRUSION" -> "Đột nhập ngoài giờ";
+            default -> normalizedEventType;
+        };
+        payload.put("identityNotice", "Sự cố tại " + locationName + ": AI nâng cấp mức độ lên [" + label + "].");
+        sendIncidentUpdateAfterCommit(payload);
+        log.info("[SUPERSEDE] Nâng cấp tại chỗ sự cố [{}] -> [{}]", saved.getId(), normalizedEventType);
+        return mapToDetailResponse(saved, camera);
     }
 
     private void mergeIntoOpenIncident(SecurityIncident primary, OffsetDateTime detectedAt, String imageUrl, String repeatEventId) {
@@ -1283,6 +1476,21 @@ public class SecurityIncidentService {
             int page,
             int size
     ) {
+        return searchIncidents(areaId, search, eventType, status, from, to, false, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<IncidentDetailResponse> searchIncidents(
+            UUID areaId,
+            String search,
+            String eventType,
+            IncidentStatus status,
+            OffsetDateTime from,
+            OffsetDateTime to,
+            Boolean includeSuperseded,
+            int page,
+            int size
+    ) {
         OffsetDateTime now = OffsetDateTime.now();
         OffsetDateTime end = to != null ? to : now;
         OffsetDateTime start = from != null ? from : end.minusDays(7);
@@ -1322,11 +1530,9 @@ public class SecurityIncidentService {
             }
             predicates.add(cb.greaterThanOrEqualTo(root.get("detectedAt"), start));
             predicates.add(cb.lessThanOrEqualTo(root.get("detectedAt"), end));
-            // Ẩn các bản ghi tạm đã được gộp vào sự cố đang mở khác để tránh hiện dòng trùng lặp ở Tra cứu sự cố
-            predicates.add(cb.or(
-                    cb.isNull(root.get("resolutionNotes")),
-                    cb.notLike(cb.lower(root.get("resolutionNotes")), "đã gộp vào sự cố%")
-            ));
+            if (!Boolean.TRUE.equals(includeSuperseded)) {
+                predicates.add(cb.isFalse(root.get("aiSuperseded")));
+            }
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         };
 
@@ -1763,6 +1969,8 @@ public class SecurityIncidentService {
                 .onSiteManualImageKey(i.getOnSiteManualImageKey())
                 .onSiteCrosscheck(i.getOnSiteCrosscheck())
                 .falseAlarmReason(i.getFalseAlarmReason())
+                .aiSuperseded(i.isAiSuperseded())
+                .mergedIntoIncidentId(i.getMergedIntoIncidentId())
                 .relatedEvents(relatedEventsOf(i))
                 .build();
     }
@@ -2018,6 +2226,7 @@ public class SecurityIncidentService {
             case "ANIMAL_INTRUSION", "ANIMAL_DETECTED", "ANIMAL" -> "ANIMAL_INTRUSION";
             case "DISGUISED_PERSON", "MASKED_PERSON", "FACE_OCCLUDED" -> "DISGUISED_PERSON";
             case "FACE_SPOOF", "FACE_SPOOFING", "SPOOF" -> "FACE_SPOOF";
+            case "TAILGATING", "TAILGATING_SUSPECTED" -> "TAILGATING";
             case "AUTHORIZED_ACCESS", "AUTHORIZED_PERSON" -> "AUTHORIZED_PERSON";
             default -> rawEventType;
         };

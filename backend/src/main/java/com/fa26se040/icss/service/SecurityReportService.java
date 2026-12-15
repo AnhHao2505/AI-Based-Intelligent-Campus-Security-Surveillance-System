@@ -253,7 +253,8 @@ public class SecurityReportService {
                     + counts.getOrDefault(AccessResult.INTRUSION, 0L);
             long suspicious = counts.getOrDefault(AccessResult.SUSPICIOUS_MOVING_OBJECT, 0L);
             long spoof = counts.getOrDefault(AccessResult.FACE_SPOOF, 0L);
-            long dayTotal = auth + unauth + outTime + unknown + intrusion + suspicious + spoof;
+            long tailgating = counts.getOrDefault(AccessResult.TAILGATING, 0L);
+            long dayTotal = auth + unauth + outTime + unknown + intrusion + suspicious + spoof + tailgating;
             dailyAccessTrends.add(new DailyAccessTrendDto(d, auth, unauth, outTime, unknown, intrusion, dayTotal));
         }
 
@@ -363,6 +364,7 @@ public class SecurityReportService {
             case "ANIMAL_INTRUSION", "ANIMAL_DETECTED" -> AccessResult.ANIMAL_INTRUSION.getDescription();
             case "DISGUISED_PERSON", "MASKED_PERSON" -> AccessResult.DISGUISED_PERSON.getDescription();
             case "FACE_SPOOF", "FACE_SPOOFING" -> AccessResult.FACE_SPOOF.getDescription();
+            case "TAILGATING", "TAILGATING_SUSPECTED" -> AccessResult.TAILGATING.getDescription();
             default -> eventType;
         };
     }

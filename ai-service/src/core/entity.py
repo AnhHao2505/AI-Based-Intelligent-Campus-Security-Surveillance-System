@@ -199,6 +199,13 @@ class TrackedPerson:
     alert_after_hours_sent: bool = False
     alert_animal_sent: bool = False
     alert_disguised_sent: bool = False
+    alert_spoof_sent: bool = False
+    tailgating_active: bool = False
+    tailgating_trigger: Optional[str] = None
+    tailgating_front_track_id: Optional[int] = None
+    tailgating_alert_sent: bool = False
+    tailgating_session_id: Optional[str] = None
+    tailgating_superseded_sent: bool = False
     is_inherited_identity: bool = False
     # Reference to the face inherited from a parent with a checked ALLOW at the merge.
     inherited_authorized_face: Optional[FaceDetectionResult] = field(default=None, repr=False, compare=False)
@@ -262,7 +269,7 @@ class MotionResult:
 class SecurityAlertEvent:
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     camera_code: str = ""
-    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE, TAILGATING_SUSPECTED, TAILGATING_RESOLVED
+    event_type: str = "UNKNOWN_PERSON"  # UNKNOWN_PERSON, AUTHORIZED_PERSON, UNAUTHORIZED_PERSON, PERSON_INTRUSION, SUSPICIOUS_MOVING_OBJECT, FACE_SPOOF, IDENTITY_UPDATE, TAILGATING
     track_id: int = -1
     duration_seconds: float = 0.0
     confidence: float = 1.0
@@ -290,9 +297,11 @@ class SecurityAlertEvent:
     occlusion_ratio: Optional[float] = None
     appear_point: Optional[Dict[str, float]] = None
     crop_image_url: Optional[str] = None
-    # Ngoài giờ theo engine lúc phát hiện: Backend dùng để chọn loại sự cố khi nâng cấp nghi ngờ
+    # Ngoài giờ theo engine lúc phát hiện: Backend dùng để chọn loại sự cố khi nâng cấp
     after_hours: Optional[bool] = None
-    # Chỉ dùng cho event_type = TAILGATING_RESOLVED: xoá thẻ nghi ngờ cũ khi xác minh mặt muộn / nổ sự cố đỏ
+    # V194: mã phiên sự cố cũ (UNKNOWN_PERSON / TAILGATING) mà cảnh báo mới này nâng cấp/thay thế tại chỗ
+    supersedes_session_id: Optional[str] = None
+    # Tương thích legacy: không còn phát TAILGATING_RESOLVED mới
     target_event_id: Optional[str] = None
     resolution_reason: Optional[str] = None
     # Ảnh cắt chờ upload; không gửi qua MQTT
@@ -331,6 +340,7 @@ class SecurityAlertEvent:
             "appear_point",
             "crop_image_url",
             "after_hours",
+            "supersedes_session_id",
             "target_event_id",
             "resolution_reason",
         ):

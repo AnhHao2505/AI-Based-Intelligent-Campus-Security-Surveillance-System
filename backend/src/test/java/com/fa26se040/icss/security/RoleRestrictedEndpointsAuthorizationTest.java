@@ -132,15 +132,6 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
             "POST /api/ai-profile/models/{id}/revalidate"
     );
 
-    /**
-     * V180/V189: xử lý nghi ngờ người ẩn nấp sau người khác chỉ GUARD. /dismiss bắt buộc reason -> {} nhận 400;
-     * /escalate không có body -> vai trò hợp lệ với UUID ngẫu nhiên nhận 404.
-     */
-    private static final Set<String> SUSPICION_ENDPOINTS = Set.of(
-            "POST /api/suspicions/{id}/escalate",
-            "POST /api/suspicions/{id}/dismiss"
-    );
-
     /** G4 P2+P3: tải model lên là multipart -> ADMIN gửi JSON {} nhận 415. */
     private static final Set<String> AI_MODEL_MULTIPART_ENDPOINTS = Set.of("POST /api/ai-profile/models");
 
@@ -153,7 +144,6 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
     private static final Set<String> NO_BODY_ENDPOINTS = Set.of(
             "POST /api/incidents/{id}/release",
             "POST /api/ai-profile/republish",
-            "POST /api/suspicions/{id}/escalate",
             "GET /api/ai-profile/models",
             "GET /api/ai-profile/models/{id}",
             "DELETE /api/ai-profile/models/{id}",
@@ -226,7 +216,7 @@ class RoleRestrictedEndpointsAuthorizationTest extends AbstractIntegrationTest {
                 .map(RoleRestrictedEndpointsAuthorizationTest::key)
                 .collect(Collectors.toSet());
         Set<String> expected = Stream.of(BE01_ENDPOINTS, BE02_MULTIPART_ENDPOINTS, BE03_ENDPOINTS, CAMERA_MUTATION_ENDPOINTS,
-                        INCIDENT_DEAD_LETTER_ENDPOINTS, AI_PROFILE_ENDPOINTS, SUSPICION_ENDPOINTS, G2_ENDPOINTS)
+                        INCIDENT_DEAD_LETTER_ENDPOINTS, AI_PROFILE_ENDPOINTS, G2_ENDPOINTS)
                 .flatMap(Set::stream).collect(Collectors.toSet());
         assertEquals(21, BE01_ENDPOINTS.size());
         assertEquals(expected, actual);

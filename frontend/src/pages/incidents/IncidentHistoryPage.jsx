@@ -35,6 +35,7 @@ const INCIDENT_TYPE_OPTIONS = [
 	{ value: "ANIMAL_INTRUSION", label: "Động vật xâm nhập" },
 	{ value: "DISGUISED_PERSON", label: "Người hoá trang" },
 	{ value: "FACE_SPOOF", label: "Giả mạo khuôn mặt" },
+	{ value: "TAILGATING", label: "Bám đuôi trái phép" },
 ];
 
 const INCIDENT_STATUS_OPTIONS = [
@@ -72,6 +73,7 @@ export default function IncidentHistoryPage({
 	const [search, setSearch] = useState("");
 	const [eventType, setEventType] = useState("");
 	const [status, setStatus] = useState("");
+	const [includeSuperseded, setIncludeSuperseded] = useState(false);
 	const [localFromDate, setLocalFromDate] = useState(() => defaultDateRange().from);
 	const [localToDate, setLocalToDate] = useState(() => defaultDateRange().to);
 
@@ -128,6 +130,7 @@ export default function IncidentHistoryPage({
 				search,
 				eventType,
 				status,
+				...(includeSuperseded ? { includeSuperseded: true } : {}),
 				...toRangeParams(fromDate, toDate),
 				page,
 				size: PAGE_SIZE,
@@ -149,7 +152,7 @@ export default function IncidentHistoryPage({
 		} finally {
 			if (!silent) setLoading(false);
 		}
-	}, [areaId, search, eventType, status, fromDate, toDate, page, rangeError]);
+	}, [areaId, search, eventType, status, includeSuperseded, fromDate, toDate, page, rangeError]);
 
 	useEffect(() => {
 		loadIncidents();
@@ -157,7 +160,7 @@ export default function IncidentHistoryPage({
 
 	useStompSubscription(evidenceModal ? INCIDENT_UPDATES_TOPIC : null, (update) => {
 		if (!update?.incidentId || update.incidentId !== evidenceModal?.incident.id) return;
-		if (update.deleted || update.status === "DELETED" || update.mergedIntoIncidentId) {
+		if (update.deleted || update.status === "DELETED" || update.mergedIntoIncidentId || (update.aiSuperseded && !includeSuperseded)) {
 			setIncidents((rows) => rows.filter((row) => row.id !== update.incidentId));
 			setEvidenceModal((current) => current?.incident.id === update.incidentId ? null : current);
 			loadIncidents({ silent: true });
@@ -221,6 +224,7 @@ export default function IncidentHistoryPage({
 		setSearch("");
 		setEventType("");
 		setStatus("");
+		setIncludeSuperseded(false);
 		setPage(0);
 	};
 
@@ -421,6 +425,21 @@ export default function IncidentHistoryPage({
 				<Select label="Trạng thái" value={status} onChange={onFilter(setStatus)} options={INCIDENT_STATUS_OPTIONS} />
 				<Input label="Từ ngày" type="date" value={fromDate} onChange={handleFromChange} />
 				<Input label="Đến ngày" type="date" value={toDate} onChange={handleToChange} error={rangeError || undefined} />
+				<label
+					className="ahp-superseded-toggle"
+					title="Bao gồm các thẻ sự cố tạm đã được AI tự đóng khi xác minh danh tính muộn hoặc gộp thẻ"
+					style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "13px", cursor: "pointer", whiteSpace: "nowrap" }}
+				>
+					<input
+						type="checkbox"
+						checked={includeSuperseded}
+						onChange={(e) => {
+							setIncludeSuperseded(e.target.checked);
+							setPage(0);
+						}}
+					/>
+					<span>Hiện thẻ AI tự đóng/gộp</span>
+				</label>
 				<div className="ahp-toolbar__actions">
 					<Button variant="secondary" icon={RotateCcw} onClick={resetFilters}>
 						Đặt lại

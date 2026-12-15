@@ -37,7 +37,7 @@ public interface SecurityStatsQueryRepository extends Repository<SecurityInciden
     /** Số sự cố theo trạng thái; trạng thái không có sự cố nào thì không có dòng. */
     @Query("SELECT i.status AS status, COUNT(i) AS total FROM SecurityIncident i " +
            "WHERE i.detectedAt >= :from AND i.detectedAt <= :to " +
-           "AND (i.resolutionNotes IS NULL OR LOWER(i.resolutionNotes) NOT LIKE 'đã gộp vào sự cố%') " +
+           "AND i.aiSuperseded = false " +
            "GROUP BY i.status")
     List<StatusCount> countByStatus(@Param("from") OffsetDateTime from, @Param("to") OffsetDateTime to);
 
@@ -48,7 +48,7 @@ public interface SecurityStatsQueryRepository extends Repository<SecurityInciden
     @Query("SELECT a.id AS areaId, a.name AS areaName, COUNT(i) AS total FROM SecurityIncident i " +
            "LEFT JOIN i.area a " +
            "WHERE i.detectedAt >= :from AND i.detectedAt <= :to " +
-           "AND (i.resolutionNotes IS NULL OR LOWER(i.resolutionNotes) NOT LIKE 'đã gộp vào sự cố%') " +
+           "AND i.aiSuperseded = false " +
            "GROUP BY a.id, a.name " +
            "ORDER BY COUNT(i) DESC, a.name ASC, a.id ASC")
     List<AreaCount> countByArea(@Param("from") OffsetDateTime from, @Param("to") OffsetDateTime to);

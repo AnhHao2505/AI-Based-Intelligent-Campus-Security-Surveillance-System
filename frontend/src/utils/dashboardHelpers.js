@@ -8,6 +8,7 @@ export const INCIDENT_EVENT_LABELS = {
 	ANIMAL_INTRUSION: "Động vật xâm nhập khu vực",
 	DISGUISED_PERSON: "Người hoá trang / che mặt",
 	FACE_SPOOF: "Giả mạo khuôn mặt",
+	TAILGATING: "Bám đuôi / đi kèm trái phép",
 	UNKNOWN_PERSON: "Người lạ mặt",
 	UNAUTHORIZED_ACCESS: "Truy cập trái phép",
 };

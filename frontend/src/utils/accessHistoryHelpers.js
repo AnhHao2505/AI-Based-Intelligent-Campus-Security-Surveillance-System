@@ -14,6 +14,7 @@ export const ACCESS_RESULT_META = {
 	ANIMAL_INTRUSION: { label: "Động vật xâm nhập", icon: AlertTriangle, badge: "warning" },
 	DISGUISED_PERSON: { label: "Người hoá trang", icon: ShieldAlert, badge: "danger" },
 	FACE_SPOOF: { label: "Giả mạo khuôn mặt", icon: ShieldAlert, badge: "danger" },
+	TAILGATING: { label: "Bám đuôi trái phép", icon: ShieldAlert, badge: "warning" },
 
 	// Legacy mappings for backwards compatibility: nhãn của mã mới tương ứng
 	AUTHORIZED_ACCESS: { label: "Hợp lệ", icon: ShieldCheck, badge: "success" },
@@ -130,6 +131,7 @@ export const CANONICAL_ACCESS_RESULTS = [
 	"ANIMAL_INTRUSION",
 	"DISGUISED_PERSON",
 	"FACE_SPOOF",
+	"TAILGATING",
 ];
 
 /** Lựa chọn cho ô lọc kết quả ("" = tất cả). */

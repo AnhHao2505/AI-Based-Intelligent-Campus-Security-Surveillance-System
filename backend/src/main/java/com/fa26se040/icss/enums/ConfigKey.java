@@ -99,9 +99,8 @@ public enum ConfigKey {
     // V156: thời hạn lưu trữ ảnh bằng chứng sự cố và ảnh khuôn mặt của tài khoản đã xóa mềm (ngày)
     INCIDENT_IMAGE_RETENTION_DAYS("INCIDENT_IMAGE_RETENTION_DAYS", "90"),
     DELETED_USER_FACE_RETENTION_DAYS("DELETED_USER_FACE_RETENTION_DAYS", "30"),
-    // V180: nghi ngờ người nấp sau người có quyền. Chỉ giữ cooldown gửi AI và TTL chờ xử lý trên màn hình cấu hình
+    // V180/V194: sự cố bám đuôi (TAILGATING). Giữ cooldown gửi AI trên màn hình cấu hình
     AI_TAILGATING_COOLDOWN_SECONDS("AI_TAILGATING_COOLDOWN_SECONDS", "30"),
-    SUSPICION_TTL_MINUTES("SUSPICION_TTL_MINUTES", "10"),
     // V182 (G4 P2+P3): dung lượng tối đa file model tải lên (MB, đọc mỗi request) và thời gian chờ edge chuyển đổi / kiểm tra
     AI_MODEL_MAX_UPLOAD_MB("AI_MODEL_MAX_UPLOAD_MB", "200"),
     AI_MODEL_CONVERT_TIMEOUT_SECONDS("AI_MODEL_CONVERT_TIMEOUT_SECONDS", "300"),

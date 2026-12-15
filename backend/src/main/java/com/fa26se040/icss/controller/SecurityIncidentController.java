@@ -73,11 +73,12 @@ public class SecurityIncidentController {
             @RequestParam(required = false) IncidentStatus status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to,
+            @RequestParam(required = false, defaultValue = "false") Boolean includeSuperseded,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         Page<IncidentDetailResponse> result = securityIncidentService.searchIncidents(
-                areaId, search, eventType, status, from, to, page, size);
+                areaId, search, eventType, status, from, to, includeSuperseded, page, size);
         return ResponseEntity.ok(ApiResponse.success(result, "Tìm kiếm sự cố an ninh thành công"));
     }
 

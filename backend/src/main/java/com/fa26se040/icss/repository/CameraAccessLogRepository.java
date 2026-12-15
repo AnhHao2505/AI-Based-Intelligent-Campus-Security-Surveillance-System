@@ -75,7 +75,7 @@ public interface CameraAccessLogRepository extends JpaRepository<CameraAccessLog
            "WHERE l.cameraCode = :cameraCode " +
            "AND l.loggedAt = :loggedAt " +
            "AND l.userCode = 'UNKNOWN' " +
-           "AND l.accessResult IN ('UNKNOWN_PERSON', 'PERSON_INTRUSION')")
+           "AND l.accessResult IN ('UNKNOWN_PERSON', 'PERSON_INTRUSION', 'TAILGATING')")
     List<CameraAccessLog> findUnknownLogsAt(@Param("cameraCode") String cameraCode,
                                             @Param("loggedAt") OffsetDateTime loggedAt);
 

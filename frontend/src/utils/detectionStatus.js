@@ -46,10 +46,10 @@ export const DETECTION_ALERTS = [
 	},
 	{
 		key: "tailgatingAlertEnabled",
-		label: "Nghi ngờ ẩn nấp sau người khác",
-		code: "TAILGATING_SUSPECTED",
+		label: "Bám đuôi trái phép",
+		code: "TAILGATING",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Chỉ bật ở camera mà mọi người đi qua đều phải nhận diện mặt.",
+		hint: "Phát sự cố bám đuôi khi người lạ trà trộn sau người có quyền (chỉ bật ở camera cửa kiểm soát).",
 	},
 	{
 		key: "animalAlertEnabled",

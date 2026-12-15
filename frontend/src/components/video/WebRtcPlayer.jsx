@@ -17,7 +17,6 @@ import {
 	ShieldAlert,
 	Flame,
 	Info,
-	UserSearch,
 } from "lucide-react";
 import {
 	buildDirectDvrStreamUrl,
@@ -147,8 +146,6 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 		aiModeLabel = null,
 		incidentCount = 0,
 		incidentSeverityClass = "severity-warning",
-		suspicionCount = 0,
-		suspicionRemainingText = "",
 		alwaysShowDvr = false,
 		resolution = null,
 		fps = null,
@@ -1287,17 +1284,6 @@ const WebRtcPlayer = forwardRef(function WebRtcPlayer(
 						<span className={`cctv-incident-pill ${incidentSeverityClass}`}>
 							<Flame size={11} />
 							<span>{incidentCount}</span>
-						</span>
-					)}
-					{suspicionCount > 0 && (
-						<span
-							className="cctv-suspicion-pill"
-							title="Nghi ngờ người ẩn nấp sau người khác"
-						>
-							<UserSearch size={11} />
-							<span>
-								Nghi ngờ{suspicionRemainingText ? ` · ${suspicionRemainingText}` : suspicionCount > 1 ? ` (${suspicionCount})` : ""}
-							</span>
 						</span>
 					)}
 				</div>

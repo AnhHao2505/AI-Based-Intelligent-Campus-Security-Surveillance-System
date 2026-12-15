@@ -205,21 +205,25 @@ class SecurityIncidentGuestSubjectTest {
     }
 
     @Test
-    @DisplayName("IDENTITY_UPDATE AUTHORIZED cho khách: xoá sự cố tạm, ghi chú và identityNotice chỉ có họ tên, không có UUID")
+    @DisplayName("IDENTITY_UPDATE AUTHORIZED cho khách: đóng mềm sự cố tạm, ghi chú và identityNotice chỉ có họ tên, không có UUID")
     void identityAuthorized_guest_noUuidInNotes() {
         SecurityIncident incident = openUnknownIncident();
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         IncidentDetailResponse res = incidentService.ingestIncident(guestIdentityUpdate("AUTHORIZED",
                 "[IDENTITY_UPDATE] Tên: Lê Thị Hoa (Khách) (" + GUEST_ID + ")\nKết quả: Có quyền ra vào"));
 
-        verify(incidentRepository).deleteIncidentById(incident.getId());
+        verify(incidentRepository).saveAndFlush(incident);
+        assertEquals(IncidentStatus.RESOLVED_DISMISSED, incident.getStatus());
+        assertTrue(incident.isAiSuperseded());
         assertTrue(res.getResolutionNotes().contains("Tự đóng: AI xác minh danh tính muộn, Lê Thị Hoa (Khách) có quyền ra vào."));
         assertFalse(res.getResolutionNotes().matches("(?s)" + UUID_PATTERN));
         Map<String, Object> payload = sentUpdate();
-        assertEquals("DELETED", payload.get("status"));
-        assertEquals(true, payload.get("deleted"));
+        assertEquals("RESOLVED_DISMISSED", payload.get("status"));
+        assertEquals(true, payload.get("aiSuperseded"));
+        assertEquals(true, payload.get("autoResolved"));
         assertFalse(String.valueOf(payload.get("identityNotice")).matches("(?s)" + UUID_PATTERN));
         assertFalse(String.valueOf(payload.get("resolutionNotes")).matches("(?s)" + UUID_PATTERN));
     }

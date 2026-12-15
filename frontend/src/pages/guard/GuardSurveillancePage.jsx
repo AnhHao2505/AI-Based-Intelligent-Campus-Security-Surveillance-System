@@ -34,7 +34,6 @@ import {
 	Building2,
 	MapPin,
 	Download,
-	UserSearch,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useAuthorizedImage } from "../../hooks/useAuthorizedImage";
@@ -43,9 +42,6 @@ import EvidenceImage from "../../components/incidents/EvidenceImage";
 import { IncidentOnSiteDialog, IncidentReleaseDialog, IncidentResolutionActions, IncidentResolutionDialog } from "../../components/incidents/IncidentResolutionActions";
 import IncidentOnSiteDetails, { IncidentOnSiteBanner } from "../../components/incidents/IncidentOnSiteDetails";
 import { INCIDENT_UPDATES_TOPIC, incidentWorkflowFields, isG2IncidentType, needsIncidentDetailsRefresh } from "../../utils/incidentOnSite";
-import SuspicionPanel from "../../components/suspicions/SuspicionPanel";
-import { formatRemaining, remainingMs } from "../../utils/suspicionHelpers";
-import usePendingSuspicions from "../../hooks/usePendingSuspicions";
 import { formatEvidenceImageUrl } from "../../utils/evidenceHelpers";
 import {
 	SOC_ACK_STORAGE_KEY,
@@ -154,6 +150,13 @@ const EVENT_SEVERITY_CONFIG = {
 		label: "Giả mạo khuôn mặt",
 		badgeClass: "severity-critical",
 		color: "#e11d48",
+		icon: ShieldAlert,
+	},
+	TAILGATING: {
+		weight: 2,
+		label: "Bám đuôi trái phép",
+		badgeClass: "severity-high",
+		color: "#f97316",
 		icon: ShieldAlert,
 	},
 
@@ -579,8 +582,6 @@ export function SecuritySurveillancePage() {
 	const [areaFilter, setAreaFilter] = useState("ALL");
 	const [isTheaterMode, setIsTheaterMode] = useState(false); // Chế độ phóng to chỉ view màn hình
 	const [soundEnabled, setSoundEnabled] = useState(true);
-	// V180: nghi ngờ người nấp. Gọi ở trang để âm báo vẫn chạy khi cột phải bị ẩn (chế độ phóng to).
-	const suspicions = usePendingSuspicions(soundEnabled);
 	const [, setWsConnected] = useState(false);
 	const [activeAlerts, setActiveAlerts] = useState([]);
 	// Lỗi / đang tải danh sách sự cố ban đầu: không được hiện "HỆ THỐNG AN TOÀN" khi chưa tải được
@@ -940,27 +941,6 @@ export function SecuritySurveillancePage() {
 		}
 		return summary;
 	}, [cameraList, activeAlerts]);
-
-	// Gom nghi ngờ người ẩn nấp đang chờ theo camera để tô viền hổ phách + đếm ngược ngay trên chip & khung video
-	const cameraSuspicionSummary = useMemo(() => {
-		const summary = {};
-		for (const s of suspicions.items || []) {
-			const cCode = (s.cameraCode || "")
-				.toLowerCase()
-				.replace(/[^a-z0-9_-]/g, "")
-				.trim();
-			if (!cCode) continue;
-			const leftMs = remainingMs(s, suspicions.now);
-			if (!summary[cCode]) {
-				summary[cCode] = { count: 0, minRemainingMs: leftMs };
-			}
-			summary[cCode].count += 1;
-			if (leftMs < summary[cCode].minRemainingMs) {
-				summary[cCode].minRemainingMs = leftMs;
-			}
-		}
-		return summary;
-	}, [suspicions.items, suspicions.now]);
 
 	// Gom danh sách cảnh báo chưa ghi nhận theo mã camera chuẩn hóa để gắn chấm đỏ trực tiếp lên thanh tua DVR
 	// Khi bảo vệ bấm "Ghi nhận" (Đã xem) hoặc sự cố đã đóng -> chấm đỏ của sự cố đó biến mất khỏi thanh tua
@@ -2079,8 +2059,6 @@ export function SecuritySurveillancePage() {
 											count: 0,
 										};
 										const hasIncident = summary.count > 0;
-										const suspicionSummary = cameraSuspicionSummary[cam.code];
-										const hasSuspicion = (suspicionSummary?.count || 0) > 0;
 										const isSelected = selectedCamera === cam.code;
 										const isFlashing = flashAlertCamera === cam.code;
 										const severityClass =
@@ -2096,27 +2074,18 @@ export function SecuritySurveillancePage() {
 												key={cam.code || cam.id}
 												type="button"
 												disabled={!cam.code}
-												className={`cam-chip-btn ${isSelected ? "active" : ""} ${hasIncident ? `has-incident ${severityClass}` : ""} ${hasSuspicion ? "has-suspicion" : ""} ${isFlashing ? `flashing ${severityClass}` : ""}`}
+												className={`cam-chip-btn ${isSelected ? "active" : ""} ${hasIncident ? `has-incident ${severityClass}` : ""} ${isFlashing ? `flashing ${severityClass}` : ""}`}
 												onClick={() => {
 													if (cam.code) {
 														handleSelectCamera(cam.code);
 													}
 												}}
-												title={`${chipLabel}${subLabel ? ` — ${subLabel}` : ""}${floorBadge ? ` (${floorBadge})` : ""}${locSubtitle ? ` · ${locSubtitle}` : ""}${hasIncident ? ` — ${summary.count} sự cố` : ""}${hasSuspicion ? ` — ${suspicionSummary.count} nghi ngờ người ẩn nấp` : ""}`}
+												title={`${chipLabel}${subLabel ? ` — ${subLabel}` : ""}${floorBadge ? ` (${floorBadge})` : ""}${locSubtitle ? ` · ${locSubtitle}` : ""}${hasIncident ? ` — ${summary.count} sự cố` : ""}`}
 											>
 												<span
 													className={`status-indicator-dot ${cam.status === "ONLINE" ? "online" : "standby"}`}
 												/>
 												<span className="cam-chip-name">{chipLabel}</span>
-
-												{hasSuspicion && (
-													<span
-														className="cam-chip-suspicion-badge"
-														title="Nghi ngờ người ẩn nấp sau người khác"
-													>
-														<UserSearch size={10} /> {suspicionSummary.count}
-													</span>
-												)}
 
 												{/* Priority Incident Badge theo màu sắc mức độ */}
 												{hasIncident && (
@@ -2164,14 +2133,6 @@ export function SecuritySurveillancePage() {
 										count: 0,
 									};
 									const hasIncident = summary.count > 0;
-									const suspicionSummary = cameraSuspicionSummary[camera.code];
-									const suspicionCount = suspicionSummary?.count || 0;
-									const hasSuspicion = suspicionCount > 0;
-									const suspicionRemainingText = hasSuspicion
-										? suspicionSummary.minRemainingMs > 0
-											? formatRemaining(suspicionSummary.minRemainingMs)
-											: "Sắp nâng"
-										: "";
 									const isFlashing = flashAlertCamera === camera.code;
 									const severityClass =
 										summary.highestSeverity?.badgeClass || "severity-warning";
@@ -2183,7 +2144,7 @@ export function SecuritySurveillancePage() {
 
 									return (
 										<div
-											className={`video-viewport-card ${isFocusedTile ? "card-selected" : ""} ${hasIncident ? `card-has-incident ${severityClass}` : ""} ${hasSuspicion ? "card-has-suspicion" : ""} ${isFlashing ? `card-flashing ${severityClass}` : ""}`}
+											className={`video-viewport-card ${isFocusedTile ? "card-selected" : ""} ${hasIncident ? `card-has-incident ${severityClass}` : ""} ${isFlashing ? `card-flashing ${severityClass}` : ""}`}
 											key={camera.code || camera.id}
 											onClick={() => {
 												if (
@@ -2204,8 +2165,6 @@ export function SecuritySurveillancePage() {
 												cameraSubLabel={formatCameraSubLabel(camera)}
 												incidentCount={summary.count}
 												incidentSeverityClass={severityClass}
-												suspicionCount={suspicionCount}
-												suspicionRemainingText={suspicionRemainingText}
 												enabled={
 													Boolean(camera.code) && camera.status === "ONLINE"
 												}
@@ -2259,8 +2218,6 @@ export function SecuritySurveillancePage() {
 				{/* Cột Phải: SỰ KIỆN AN NINH & THỐNG KÊ HỆ THỐNG — Ẩn khi phóng to */}
 				{!isTheaterMode && (
 					<div className="incident-alerts-panel">
-						<SuspicionPanel {...suspicions} onSelectCamera={handleSelectCamera} />
-
 						{/* ┌──────────────────────────────┐
 						    │ 🛡 SỰ KIỆN AN NINH     0     │
 						    └──────────────────────────────┘ */}
@@ -3012,6 +2969,8 @@ export function SecuritySurveillancePage() {
 										UNKNOWN_PERSON: "Phát hiện người chưa đăng ký",
 										FACE_SPOOF:
 											"Phát hiện hành vi dùng ảnh in hoặc màn hình giả mạo khuôn mặt",
+										TAILGATING:
+											"Phát hiện người đi bám đuôi / trà trộn sau người có quyền",
 									};
 									const contentDisplay = isDuplicateCorridorLoc
 										? fallbackDescByType[

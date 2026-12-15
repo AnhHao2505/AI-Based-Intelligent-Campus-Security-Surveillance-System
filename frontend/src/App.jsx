@@ -18,7 +18,6 @@ import DashboardPage from "./pages/DashboardPage";
 import UnauthorizedPage from "./pages/UnauthorizedPage";
 import AreaListPage from "./pages/areas/AreaListPage";
 import GuardSurveillancePage from "./pages/guard/GuardSurveillancePage";
-import SuspicionHistoryPage from "./pages/suspicions/SuspicionHistoryPage";
 import AccessRequestPage from "./pages/accessRequest/AccessRequestPage";
 import ApprovalPage from "./pages/approvals/ApprovalPage";
 import GuestVisitPage from "./pages/guestVisit/GuestVisitPage";
@@ -55,7 +54,6 @@ const ROUTE_TITLES = {
 	"/admin/guard-teams": "Quản lý Đội bảo vệ",
 	"/admin/guard-schedules": "Quản lý Đội bảo vệ",
 	"/guard": "Trung tâm Giám sát",
-	"/suspicions": "Lịch sử nghi ngờ",
 	"/access-requests": "Yêu cầu truy cập",
 	"/access-history": "Lịch sử vào khu vực của tôi",
 	"/admin/access-history": "Lịch sử vào khu vực và sự cố",
@@ -343,15 +341,6 @@ function App() {
 								element={
 									<ProtectedRoute allowedRoles={[ROLES.GUARD]}>
 										<GuardSurveillancePage />
-									</ProtectedRoute>
-								}
-							/>
-
-							<Route
-								path="/suspicions"
-								element={
-									<ProtectedRoute allowedRoles={[ROLES.GUARD]}>
-										<SuspicionHistoryPage />
 									</ProtectedRoute>
 								}
 							/>

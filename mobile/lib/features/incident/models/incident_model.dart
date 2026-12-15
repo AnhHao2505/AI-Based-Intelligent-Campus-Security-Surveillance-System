@@ -136,6 +136,8 @@ class IncidentModel {
       case 'SUSPICIOUS_MOVING_OBJECT':
       case 'SUSPICIOUS_MOTION':
       case 'MOVING_OBJECT':
+      case 'TAILGATING':
+      case 'TAILGATING_SUSPECTED':
         return 2; // 🟠 MỨC ĐỘ CAO (High)
       case 'ANIMAL_INTRUSION':
         return serverSeverityRank ?? 1; // MEDIUM khi bản ghi thiếu severity.
@@ -197,6 +199,9 @@ class IncidentModel {
       case 'FACE_SPOOF':
       case 'FACE_SPOOFING':
         return 'Giả mạo khuôn mặt';
+      case 'TAILGATING':
+      case 'TAILGATING_SUSPECTED':
+        return 'Bám đuôi / đi kèm trái phép';
       case 'AUTHORIZED_PERSON':
         return 'Hợp lệ';
       default:

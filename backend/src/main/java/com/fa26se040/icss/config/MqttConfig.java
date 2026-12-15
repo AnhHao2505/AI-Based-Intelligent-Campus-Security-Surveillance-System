@@ -2,7 +2,6 @@ package com.fa26se040.icss.config;
 
 import com.fa26se040.icss.consumer.CameraRecordingMqttConsumer;
 import com.fa26se040.icss.consumer.EdgeStatusMqttConsumer;
-import com.fa26se040.icss.consumer.SecurityAlertMqttRouter;
 import com.fa26se040.icss.consumer.SecurityIncidentMqttConsumer;
 import com.fa26se040.icss.service.EdgeMqttControlService;
 import jakarta.annotation.PreDestroy;
@@ -51,16 +50,8 @@ public class MqttConfig {
     private final EdgeMqttControlService edgeMqttControlService;
     private final EdgeStatusMqttConsumer edgeStatusMqttConsumer;
 
-    /** V180: đứng trước consumer sự cố để tách tin nghi ngờ. Field injection để giữ hai constructor cũ. */
-    @Autowired(required = false)
-    private SecurityAlertMqttRouter securityAlertMqttRouter;
-
     private void routeAlert(String topic, MqttMessage message) {
-        if (securityAlertMqttRouter != null) {
-            securityAlertMqttRouter.messageArrived(topic, message);
-        } else {
-            securityIncidentMqttConsumer.messageArrived(topic, message);
-        }
+        securityIncidentMqttConsumer.messageArrived(topic, message);
     }
 
     public MqttConfig(SecurityIncidentMqttConsumer securityIncidentMqttConsumer,

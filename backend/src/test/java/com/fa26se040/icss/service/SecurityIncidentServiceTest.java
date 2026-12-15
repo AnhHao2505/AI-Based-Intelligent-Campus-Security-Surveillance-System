@@ -1497,29 +1497,22 @@ class SecurityIncidentServiceTest {
         jakarta.persistence.criteria.Root<SecurityIncident> root = mock(jakarta.persistence.criteria.Root.class);
         jakarta.persistence.criteria.CriteriaQuery<?> query = mock(jakarta.persistence.criteria.CriteriaQuery.class);
         jakarta.persistence.criteria.CriteriaBuilder cb = mock(jakarta.persistence.criteria.CriteriaBuilder.class);
-        jakarta.persistence.criteria.Path<Object> notesPath = mock(jakarta.persistence.criteria.Path.class);
+        jakarta.persistence.criteria.Path<Object> aiSupersededPath = mock(jakarta.persistence.criteria.Path.class);
         jakarta.persistence.criteria.Path<Object> detectedPath = mock(jakarta.persistence.criteria.Path.class);
-        jakarta.persistence.criteria.Expression<String> lowerExpr = mock(jakarta.persistence.criteria.Expression.class);
         jakarta.persistence.criteria.Predicate p1 = mock(jakarta.persistence.criteria.Predicate.class);
         jakarta.persistence.criteria.Predicate p2 = mock(jakarta.persistence.criteria.Predicate.class);
         jakarta.persistence.criteria.Predicate p3 = mock(jakarta.persistence.criteria.Predicate.class);
-        jakarta.persistence.criteria.Predicate p4 = mock(jakarta.persistence.criteria.Predicate.class);
-        jakarta.persistence.criteria.Predicate p5 = mock(jakarta.persistence.criteria.Predicate.class);
 
-        when(root.get("resolutionNotes")).thenReturn(notesPath);
+        when(root.get("aiSuperseded")).thenReturn(aiSupersededPath);
         when(root.get("detectedAt")).thenReturn(detectedPath);
         when(cb.greaterThanOrEqualTo(any(), any(OffsetDateTime.class))).thenReturn(p1);
         when(cb.lessThanOrEqualTo(any(), any(OffsetDateTime.class))).thenReturn(p2);
-        when(cb.isNull(notesPath)).thenReturn(p3);
-        when(cb.lower(any())).thenReturn(lowerExpr);
-        when(cb.notLike(lowerExpr, "đã gộp vào sự cố%")).thenReturn(p4);
-        when(cb.or(p3, p4)).thenReturn(p5);
+        when(cb.isFalse(any())).thenReturn(p3);
         when(cb.and(any(jakarta.persistence.criteria.Predicate[].class))).thenReturn(mock(jakarta.persistence.criteria.Predicate.class));
 
         specCaptor.getValue().toPredicate(root, query, cb);
 
-        verify(cb).isNull(notesPath);
-        verify(cb).notLike(lowerExpr, "đã gộp vào sự cố%");
-        verify(cb).or(p3, p4);
+        verify(root).get("aiSuperseded");
+        verify(cb).isFalse(any());
     }
 }

@@ -803,6 +803,16 @@ class FrameAnalysisEngine:
             or person.class_name.strip().lower() in ("bear", "teddy bear")
         )
 
+    @staticmethod
+    def _can_upgrade_to_spoof(person: TrackedPerson) -> bool:
+        """Nâng cấp lên FACE_SPOOF khi đã bị gắn cờ ảnh in và chưa phát FACE_SPOOF cho track này."""
+        return bool(getattr(person, "liveness_flagged", False) and not getattr(person, "alert_spoof_sent", False))
+
+    @staticmethod
+    def _tailgating_upgrade_needed(person: TrackedPerson) -> bool:
+        """Track đang giữ phiên TAILGATING chưa đóng và vừa xác nhận vi phạm cụ thể hơn."""
+        return bool(getattr(person, "tailgating_alert_sent", False) and not getattr(person, "tailgating_superseded_sent", False))
+
     def _emit_identityless_alert(
         self,
         person: TrackedPerson,
@@ -822,9 +832,10 @@ class FrameAnalysisEngine:
         reason (nếu có) ghi vào details dạng "Lý do: ..." trước "Vị trí: ..." (Backend lấy phần sau "Lý do:" làm lý do
         nhật ký ra vào camera, FE parseIncidentNotes tách nhãn "Lý do").
         """
+        spoof_upgrade = self._can_upgrade_to_spoof(person)
         last_track_ts = self.track_last_unknown_alert_time.get(person.track_id)
         cooldown_time = roi_pass.last_seen_at if reason == FAST_PASS_REASON and roi_pass else current_time
-        if last_track_ts is not None and (cooldown_time - last_track_ts) < self.unknown_alert_cooldown:
+        if not spoof_upgrade and last_track_ts is not None and (cooldown_time - last_track_ts) < self.unknown_alert_cooldown:
             return
         if not person.liveness_flagged and self._apply_zone_unknown_cooldown_if_matched(
             person, camera_code, roi_label, after_hours, current_time, roi_pass
@@ -871,6 +882,13 @@ class FrameAnalysisEngine:
         if people_in_zone >= 2:
             det_msg += f"\nCùng lúc có {people_in_zone} người trong vùng"
 
+        prior_session_id = None
+        if getattr(person, "tailgating_alert_sent", False) and not getattr(person, "tailgating_superseded_sent", False):
+            prior_session_id = getattr(person, "tailgating_session_id", None)
+        elif getattr(person, "alert_unknown_sent", False) and getattr(person, "unknown_verdict_session_id", None):
+            if is_spoof or evt_type == "DISGUISED_PERSON":
+                prior_session_id = person.unknown_verdict_session_id
+
         session_id = self._start_unknown_verdict(person, current_time, roi_pass.pass_id if roi_pass else None)
         if reason == FAST_PASS_REASON:
             marker_bbox = roi_pass.evidence_bbox if roi_pass else (person.last_roi_bbox or person.bbox)
@@ -881,6 +899,10 @@ class FrameAnalysisEngine:
             }
             if roi_pass:
                 self._debug_roi_pass(roi_pass, "TẠO DẤU")
+        if is_spoof:
+            person.alert_spoof_sent = True
+        if prior_session_id and prior_session_id == getattr(person, "tailgating_session_id", None):
+            person.tailgating_superseded_sent = True
         generated_alerts.append(SecurityAlertEvent(
             camera_code=camera_code,
             event_type=evt_type,
@@ -889,6 +911,7 @@ class FrameAnalysisEngine:
             details=det_msg,
             location={"label": roi_label},
             roi_session_id=session_id,
+            supersedes_session_id=prior_session_id,
             evidence_frame=roi_pass.evidence_frame if roi_pass else None,
             evidence_bbox=copy.copy(roi_pass.evidence_bbox) if roi_pass and roi_pass.evidence_bbox else None,
             frame_captured_at=roi_pass.captured_at if roi_pass else None,
@@ -1074,6 +1097,16 @@ class FrameAnalysisEngine:
             ):
                 # Stranger still standing after unknown_alert_cooldown: the existing reminder logic decides.
                 return False
+            # C4 đã bắn người lạ ở xa -> khi lại gần bị gắn cờ SPOOF thì mở đường nâng cấp lên FACE_SPOOF
+            if (
+                roi_pass.conclusion == "C4"
+                and roi_pass.alerted
+                and not roi_pass.identity_updated
+                and person.is_in_roi
+                and not (face and face.matched_code)
+                and self._can_upgrade_to_spoof(person)
+            ):
+                return False
             # A visible C4 stranger can still enter the existing disguise-upgrade path once.
             if (
                 roi_pass.conclusion == "C4"
@@ -1112,9 +1145,12 @@ class FrameAnalysisEngine:
             self._set_security_display_state(person, "VERIFYING", roi_pass.camera_code, "Đang xác thực")
             return not person.is_in_roi or bool(face and face.matched_code)
         disguised = not after_hours and self._disguised_alert_candidate(person, elapsed_in_roi=elapsed)
+        if getattr(person, "tailgating_alert_sent", False) and not spoof and not disguised:
+            self._conclude_roi_pass(roi_pass, "C4 (tailgating)", now)
+            return True
         allowed = spoof or disguised or self._stranger_alert_allowed(after_hours)
         last = self.last_unknown_alert_time.get(roi_pass.camera_code)
-        if person.is_in_roi and not person.roi_entry_logged:
+        if person.is_in_roi and not person.roi_entry_logged and not getattr(person, "tailgating_alert_sent", False):
             roi_access_events.append({
                 "user_code": "UNKNOWN", "roi_label": roi_pass.roi_label, "direction": "ENTRY", "duration": 0.0,
             })
@@ -1224,12 +1260,15 @@ class FrameAnalysisEngine:
         last_track = self.track_last_unauthorized_alert_time.get(person.track_id)
         last_user = self.user_last_unauthorized_alert_time.get(code)
         cooldown_at = roi_pass.last_seen_at if conclusion == "C3" else now
+        tailgating_upgrade = self._tailgating_upgrade_needed(target) or self._tailgating_upgrade_needed(person)
         if allowed:
             if self._unknown_verdict_active(target, now):
                 self._absorb_late_identity(target, code, roi_pass.camera_code)
                 self._emit_identity_update(target, "UNAUTHORIZED", roi_pass.camera_code, alerts, details, loc)
-            elif all(last is None or cooldown_at - last >= self.unauthorized_alert_cooldown
-                     for last in (last_track, last_user)):
+            elif tailgating_upgrade or all(
+                last is None or cooldown_at - last >= self.unauthorized_alert_cooldown
+                for last in (last_track, last_user)
+            ):
                 alerts.append(SecurityAlertEvent(
                     camera_code=roi_pass.camera_code, event_type=event_type, track_id=person.track_id,
                     confidence=roi_pass.evidence_bbox.confidence, details=details, location=loc,
@@ -1239,6 +1278,8 @@ class FrameAnalysisEngine:
                     frame_captured_at=roi_pass.captured_at,
                 ))
                 roi_pass.alerted = True
+                if tailgating_upgrade and safe_face:
+                    person.tailgating_superseded_sent = True
                 if safe_face:
                     self.track_last_unauthorized_alert_time[person.track_id] = cooldown_at
                 self.user_last_unauthorized_alert_time[code] = cooldown_at
@@ -1324,6 +1365,9 @@ class FrameAnalysisEngine:
                     if roi_pass.entry_kind is None and roi_pass.born_in_roi and not roi_pass.left_roi:
                         self._qualify_roi_pass(roi_pass, "OBSERVED_INSIDE")
                     if roi_pass.entry_kind and not overlapped:
+                        if getattr(person, "tailgating_alert_sent", False) and not person.liveness_flagged:
+                            self._conclude_roi_pass(roi_pass, "C5 (tailgating)", now)
+                            continue
                         allowed = (person.liveness_flagged or self._stranger_alert_allowed(after_hours)
                                    or (not after_hours and self._disguised_alert_candidate(
                                        person, elapsed_in_roi=roi_pass.last_seen_at - roi_pass.entered_at)))
@@ -2127,7 +2171,7 @@ class FrameAnalysisEngine:
                             "duration": 0.0
                         })
                         person.roi_entry_logged = True
-                    elif not entry_code and (current_time - roi_start) >= self.access_grace_period and not (
+                    elif not entry_code and not getattr(person, "tailgating_alert_sent", False) and (current_time - roi_start) >= self.access_grace_period and not (
                         # Đang giữ (hold) chờ khớp mặt: chưa ghi ENTRY "UNKNOWN", khớp được thì ghi đúng mã người
                         (current_time - roi_start) < self.access_grace_period + self.identity_hold_seconds
                         and self._has_usable_face_since(person, roi_start)
@@ -2253,7 +2297,8 @@ class FrameAnalysisEngine:
                         should_alert_unauth = (not person.alert_unauthorized_sent) if (last_unauth_track_ts is None and last_unauth_user_ts is None) else (track_unauth_cooldown_ok and user_unauth_cooldown_ok)
                         # Đã chốt cảnh báo người lạ cho người này -> luôn gửi IDENTITY_UPDATE để nâng cấp sự cố cũ (kể cả đang trong cooldown user)
                         absorb_now = self._unknown_verdict_active(person, current_time)
-                        if should_alert_unauth or absorb_now:
+                        tailgating_upgrade = self._tailgating_upgrade_needed(person)
+                        if should_alert_unauth or absorb_now or tailgating_upgrade:
                             event_type, detail_msg, ver_status, _ = self._build_violation_event_and_details(
                                 matched_name=matched_name,
                                 matched_code=matched_code,
@@ -2269,7 +2314,7 @@ class FrameAnalysisEngine:
                             if absorb_now:
                                 self._absorb_late_identity(person, matched_code, camera_code)
                                 self._emit_identity_update(person, "UNAUTHORIZED", camera_code, generated_alerts, detail_msg, loc_info)
-                        if should_alert_unauth and not absorb_now:
+                        if (should_alert_unauth or tailgating_upgrade) and not absorb_now:
                             alert = SecurityAlertEvent(
                                 camera_code=camera_code,
                                 event_type=event_type,
@@ -2285,6 +2330,8 @@ class FrameAnalysisEngine:
                                 f"Người: {matched_name} ({matched_code}), Vị trí: {location_display}"
                             )
                             person.alert_unauthorized_sent = True
+                            if tailgating_upgrade:
+                                person.tailgating_superseded_sent = True
                             self.track_last_unauthorized_alert_time[person.track_id] = current_time
                             if matched_code:
                                 self.user_last_unauthorized_alert_time[matched_code] = current_time
@@ -2303,8 +2350,10 @@ class FrameAnalysisEngine:
                     # DISGUISED_PERSON; chỉ nâng cấp sang DISGUISED_PERSON khi có bằng chứng hoá trang/che mặt rõ
                     # (pose xác nhận đang quay mặt vào cam mà không thấy mặt, hoặc đã phát hiện khẩu trang/đồ thú).
                     disguised_upgrade = self._can_upgrade_to_disguised(person, is_disguised)
+                    spoof_upgrade = self._can_upgrade_to_spoof(person)
+                    suppressed_by_tailgating = bool(getattr(person, "tailgating_alert_sent", False) and not is_spoof and not is_disguised)
 
-                    if track_cooldown_ok or disguised_upgrade:
+                    if not suppressed_by_tailgating and (track_cooldown_ok or disguised_upgrade or spoof_upgrade):
                         # Có phát hay không do cổng cảnh báo quyết định (công tắc người lạ ban ngày / đột nhập ban đêm của
                         # camera). Khu công cộng không còn được miễn (V186).
                         should_alert_stranger = is_spoof or is_disguised or self._stranger_alert_allowed(after_hours)
@@ -2380,13 +2429,21 @@ class FrameAnalysisEngine:
                                     event_type = "UNKNOWN_PERSON"
                                     detail_msg = f"[UNKNOWN_PERSON] Vị trí: {location_display}"
 
+                                prior_session_id = None
+                                if getattr(person, "tailgating_alert_sent", False) and not getattr(person, "tailgating_superseded_sent", False):
+                                    prior_session_id = getattr(person, "tailgating_session_id", None)
+                                elif getattr(person, "alert_unknown_sent", False) and getattr(person, "unknown_verdict_session_id", None):
+                                    if is_spoof or disguised_upgrade:
+                                        prior_session_id = person.unknown_verdict_session_id
+
                                 alert = SecurityAlertEvent(
                                     camera_code=camera_code,
                                     event_type=event_type,
                                     track_id=person.track_id,
                                     confidence=person.bbox.confidence,
                                     details=detail_msg,
-                                    location=loc_info
+                                    location=loc_info,
+                                    supersedes_session_id=prior_session_id,
                                 )
                                 generated_alerts.append(alert)
                                 logger.debug(
@@ -2394,6 +2451,10 @@ class FrameAnalysisEngine:
                                     f"Track #{person.track_id} ({event_type}), Vị trí: {location_display}"
                                 )
                                 person.alert_unknown_sent = True
+                                if is_spoof:
+                                    person.alert_spoof_sent = True
+                                if prior_session_id and prior_session_id == getattr(person, "tailgating_session_id", None):
+                                    person.tailgating_superseded_sent = True
                                 session_id = roi_pass.pass_id if roi_pass and disguised_upgrade else None
                                 alert.roi_session_id = self._start_unknown_verdict(person, current_time, session_id)
                                 self.last_unknown_alert_time[camera_code] = current_time
@@ -2469,7 +2530,8 @@ class FrameAnalysisEngine:
                                     should_alert_unauth = (not person.alert_unauthorized_sent) if (last_unauth_track_ts is None and last_unauth_user_ts is None) else (track_unauth_cooldown_ok and user_unauth_cooldown_ok)
 
                                     late_absorb = self._unknown_verdict_active(person, current_time)
-                                    if should_alert_unauth or late_absorb:
+                                    tailgating_upgrade = self._tailgating_upgrade_needed(person)
+                                    if should_alert_unauth or late_absorb or tailgating_upgrade:
                                         if late_absorb:
                                             # Đã chốt cảnh báo người lạ -> không phát cảnh báo thứ hai, gửi IDENTITY_UPDATE (kể cả đang trong cooldown user)
                                             self._absorb_late_identity(person, matched_code, camera_code)
@@ -2492,6 +2554,8 @@ class FrameAnalysisEngine:
                                                 f"🚨 [FrameAnalysisEngine:{camera_code}] VI PHẠM AN NINH (Cập nhật danh tính): [{event_type}] "
                                                 f"Người: {matched_name} ({matched_code}), Lý do: {minimal_reason}, Vị trí: {location_display}"
                                             )
+                                            if tailgating_upgrade:
+                                                person.tailgating_superseded_sent = True
                                         person.alert_unauthorized_sent = True
                                         self.track_last_unauthorized_alert_time[person.track_id] = current_time
                                         if matched_code:
