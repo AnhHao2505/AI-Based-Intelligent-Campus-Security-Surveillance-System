@@ -2387,20 +2387,24 @@ class VideoPipeline:
         if face_crop.size == 0:
             track_stats["drop_too_small"] += 1
             return False
-        face_result.is_masked = PoseOrientationChecker.is_face_masked(face_crop)
+        raw_masked = PoseOrientationChecker.is_face_masked(face_crop)
         if (
-            not face_result.is_masked
+            not raw_masked
             and in_roi
             and self.pose_checker.mask_model is not None
+            and (job.existing is None or getattr(job.existing, "is_facing_camera", None) is not False)
             and job.bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
             and (current_time - self._track_pose_scan_times.get(track_id, 0.0)) >= 1.0
         ):
             self._track_pose_scan_times[track_id] = current_time
             ux1, uy1, ux2, uy2 = job.crop_box
             if self.pose_checker.check_mask_in_upper_crop(frame[uy1:uy2, ux1:ux2]):
-                face_result.is_masked = True
+                raw_masked = True
+        ctx.mask_streak = (ctx.mask_streak + 1) if raw_masked else 0
+        face_result.is_masked = ctx.mask_streak >= 2
         if job.existing is not None:
             job.existing.is_face_masked = face_result.is_masked
+            job.existing.is_facing_camera = None
         # 2. Lọc độ mờ (Laplacian variance)
         if self._is_face_blurry(face_crop):
             track_stats["drop_blurry"] += 1
