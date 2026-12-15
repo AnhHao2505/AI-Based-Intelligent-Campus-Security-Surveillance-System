@@ -283,6 +283,38 @@ class HumanDetector:
             return {}
         return {"quantize": 16} if supports_quantize else {"half": True}
 
+    @staticmethod
+    def _is_animal_head_on_person(animal_box: BoundingBox, person_box: BoundingBox) -> bool:
+        """
+        Phát hiện trường hợp hộp 'animal' thực chất là mặt nạ/đầu thú đội lên cổ/vai của hộp 'person'
+        (cận cảnh camera chỉ thấy vai + mặt nạ) hoặc trùm ở phần đầu của người đang nằm.
+        """
+        pw = max(1.0, person_box.width)
+        ph = max(1.0, person_box.height)
+        aw = max(1.0, animal_box.width)
+        ah = max(1.0, animal_box.height)
+
+        a_cx = (animal_box.x1 + animal_box.x2) / 2.0
+        if (
+            (person_box.x1 + 0.08 * pw) <= a_cx <= (person_box.x2 - 0.08 * pw)
+            and animal_box.y1 < person_box.y1
+            and (person_box.y1 - 0.12 * ah) <= animal_box.y2 <= (person_box.y1 + 0.55 * ph)
+            and aw <= pw * 1.10
+            and ah <= max(ph * 1.35, 220.0)
+        ):
+            return True
+
+        if pw > ph and aw <= pw * 0.65 and ah <= ph * 0.85:
+            ix1 = max(animal_box.x1, person_box.x1)
+            iy1 = max(animal_box.y1, person_box.y1)
+            ix2 = min(animal_box.x2, person_box.x2)
+            iy2 = min(animal_box.y2, person_box.y2)
+            iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
+            inter = iw * ih
+            if (inter / max(1.0, animal_box.area)) >= 0.15 and (ih / ah) >= 0.50:
+                return True
+        return False
+
     def _parse_yolo_boxes(self, boxes, with_track_id: bool) -> List[Tuple[int, BoundingBox]]:
         """Lọc theo tên lớp, chính sách và ngưỡng nhận diện của từng nhóm."""
         detected: List[Tuple[int, BoundingBox]] = []
@@ -306,6 +338,8 @@ class HumanDetector:
                 person_candidates.append((BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2, confidence=conf), conf))
             raw_items.append((idx, box, cls_id, class_name, x1, y1, x2, y2, w, h, conf))
 
+        emitted_persons: List[BoundingBox] = []
+        animal_rows = []
         for idx, box, cls_id, class_name, x1, y1, x2, y2, w, h, conf in raw_items:
             if class_name == PERSON_CLASS_NAME:
                 object_type = "person"
@@ -328,20 +362,45 @@ class HumanDetector:
                 # Động vật có thể nhỏ hơn người (mèo/chim) và chiều ngang lớn hơn chiều cao
                 if h < 16 or w < 16:
                     continue
-                cand_box = BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2, confidence=conf)
-                if any(
-                    cand_box.iou(p_box) >= 0.30 and (p_conf >= self.conf_threshold or conf < p_conf + 0.20)
-                    for p_box, p_conf in person_candidates
-                ):
-                    continue
+                animal_rows.append((idx, box, cls_id, class_name, x1, y1, x2, y2, conf))
+                continue
             elif conf < self.conf_threshold:
                 continue
 
-            if with_track_id:
-                track_id = int(box.id[0].cpu().numpy()) if box.id is not None else -1
-            else:
-                track_id = idx + 1
+            track_id = (int(box.id[0].cpu().numpy()) if box.id is not None else -1) if with_track_id else (idx + 1)
+            bbox_obj = BoundingBox(
+                x1=x1,
+                y1=y1,
+                x2=x2,
+                y2=y2,
+                confidence=conf,
+                class_id=cls_id,
+                class_name=class_name,
+                object_type=object_type,
+            )
+            if object_type == "person":
+                emitted_persons.append(bbox_obj)
+            detected.append((track_id, bbox_obj))
 
+        for idx, box, cls_id, class_name, x1, y1, x2, y2, conf in animal_rows:
+            cand_box = BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2, confidence=conf)
+            masked_owner = next(
+                (pb for pb in emitted_persons if self._is_animal_head_on_person(cand_box, pb)),
+                None,
+            )
+            if masked_owner is not None:
+                masked_owner.x1 = min(masked_owner.x1, cand_box.x1)
+                masked_owner.y1 = min(masked_owner.y1, cand_box.y1)
+                masked_owner.x2 = max(masked_owner.x2, cand_box.x2)
+                masked_owner.y2 = max(masked_owner.y2, cand_box.y2)
+                masked_owner.has_animal_mask = True
+                continue
+            if any(
+                cand_box.iou(p_box) >= 0.30 and (p_conf >= self.conf_threshold or conf < p_conf + 0.20)
+                for p_box, p_conf in person_candidates
+            ):
+                continue
+            track_id = (int(box.id[0].cpu().numpy()) if box.id is not None else -1) if with_track_id else (idx + 1)
             detected.append((
                 track_id,
                 BoundingBox(
@@ -352,7 +411,7 @@ class HumanDetector:
                     confidence=conf,
                     class_id=cls_id,
                     class_name=class_name,
-                    object_type=object_type,
+                    object_type="animal",
                 ),
             ))
         return detected

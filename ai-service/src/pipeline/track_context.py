@@ -32,6 +32,11 @@ class TrackContext:
     arcface_time: Optional[float] = None
     # Trạng thái chống giả mạo: {"spoof", "live", "flagged", "last_log", "verdict", "pending_since", ...}
     liveness: Optional[Dict[str, Any]] = field(default=None)
+    # Số frame liên tiếp nghi vấn che mặt (tránh nhấp nháy 1 frame khi quay đầu góc nghiêng)
+    mask_streak: int = 0
+    # Cache kết quả kiểm tra mặt nạ/đầu thú chồng lên vùng mặt SCRFD (throttle 1.0s)
+    animal_face_check_time: Optional[float] = None
+    animal_face_masked: bool = False
 
 
 @dataclass

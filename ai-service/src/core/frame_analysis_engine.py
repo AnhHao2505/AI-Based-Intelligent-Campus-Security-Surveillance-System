@@ -771,12 +771,14 @@ class FrameAnalysisEngine:
             return False
         min_h = float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
         min_dwell = float(getattr(settings, "DISGUISED_PERSON_MIN_DWELL_SECONDS", 4.0))
+        has_identity = bool(person.face_info and getattr(person.face_info, "matched_code", None))
+        if getattr(person, "has_animal_mask", False) and not has_identity:
+            return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
         if person.face_detected:
             is_masked = bool(
                 getattr(person, "is_face_masked", False)
                 or (person.face_info is not None and getattr(person.face_info, "is_masked", False))
             )
-            has_identity = bool(person.face_info and getattr(person.face_info, "matched_code", None))
             if is_masked and not has_identity:
                 return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
             return False
@@ -796,6 +798,7 @@ class FrameAnalysisEngine:
         return bool(
             person.is_facing_camera is True
             or person.is_face_masked
+            or getattr(person, "has_animal_mask", False)
             or getattr(person.face_info, "is_masked", False)
             or person.class_name.strip().lower() in ("bear", "teddy bear")
         )
@@ -1787,6 +1790,8 @@ class FrameAnalysisEngine:
                     class_id=getattr(bbox, "class_id", 0),
                     class_name=getattr(bbox, "class_name", "person"),
                     object_type=getattr(bbox, "object_type", "person"),
+                    has_animal_mask=bool(getattr(bbox, "has_animal_mask", False)),
+                    last_animal_mask_time=current_time if getattr(bbox, "has_animal_mask", False) else None,
                     first_seen_time=current_time,
                     last_seen_time=current_time
                 )
@@ -1904,6 +1909,14 @@ class FrameAnalysisEngine:
                     person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
                     person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "person"))
                     person.object_type = "person"
+                    if getattr(bbox, "has_animal_mask", False):
+                        person.has_animal_mask = True
+                        person.last_animal_mask_time = current_time
+                    elif (
+                        getattr(person, "last_animal_mask_time", None) is None
+                        or (current_time - person.last_animal_mask_time) > 2.0
+                    ):
+                        person.has_animal_mask = False
                 elif incoming_type == "animal":
                     if self._is_established_person_track(person):
                         # Track đã xác nhận là người: khi người cúi/nằm xuống tuyệt đối không lật thành animal

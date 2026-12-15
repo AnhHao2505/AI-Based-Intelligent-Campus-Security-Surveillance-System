@@ -541,3 +541,109 @@ def test_live_cadence_upgrades_unknown_to_disguised_after_dwell():
     _, alerts_5s, _ = engine.process_frame([(1, masked_intruder)], camera_code="CAM-LIVE", is_public_area=False, current_time=t0 + 5.0)
     assert alerts_5s == []
 
+
+def test_is_face_masked_ignores_forehead_shadow_but_catches_black_and_white_masks():
+    from src.core.pose_orientation import PoseOrientationChecker
+
+    # Bare face with dark hair/bangs shadow on upper band (25%-45%) and bright bare skin below (58%-92%) -> False
+    bangs_shadow_face = np.zeros((100, 100, 3), dtype=np.uint8)
+    bangs_shadow_face[:50, :] = [55, 70, 95]      # shaded forehead/bangs with warm skin hue
+    bangs_shadow_face[50:, :] = [145, 170, 205]   # lit bare cheek/chin
+    assert PoseOrientationChecker.is_face_masked(bangs_shadow_face) is False
+
+    # True black mask over lower face -> True
+    black_mask_face = np.zeros((100, 100, 3), dtype=np.uint8)
+    black_mask_face[:50, :] = [145, 170, 205]
+    black_mask_face[50:, :] = [20, 20, 25]
+    assert PoseOrientationChecker.is_face_masked(black_mask_face) is True
+
+    # True bright white surgical mask over lower face -> True
+    white_mask_face = np.zeros((100, 100, 3), dtype=np.uint8)
+    white_mask_face[:50, :] = [110, 130, 165]
+    white_mask_face[50:, :] = [235, 235, 235]
+    assert PoseOrientationChecker.is_face_masked(white_mask_face) is True
+
+    # Full-face monochrome green/blue mask (uniform color across upper & lower bands) -> True
+    green_full_mask = np.full((100, 100, 3), [55, 115, 40], dtype=np.uint8)
+    assert PoseOrientationChecker.is_face_masked(green_full_mask) is True
+
+    # Neutral grayscale IR human face (A=128, B=128) -> False
+    ir_gray_face = np.full((100, 100, 3), [130, 130, 130], dtype=np.uint8)
+    assert PoseOrientationChecker.is_face_masked(ir_gray_face) is False
+
+
+def test_animal_face_disguise_flags_low_score_scrfd_match_with_overlapping_animal():
+    from types import SimpleNamespace
+    from src.core.entity import FaceDetectionResult
+    from src.pipeline.track_context import FaceScanJob, TrackContext, new_identify_stats
+    from src.pipeline.video_pipeline import VideoPipeline
+
+    pipeline = VideoPipeline.__new__(VideoPipeline)
+    pipeline.camera_code = "CAM-TEST"
+    fake_boxes = [_FakeBox([10, 20, 210, 420], conf=0.615, cls_id=16, track_id=1)]
+    called = []
+
+    def _call(frame, **kwargs):
+        called.append(kwargs)
+        return [_FakeResult(fake_boxes)]
+
+    pipeline.human_detector = SimpleNamespace(
+        model=_call,
+        class_names={0: "person", 16: "dog"},
+        device="cpu",
+        _precision_kwargs={},
+        _imgsz_kwargs={},
+    )
+    person_bbox = BoundingBox(10, 20, 210, 420, confidence=0.84, class_id=0, class_name="person", object_type="person")
+    ctx = TrackContext(stats=new_identify_stats(1000.0))
+    job = FaceScanJob(
+        track_id=1,
+        bbox=person_bbox,
+        ctx=ctx,
+        in_roi=True,
+        roi_label="ROI",
+        existing=None,
+        is_parent_inherited=False,
+        is_reverifying=False,
+    )
+    frame = np.zeros((480, 320, 3), dtype=np.uint8)
+
+    # Low-score SCRFD false hit on realistic animal mask -> flagged True & cached for 1.0s
+    low_face = FaceDetectionResult(bbox=BoundingBox(70, 60, 150, 150), score=0.46)
+    assert pipeline._is_animal_face_disguise(frame, job, low_face, 1000.0) is True
+    assert pipeline._is_animal_face_disguise(frame, job, low_face, 1000.3) is True
+    assert len(called) == 1
+
+    # High-score clear real human face (>= 0.70) skips animal-mask check completely
+    clear_face = FaceDetectionResult(bbox=BoundingBox(70, 60, 150, 150), score=0.84)
+    assert pipeline._is_animal_face_disguise(frame, job, clear_face, 1002.0) is False
+    assert len(called) == 1
+
+
+def test_animal_mask_on_person_head_merges_and_flags_disguised_person():
+    # Close-up webcam scenario: person torso box [4, 333, 487, 589] + animal mask [205, 89, 405, 375] sitting on neck
+    boxes = [
+        _FakeBox([4, 333, 487, 589], conf=0.72, cls_id=0, track_id=200),
+        _FakeBox([205, 89, 405, 375], conf=0.65, cls_id=14, track_id=203),
+    ]
+    detector = _detector_with(boxes, {0: "person", 14: "bird"})
+    parsed = detector._parse_yolo_boxes(boxes, with_track_id=True)
+    assert len(parsed) == 1
+    tid, pb = parsed[0]
+    assert tid == 200
+    assert pb.object_type == "person"
+    assert pb.has_animal_mask is True
+    assert pb.y1 == 89
+
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00", access_grace_period=1.5)
+    engine.is_after_hours = lambda *_: False
+    t0 = 5000.0
+    engine.process_frame([(200, pb)], camera_code="CAM-WEBCAM", is_public_area=False, current_time=t0)
+    _, alerts_2s, _ = engine.process_frame([(200, pb)], camera_code="CAM-WEBCAM", is_public_area=False, current_time=t0 + 2.0)
+    assert [a.event_type for a in alerts_2s] == ["UNKNOWN_PERSON"]
+    _, alerts_45s, _ = engine.process_frame([(200, pb)], camera_code="CAM-WEBCAM", is_public_area=False, current_time=t0 + 4.5)
+    assert [a.event_type for a in alerts_45s] == ["DISGUISED_PERSON"]
+
+
+
+

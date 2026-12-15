@@ -44,7 +44,7 @@ class PoseOrientationChecker:
             except Exception as e:
                 logger.warning(f"⚠️ [PoseOrientationChecker] Không thể nạp YOLOWorld '{mask_world_model_path}': {e}")
 
-    def check_mask_in_upper_crop(self, upper_crop: np.ndarray, conf: float = 0.25) -> bool:
+    def check_mask_in_upper_crop(self, upper_crop: np.ndarray, conf: float = 0.45) -> bool:
         """Dùng YOLOWorld kiểm tra xem vùng đầu/thân trên có đeo mặt nạ hoặc mũ bảo hiểm che mặt không."""
         if self.mask_model is None or upper_crop is None or upper_crop.size == 0:
             return False
@@ -112,9 +112,26 @@ class PoseOrientationChecker:
                 return False
             u_lab = cv2.cvtColor(upper, cv2.COLOR_BGR2LAB).mean(axis=(0, 1))
             l_lab = cv2.cvtColor(lower, cv2.COLOR_BGR2LAB).mean(axis=(0, 1))
+            center = face_crop[int(fh * 0.20):int(fh * 0.85), int(fw * 0.20):int(fw * 0.80)]
+            if center.size > 0:
+                c_lab = cv2.cvtColor(center, cv2.COLOR_BGR2LAB).mean(axis=(0, 1))
+                # Toàn bộ vùng mặt có sắc tố xanh lá (A < 121) hoặc xanh dương/lục lam (B < 116)
+                # (mặt nạ cao su/vải trùm kín đồng màu) không thể là da người thật hay ảnh IR xám (128,128).
+                if float(c_lab[1]) < 121.0 or float(c_lab[2]) < 116.0:
+                    return True
             chroma_dist = float(np.linalg.norm(u_lab[1:] - l_lab[1:]))
-            full_dist = float(np.linalg.norm(u_lab - l_lab))
-            return chroma_dist >= 18.0 or full_dist >= 38.0
+            if chroma_dist >= 18.0:
+                return True
+            u_l = float(u_lab[0])
+            l_l = float(l_lab[0])
+            # Chỉ coi là che mặt theo độ sáng nếu nửa dưới thực sự tối (khẩu trang đen)
+            # hoặc sáng trắng trung tính (khẩu trang y tế trắng), tránh bóng tóc mái/kính trên trán.
+            if (u_l - l_l) >= 45.0 and l_l < 85.0:
+                return True
+            lower_chroma = float(np.linalg.norm(l_lab[1:] - 128.0))
+            if (l_l - u_l) >= 45.0 and l_l >= 185.0 and lower_chroma < 12.0:
+                return True
+            return False
         except Exception:
             return False
 

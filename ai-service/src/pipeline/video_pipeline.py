@@ -2151,10 +2151,13 @@ class VideoPipeline:
                 ):
                     self._track_pose_scan_times[job.track_id] = current_time
                     x1, y1, x2, y2 = job.bbox.to_int_xyxy()
+                    is_edge_clipped = x1 <= 4 or x2 >= (w - 4) or y1 <= 4
                     person_full_crop = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
                     facing = self.pose_checker.check_crop(person_full_crop)
-                    if facing is not None:
-                        job.existing.is_facing_camera = facing
+                    if facing is False:
+                        job.existing.is_facing_camera = False
+                    elif facing is True:
+                        job.existing.is_facing_camera = False if is_edge_clipped else True
                 continue
             if self._qualify_face_job(frame, job, w, h, current_time):
                 ready.append(job)
@@ -2363,6 +2366,56 @@ class VideoPipeline:
                 return
         job.face_result = face_result
 
+    def _is_animal_face_disguise(self, frame: np.ndarray, job: FaceScanJob, face_result: Any, current_time: float) -> bool:
+        """
+        Khi SCRFD bắt nhầm mặt nạ thú tả thực (mắt/mũi/miệng giống thật nhưng điểm thấp < 0.70),
+        kiểm tra xem YOLO có nhận diện lớp động vật (conf >= 0.45) phủ lên cùng người hoặc vùng mặt đó không.
+        """
+        if not job.in_roi or float(getattr(face_result, "score", 1.0) or 0.0) >= 0.70:
+            return False
+        ctx = job.ctx
+        if ctx.animal_face_check_time is not None and (current_time - ctx.animal_face_check_time) < 1.0:
+            return ctx.animal_face_masked
+        ctx.animal_face_check_time = current_time
+        ctx.animal_face_masked = False
+
+        hd = getattr(self, "human_detector", None)
+        model = getattr(hd, "model", None)
+        class_names = getattr(hd, "class_names", None)
+        if not callable(model) or not isinstance(class_names, dict):
+            return False
+        animal_ids = [i for i, name in class_names.items() if name in ANIMAL_CLASS_NAMES]
+        if not animal_ids:
+            return False
+        try:
+            res = model(
+                frame,
+                classes=animal_ids,
+                conf=0.45,
+                device=getattr(hd, "device", None),
+                **getattr(hd, "_precision_kwargs", {}),
+                **getattr(hd, "_imgsz_kwargs", {}),
+                verbose=False,
+            )
+            boxes = res[0].boxes if res and len(res) > 0 else None
+            if boxes is None or len(boxes) == 0:
+                return False
+            fb = face_result.bbox
+            face_area = max(1.0, (fb.x2 - fb.x1) * (fb.y2 - fb.y1))
+            for b in boxes:
+                xyxy = b.xyxy[0].cpu().numpy()
+                ax1, ay1, ax2, ay2 = float(xyxy[0]), float(xyxy[1]), float(xyxy[2]), float(xyxy[3])
+                ab = BoundingBox(x1=ax1, y1=ay1, x2=ax2, y2=ay2)
+                ix1, iy1 = max(ax1, fb.x1), max(ay1, fb.y1)
+                ix2, iy2 = min(ax2, fb.x2), min(ay2, fb.y2)
+                face_cov = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1) / face_area
+                if ab.iou(job.bbox) >= 0.50 or face_cov >= 0.50:
+                    ctx.animal_face_masked = True
+                    return True
+        except Exception as e:
+            logger.debug(f"[VideoPipeline:{self.camera_code}] Lỗi kiểm tra mặt nạ động vật trên SCRFD crop: {e}")
+        return False
+
     def _qualify_face_job(self, frame: np.ndarray, job: FaceScanJob, w: int, h: int, current_time: float) -> bool:
         """Lọc chất lượng mặt (kích thước, độ mờ), chuẩn bị ảnh căn mặt và throttle ArcFace. False = bỏ mặt này."""
         track_id, face_result, ctx = job.track_id, job.face_result, job.ctx
@@ -2384,20 +2437,26 @@ class VideoPipeline:
         if face_crop.size == 0:
             track_stats["drop_too_small"] += 1
             return False
-        face_result.is_masked = PoseOrientationChecker.is_face_masked(face_crop)
+        raw_masked = PoseOrientationChecker.is_face_masked(face_crop)
+        if not raw_masked and self._is_animal_face_disguise(frame, job, face_result, current_time):
+            raw_masked = True
         if (
-            not face_result.is_masked
+            not raw_masked
             and in_roi
             and self.pose_checker.mask_model is not None
+            and (job.existing is None or getattr(job.existing, "is_facing_camera", None) is not False)
             and job.bbox.height >= float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
             and (current_time - self._track_pose_scan_times.get(track_id, 0.0)) >= 1.0
         ):
             self._track_pose_scan_times[track_id] = current_time
             ux1, uy1, ux2, uy2 = job.crop_box
             if self.pose_checker.check_mask_in_upper_crop(frame[uy1:uy2, ux1:ux2]):
-                face_result.is_masked = True
+                raw_masked = True
+        ctx.mask_streak = (ctx.mask_streak + 1) if raw_masked else 0
+        face_result.is_masked = ctx.mask_streak >= 2
         if job.existing is not None:
             job.existing.is_face_masked = face_result.is_masked
+            job.existing.is_facing_camera = None
         # 2. Lọc độ mờ (Laplacian variance)
         if self._is_face_blurry(face_crop):
             track_stats["drop_blurry"] += 1
