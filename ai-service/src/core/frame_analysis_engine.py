@@ -1787,6 +1787,8 @@ class FrameAnalysisEngine:
                     class_id=getattr(bbox, "class_id", 0),
                     class_name=getattr(bbox, "class_name", "person"),
                     object_type=getattr(bbox, "object_type", "person"),
+                    has_animal_mask=bool(getattr(bbox, "has_animal_mask", False)),
+                    last_animal_mask_time=current_time if getattr(bbox, "has_animal_mask", False) else None,
                     first_seen_time=current_time,
                     last_seen_time=current_time
                 )
@@ -1904,6 +1906,14 @@ class FrameAnalysisEngine:
                     person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
                     person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "person"))
                     person.object_type = "person"
+                    if getattr(bbox, "has_animal_mask", False):
+                        person.has_animal_mask = True
+                        person.last_animal_mask_time = current_time
+                    elif (
+                        getattr(person, "last_animal_mask_time", None) is None
+                        or (current_time - person.last_animal_mask_time) > 2.0
+                    ):
+                        person.has_animal_mask = False
                 elif incoming_type == "animal":
                     if self._is_established_person_track(person):
                         # Track đã xác nhận là người: khi người cúi/nằm xuống tuyệt đối không lật thành animal
