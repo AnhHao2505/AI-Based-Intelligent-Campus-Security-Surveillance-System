@@ -541,3 +541,26 @@ def test_live_cadence_upgrades_unknown_to_disguised_after_dwell():
     _, alerts_5s, _ = engine.process_frame([(1, masked_intruder)], camera_code="CAM-LIVE", is_public_area=False, current_time=t0 + 5.0)
     assert alerts_5s == []
 
+
+def test_is_face_masked_ignores_forehead_shadow_but_catches_black_and_white_masks():
+    from src.core.pose_orientation import PoseOrientationChecker
+
+    # Bare face with dark hair/bangs shadow on upper band (25%-45%) and bright bare skin below (58%-92%) -> False
+    bangs_shadow_face = np.zeros((100, 100, 3), dtype=np.uint8)
+    bangs_shadow_face[:50, :] = [55, 70, 95]      # shaded forehead/bangs with warm skin hue
+    bangs_shadow_face[50:, :] = [145, 170, 205]   # lit bare cheek/chin
+    assert PoseOrientationChecker.is_face_masked(bangs_shadow_face) is False
+
+    # True black mask over lower face -> True
+    black_mask_face = np.zeros((100, 100, 3), dtype=np.uint8)
+    black_mask_face[:50, :] = [145, 170, 205]
+    black_mask_face[50:, :] = [20, 20, 25]
+    assert PoseOrientationChecker.is_face_masked(black_mask_face) is True
+
+    # True bright white surgical mask over lower face -> True
+    white_mask_face = np.zeros((100, 100, 3), dtype=np.uint8)
+    white_mask_face[:50, :] = [110, 130, 165]
+    white_mask_face[50:, :] = [235, 235, 235]
+    assert PoseOrientationChecker.is_face_masked(white_mask_face) is True
+
+
