@@ -112,6 +112,13 @@ class PoseOrientationChecker:
                 return False
             u_lab = cv2.cvtColor(upper, cv2.COLOR_BGR2LAB).mean(axis=(0, 1))
             l_lab = cv2.cvtColor(lower, cv2.COLOR_BGR2LAB).mean(axis=(0, 1))
+            center = face_crop[int(fh * 0.20):int(fh * 0.85), int(fw * 0.20):int(fw * 0.80)]
+            if center.size > 0:
+                c_lab = cv2.cvtColor(center, cv2.COLOR_BGR2LAB).mean(axis=(0, 1))
+                # Toàn bộ vùng mặt có sắc tố xanh lá (A < 121) hoặc xanh dương/lục lam (B < 116)
+                # (mặt nạ cao su/vải trùm kín đồng màu) không thể là da người thật hay ảnh IR xám (128,128).
+                if float(c_lab[1]) < 121.0 or float(c_lab[2]) < 116.0:
+                    return True
             chroma_dist = float(np.linalg.norm(u_lab[1:] - l_lab[1:]))
             if chroma_dist >= 18.0:
                 return True
