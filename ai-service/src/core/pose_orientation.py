@@ -44,7 +44,7 @@ class PoseOrientationChecker:
             except Exception as e:
                 logger.warning(f"⚠️ [PoseOrientationChecker] Không thể nạp YOLOWorld '{mask_world_model_path}': {e}")
 
-    def check_mask_in_upper_crop(self, upper_crop: np.ndarray, conf: float = 0.25) -> bool:
+    def check_mask_in_upper_crop(self, upper_crop: np.ndarray, conf: float = 0.45) -> bool:
         """Dùng YOLOWorld kiểm tra xem vùng đầu/thân trên có đeo mặt nạ hoặc mũ bảo hiểm che mặt không."""
         if self.mask_model is None or upper_crop is None or upper_crop.size == 0:
             return False
