@@ -485,3 +485,57 @@ def test_c5_and_allow_do_not_upgrade_to_disguised(conclusion):
     person.is_facing_camera = True
     assert step(analysis, 4.5, [(1, DISGUISE_BOX)])[0] == []
     assert not person.alert_disguised_sent
+
+
+def test_snapshot_for_alert_uses_annotated_frame_when_evidence_is_current_frame():
+    from src.core.entity import SecurityAlertEvent
+
+    raw_frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    annotated_frame = np.full((480, 640, 3), 200, dtype=np.uint8)
+    pipeline = SimpleNamespace(
+        _alert_snapshot_overrides={},
+        roi_polygons=[],
+        roi_polygon=ROI,
+    )
+    pipeline._snapshot_for_alert = VideoPipeline._snapshot_for_alert.__get__(pipeline)
+
+    alert = SecurityAlertEvent(
+        camera_code="CAM-G1",
+        event_type="UNKNOWN_PERSON",
+        track_id=1,
+        evidence_frame=raw_frame,
+        evidence_bbox=DISGUISE_BOX,
+    )
+    snap = pipeline._snapshot_for_alert(alert, annotated_frame, raw_frame=raw_frame, annotated_frame=annotated_frame)
+    assert snap is annotated_frame
+
+
+def test_snapshot_for_alert_draws_bbox_and_roi_on_earlier_evidence_frame():
+    from src.core.entity import SecurityAlertEvent
+
+    earlier_frame = np.full((480, 640, 3), 50, dtype=np.uint8)
+    current_raw = np.full((480, 640, 3), 80, dtype=np.uint8)
+    current_annotated = np.full((480, 640, 3), 200, dtype=np.uint8)
+    pipeline = SimpleNamespace(
+        _alert_snapshot_overrides={},
+        roi_polygons=[],
+        roi_polygon=ROI,
+    )
+    pipeline._snapshot_for_alert = VideoPipeline._snapshot_for_alert.__get__(pipeline)
+
+    alert = SecurityAlertEvent(
+        camera_code="CAM-G1",
+        event_type="UNKNOWN_PERSON",
+        track_id=7,
+        evidence_frame=earlier_frame,
+        evidence_bbox=DISGUISE_BOX,
+    )
+    snap = pipeline._snapshot_for_alert(
+        alert, current_annotated, raw_frame=current_raw, annotated_frame=current_annotated
+    )
+    assert snap is not earlier_frame
+    assert snap is not current_annotated
+    # Raw earlier_frame must remain untouched; snap must have drawn ROI/bbox pixels.
+    assert np.all(earlier_frame == 50)
+    assert not np.array_equal(snap, earlier_frame)
+    assert not np.array_equal(snap[DISGUISE_BOX.y1 : DISGUISE_BOX.y2, DISGUISE_BOX.x1 : DISGUISE_BOX.x2], 50)
