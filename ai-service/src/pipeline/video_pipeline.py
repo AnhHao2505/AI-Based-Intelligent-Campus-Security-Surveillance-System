@@ -2151,10 +2151,13 @@ class VideoPipeline:
                 ):
                     self._track_pose_scan_times[job.track_id] = current_time
                     x1, y1, x2, y2 = job.bbox.to_int_xyxy()
+                    is_edge_clipped = x1 <= 4 or x2 >= (w - 4) or y1 <= 4
                     person_full_crop = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
                     facing = self.pose_checker.check_crop(person_full_crop)
-                    if facing is not None:
-                        job.existing.is_facing_camera = facing
+                    if facing is False:
+                        job.existing.is_facing_camera = False
+                    elif facing is True:
+                        job.existing.is_facing_camera = False if is_edge_clipped else True
                 continue
             if self._qualify_face_job(frame, job, w, h, current_time):
                 ready.append(job)
