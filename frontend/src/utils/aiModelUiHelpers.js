@@ -8,6 +8,7 @@ import {
 	buildClassPolicyDraft,
 	buildModelChangeRows,
 	classActionLabel,
+	toClassPoliciesPayload,
 } from "./aiModelHelpers.js";
 
 /** Khóa cấu hình thuộc khối Cấu hình vận hành mô hình. */
@@ -139,6 +140,14 @@ export function hasPolicyChanges(draftRows = [], activePolicies = []) {
 	return draftRows.some((row) => prevMap.get(row.className) !== row.action);
 }
 
+/** Chỉ gửi chính sách khi đổi mô hình hoặc khi bảng chỉnh chính sách được bật. */
+export function classPoliciesForSave({ modelChanged, showClassPolicies, draftRows, activePolicies }) {
+	if (!modelChanged && !(showClassPolicies && hasPolicyChanges(draftRows, activePolicies))) {
+		return null;
+	}
+	return toClassPoliciesPayload(draftRows);
+}
+
 /** Dòng tóm tắt thay đổi dùng cho hộp thoại xác nhận (gộp param + model + class policies). */
 export function buildUnifiedChangeRows({
 	activeModel,
@@ -147,34 +156,35 @@ export function buildUnifiedChangeRows({
 	draftRows,
 	params,
 	edited,
+	showClassPolicies = true,
 }) {
-	const modelChanged = Boolean(targetModel && activeModel && targetModel.id !== activeModel.id);
-	const modelRows = modelChanged
-		? buildModelChangeRows({
-				activeModel,
-				newModel: targetModel,
-				oldPolicies: activePolicies,
-				draftRows,
-			})
-		: (() => {
-				const prevMap = new Map(
-					(activePolicies || []).map((p) => [
-						p?.class_name ?? p?.className,
-						p?.action,
-					]),
-				);
-				return (draftRows || [])
-					.filter((r) => prevMap.get(r.className) !== r.action)
-					.map((r) => ({
-						key: `class:${r.className}`,
-						label: `Lớp "${r.className}"`,
-						current: prevMap.has(r.className)
-							? classActionLabel(prevMap.get(r.className))
-							: "Chưa có",
-						next: classActionLabel(r.action),
-					}));
-			})();
-	return [...modelRows, ...buildChangeRows(params, edited)];
+	const paramRows = buildChangeRows(params, edited);
+	if (targetModel && activeModel && targetModel.id !== activeModel.id) {
+		const modelRows = buildModelChangeRows({
+			activeModel,
+			newModel: targetModel,
+			oldPolicies: activePolicies,
+			draftRows,
+			showClassPolicies,
+		});
+		return [...modelRows, ...paramRows];
+	}
+	if (!showClassPolicies) return paramRows;
+
+	const prevMap = new Map(
+		(activePolicies || []).map((p) => [p?.class_name ?? p?.className, p?.action]),
+	);
+	const classRows = (draftRows || [])
+		.filter((row) => prevMap.get(row.className) !== row.action)
+		.map((row) => ({
+			key: `class:${row.className}`,
+			label: `Lớp "${row.className}"`,
+			current: prevMap.has(row.className)
+				? classActionLabel(prevMap.get(row.className))
+				: "Chưa có",
+			next: classActionLabel(row.action),
+		}));
+	return [...classRows, ...paramRows];
 }
 
 /** Nhãn trực quan 2 đầu thanh kéo độ nhạy. */

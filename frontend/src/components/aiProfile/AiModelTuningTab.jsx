@@ -43,6 +43,7 @@ export default function AiModelTuningTab({
 	modelError,
 	classDraft,
 	classErrors = {},
+	showClassPolicies = false,
 	params = [],
 	edited = {},
 	fieldErrors = {},
@@ -62,6 +63,7 @@ export default function AiModelTuningTab({
 	const targetImgsz = selectedModel?.imgsz ?? activeModel?.imgsz ?? imgszParam?.value;
 	const imgszInfo = imgszChange(activeModel?.imgsz, targetImgsz);
 	const saveBlocked = Boolean(classDraft?.blocked);
+	const hiddenClassErrors = showClassPolicies ? [] : [...new Set(Object.values(classErrors))];
 
 	return (
 		<div className="aimp-tab-panel" data-testid="aimp-tab-tuning">
@@ -91,7 +93,7 @@ export default function AiModelTuningTab({
 						<div className="aimp-card__title-wrap">
 							<Cpu size={17} className="aimp-card__icon" />
 							<h3 className="aimp-card__title" id="aimp-col-model-title">
-								Mô hình &amp; Chính sách đối tượng
+								{showClassPolicies ? "Mô hình & Chính sách đối tượng" : "Mô hình"}
 							</h3>
 						</div>
 					</header>
@@ -130,75 +132,86 @@ export default function AiModelTuningTab({
 							</div>
 						)}
 
-						<div className="aimp-policy-list" data-testid="aimp-class-policies">
-							<div className="aimp-policy-list__head">
-								<span>Đối tượng phát hiện</span>
-								<span>Hành động xử lý</span>
+						{hiddenClassErrors.length > 0 && (
+							<div className="syscfg-alert syscfg-alert--error" role="alert" data-testid="aimp-class-policy-errors">
+								<AlertCircle size={18} className="syscfg-alert__icon" />
+								<ul className="syscfg-alert__text">
+									{hiddenClassErrors.map((message) => <li key={message}>{message}</li>)}
+								</ul>
 							</div>
+						)}
 
-							{(classDraft?.rows || []).map((row) => (
-								<div
-									key={row.className}
-									className="aimp-policy-row"
-									data-class={row.className}
-									data-locked={row.locked ? "true" : "false"}
-								>
-									<div className="aimp-policy-row__name">
-										<strong>{row.className}</strong>
-										{row.isNew && <Badge variant="info">Mới</Badge>}
-									</div>
-
-									<div className="aimp-policy-row__control">
-										{row.locked ? (
-											<span
-												className="aimp-locked-pill"
-												data-testid="aim-person-locked"
-												title="Lớp person luôn dùng để xét quyền ra vào"
-											>
-												<Lock size={13} />
-												<span>{classActionLabel(row.action)}</span>
-											</span>
-										) : (
-											<div
-												className="aimp-seg"
-												role="group"
-												aria-label={`Hành động lớp ${row.className}`}
-											>
-												{CLASS_ACTION_OPTIONS.map((opt) => {
-													const active = row.action === opt.value;
-													return (
-														<button
-															key={opt.value}
-															type="button"
-															disabled={!canManage}
-															aria-pressed={active}
-															className={`aimp-seg__btn ${active ? `aimp-seg__btn--active ${ACTION_TONE_CLASS[opt.value] || ""}` : ""}`}
-															onClick={() =>
-																onChangeClassAction?.(row.className, opt.value)
-															}
-														>
-															{opt.label}
-														</button>
-													);
-												})}
-											</div>
-										)}
-										{classErrors[row.className] && (
-											<p className="aip-field__error">
-												{classErrors[row.className]}
-											</p>
-										)}
-									</div>
+						{showClassPolicies && (
+							<div className="aimp-policy-list" data-testid="aimp-class-policies">
+								<div className="aimp-policy-list__head">
+									<span>Đối tượng phát hiện</span>
+									<span>Hành động xử lý</span>
 								</div>
-							))}
 
-							{Array.isArray(classDraft?.removed) &&
-								classDraft.removed.length > 0 && (
-									<p className="aim-muted">
-										Lớp không còn trong mô hình mới: {classDraft.removed.join(", ")}
-									</p>
-								)}
-						</div>
+								{(classDraft?.rows || []).map((row) => (
+									<div
+										key={row.className}
+										className="aimp-policy-row"
+										data-class={row.className}
+										data-locked={row.locked ? "true" : "false"}
+									>
+										<div className="aimp-policy-row__name">
+											<strong>{row.className}</strong>
+											{row.isNew && <Badge variant="info">Mới</Badge>}
+										</div>
+
+										<div className="aimp-policy-row__control">
+											{row.locked ? (
+												<span
+													className="aimp-locked-pill"
+													data-testid="aim-person-locked"
+													title="Lớp person luôn dùng để xét quyền ra vào"
+												>
+													<Lock size={13} />
+													<span>{classActionLabel(row.action)}</span>
+												</span>
+											) : (
+												<div
+													className="aimp-seg"
+													role="group"
+													aria-label={`Hành động lớp ${row.className}`}
+												>
+													{CLASS_ACTION_OPTIONS.map((opt) => {
+														const active = row.action === opt.value;
+														return (
+															<button
+																key={opt.value}
+																type="button"
+																disabled={!canManage}
+																aria-pressed={active}
+																className={`aimp-seg__btn ${active ? `aimp-seg__btn--active ${ACTION_TONE_CLASS[opt.value] || ""}` : ""}`}
+																onClick={() =>
+																	onChangeClassAction?.(row.className, opt.value)
+																}
+															>
+																{opt.label}
+															</button>
+														);
+													})}
+												</div>
+											)}
+											{classErrors[row.className] && (
+												<p className="aip-field__error">
+													{classErrors[row.className]}
+												</p>
+											)}
+										</div>
+									</div>
+								))}
+
+								{Array.isArray(classDraft?.removed) &&
+									classDraft.removed.length > 0 && (
+										<p className="aim-muted">
+											Lớp không còn trong mô hình mới: {classDraft.removed.join(", ")}
+										</p>
+									)}
+							</div>
+						)}
 					</div>
 				</section>
 
