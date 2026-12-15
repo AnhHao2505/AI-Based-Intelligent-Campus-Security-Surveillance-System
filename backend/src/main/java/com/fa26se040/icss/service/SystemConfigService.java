@@ -167,6 +167,12 @@ public class SystemConfigService {
     @Value("${icss.technical.access-check-timeout-seconds:1.5}")
     private double accessCheckTimeoutSeconds = TechnicalDefaults.ACCESS_CHECK_TIMEOUT_SECONDS;
 
+    @Value("${icss.technical.alert-target-seconds:#{T(com.fa26se040.icss.config.TechnicalDefaults).ALERT_TARGET_SECONDS}}")
+    private double alertTargetSeconds = TechnicalDefaults.ALERT_TARGET_SECONDS;
+
+    private static final List<String> IDENTITY_TIMING_KEYS = List.of(
+            ConfigKey.AI_IDENTITY_GRACE_SECONDS.getKey(), ConfigKey.AI_IDENTITY_HOLD_SECONDS.getKey());
+
     private volatile Map<String, String> cache = new ConcurrentHashMap<>();
 
     /** min_value / max_value của từng khoá (metadata, không sửa qua API) — nạp cùng cache, dùng cho getIntWithinBounds. */
@@ -330,7 +336,13 @@ public class SystemConfigService {
         }
         String value = rawValue.trim();
 
-        SystemConfiguration config = systemConfigurationRepository.findById(key)
+        // Lock both timing rows in the same order so concurrent edits see each other's committed values.
+        boolean identityTiming = IDENTITY_TIMING_KEYS.contains(key);
+        List<SystemConfiguration> timingConfigs = identityTiming
+                ? systemConfigurationRepository.findByConfigKeyInOrderByConfigKeyAsc(IDENTITY_TIMING_KEYS) : List.of();
+        SystemConfiguration config = (identityTiming
+                ? timingConfigs.stream().filter(item -> key.equals(item.getConfigKey())).findFirst()
+                : systemConfigurationRepository.findById(key))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy cấu hình với mã: " + key));
 
         if (!Boolean.TRUE.equals(config.getEditable())) {
@@ -338,6 +350,9 @@ public class SystemConfigService {
         }
 
         validateValue(config, value);
+        if (identityTiming) {
+            requireWithinTimingBudget(config, new BigDecimal(value), timingConfigs);
+        }
         if (ConfigKey.AI_NIGHT_ALLOWED_ACCESS_SOURCES.getKey().equals(key)) {
             value = normalizeNightAllowedAccessSources(value);
         }
@@ -426,6 +441,39 @@ public class SystemConfigService {
                 key, oldValue, value, actorEmail);
 
         return mapToResponse(saved).withEventAdjustments(eventAdjustments);
+    }
+
+    private void requireWithinTimingBudget(SystemConfiguration config, BigDecimal proposed,
+                                           List<SystemConfiguration> timingConfigs) {
+        if (proposed.compareTo(new BigDecimal(config.getConfigValue())) <= 0) {
+            return;
+        }
+        boolean editingGrace = ConfigKey.AI_IDENTITY_GRACE_SECONDS.getKey().equals(config.getConfigKey());
+        ConfigKey otherKey = editingGrace ? ConfigKey.AI_IDENTITY_HOLD_SECONDS : ConfigKey.AI_IDENTITY_GRACE_SECONDS;
+        String otherValue = timingConfigs.stream()
+                .filter(item -> otherKey.getKey().equals(item.getConfigKey()))
+                .map(SystemConfiguration::getConfigValue)
+                .findFirst().orElse(otherKey.getDefaultValue());
+        BigDecimal other = new BigDecimal(otherValue);
+        BigDecimal grace = editingGrace ? proposed : other;
+        BigDecimal hold = editingGrace ? other : proposed;
+        BigDecimal timeout = BigDecimal.valueOf(accessCheckTimeoutSeconds);
+        BigDecimal limit = BigDecimal.valueOf(alertTargetSeconds);
+        BigDecimal total = grace.add(hold).add(timeout);
+        if (total.compareTo(limit) > 0) {
+            BigDecimal max = limit.subtract(other).subtract(timeout).max(BigDecimal.ZERO);
+            String label = editingGrace ? "Thời gian chờ nhận diện khuôn mặt"
+                    : "Thời gian chờ trước khi chốt kết quả nhận diện";
+            throw new IllegalArgumentException(
+                    ("Tổng thời gian chờ là %s giây (chờ nhận diện khuôn mặt %s giây, chờ chốt kết quả nhận diện %s giây, "
+                            + "chờ kiểm tra quyền %s giây), vượt giới hạn %s giây. %s có thể đặt tối đa %s giây.")
+                            .formatted(timingSeconds(total), timingSeconds(grace), timingSeconds(hold),
+                                    timingSeconds(timeout), timingSeconds(limit), label, timingSeconds(max)));
+        }
+    }
+
+    private static String timingSeconds(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString().replace('.', ',');
     }
 
     private static boolean isAfterHoursKey(String key) {

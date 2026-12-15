@@ -20,18 +20,18 @@ import {
 } from "../../utils/aiProfileHelpers";
 import {
 	canSeeModelBlock,
+	classPolicyErrorsOf,
 	isModelBusy,
 	modelAnchorId,
 	setClassAction,
 	shouldPollModels,
 	startModelPolling,
-	toClassPoliciesPayload,
 } from "../../utils/aiModelHelpers";
 import {
 	AI_MODEL_TABS,
 	buildInlineClassDraft,
 	buildUnifiedChangeRows,
-	hasPolicyChanges,
+	classPoliciesForSave,
 	summarizeRuntimeSync,
 } from "../../utils/aiModelUiHelpers";
 import {
@@ -71,6 +71,7 @@ export default function AiProfileSection({
 	maxUploadMb = null,
 	modelPollLimit = 0,
 	opsSlot = null,
+	showClassPolicies = false,
 }) {
 	const canManage = canManageAiProfile(role);
 	const canLoadModels = canSeeModelBlock(role, parts) && modelsTab;
@@ -125,14 +126,9 @@ export default function AiProfileSection({
 				selectedModel: newModel,
 				activeModel,
 				activePolicies: active?.classPolicies,
-				previousDraft: classDraftState,
+				previousDraft: showClassPolicies ? classDraftState : null,
 			}),
-		[newModel, activeModel, active?.classPolicies, classDraftState],
-	);
-
-	const policiesChanged = useMemo(
-		() => hasPolicyChanges(classDraft.rows, active?.classPolicies),
-		[classDraft.rows, active?.classPolicies],
+		[newModel, activeModel, active?.classPolicies, classDraftState, showClassPolicies],
 	);
 
 	const loadActive = useCallback(async () => {
@@ -312,8 +308,9 @@ export default function AiProfileSection({
 				draftRows: classDraft.rows,
 				params,
 				edited,
+				showClassPolicies,
 			}),
-		[activeModel, newModel, active?.classPolicies, classDraft.rows, params, edited],
+		[activeModel, newModel, active?.classPolicies, classDraft.rows, params, edited, showClassPolicies],
 	);
 
 	const handleSaveClick = () => {
@@ -351,11 +348,12 @@ export default function AiProfileSection({
 			loadModels({ silent: true });
 			return;
 		}
-		if (Object.keys(mapped.classPolicyErrors || {}).length > 0) {
+		const indexedPolicyErrors = mapped.kind === "validation" ? classPolicyErrorsOf(err?.data?.data).general : [];
+		if (Object.keys(mapped.classPolicyErrors).length > 0 || indexedPolicyErrors.length > 0) {
 			closeDialogs();
 			setActiveTab("tuning");
 			setClassErrors(mapped.classPolicyErrors);
-			if (mapped.message) setFormAlert({ kind: "error", message: mapped.message });
+			setFormAlert(mapped.message ? { kind: "error", message: mapped.message } : null);
 			return;
 		}
 		if (mapped.kind === "conflict") {
@@ -388,7 +386,6 @@ export default function AiProfileSection({
 	const handleSubmitSave = async () => {
 		setDialog((prev) => ({ ...prev, submitting: true, errors: {} }));
 		try {
-			const shouldSendPolicies = modelChanged || policiesChanged;
 			const created = await createAiProfileVersion(
 				buildCreatePayload({
 					baseVersionNo: active.versionNo,
@@ -396,7 +393,12 @@ export default function AiProfileSection({
 					edited,
 					reason: dialog.reason.trim(),
 					modelId: modelChanged ? newModel.id : null,
-					classPolicies: shouldSendPolicies ? toClassPoliciesPayload(classDraft.rows) : null,
+					classPolicies: classPoliciesForSave({
+						modelChanged,
+						showClassPolicies,
+						draftRows: classDraft.rows,
+						activePolicies: active?.classPolicies,
+					}),
 				}),
 			);
 			await finishSuccess(`Đã kích hoạt phiên bản ${created?.versionNo ?? ""}`.trim());
@@ -486,6 +488,7 @@ export default function AiProfileSection({
 					modelError={modelError}
 					classDraft={classDraft}
 					classErrors={classErrors}
+					showClassPolicies={showClassPolicies}
 					params={params}
 					edited={edited}
 					fieldErrors={fieldErrors}

@@ -389,7 +389,7 @@ export function imgszChange(oldImgsz, newImgsz) {
  * Các dòng thêm vào bảng xác nhận khi đổi model: Model, imgsz (nếu khác), lớp đổi hành động / lớp mới / lớp bỏ.
  * Cùng khung { key, label, current, next } với buildChangeRows của aiProfileHelpers.
  */
-export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draftRows }) {
+export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draftRows, showClassPolicies = true }) {
 	if (!newModel || newModel.id === activeModel?.id) return [];
 	const rows = [
 		{
@@ -403,6 +403,7 @@ export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draft
 	if (imgsz.changed) {
 		rows.push({ key: "imgsz", label: "Kích thước ảnh đầu vào", current: `${activeModel.imgsz} px`, next: `${newModel.imgsz} px` });
 	}
+	if (!showClassPolicies) return rows;
 	const previous = new Map((oldPolicies || []).map((p) => [policyClassName(p), p.action]));
 	(draftRows || []).forEach((r) => {
 		const prev = previous.has(r.className) ? previous.get(r.className) : null;

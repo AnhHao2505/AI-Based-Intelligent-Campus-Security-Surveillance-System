@@ -428,6 +428,7 @@ describe("Chỗ khác", () => {
 			models: MODELS,
 			canManage: true,
 			canLoadModels: true,
+			showClassPolicies: true,
 			classDraft: {
 				rows: [
 					{ className: "person", action: "EVALUATE_ACCESS", locked: true },
@@ -475,6 +476,28 @@ describe("Chỗ khác", () => {
 		});
 		assert.match(opsHtml, /Đổi mô hình: yolo26n → yolo26s/);
 		assert.match(opsHtml, /Ngưỡng phát hiện người: 0\.35 → 0\.4/);
+	});
+
+	it("ẩn bảng theo lớp mặc định và vẫn hiện cảnh báo thiếu person và lỗi theo lớp", () => {
+		const common = {
+			activeModel: { id: "m1", name: "Current", imgsz: 640 },
+			canManage: true,
+			isDirty: true,
+		};
+		const out = html(tuningTab.default, {
+			...common,
+			classDraft: {
+				rows: [{ className: "dog", action: "IGNORE" }],
+				blocked: true,
+				blockMessage: "Mô hình thiếu lớp person.",
+			},
+			classErrors: { dog: "Lỗi chính sách cho lớp dog." },
+		});
+		assert.doesNotMatch(out, /aimp-class-policies|data-class="dog"/);
+		assert.match(out, /aim-switch-blocked/);
+		assert.match(out, /Mô hình thiếu lớp person/);
+		assert.match(out, /aimp-class-policy-errors[^]*Lỗi chính sách cho lớp dog/);
+		assert.match(out, /<button[^>]*disabled[^>]*>(?:(?!<button)[^])*Lưu &amp; kích hoạt/);
 	});
 
 	it("lịch sử version hiện model của từng version", () => {

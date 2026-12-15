@@ -27,6 +27,7 @@ import {
 	validateUploadInput,
 	visibleAiProfileFilters,
 } from "../aiModelHelpers.js";
+import { buildInlineClassDraft, buildUnifiedChangeRows, classPoliciesForSave, hasPolicyChanges } from "../aiModelUiHelpers.js";
 import { AI_PROFILE_ERROR, buildCreatePayload, mapAiProfileError } from "../aiProfileHelpers.js";
 
 // Lỗi giống apiClient: Error có .status, .code, .data = body lỗi (map theo ô ở .data.data)
@@ -376,4 +377,48 @@ it("polling dừng khi rời tab và khi chạm giới hạn", async (t) => {
 	await Promise.resolve();
 	t.mock.timers.tick(MODEL_REFRESH_MS);
 	assert.equal(calls, 2);
+});
+
+describe("Ẩn bảng chính sách trong Quản lý model AI", () => {
+	const activeModel = { id: "m1", name: "Current", imgsz: 640, classNames: ["person", "dog", "bag"] };
+	const activePolicies = [
+		{ class_name: "person", action: "EVALUATE_ACCESS" },
+		{ class_name: "dog", action: "ALERT" },
+	];
+	const targetModel = { id: "m2", name: "Replacement", imgsz: 320, classNames: ["person", "dog", "bicycle"] };
+
+	it("lớp chưa có chính sách không khiến bản đang chạy có thay đổi hoặc gửi chính sách khi chỉ sửa ngưỡng", () => {
+		const unchangedRows = buildInlineClassDraft({ activeModel, activePolicies }).rows;
+		assert.equal(hasPolicyChanges(unchangedRows, activePolicies), true);
+		assert.deepEqual(buildUnifiedChangeRows({
+			activeModel, targetModel: activeModel, activePolicies, draftRows: unchangedRows, showClassPolicies: false,
+		}), []);
+		const classPolicies = classPoliciesForSave({
+			modelChanged: false, showClassPolicies: false, draftRows: unchangedRows, activePolicies,
+		});
+		const payload = buildCreatePayload({
+			baseVersionNo: 1, reason: "Điều chỉnh ngưỡng phát hiện", classPolicies,
+			params: [{ key: "detection_confidence", value: 0.35 }],
+			edited: { detection_confidence: "0.4" },
+		});
+		assert.deepEqual(payload.params, { detection_confidence: 0.4 });
+		assert.ok(!Object.hasOwn(payload, "classPolicies"));
+	});
+
+	it("đổi mô hình vẫn gửi chính sách nhưng bỏ các dòng theo lớp khỏi hộp thoại xác nhận", () => {
+		const draftRows = buildInlineClassDraft({ activeModel, selectedModel: targetModel, activePolicies }).rows;
+		assert.deepEqual(buildUnifiedChangeRows({
+			activeModel, targetModel, activePolicies, draftRows, showClassPolicies: false,
+		}).map((row) => row.key), ["model", "imgsz"]);
+		const payload = buildCreatePayload({
+			baseVersionNo: 1, reason: "Cập nhật mô hình", modelId: targetModel.id,
+			classPolicies: classPoliciesForSave({ modelChanged: true, showClassPolicies: false, draftRows, activePolicies }),
+		});
+		assert.equal(payload.modelId, targetModel.id);
+		assert.deepEqual(payload.classPolicies, [
+			{ class_name: "person", action: "EVALUATE_ACCESS" },
+			{ class_name: "dog", action: "ALERT" },
+			{ class_name: "bicycle", action: "IGNORE" },
+		]);
+	});
 });
