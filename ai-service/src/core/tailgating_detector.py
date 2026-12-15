@@ -169,6 +169,25 @@ class _PendingSuspicionLink:
     created_at: float
 
 
+@dataclass
+class _OsdTailgatingState:
+    trigger: str
+    front_track_id: Optional[int]
+    expires_at: float
+
+
+def _has_open_violation_alert(person: Optional[TrackedPerson]) -> bool:
+    """Không phát thêm TAILGATING nếu track đã chốt cảnh báo vi phạm cụ thể hơn (không chặn UNKNOWN/chưa khớp mặt)."""
+    if person is None:
+        return False
+    return bool(
+        getattr(person, "alert_unauthorized_sent", False)
+        or getattr(person, "alert_spoof_sent", False)
+        or getattr(person, "alert_disguised_sent", False)
+        or getattr(person, "liveness_flagged", False)
+    )
+
+
 def occlusion_ratio(front: BoundingBox, back: BoundingBox) -> float:
     """Phần diện tích khung người phía sau bị khung người phía trước phủ lên."""
     if back.area <= 0:
@@ -248,6 +267,7 @@ class TailgatingDetector:
         self._untracked: List[_UntrackedHint] = []
         self._swallow_credits: List[_SwallowCredit] = []
         self._pending_links: Dict[int, _PendingSuspicionLink] = {}
+        self._osd_states: Dict[int, _OsdTailgatingState] = {}
         self._burst_started_at: Optional[float] = None
         self._burst_event_ids: Set[str] = set()
         self._frame_count: int = 0
@@ -266,6 +286,11 @@ class TailgatingDetector:
             link = self._pending_links.pop(old_tid)
             link.track_id = new_tid
             self._pending_links[new_tid] = link
+        if old_tid in self._osd_states and new_tid not in self._osd_states:
+            self._osd_states[new_tid] = self._osd_states.pop(old_tid)
+        for osd in self._osd_states.values():
+            if osd.front_track_id == old_tid:
+                osd.front_track_id = new_tid
         if old_tid in self._trailing and new_tid not in self._trailing:
             self._trailing[new_tid] = self._trailing.pop(old_tid)
         for trail in self._trailing.values():
@@ -362,12 +387,31 @@ class TailgatingDetector:
     # ------------------------------------------------------------------
     # Bộ nhớ trạng thái & quỹ đạo chuyển động
     # ------------------------------------------------------------------
+    def active_osd_states(self, current_time: float) -> Dict[int, Tuple[str, Optional[int]]]:
+        """Trả {track_id: (trigger, front_track_id)} đang giữ nhãn TAILGATE trên AI Stream."""
+        self._osd_states = {
+            tid: st for tid, st in self._osd_states.items() if st.expires_at > current_time
+        }
+        return {tid: (st.trigger, st.front_track_id) for tid, st in self._osd_states.items()}
+
+    def active_alert_sessions(self) -> Dict[int, str]:
+        """Trả {track_id: event_id} của các phiên TAILGATING đã bắn và chưa đóng/nâng cấp (gồm track con PEEL_OFF)."""
+        return {tid: link.event_id for tid, link in self._pending_links.items()}
+
+    def _on_link_resolved(self, link: _PendingSuspicionLink) -> None:
+        self._osd_states.pop(link.track_id, None)
+        self._burst_event_ids.discard(link.event_id)
+        if self._burst_started_at is not None and not self._burst_event_ids:
+            # Toàn bộ sự cố trong đợt vừa rồi đã giải toả -> mở khoá cooldown ngay để không mù camera 30s
+            self._burst_started_at = None
+
     def _forget_old(self, now: float) -> None:
         expired = [t for t, s in self._tracks.items() if now - s.last_time > _TRACK_MEMORY_SECONDS]
         for tid in expired:
             del self._tracks[tid]
             self._reported_tracks.discard(tid)
             self._trailing.pop(tid, None)
+            self._osd_states.pop(tid, None)
         self._untracked = [u for u in self._untracked if now - u.last_time <= _UNTRACKED_TTL_SECONDS]
         self._swallow_credits = [c for c in self._swallow_credits if c.expires_at > now]
         self._prune_pending_links(now)
@@ -675,12 +719,13 @@ class TailgatingDetector:
             burst_id=self._burst_started_at,
             created_at=now,
         )
-
-    def _on_link_resolved(self, link: _PendingSuspicionLink) -> None:
-        self._burst_event_ids.discard(link.event_id)
-        if self._burst_started_at is not None and not self._burst_event_ids:
-            # Toàn bộ nghi ngờ trong đợt vừa rồi đã giải toả -> mở khoá cooldown ngay để không mù camera 30s
-            self._burst_started_at = None
+        hold = max(1.0, float(getattr(settings, "AI_TAILGATING_OSD_HOLD_SECONDS", 5.0) or 5.0))
+        front_tid = suspicion.track_ids[0] if len(suspicion.track_ids) >= 2 else None
+        self._osd_states[suspicion.suspect_track_id] = _OsdTailgatingState(
+            trigger=suspicion.trigger,
+            front_track_id=front_tid,
+            expires_at=now + hold,
+        )
 
     # ------------------------------------------------------------------
     # Ba mẫu phát hiện: SWALLOWED, PEEL_OFF, TRAILING
@@ -704,7 +749,7 @@ class TailgatingDetector:
                 continue
             if not state.in_roi or state.near_lead_frames < 2 or state.last_lead_tid is None or state.last_lead_bbox is None:
                 continue
-            if has_own_face(persons.get(tid)):
+            if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                 continue
             missing_sec = now - state.last_time
             if missing_sec <= gap or missing_sec > swallow_win:
@@ -798,7 +843,7 @@ class TailgatingDetector:
             for tid, (first_bbox, first_time) in newly_born.items():
                 if tid in self._reported_tracks or not roi_flags.get(tid, False):
                     continue
-                if has_own_face(persons.get(tid)):
+                if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                     continue
                 if any(
                     first_bbox.is_double_box_glitch(other_bbox)
@@ -836,6 +881,12 @@ class TailgatingDetector:
                         track_id=tid,
                         burst_id=self._burst_started_at,
                         created_at=now,
+                    )
+                    hold = max(1.0, float(getattr(settings, "AI_TAILGATING_OSD_HOLD_SECONDS", 5.0) or 5.0))
+                    self._osd_states[tid] = _OsdTailgatingState(
+                        trigger=TRIGGER_PEEL_OFF,
+                        front_track_id=matched_lead.tid,
+                        expires_at=now + hold,
                     )
                     continue
 
@@ -934,7 +985,7 @@ class TailgatingDetector:
         for tid, bbox in current.items():
             if not roi_flags.get(tid, False) or tid in self._reported_tracks:
                 continue
-            if has_own_face(persons.get(tid)):
+            if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                 continue
 
             b_moving, b_vel, _, b_avg_h = self._motion_info(tid, now)

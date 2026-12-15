@@ -76,6 +76,9 @@ public class IncidentDetailResponse {
     private String onSiteManualImageKey;
     private OnSiteCrosscheck onSiteCrosscheck;
     private FalseAlarmReason falseAlarmReason;
+    // V194: đánh dấu sự cố tạm đã bị AI tự đóng/gộp (mặc định ẩn ở tra cứu/báo cáo)
+    private boolean aiSuperseded;
+    private UUID mergedIntoIncidentId;
     // G2 (E3): sự kiện camera gắn vào sự cố (incident_related_events), cũ trước; rỗng với sự cố không phải vật thể
     private java.util.List<IncidentRelatedEventResponse> relatedEvents;
 }

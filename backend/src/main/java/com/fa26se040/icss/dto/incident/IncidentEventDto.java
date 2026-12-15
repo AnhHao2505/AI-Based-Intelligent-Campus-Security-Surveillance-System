@@ -79,4 +79,8 @@ public class IncidentEventDto {
     /** G4 P1: version AI Profile đang chạy trên edge lúc phát hiện; edge cũ không gửi -> null. */
     @JsonProperty("ai_profile_version")
     private Integer aiProfileVersion;
+
+    /** V194: mã phiên AI cũ (UNKNOWN_PERSON / TAILGATING) mà sự cố mới này nâng cấp/thay thế. */
+    @JsonProperty("supersedes_session_id")
+    private String supersedesSessionId;
 }

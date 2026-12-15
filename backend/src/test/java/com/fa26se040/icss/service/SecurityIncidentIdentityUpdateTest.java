@@ -6,6 +6,8 @@ import com.fa26se040.icss.entity.Area;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.SecurityIncident;
 import com.fa26se040.icss.entity.User;
+import com.fa26se040.icss.enums.AccessResult;
+import com.fa26se040.icss.enums.AreaLevel;
 import com.fa26se040.icss.enums.IncidentOutcome;
 import com.fa26se040.icss.enums.IncidentResolutionCategory;
 import com.fa26se040.icss.enums.IncidentStatus;
@@ -105,36 +107,33 @@ class SecurityIncidentIdentityUpdateTest {
     }
 
     @Test
-    @DisplayName("AUTHORIZED + sự cố NEW: xoá sự cố tạm + đối soát access log, huỷ lời mời, báo kèm identityNotice")
+    @DisplayName("AUTHORIZED + sự cố NEW: đóng mềm sự cố tạm (aiSuperseded=true) + đối soát access log, huỷ lời mời, báo kèm identityNotice")
     void authorized_newIncident_autoClosed() {
         incident.setEventId("EVT-TEMP-1");
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         IncidentDetailResponse res = incidentService.ingestIncident(update("AUTHORIZED"));
 
         assertNotNull(res);
+        assertEquals(IncidentStatus.RESOLVED_DISMISSED, incident.getStatus());
+        assertTrue(incident.isAiSuperseded());
         verify(incidentDispatchService).cancelPendingOffersForClosedIncident(eq(incident.getId()), any());
         verify(cameraAccessLogService).reconcileLateAuthorizedAccessLog(
                 eq(incident.getId()), eq(CAMERA), eq("SE194249"), eq("Nguyễn Hoàng Minh"),
                 contains("Nguyễn Hoàng Minh (SE194249)"), eq(incident.getDetectedAt()), any());
-        verify(incidentRepository).deleteDispatchOffersByIncidentId(incident.getId());
-        verify(incidentRepository).deleteEscalationsByIncidentId(incident.getId());
-        verify(incidentRepository).deleteRelatedEventsByIncidentId(incident.getId());
-        verify(incidentRepository).unlinkRecordingsByIncidentId(incident.getId());
-        verify(incidentRepository).unlinkSuspicionsByIncidentId(incident.getId());
-        verify(incidentRepository).deleteIncidentById(incident.getId());
+        verify(incidentRepository).saveAndFlush(incident);
         verifyNoInteractions(cameraRepository);
-        verify(incidentRepository, never()).save(any());
-        verify(incidentRepository, never()).saveAndFlush(any());
 
         Map<String, Object> payload = sentUpdate();
-        assertEquals("DELETED", payload.get("status"));
-        assertEquals(true, payload.get("deleted"));
+        assertEquals("RESOLVED_DISMISSED", payload.get("status"));
+        assertEquals(true, payload.get("aiSuperseded"));
         assertEquals(true, payload.get("autoResolved"));
         assertNull(payload.get("resolvedByName"));
         assertEquals("security-evidence/2026-11-17/CAM-001/IDENTITY_UPDATE_Track1403_122335.jpg", payload.get("imageUrl"));
-        assertTrue(String.valueOf(payload.get("identityNotice")).contains("đã bị xoá"));
+        assertTrue(String.valueOf(payload.get("identityNotice")).contains("đã tự đóng"));
     }
 
     @Test
@@ -144,6 +143,7 @@ class SecurityIncidentIdentityUpdateTest {
         incident.setClaimedBy(User.builder().id(UUID.randomUUID()).fullName("Bảo vệ A").build());
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         incidentService.ingestIncident(update("AUTHORIZED"));
@@ -162,6 +162,7 @@ class SecurityIncidentIdentityUpdateTest {
     void unauthorized_updatesExistingIncident() {
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         incidentService.ingestIncident(update("UNAUTHORIZED"));
@@ -196,6 +197,7 @@ class SecurityIncidentIdentityUpdateTest {
         incident.setEventType("PERSON_INTRUSION");
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         incidentService.ingestIncident(update("UNAUTHORIZED"));
@@ -274,6 +276,7 @@ class SecurityIncidentIdentityUpdateTest {
         incident.setEventId("EVT-STOP-KEY");
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         EdgeMqttControlService edge = mock(EdgeMqttControlService.class);
         when(edge.isConnected()).thenReturn(true);
         doThrow(new IllegalStateException("MQTT broker mất kết nối"))
@@ -290,8 +293,8 @@ class SecurityIncidentIdentityUpdateTest {
 
             verify(edge).publishIncidentStopCommand(eq("EVT-STOP-KEY"), eq(false));
             Map<String, Object> payload = sentUpdate();
-            assertEquals("DELETED", payload.get("status"));
-            assertEquals(true, payload.get("deleted"));
+            assertEquals("RESOLVED_DISMISSED", payload.get("status"));
+            assertEquals(true, payload.get("aiSuperseded"));
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
@@ -314,23 +317,168 @@ class SecurityIncidentIdentityUpdateTest {
         incident.setEventId("EVT-TEMP-MERGE");
         when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
                 .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(incidentRepository.findFirstByCameraCodeAndEventTypeAndSubjectUserCodeAndStatusInAndDetectedAtAfterOrderByDetectedAtDesc(
                 eq(CAMERA), eq("UNAUTHORIZED_PERSON"), eq("SE194249"), anyList(), any()))
                 .thenReturn(Optional.of(primary));
-        when(incidentRepository.saveAndFlush(primary)).thenReturn(primary);
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         IncidentDetailResponse res = incidentService.ingestIncident(update("UNAUTHORIZED"));
 
         assertNotNull(res);
         assertEquals(primary.getId(), res.getId());
         assertEquals(2, primary.getRepeatCount());
+        assertEquals(IncidentStatus.RESOLVED_DISMISSED, incident.getStatus());
+        assertTrue(incident.isAiSuperseded());
+        assertEquals(primary.getId(), incident.getMergedIntoIncidentId());
         verify(cameraAccessLogService).deleteAccessLogByIncidentId(incident.getId());
-        verify(incidentRepository).deleteIncidentById(incident.getId());
+        verify(incidentRepository).saveAndFlush(incident);
         verify(messagingTemplate).convertAndSend(eq(UPDATES_TOPIC), argThat((Object o) ->
                 o instanceof Map<?, ?> m
                         && incident.getId().equals(m.get("incidentId"))
-                        && Boolean.TRUE.equals(m.get("deleted"))
-                        && "DELETED".equals(m.get("status"))
+                        && Boolean.TRUE.equals(m.get("aiSuperseded"))
+                        && "RESOLVED_DISMISSED".equals(m.get("status"))
                         && primary.getId().equals(m.get("mergedIntoIncidentId"))));
+    }
+
+    @Test
+    @DisplayName("TAILGATING tại camera PUBLIC vẫn tạo sự cố, không gán nhầm mã người vào subjectUserCode")
+    void tailgating_publicCamera_createsIncidentWithoutFrontCodeAsSubject() {
+        Area publicArea = Area.builder().id(UUID.randomUUID()).name("Sảnh chính").building("TOA_ALPHA")
+                .areaLevel(AreaLevel.PUBLIC).areaAccessLevel(1).build();
+        Camera cam = Camera.builder().id(UUID.randomUUID()).cameraCode(CAMERA).area(publicArea).build();
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull(CAMERA)).thenReturn(Optional.of(cam));
+        when(incidentRepository.save(any())).thenAnswer(inv -> {
+            SecurityIncident i = inv.getArgument(0);
+            i.setId(UUID.randomUUID());
+            return i;
+        });
+
+        IncidentEventDto dto = IncidentEventDto.builder()
+                .eventId("TG-EVT-1")
+                .cameraCode(CAMERA)
+                .eventType("TAILGATING")
+                .roiSessionId("TG-EVT-1")
+                .details("[TAILGATING] Người đi bám sát sau người có quyền (NV001)\nVị trí: Sảnh chính")
+                .detectedAt(OffsetDateTime.now().toString())
+                .build();
+
+        IncidentDetailResponse res = incidentService.ingestIncident(dto);
+
+        assertNotNull(res);
+        assertEquals("TAILGATING", res.getEventType());
+        assertNull(res.getSubjectUserCode());
+        assertEquals("Bám đuôi trái phép", res.getSubjectFullName());
+        verify(cameraAccessLogService).recordAccessLog(argThat(log ->
+                "UNKNOWN".equals(log.getUserCode()) && log.getReason().contains("Bám đuôi")), any());
+    }
+
+    @Test
+    @DisplayName("supersedesSessionId nâng cấp UNKNOWN_PERSON (NEW) -> FACE_SPOOF tại chỗ, giữ eventId gốc & cập nhật access log")
+    void supersedesSession_newUnknown_upgradesInPlaceToFaceSpoof() {
+        incident.setEventId("EVT-UNK-ORIG");
+        Area confidential = Area.builder().id(UUID.randomUUID()).name("Phòng Lab 1").building("TOA_ALPHA")
+                .areaLevel(AreaLevel.CONFIDENTIAL).areaAccessLevel(2).build();
+        incident.setArea(confidential);
+        Camera cam = Camera.builder().id(UUID.randomUUID()).cameraCode(CAMERA).area(confidential).build();
+
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull(CAMERA)).thenReturn(Optional.of(cam));
+        when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
+                .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        IncidentEventDto spoofDto = IncidentEventDto.builder()
+                .eventId("EVT-SPOOF-NEW")
+                .cameraCode(CAMERA)
+                .eventType("FACE_SPOOF")
+                .roiSessionId("SESSION-SPOOF-2")
+                .supersedesSessionId(SESSION)
+                .imageUrl("security-evidence/spoof.jpg")
+                .details("[FACE_SPOOF] Lý do: Giả mạo khuôn mặt (SE194249) bằng ảnh in\nVị trí: Phòng Lab 1")
+                .detectedAt(OffsetDateTime.now().toString())
+                .build();
+
+        IncidentDetailResponse res = incidentService.ingestIncident(spoofDto);
+
+        assertNotNull(res);
+        assertEquals(incident.getId(), res.getId());
+        assertEquals("EVT-UNK-ORIG", incident.getEventId());
+        assertEquals("EVT-SPOOF-NEW", incident.getUpgradeEventId());
+        assertEquals("SESSION-SPOOF-2", incident.getAiSessionId());
+        assertEquals("FACE_SPOOF", incident.getEventType());
+        assertNull(incident.getSubjectUserCode());
+        verify(cameraAccessLogService).reconcileSupersededAccessLog(
+                eq(incident.getId()), eq(CAMERA), eq(AccessResult.FACE_SPOOF), anyString(), any());
+        verify(incidentRepository, never()).save(any());
+
+        Map<String, Object> payload = sentUpdate();
+        assertEquals("FACE_SPOOF", payload.get("eventType"));
+        assertEquals(true, payload.get("identityUpdate"));
+    }
+
+    @Test
+    @DisplayName("supersedesSessionId trên TAILGATING đã CLAIMED tại PUBLIC -> vẫn miễn isPublicArea, nâng cấp giữ nguyên claimedBy")
+    void supersedesSession_claimedTailgatingPublic_upgradesKeepingGuardClaim() {
+        User guard = User.builder().id(UUID.randomUUID()).fullName("Bảo vệ trực").build();
+        Area publicArea = Area.builder().id(UUID.randomUUID()).name("Sảnh A").building("TOA_ALPHA")
+                .areaLevel(AreaLevel.PUBLIC).areaAccessLevel(1).build();
+        Camera cam = Camera.builder().id(UUID.randomUUID()).cameraCode(CAMERA).area(publicArea).build();
+        incident.setEventType("TAILGATING");
+        incident.setEventId("EVT-TG-1");
+        incident.setArea(publicArea);
+        incident.setStatus(IncidentStatus.CLAIMED);
+        incident.setClaimedBy(guard);
+
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull(CAMERA)).thenReturn(Optional.of(cam));
+        when(incidentRepository.findFirstByAiSessionIdAndCameraCodeOrderByDetectedAtDesc(SESSION, CAMERA))
+                .thenReturn(Optional.of(incident));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(incidentRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        IncidentEventDto unauthDto = IncidentEventDto.builder()
+                .eventId("EVT-UNAUTH-2")
+                .cameraCode(CAMERA)
+                .eventType("UNAUTHORIZED_PERSON")
+                .supersedesSessionId(SESSION)
+                .details("[UNAUTHORIZED_PERSON] Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Không đủ quyền\nVị trí: Sảnh A")
+                .detectedAt(OffsetDateTime.now().toString())
+                .build();
+
+        IncidentDetailResponse res = incidentService.ingestIncident(unauthDto);
+
+        assertNotNull(res);
+        assertEquals(incident.getId(), res.getId());
+        assertEquals(IncidentStatus.CLAIMED, incident.getStatus());
+        assertEquals(guard, incident.getClaimedBy());
+        assertEquals("UNAUTHORIZED_PERSON", incident.getEventType());
+        assertEquals("SE194249", incident.getSubjectUserCode());
+        assertEquals("EVT-UNAUTH-2", incident.getUpgradeEventId());
+        verify(cameraAccessLogService).reconcileLateUnauthorizedAccessLog(
+                eq(incident.getId()), eq(CAMERA), eq("SE194249"), any(), anyString(),
+                eq("UNAUTHORIZED_PERSON"), anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("supersedesSessionId idempotent theo upgradeEventId khi MQTT gửi lại")
+    void supersedesSession_duplicateUpgradeEventId_returnsExistingIdempotently() {
+        incident.setUpgradeEventId("EVT-SPOOF-DUP");
+        incident.setEventType("FACE_SPOOF");
+        when(incidentRepository.findByEventId("EVT-SPOOF-DUP")).thenReturn(Optional.empty());
+        when(incidentRepository.findByUpgradeEventId("EVT-SPOOF-DUP")).thenReturn(Optional.of(incident));
+
+        IncidentEventDto dup = IncidentEventDto.builder()
+                .eventId("EVT-SPOOF-DUP")
+                .cameraCode(CAMERA)
+                .eventType("FACE_SPOOF")
+                .supersedesSessionId(SESSION)
+                .build();
+
+        IncidentDetailResponse res = incidentService.ingestIncident(dup);
+
+        assertNotNull(res);
+        assertEquals(incident.getId(), res.getId());
+        verify(cameraRepository, never()).findByCameraCodeAndDeletedAtIsNull(any());
+        verify(incidentRepository, never()).saveAndFlush(any());
     }
 }

@@ -303,11 +303,15 @@ def test_enforce_revokes_identity_when_reverify_finds_print(*_mocks):
 
 
 @_with_patches
-def test_liveness_not_run_when_face_does_not_match(*_mocks):
+def test_unmatched_small_face_skips_liveness_check(*_mocks):
+    from src.config import settings
     pipeline = _make_pipeline("enforce", [VERDICT_SPOOF])
     pipeline.face_matcher.match_face.return_value = None
     pipeline.face_matcher.last_best_score = 0.1
-    pipeline.process_frame(FRAME, current_time=0.0)
+    small_face = BoundingBox(170.0, 140.0, 210.0, 180.0)  # 40x40 < 64px
+    pipeline.face_detector.detect_best_face_in_crop.side_effect = lambda *a, **k: FaceDetectionResult(bbox=small_face, score=0.9)
+    with patch.object(settings, "FACE_LIVENESS_MODEL_MIN_FACE_PX", 64):
+        pipeline.process_frame(FRAME, current_time=0.0)
     assert pipeline.face_liveness.check.call_count == 0
 
 
@@ -368,7 +372,7 @@ def _person(state, matched_code=None, authorized=False, **liveness):
 
 def test_overlay_label_shows_liveness():
     assert _drawn_label(_person("AUTHORIZED", "USER_GA", True, verdict=VERDICT_LIVE)) == "#7 Phan Gia Anh"
-    assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, spoof_code="USER_GA")) == "#7 NGUOI LA SPOOF?"
+    assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, spoof_code="USER_GA")) == "#7 UNKNOWN SPOOF?"
     assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, flagged=True, spoof_code="USER_GA")) == "#7 SPOOF"
     # Mặt thật: không thêm chữ (khung xanh đã đủ); chưa đo liveness cũng vậy
     assert _drawn_label(_person("AUTHORIZED", "USER_GA", True)) == "#7 Phan Gia Anh"
@@ -464,9 +468,9 @@ def test_pending_can_be_disabled(*_mocks):
 
 def test_overlay_label_for_pending_verification():
     p = _person("VERIFYING", pending_since=1.0, pending_code="USER_GA")
-    assert _drawn_label(p) == "#7 LAI GAN"
+    assert _drawn_label(p) == "#7 SPOOF_CHECKING"
     p = _person("UNKNOWN", pending_since=1.0, pending_code="USER_GA")
-    assert _drawn_label(p) == "#7 NGUOI LA"
+    assert _drawn_label(p) == "#7 UNKNOWN"
 
 
 @_with_patches
@@ -492,3 +496,47 @@ def test_enforce_spoof_emits_face_spoof_event_even_in_public_area(*_mocks):
     assert "USER_GA" in spoof_alerts[0].details
     assert pipeline.analysis_engine.active_tracks[1].security_display_state == "SPOOF"
     assert all(a.event_type != "UNKNOWN_PERSON" for a in all_alerts)
+
+
+@_with_patches
+def test_unknown_far_then_spoof_close_emits_face_spoof_with_supersedes_and_no_30s_block(*_mocks):
+    from src.config import settings
+    pipeline = _make_pipeline("enforce", [])
+    pipeline.face_liveness.check.side_effect = None
+    pipeline.face_liveness.check.return_value = SMALL
+    unknown_session = None
+    with patch.object(settings, "FACE_LIVENESS_PENDING_MAX_SECONDS", 3.0):
+        for i in range(0, 15):  # 0.0 .. 7.0s
+            _, _, step_alerts = pipeline.process_frame(FRAME, current_time=i * 0.5)
+            for a in step_alerts:
+                if a.event_type == "UNKNOWN_PERSON":
+                    unknown_session = a.roi_session_id
+        assert unknown_session is not None
+
+        # Bước lại gần trong cooldown 30s -> 2 frame ảnh in -> phải bắn FACE_SPOOF ngay lập tức
+        pipeline.face_liveness.check.return_value = _result(VERDICT_SPOOF)
+        spoof_alerts = []
+        for t in (7.5, 7.8):
+            _, _, step_alerts = pipeline.process_frame(FRAME, current_time=t)
+            spoof_alerts.extend([a for a in step_alerts if a.event_type == "FACE_SPOOF"])
+        assert len(spoof_alerts) == 1
+        assert spoof_alerts[0].supersedes_session_id == unknown_session
+
+        # Frame tiếp theo vẫn SPOOF -> không bắn lặp FACE_SPOOF lần 2
+        _, _, extra = pipeline.process_frame(FRAME, current_time=8.2)
+        assert [a for a in extra if a.event_type == "FACE_SPOOF"] == []
+
+
+@_with_patches
+def test_unmatched_close_face_runs_liveness_and_emits_face_spoof(*_mocks):
+    from src.config import settings
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF, VERDICT_SPOOF])
+    pipeline.face_matcher.match_face.return_value = None
+    large_face = BoundingBox(150.0, 120.0, 230.0, 210.0)  # 80x90 >= 64px
+    pipeline.face_detector.detect_best_face_in_crop.side_effect = lambda *a, **k: FaceDetectionResult(bbox=large_face, score=0.9)
+    alerts = []
+    with patch.object(settings, "FACE_LIVENESS_MODEL_MIN_FACE_PX", 64):
+        for t in (0.0, 0.3, 0.6):
+            _, _, step_alerts = pipeline.process_frame(FRAME, current_time=t)
+            alerts.extend([a for a in step_alerts if a.event_type == "FACE_SPOOF"])
+    assert len(alerts) == 1

@@ -119,7 +119,7 @@ def test_visualizer_draws_red_box_and_pipeline_uses_engine_markers():
     frame = np.zeros((400, 640, 3), dtype=np.uint8)
     assert FrameVisualizer.draw_fast_pass_markers(frame.copy(), []).sum() == 0
     out = FrameVisualizer.draw_fast_pass_markers(frame.copy(), [{"bbox": INSIDE, "time": 0.0}])
-    assert tuple(out[200, 270]) == (0, 0, 255)      # cạnh trái của khung: đỏ (BGR)
+    assert tuple(out[200, 270]) == (12, 88, 234)    # cạnh trái của khung: cam san hô đậm (BGR)
     assert out[200, 300].sum() == 0                  # giữa khung: không tô
     assert out[228, 350].sum() == 0                  # không có nhãn phía trên/trong khung
     assert out[256, 350].sum() > 0                   # nhãn nằm dưới khung
@@ -128,6 +128,6 @@ def test_visualizer_draws_red_box_and_pipeline_uses_engine_markers():
     _fast_pass(engine)
     fake_pipeline = SimpleNamespace(analysis_engine=engine)
     drawn = VideoPipeline._draw_fast_pass_markers(fake_pipeline, frame.copy(), 2.1)
-    assert tuple(drawn[200, 270]) == (0, 0, 255)
+    assert tuple(drawn[200, 270]) == (12, 88, 234)
     expired = VideoPipeline._draw_fast_pass_markers(fake_pipeline, frame.copy(), 10.0)
     assert expired.sum() == 0

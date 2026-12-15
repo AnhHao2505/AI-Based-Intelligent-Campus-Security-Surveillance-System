@@ -23,7 +23,6 @@ import {
 	Film,
 	FileText,
 	UserRound,
-	UserSearch,
 } from "lucide-react";
 import { ROLES, ROLE_SHORT_LABELS } from "../../constants/roles";
 import { useTheme } from "../../context/ThemeContext";
@@ -185,7 +184,6 @@ export default function Sidebar({ user, onLogout, onLayoutChange }) {
 		if (isGuard) {
 			items.push(
 				{ to: "/guard", label: "Trung tâm Giám sát", Icon: ShieldAlert },
-				{ to: "/suspicions", label: "Lịch sử nghi ngờ", Icon: UserSearch },
 				{ to: "/recordings", label: "Kho lưu trữ ghi hình", Icon: Film },
 				{ to: "/admin/reports", label: "Báo cáo an ninh", Icon: FileText },
 			);

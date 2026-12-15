@@ -36,7 +36,7 @@ class TestVisualizerVerifyingName(unittest.TestCase):
             self.assertIn("#10 Thay Nguyen Van A ...", drawn_labels)
 
     def test_verifying_state_shows_generic_label_when_no_face_matched(self):
-        """Khi track chưa khớp khuôn mặt (chưa có matched_code), overlay hiện 'XAC THUC...'"""
+        """Khi track chưa khớp khuôn mặt (chưa có matched_code), overlay hiện 'VERIFY'"""
         person = TrackedPerson(
             track_id=11,
             bbox=BoundingBox(x1=100, y1=100, x2=200, y2=300),
@@ -50,7 +50,7 @@ class TestVisualizerVerifyingName(unittest.TestCase):
             self.visualizer.draw_tracked_persons(self.frame, [person], only_in_roi=False)
             self.assertTrue(mock_put_text.called)
             drawn_labels = [call_args[0][1] for call_args in mock_put_text.call_args_list]
-            self.assertIn("#11 XAC THUC...", drawn_labels)
+            self.assertIn("#11 VERIFY", drawn_labels)
 
 if __name__ == "__main__":
     unittest.main()

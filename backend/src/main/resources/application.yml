@@ -184,7 +184,6 @@ icss:
     service-key: ${INTERNAL_SERVICE_KEY:}
   # V191: Tham số kỹ thuật nội bộ đã tách khỏi màn hình Cấu hình hệ thống
   technical:
-    suspicion-dedup-seconds: ${SUSPICION_DEDUP_SECONDS:30}
     recording-stream-token-seconds: ${RECORDING_STREAM_TOKEN_SECONDS:300}
     annotated-stream-token-seconds: ${ANNOTATED_STREAM_TOKEN_SECONDS:60}
     guest-photo-url-ttl-seconds: ${GUEST_PHOTO_URL_TTL_SECONDS:60}

@@ -151,6 +151,8 @@ class IncidentSearchIntegrationTest extends AbstractIntegrationTest {
                 .building("TOA_BETA")
                 .eventType("UNKNOWN_PERSON")
                 .status(IncidentStatus.RESOLVED_DISMISSED)
+                .aiSuperseded(true)
+                .mergedIntoIncidentId(inc1.getId())
                 .resolutionNotes("Đã gộp vào sự cố #" + inc1.getId())
                 .detectedAt(now.minusHours(1))
                 .version(0)

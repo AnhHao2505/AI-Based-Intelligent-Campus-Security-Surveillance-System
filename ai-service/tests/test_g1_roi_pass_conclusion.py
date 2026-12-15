@@ -464,7 +464,11 @@ def test_visible_c4_disguise_upgrade_respects_evidence_and_existing_guards(block
     assert analysis._is_disguised_candidate(person, elapsed_in_roi=4.5)
 
     bbox = RIGHT if blocked_by == "outside" else DISGUISE_BOX
-    assert step(analysis, 4.5, [(1, bbox)])[0] == []
+    out = step(analysis, 4.5, [(1, bbox)])[0]
+    if blocked_by == "spoof":
+        assert [a.event_type for a in out] == ["FACE_SPOOF"]
+    else:
+        assert out == []
 
 
 @pytest.mark.parametrize("conclusion", ["C5", "C1"], ids=["lost", "allowed"])

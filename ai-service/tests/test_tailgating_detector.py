@@ -461,7 +461,7 @@ def _drive_trailing_in_pipeline(p, start=NOON):
             returned.extend(alerts)
     dispatched = [
         c.args[1] for c in p.io_executor.submit.call_args_list
-        if c.args and c.args[0] in (p._dispatch_alert_async, p._send_control_alert_async)
+        if c.args and c.args[0] == p._dispatch_alert_async
     ]
     return returned, dispatched
 
@@ -474,7 +474,7 @@ def test_pipeline_does_nothing_when_camera_switch_is_off():
     _, dispatched = _drive_trailing_in_pipeline(p)
 
     p.tailgating_detector.update.assert_not_called()
-    assert [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"] == []
+    assert [a for a in dispatched if a.event_type == "TAILGATING"] == []
 
 
 def test_switch_is_off_by_default():
@@ -482,67 +482,78 @@ def test_switch_is_off_by_default():
     assert parse_detection_settings({"tailgating_alert_enabled": True})[0].tailgating_alert_enabled is True
 
 
-def test_pipeline_sends_suspicion_separately_and_carries_after_hours():
+def test_pipeline_sends_tailgating_incident_and_sets_osd_active():
     for start, after_hours in ((NOON, False), (NIGHT, True)):
         p = _pipeline()
         p.apply_detection_settings(parse_detection_settings({"tailgating_alert_enabled": True})[0])
         returned, dispatched = _drive_trailing_in_pipeline(p, start=start)
 
-        suspicions = [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]
-        assert len(suspicions) == 1
-        assert suspicions[0].trigger == TRIGGER_TRAILING
-        assert suspicions[0].track_ids == [1, 2]
-        assert suspicions[0].to_dict()["after_hours"] is after_hours
-        assert [a for a in returned if a.event_type == "TAILGATING_SUSPECTED"] == []
+        incidents = [a for a in dispatched if a.event_type == "TAILGATING"]
+        assert len(incidents) == 1
+        assert incidents[0].trigger == TRIGGER_TRAILING
+        assert incidents[0].track_ids == [1, 2]
+        assert incidents[0].roi_session_id == incidents[0].event_id
+        assert incidents[0].to_dict()["after_hours"] is after_hours
+        assert len([a for a in returned if a.event_type == "TAILGATING"]) == 1
+        assert p.analysis_engine.active_tracks[2].tailgating_active is True
+        assert p.analysis_engine.active_tracks[2].tailgating_front_track_id == 1
 
 
-def test_pipeline_emits_tailgating_resolved_when_red_incident_supersedes():
+def test_pipeline_attaches_supersedes_session_id_and_emits_authorized_identity_update():
     p = _pipeline()
     p.apply_detection_settings(parse_detection_settings({
         "tailgating_alert_enabled": True,
-        "unknown_alert_enabled": True,
+        "unauthorized_alert_enabled": True,
     })[0])
     p.mqtt_client = MagicMock()
     p.storage_service = None
 
     _, dispatched = _drive_trailing_in_pipeline(p, start=NOON)
-    suspicions = [a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]
-    assert len(suspicions) == 1
-    target_event_id = suspicions[0].event_id
+    tg_alerts = [a for a in dispatched if a.event_type == "TAILGATING"]
+    assert len(tg_alerts) == 1
+    target_event_id = tg_alerts[0].event_id
 
-    # Sau thời gian chờ, FrameAnalysisEngine bắn UNKNOWN_PERSON cho track #2 -> phải phát TAILGATING_RESOLVED
-    red_alert = SecurityAlertEvent(camera_code="CAM-TAILGATE-TEST", event_type="UNKNOWN_PERSON", track_id=2)
-    p._reconcile_tailgating_resolutions([red_alert], NOON + 3.0)
+    # Khi track #2 nổ sự cố đỏ định danh ở frame sau -> gắn supersedes_session_id = target_event_id
+    red_alert = SecurityAlertEvent(camera_code="CAM-TAILGATE-TEST", event_type="UNAUTHORIZED_PERSON", track_id=2)
+    gated = [red_alert]
+    p._reconcile_tailgating_resolutions(gated, NOON + 3.0)
+    assert red_alert.supersedes_session_id == target_event_id
 
-    resolved = [
-        c.args[1] for c in p.io_executor.submit.call_args_list
-        if c.args and c.args[0] == p._send_control_alert_async
-    ]
-    assert len(resolved) == 1
-    payload = resolved[0].to_dict()
-    assert payload["event_type"] == "TAILGATING_RESOLVED"
-    assert payload["target_event_id"] == target_event_id
-    assert payload["resolution_reason"] == REASON_SUPERSEDED_BY_INCIDENT
+    # Trường hợp khác: xác minh muộn AUTHORIZED -> gửi IDENTITY_UPDATE (AUTHORIZED) mang roi_session_id
+    p2 = _pipeline()
+    p2.apply_detection_settings(parse_detection_settings({"tailgating_alert_enabled": True})[0])
+    _, d2 = _drive_trailing_in_pipeline(p2, start=NOON)
+    tg2 = [a for a in d2 if a.event_type == "TAILGATING"][0]
+    track2 = p2.analysis_engine.active_tracks[2]
+    track2.face_detected = True
+    track2.is_inherited_identity = False
+    track2.face_info = FaceDetectionResult(
+        bbox=HIGH_BACK, score=0.92, matched_code="NV002", matched_name="Bình", is_authorized=True, access_checked=True
+    )
+    track2.security_display_state = "AUTHORIZED"
+    auth_out = []
+    p2._reconcile_tailgating_resolutions(auth_out, NOON + 3.0)
+    assert len(auth_out) == 1
+    assert auth_out[0].event_type == "IDENTITY_UPDATE"
+    assert auth_out[0].identity_outcome == "AUTHORIZED"
+    assert auth_out[0].roi_session_id == tg2.event_id
+    assert auth_out[0].user_code == "NV002"
 
 
-def test_pipeline_does_not_supersede_when_unknown_switch_is_off():
+def test_pipeline_unknown_person_does_not_supersede_tailgating():
     p = _pipeline()
     p.apply_detection_settings(parse_detection_settings({
         "tailgating_alert_enabled": True,
-        "unknown_alert_enabled": False,
+        "unknown_alert_enabled": True,
     })[0])
     _, dispatched = _drive_trailing_in_pipeline(p, start=NOON)
-    assert len([a for a in dispatched if a.event_type == "TAILGATING_SUSPECTED"]) == 1
+    assert len([a for a in dispatched if a.event_type == "TAILGATING"]) == 1
 
-    # Công tắc người lạ tắt -> _gate_alerts loại UNKNOWN_PERSON -> không truyền vào _reconcile_tailgating_resolutions
-    gated = p._gate_alerts([SecurityAlertEvent(camera_code="CAM-TAILGATE-TEST", event_type="UNKNOWN_PERSON", track_id=2)], NOON + 3.0)
-    assert gated == []
-    p._reconcile_tailgating_resolutions(gated, NOON + 3.0)
-    resolved = [
-        c.args[1] for c in p.io_executor.submit.call_args_list
-        if c.args and c.args[0] == p._send_control_alert_async
-    ]
-    assert resolved == []
+    unk = SecurityAlertEvent(camera_code="CAM-TAILGATE-TEST", event_type="UNKNOWN_PERSON", track_id=2)
+    out = [unk]
+    p._reconcile_tailgating_resolutions(out, NOON + 3.0)
+    assert unk.supersedes_session_id is None
+    assert p.tailgating_detector.active_alert_sessions()[2] == [a for a in dispatched if a.event_type == "TAILGATING"][0].event_id
 
 
 def test_dispatch_uploads_snapshot_and_crop_then_sends_payload():
@@ -565,12 +576,12 @@ def test_dispatch_uploads_snapshot_and_crop_then_sends_payload():
 
     sent: SecurityAlertEvent = p.mqtt_client.send_alert.call_args.args[0]
     payload = json.loads(json.dumps(sent.to_dict()))
-    assert payload["event_type"] == "TAILGATING_SUSPECTED"
+    assert payload["event_type"] == "TAILGATING"
     assert payload["trigger"] == TRIGGER_TRAILING and payload["track_ids"] == [1, 2]
     assert payload["front_identity_code"] == "SE0001" and payload["occlusion_ratio"] == 0.0
     assert payload["duration_seconds"] == 1.25
-    assert payload["image_url"].endswith("/TAILGATING_SUSPECTED.jpg")
-    assert payload["crop_image_url"].endswith("/TAILGATING_SUSPECTED_CROP.jpg")
+    assert payload["image_url"].endswith("/TAILGATING.jpg")
+    assert payload["crop_image_url"].endswith("/TAILGATING_CROP.jpg")
     assert "crop_frame" not in payload and "target_event_id" not in payload
 
 
@@ -591,3 +602,25 @@ def test_runtime_config_updates_tailgating_parameters():
     assert settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS == 1.5
     assert settings.AI_TAILGATING_OCCLUSION_RATIO == 0.35
     assert settings.AI_TAILGATING_MIN_FRAMES == 9
+
+
+def test_visualizer_draws_english_tailgate_lost_track_and_suspicious_object_labels():
+    from src.utils.visualizer import FrameVisualizer
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    front = _person(1, BoundingBox(200, 140, 300, 360), code="SE0001", state="AUTHORIZED")
+    tail = _person(2, BoundingBox(220, 145, 320, 365), state="VERIFYING")
+    tail.tailgating_active = True
+    tail.tailgating_trigger = TRIGGER_TRAILING
+    tail.tailgating_front_track_id = 1
+    with patch("src.utils.visualizer.cv2.putText") as put_text:
+        FrameVisualizer.draw_tracked_persons(frame.copy(), [front, tail], only_in_roi=False)
+        labels = [c.args[1] for c in put_text.call_args_list]
+        assert "#2 TAILGATE" in labels
+
+    with patch("src.utils.visualizer.cv2.putText") as put_text:
+        FrameVisualizer.draw_fast_pass_markers(frame.copy(), [{"bbox": BoundingBox(100, 100, 180, 220)}])
+        assert put_text.call_args_list[0].args[1] == "Lost track before finish verifying"
+
+    with patch("src.utils.visualizer.cv2.putText") as put_text:
+        FrameVisualizer.draw_motion_boxes(frame.copy(), [BoundingBox(100, 100, 180, 180)])
+        assert put_text.call_args_list[0].args[1] == "SUSPICIOUS_OBJECT"

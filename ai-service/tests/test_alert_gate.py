@@ -20,7 +20,7 @@ def test_each_alert_type_follows_its_own_switch():
         ("PERSON_INTRUSION", "intrusion", True),
         ("ANIMAL_INTRUSION", "animal", False),
         ("SUSPICIOUS_MOVING_OBJECT", "suspicious_motion", False),
-        ("TAILGATING_SUSPECTED", "tailgating", False),
+        ("TAILGATING", "tailgating", False),
     ]
     for event_type, switch, after_hours in pairs:
         assert AlertGate(**{switch: True}).allows(event_type, after_hours), event_type
@@ -30,7 +30,7 @@ def test_each_alert_type_follows_its_own_switch():
 def test_untoggled_types_always_pass():
     gate = AlertGate(unknown=False, unauthorized=False, intrusion=False, animal=False, disguised=False,
                      suspicious_motion=False, tailgating=False)
-    for event_type in ("FACE_SPOOF", "IDENTITY_UPDATE", "TAILGATING_RESOLVED", "AUTHORIZED_PERSON"):
+    for event_type in ("FACE_SPOOF", "IDENTITY_UPDATE", "AUTHORIZED_PERSON"):
         assert gate.allows(event_type, False)
 
 

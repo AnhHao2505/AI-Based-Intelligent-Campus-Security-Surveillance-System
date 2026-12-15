@@ -39,11 +39,11 @@ def test_neutral_outside_roi():
     assert p.security_display_state == "NEUTRAL"
     assert len(alerts) == 0
 
-    # Test visualizer renders Gray (180, 180, 180) on the bottom edge
+    # Test visualizer renders Gray (184, 163, 148) on the bottom edge
     test_frame = np.zeros((1000, 1000, 3), dtype=np.uint8)
     rendered = FrameVisualizer.draw_tracked_persons(test_frame.copy(), persons)
     pixel = rendered[200, 100]
-    assert tuple(pixel) == (180, 180, 180), f"Expected Gray (180, 180, 180), got {tuple(pixel)}"
+    assert tuple(pixel) == (184, 163, 148), f"Expected Gray (184, 163, 148), got {tuple(pixel)}"
 
 
 def test_verifying_grace_period_in_roi():

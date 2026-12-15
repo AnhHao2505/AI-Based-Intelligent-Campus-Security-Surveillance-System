@@ -162,7 +162,7 @@ class Settings(BaseSettings):
     #   -> CHỜ XÁC MINH: chưa nhận danh tính, giữ trạng thái ĐANG KIỂM TRA thêm tối đa chừng này giây (tính sau
     #   thời gian đệm ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS) để người đó tiến lại gần. Có LIVE -> nhận danh tính;
     #   hết giờ -> xử lý như người lạ (UNKNOWN_PERSON -> sự cố). 0 = tắt (mặt nhỏ vẫn cho khớp như trước).
-    FACE_LIVENESS_PENDING_MAX_SECONDS: float = Field(default=6.0, validation_alias="FACE_LIVENESS_PENDING_MAX_SECONDS")
+    FACE_LIVENESS_PENDING_MAX_SECONDS: float = Field(default=3.0, validation_alias="FACE_LIVENESS_PENDING_MAX_SECONDS")
     # Lớp A (màu): mặt nhỏ hơn cạnh này thì không đo. Cảnh có độ màu trung bình < SCENE_MIN_CHROMA coi là khung hình
     # xám (hồng ngoại) -> bỏ qua. Vùng da có độ màu < GRAY_FACE_MAX_CHROMA (Lab 8-bit) trong cảnh có màu -> ảnh in đen trắng.
     FACE_LIVENESS_COLOR_MIN_FACE_PX: int = Field(default=32, validation_alias="FACE_LIVENESS_COLOR_MIN_FACE_PX")
@@ -250,6 +250,7 @@ class Settings(BaseSettings):
     AI_TAILGATING_GROUP_BURST_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_GROUP_BURST_SECONDS")
     # Giới hạn bộ nhớ của bộ đệm ảnh nghi ngờ (mỗi camera). Tham số kỹ thuật, chỉ đổi qua .env.
     AI_TAILGATING_BUFFER_MAX_IMAGES: int = Field(default=8, validation_alias="AI_TAILGATING_BUFFER_MAX_IMAGES")
+    AI_TAILGATING_OSD_HOLD_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_OSD_HOLD_SECONDS")
 
     # RTSP / FFmpeg Low-Latency Configuration (P1-06)
     RTSP_TRANSPORT: str = Field(default="tcp", validation_alias="RTSP_TRANSPORT")

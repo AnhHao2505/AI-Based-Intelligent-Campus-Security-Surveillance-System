@@ -46,10 +46,10 @@ export const DETECTION_ALERTS = [
 	},
 	{
 		key: "tailgatingAlertEnabled",
-		label: "Nghi ngờ ẩn nấp sau người khác",
-		code: "TAILGATING_SUSPECTED",
+		label: "Bám đuôi trái phép",
+		code: "TAILGATING",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Chỉ bật ở camera mà mọi người đi qua đều phải nhận diện mặt.",
+		hint: "Phát sự cố bám đuôi khi người lạ trà trộn sau người có quyền (chỉ bật ở camera cửa kiểm soát).",
 	},
 	{
 		key: "animalAlertEnabled",
@@ -63,7 +63,7 @@ export const DETECTION_ALERTS = [
 		label: "Người hóa trang động vật",
 		code: "DISGUISED_PERSON",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Người cố tình hóa trang thành động vật. Tắt thì được xét như người lạ. Ban đêm, người che mặt tính là Đột nhập ngoài giờ.",
+		hint: "Người hóa trang thành động vật. Tắt thì được xét như người lạ. Ban đêm, người che mặt tính là Đột nhập ngoài giờ.",
 	},
 ];
 
@@ -80,7 +80,9 @@ export function alertPeriodsText(periods) {
 export function alertInactiveReason(alert, settings) {
 	if (!settings) return null;
 	if (settings.aiEnabled === false) return "Đang tắt Chạy AI";
-	const periodOn = alert.periods.some((p) => (p === PERIOD_DAY ? settings.dayEnabled : settings.nightEnabled));
+	const periodOn = alert.periods.some((p) =>
+		p === PERIOD_DAY ? settings.dayEnabled : settings.nightEnabled,
+	);
 	if (periodOn) return null;
 	return `Chỉ hiệu lực khi bật ${alert.periods.map((p) => PERIOD_LABELS[p]).join(" hoặc ")}`;
 }
@@ -101,7 +103,17 @@ export function summarizeDetection(settings) {
 	const enabled = DETECTION_ALERTS.filter((a) => settings[a.key]).length;
 	const alertText = `${enabled}/${DETECTION_ALERTS.length} cảnh báo`;
 	if (settings.aiEnabled === false) {
-		return { state: "off", headline: "Đã tắt Chạy AI", detail: "Chỉ xem trực tiếp và ghi hình, không phân tích", alertText };
+		return {
+			state: "off",
+			headline: "Đã tắt Chạy AI",
+			detail: "Chỉ xem trực tiếp và ghi hình, không phân tích",
+			alertText,
+		};
 	}
-	return { state: "on", headline: "", detail: `${scheduleText(settings)} · ${alertText}`, alertText };
+	return {
+		state: "on",
+		headline: "",
+		detail: `${scheduleText(settings)} · ${alertText}`,
+		alertText,
+	};
 }

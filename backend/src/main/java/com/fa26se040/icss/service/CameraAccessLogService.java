@@ -251,9 +251,15 @@ public class CameraAccessLogService {
         String reason = entryResponse.getReason() != null ? entryResponse.getReason().toLowerCase() : "";
         String userCode = entryResponse.getUserCode() != null ? entryResponse.getUserCode() : "";
 
-        // 0. Kiểm tra Giả mạo khuôn mặt (FACE_SPOOF) trước UNKNOWN_PERSON
+        // 0. Kiểm tra Giả mạo khuôn mặt (FACE_SPOOF) & Bám đuôi (TAILGATING) & Hoá trang (DISGUISED_PERSON) trước UNKNOWN_PERSON
         if (reason.contains("giả mạo") || reason.contains("face_spoof") || reason.contains("ảnh in")) {
             return AccessResult.FACE_SPOOF;
+        }
+        if (reason.contains("bám đuôi") || reason.contains("tailgating")) {
+            return AccessResult.TAILGATING;
+        }
+        if (reason.contains("hoá trang") || reason.contains("che mặt") || reason.contains("disguised_person")) {
+            return AccessResult.DISGUISED_PERSON;
         }
 
         // 1. Kiểm tra Người lạ (UNKNOWN_PERSON) TRƯỚC TIÊN:
@@ -535,6 +541,53 @@ public class CameraAccessLogService {
                 );
             } catch (Exception e) {
                 log.warn("Không thể gửi cập nhật WebSocket access log (UNAUTHORIZED) sau xác minh muộn: {}", e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * V194: nâng cấp trực tiếp bản ghi nhật ký ra vào gắn với sự cố tạm (UNKNOWN_PERSON / TAILGATING)
+     * sang kết quả mới nghiêm trọng hơn (FACE_SPOOF / DISGUISED_PERSON) mà không bị debounce 30s nuốt mất.
+     */
+    @Transactional
+    public void reconcileSupersededAccessLog(
+            UUID incidentId,
+            String cameraCode,
+            AccessResult targetResult,
+            String reasonDetails,
+            OffsetDateTime detectedAt
+    ) {
+        if (incidentId == null || targetResult == null) {
+            return;
+        }
+        java.util.List<CameraAccessLog> tempLogs = cameraAccessLogRepository.findBySourceReferenceId(incidentId);
+        if ((tempLogs == null || tempLogs.isEmpty()) && cameraCode != null && detectedAt != null) {
+            tempLogs = cameraAccessLogRepository.findUnknownLogsAt(cameraCode, detectedAt);
+        }
+        if (tempLogs == null || tempLogs.isEmpty()) {
+            return;
+        }
+        String cleanReason = stripRoiEntryPrefix(reasonDetails);
+        if (cleanReason != null && cleanReason.contains("Lý do:")) {
+            cleanReason = cleanReason.substring(cleanReason.indexOf("Lý do:") + 6).trim();
+        }
+        if (cleanReason == null || cleanReason.isBlank()) {
+            cleanReason = targetResult.getDescription();
+        }
+        for (CameraAccessLog entry : tempLogs) {
+            entry.setAccessResult(targetResult);
+            if (targetResult == AccessResult.FACE_SPOOF) {
+                entry.setFullName("Giả mạo ảnh in");
+            }
+            entry.setReasonDetails(cleanReason);
+            CameraAccessLog saved = cameraAccessLogRepository.save(entry);
+            try {
+                messagingTemplate.convertAndSend(
+                        "/topic/cameras/" + saved.getCameraCode() + "/access-logs",
+                        CameraAccessLogResponse.from(saved)
+                );
+            } catch (Exception e) {
+                log.warn("Không thể gửi cập nhật WebSocket access log sau nâng cấp sự cố: {}", e.getMessage());
             }
         }
     }

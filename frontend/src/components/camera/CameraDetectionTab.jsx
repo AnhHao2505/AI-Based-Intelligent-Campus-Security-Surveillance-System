@@ -36,13 +36,18 @@ const LIVENESS_OPTIONS = [
 	{
 		value: "ENFORCE",
 		label: "Bật",
-		hint: "Khuôn mặt từ ảnh in hoặc màn hình sẽ không được nhận danh tính và được ghi thành sự cố riêng (Giả mạo khuôn mặt).",
+		hint: "",
 	},
 ];
 
 // Backend trước V186 không trả aiEnabled: coi như đang chạy AI
 const pick = (s) =>
-	s ? { ...Object.fromEntries(FIELDS.map((k) => [k, s[k]])), aiEnabled: s.aiEnabled ?? true } : null;
+	s
+		? {
+				...Object.fromEntries(FIELDS.map((k) => [k, s[k]])),
+				aiEnabled: s.aiEnabled ?? true,
+			}
+		: null;
 
 function Toggle({ checked, disabled, onChange, label }) {
 	return (
@@ -91,9 +96,7 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 	}, [load]);
 
 	const dirty = useMemo(
-		() =>
-			Boolean(form && server) &&
-			FIELDS.some((k) => form[k] !== server[k]),
+		() => Boolean(form && server) && FIELDS.some((k) => form[k] !== server[k]),
 		[form, server],
 	);
 	const aiOff = Boolean(form) && !form.aiEnabled;
@@ -111,7 +114,9 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 			const data = await updateDetectionSettings(camera.id, form);
 			setServer(data);
 			setForm(pick(data));
-			toast.success("Đã lưu cài đặt phát hiện. Camera đang chạy sẽ áp dụng ngay.");
+			toast.success(
+				"Đã lưu cài đặt phát hiện. Camera đang chạy sẽ áp dụng ngay.",
+			);
 		} catch (e) {
 			toast.error(e.message || "Lưu cài đặt phát hiện thất bại");
 		} finally {
@@ -122,7 +127,11 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 	if (loading) {
 		return (
 			<div className="cdt-state">
-				<Loader2 size={18} className="animate-spin" /> Đang tải cài đặt phát hiện...
+				<Loader2
+					size={18}
+					className="animate-spin"
+				/>{" "}
+				Đang tải cài đặt phát hiện...
 			</div>
 		);
 	}
@@ -130,7 +139,11 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 		return (
 			<div className="cdt-state cdt-state--error">
 				{loadError}{" "}
-				<button type="button" className="cdt-link" onClick={load}>
+				<button
+					type="button"
+					className="cdt-link"
+					onClick={load}
+				>
 					Thử lại
 				</button>
 			</div>
@@ -143,27 +156,43 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 	const day = `${server.nightEnd}–${server.nightStart}`;
 
 	return (
-		<div className="tab-form cdt" data-testid="camera-detection-tab">
+		<div
+			className="tab-form cdt"
+			data-testid="camera-detection-tab"
+		>
 			{!server.saved && (
 				<p className="cdt-note">
-					Camera chưa có cài đặt riêng: đang dùng mặc định theo loại camera. Lưu để
-					tạo cài đặt riêng cho camera này.
+					Camera chưa có cài đặt riêng: đang dùng mặc định theo loại camera. Lưu
+					để tạo cài đặt riêng cho camera này.
 				</p>
 			)}
 
-			<section className="cdt-group" aria-labelledby="cdt-group-operate">
+			<section
+				className="cdt-group"
+				aria-labelledby="cdt-group-operate"
+			>
 				<header className="cdt-group__head">
-					<h3 id="cdt-group-operate" className="cdt-group__title">Hoạt động</h3>
-					<p className="cdt-group__desc">AI của camera có chạy không và chạy vào lúc nào.</p>
+					<h3
+						id="cdt-group-operate"
+						className="cdt-group__title"
+					>
+						Hoạt động
+					</h3>
+					<p className="cdt-group__desc">
+						AI của camera có chạy không và chạy vào lúc nào.
+					</p>
 				</header>
 
 				<div className="cdt-section">
-					<label className={`cdt-row cdt-row--master ${form.aiEnabled ? "" : "cdt-row--muted"}`}>
+					<label
+						className={`cdt-row cdt-row--master ${form.aiEnabled ? "" : "cdt-row--muted"}`}
+					>
 						<span className="cdt-row__text">
 							<strong>Chạy AI</strong>
 							<small>
-								Tắt thì camera chỉ còn xem trực tiếp và ghi hình, AI không phân tích và không
-								phát cảnh báo ở mọi khung giờ. Các cài đặt khác được giữ nguyên.
+								Tắt thì camera chỉ còn xem trực tiếp và ghi hình, AI không phân
+								tích và không phát cảnh báo ở mọi khung giờ. Các cài đặt khác
+								được giữ nguyên.
 							</small>
 						</span>
 						<Toggle
@@ -178,7 +207,9 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 				<div className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
 					<h4 className="cdt-section__title">Khung giờ chạy</h4>
 					<div className="cdt-period">
-						<label className={`cdt-period__card ${form.dayEnabled ? "cdt-period__card--on" : ""}`}>
+						<label
+							className={`cdt-period__card ${form.dayEnabled ? "cdt-period__card--on" : ""}`}
+						>
 							<Sun size={18} />
 							<span className="cdt-period__text">
 								<strong>Ban ngày</strong>
@@ -191,7 +222,9 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 								onChange={(v) => set("dayEnabled", v)}
 							/>
 						</label>
-						<label className={`cdt-period__card ${form.nightEnabled ? "cdt-period__card--on" : ""}`}>
+						<label
+							className={`cdt-period__card ${form.nightEnabled ? "cdt-period__card--on" : ""}`}
+						>
 							<Moon size={18} />
 							<span className="cdt-period__text">
 								<strong>Ban đêm</strong>
@@ -206,23 +239,35 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 						</label>
 					</div>
 					<p className="cdt-hint">
-						Ban đêm là khung ngoài giờ trong Cấu hình hệ thống, ban ngày là phần còn lại. Ngoài
-						khung được bật, AI của camera tạm nghỉ.
+						Ban đêm là khung ngoài giờ trong Cấu hình hệ thống, ban ngày là phần
+						còn lại. Ngoài khung được bật, AI của camera tạm nghỉ.
 					</p>
 					{noPeriod && (
-						<p className="cdt-error" role="alert">
-							Phải bật ít nhất một khung giờ. Muốn camera không chạy AI thì tắt "Chạy AI" ở trên.
+						<p
+							className="cdt-error"
+							role="alert"
+						>
+							Phải bật ít nhất một khung giờ. Muốn camera không chạy AI thì tắt
+							"Chạy AI" ở trên.
 						</p>
 					)}
 				</div>
 			</section>
 
-			<section className="cdt-group" aria-labelledby="cdt-group-alert">
+			<section
+				className="cdt-group"
+				aria-labelledby="cdt-group-alert"
+			>
 				<header className="cdt-group__head">
-					<h3 id="cdt-group-alert" className="cdt-group__title">Cảnh báo</h3>
+					<h3
+						id="cdt-group-alert"
+						className="cdt-group__title"
+					>
+						Cảnh báo
+					</h3>
 					<p className="cdt-group__desc">
-						Khi AI đang chạy, loại nào được phát thành cảnh báo. Mỗi công tắc ghi rõ áp dụng
-						vào khung giờ nào.
+						Khi AI đang chạy, loại nào được phát thành cảnh báo. Mỗi công tắc
+						ghi rõ áp dụng vào khung giờ nào.
 					</p>
 					{aiOff && (
 						<p className="cdt-group__notice">
@@ -237,12 +282,19 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 						{DETECTION_ALERTS.map((t) => {
 							const inactive = aiOff ? null : alertInactiveReason(t, form);
 							return (
-								<li key={t.key} className={`cdt-row ${inactive ? "cdt-row--muted" : ""}`}>
+								<li
+									key={t.key}
+									className={`cdt-row ${inactive ? "cdt-row--muted" : ""}`}
+								>
 									<span className="cdt-row__text">
 										<span className="cdt-row__title-line">
 											<strong>{t.label}</strong>
-											<span className="cdt-row__scope">{alertPeriodsText(t.periods)}</span>
-											{inactive && <span className="cdt-row__dep-badge">{inactive}</span>}
+											<span className="cdt-row__scope">
+												{alertPeriodsText(t.periods)}
+											</span>
+											{inactive && (
+												<span className="cdt-row__dep-badge">{inactive}</span>
+											)}
 										</span>
 										<small>{t.hint}</small>
 									</span>
@@ -260,9 +312,13 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 
 				<div className={`cdt-section ${aiOff ? "cdt-section--off" : ""}`}>
 					<h4 className="cdt-section__title">
-						<ShieldAlert size={15} /> Chống giả mạo danh tính (ảnh in)
+						<ShieldAlert size={15} /> Chống giả mạo danh tính
 					</h4>
-					<div className="cdt-segment" role="radiogroup" aria-label="Chế độ chống giả mạo">
+					<div
+						className="cdt-segment"
+						role="radiogroup"
+						aria-label="Chế độ chống giả mạo"
+					>
 						{LIVENESS_OPTIONS.map((o) => (
 							<button
 								key={o.value}
@@ -305,7 +361,14 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 							disabled={!dirty || saving || noPeriod}
 							onClick={handleSave}
 						>
-							{saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+							{saving ? (
+								<Loader2
+									size={14}
+									className="animate-spin"
+								/>
+							) : (
+								<Save size={14} />
+							)}
 							Lưu
 						</button>
 					</div>

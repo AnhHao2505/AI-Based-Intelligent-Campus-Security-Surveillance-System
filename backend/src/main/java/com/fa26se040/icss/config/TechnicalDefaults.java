@@ -10,7 +10,6 @@ public final class TechnicalDefaults {
     private TechnicalDefaults() {
     }
 
-    public static final int SUSPICION_DEDUP_SECONDS = 30;
     public static final int RECORDING_STREAM_TOKEN_SECONDS = 300;
     public static final int ANNOTATED_STREAM_TOKEN_SECONDS = 60;
     public static final int GUEST_PHOTO_URL_TTL_SECONDS = 60;

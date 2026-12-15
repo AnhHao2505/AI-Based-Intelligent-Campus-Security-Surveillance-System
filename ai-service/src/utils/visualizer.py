@@ -184,10 +184,10 @@ class FrameVisualizer:
     @staticmethod
     def _paint_layer_priority(p: TrackedPerson) -> int:
         """Thứ tự vẽ từ nền ra trước: khung cảnh báo (đỏ/cam) luôn vẽ sau để không bị khung xanh/xám đè khuất."""
-        if getattr(p, "liveness_flagged", False):
+        if getattr(p, "liveness_flagged", False) or getattr(p, "tailgating_active", False):
             return 3
         state = FrameVisualizer._effective_display_state(p)
-        if state in ("UNAUTHORIZED", "INTRUSION", "UNKNOWN", "SPOOF"):
+        if state in ("UNAUTHORIZED", "INTRUSION", "UNKNOWN", "SPOOF", "TAILGATING"):
             return 3
         if state == "VERIFYING":
             return 2
@@ -278,6 +278,26 @@ class FrameVisualizer:
         deduped_persons.sort(key=FrameVisualizer._paint_layer_priority)
         placed_badges: List[tuple] = []
 
+        # Vẽ đường nối nét đứt mảnh giữa người bám đuôi và người dẫn đầu phía trước (nếu cả 2 còn trong frame)
+        drawn_by_tid = {p.track_id: p for p in deduped_persons if p.track_id >= 0}
+        for p in deduped_persons:
+            front_tid = getattr(p, "tailgating_front_track_id", None)
+            if getattr(p, "tailgating_active", False) and front_tid is not None and front_tid in drawn_by_tid:
+                front_p = drawn_by_tid[front_tid]
+                ax1, ay1, ax2, ay2 = p.bbox.to_int_xyxy()
+                bx1, by1, bx2, by2 = front_p.bbox.to_int_xyxy()
+                p1 = (int((ax1 + ax2) / 2), int((ay1 + ay2) / 2))
+                p2 = (int((bx1 + bx2) / 2), int((by1 + by2) / 2))
+                dist = int(((p2[0] - p1[0]) ** 2 + (p2[1] - p1[1]) ** 2) ** 0.5)
+                if dist > 4:
+                    step = 14
+                    for start_d in range(0, dist, step):
+                        t0 = start_d / dist
+                        t1 = min(1.0, (start_d + 8) / dist)
+                        q0 = (int(p1[0] + (p2[0] - p1[0]) * t0), int(p1[1] + (p2[1] - p1[1]) * t0))
+                        q1 = (int(p1[0] + (p2[0] - p1[0]) * t1), int(p1[1] + (p2[1] - p1[1]) * t1))
+                        cv2.line(frame, q0, q1, (0, 61, 255), 2, cv2.LINE_AA)
+
         for p in deduped_persons:
             x1, y1, x2, y2 = p.bbox.to_int_xyxy()
 
@@ -288,7 +308,7 @@ class FrameVisualizer:
             # Quy tắc màu và nhãn theo security_display_state (Sticky Security State):
             state = FrameVisualizer._effective_display_state(p)
 
-            # Nhãn ngắn: màu khung đã thể hiện trạng thái, chữ chỉ gồm mã track + tên + 1 từ khoá khi cần.
+            # Nhãn ngắn tiếng Anh: màu khung đã thể hiện trạng thái, chữ gọn rõ để đọc trên AI Stream.
             id_prefix = f"#{p.track_id}"
             obj_type = getattr(p, "object_type", "person")
             short_name = matched_name or (p.face_info.matched_code if is_identified else None)
@@ -296,43 +316,54 @@ class FrameVisualizer:
                 short_name = short_name[:17] + "."
             who = f"{id_prefix} {short_name}" if short_name else id_prefix
             if state == "NEUTRAL":
-                box_color = (180, 180, 180)  # Xám trung tính (ngoài ROI, chưa vào)
+                box_color = (184, 163, 148)  # Xám mát nhạt (ngoài ROI, chưa vào)
                 label = f"{id_prefix} ANIMAL" if obj_type == "animal" else who
             elif state == "ANIMAL":
-                box_color = (0, 140, 255)  # Cam đậm: Động vật xâm nhập ROI
-                label = f"{id_prefix} ANIMAL_INTRUSION"
+                box_color = (212, 182, 6)  # Xanh Cyan ngọc: Động vật xâm nhập ROI
+                label = f"{id_prefix} ANIMAL"
             elif state == "DISGUISED":
-                box_color = (180, 0, 255)  # Tím đỏ: Nghi vấn người hoá trang / che mặt
-                label = f"{id_prefix} DISGUISED_PERSON"
+                box_color = (234, 51, 147)  # Tím Violet: Nghi vấn người hoá trang / che mặt
+                label = f"{id_prefix} DISGUISED"
             elif state == "VERIFYING":
                 box_color = (0, 165, 255)  # Vàng cam (vừa chạm ROI, đang quét mặt / chờ backend xét quyền)
-                label = f"{who} ..." if is_identified else f"{id_prefix} XAC THUC..."
+                label = f"{who} ..." if is_identified else f"{id_prefix} VERIFY"
             elif state == "AUTHORIZED":
                 box_color = (0, 255, 0)  # Xanh lá: Hợp lệ
-                label = who if short_name else f"{id_prefix} HOP LE"
+                label = who if short_name else f"{id_prefix} AUTH"
             elif state == "UNAUTHORIZED":
                 box_color = (0, 0, 255)  # Đỏ: Vi phạm không có quyền
-                label = f"{who} KHONG QUYEN"
+                label = f"{who} UNAUTH"
             elif state == "INTRUSION":
                 box_color = (0, 0, 255)  # Đỏ: Đột nhập ngoài giờ
-                label = f"{who} DOT NHAP"
+                label = f"{who} INTRUSION"
             elif state == "SPOOF":
-                box_color = (0, 0, 255)  # Đỏ: Giả mạo khuôn mặt (ảnh in)
+                box_color = (127, 0, 255)  # Hồng đỏ Neon: Giả mạo khuôn mặt (ảnh in)
                 label = f"{id_prefix} SPOOF"
+            elif state == "TAILGATING":
+                box_color = (0, 61, 255)  # Cam đỏ rực: Bám đuôi / trà trộn
+                label = f"{id_prefix} TAILGATE"
             else:  # UNKNOWN
                 box_color = (0, 0, 255)  # Đỏ: Người lạ trong ROI
-                label = f"{id_prefix} NGUOI LA"
+                label = f"{id_prefix} UNKNOWN"
 
             # Lớp chống giả mạo (liveness)
             lv_flagged = bool(getattr(p, "liveness_flagged", False))
             lv_verdict = getattr(p, "liveness_verdict", None)
             if lv_flagged and not is_identified:
-                box_color = (0, 0, 255)
+                box_color = (127, 0, 255)
                 label = f"{id_prefix} SPOOF"
             elif lv_flagged or lv_verdict == "SPOOF":
                 label = f"{label} SPOOF?"
             elif getattr(p, "liveness_pending_since", None) is not None and not is_identified and state == "VERIFYING":
-                label = f"{id_prefix} LAI GAN"
+                label = f"{id_prefix} SPOOF_CHECKING"
+
+            # Lớp bám đuôi / trà trộn (TAILGATE)
+            if getattr(p, "tailgating_active", False) and not lv_flagged and state != "TAILGATING":
+                if state in ("NEUTRAL", "VERIFYING", "UNKNOWN"):
+                    box_color = (0, 61, 255)
+                    label = f"{id_prefix} TAILGATE"
+                elif state != "AUTHORIZED":
+                    label = f"{label} [TAILGATE]"
 
             label = remove_vietnamese_accents(label)
 
@@ -363,8 +394,8 @@ class FrameVisualizer:
             cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y2), box_color, -1)
             cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y2), (255, 255, 255), 1)
 
-            # Màu chữ: Chữ đen trên nền xanh lá, chữ trắng trên nền đỏ/cam
-            text_color = (0, 0, 0) if box_color == (0, 255, 0) else (255, 255, 255)
+            # Màu chữ: Chữ đen trên nền sáng (xanh lá, xám mát, cyan), chữ trắng trên nền tối/nổi
+            text_color = (0, 0, 0) if box_color in ((0, 255, 0), (184, 163, 148), (212, 182, 6)) else (255, 255, 255)
             cv2.putText(
                 frame,
                 label,
@@ -382,8 +413,8 @@ class FrameVisualizer:
     def draw_fast_pass_markers(
         frame: np.ndarray,
         markers: List[Any],
-        color=(0, 0, 255),
-        label="Mất dấu trước khi xác thực xong"
+        color=(12, 88, 234),
+        label="Lost track before finish verifying"
     ) -> np.ndarray:
         """G1-a: khung đỏ tại vị trí bằng chứng của lượt mất dấu (marker["bbox"])."""
         if not markers:
@@ -425,9 +456,9 @@ class FrameVisualizer:
     def draw_motion_boxes(
         frame: np.ndarray,
         motion_boxes: List[Any],
-        color=(0, 140, 255),
+        color=(22, 204, 132),
         thickness=2,
-        label="CHUYEN DONG LA"
+        label="SUSPICIOUS_OBJECT"
     ) -> np.ndarray:
         if not motion_boxes:
             return frame
@@ -452,13 +483,14 @@ class FrameVisualizer:
 
             cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y2), color, -1)
             cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y2), (255, 255, 255), 1)
+            text_color = (0, 0, 0) if (0.114 * color[0] + 0.587 * color[1] + 0.299 * color[2]) > 150 else (255, 255, 255)
             cv2.putText(
                 frame,
                 label,
                 (x1 + 7, badge_y1 + th + 3),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 font_scale,
-                (255, 255, 255),
+                text_color,
                 font_thickness,
                 cv2.LINE_AA
             )

@@ -40,7 +40,8 @@ public enum AuditTargetType {
     INCIDENT_DEAD_LETTER,
     // V172 (G4 P1): AI Profile có version (kích hoạt, rollback, camera áp dụng thất bại)
     AI_PROFILE,
-    // V180: nghi ngờ người nấp sau người có quyền (nâng thành sự cố, bỏ qua)
+    // V180: nghi ngờ người nấp sau người có quyền (đã bỏ từ V194; chỉ giữ giá trị để đọc nhật ký audit cũ)
+    @Deprecated
     SURVEILLANCE_SUSPICION,
     // V182 (G4 P2+P3): model AI tải lên (tải lên, kiểm tra đạt / bị từ chối, xoá)
     AI_MODEL

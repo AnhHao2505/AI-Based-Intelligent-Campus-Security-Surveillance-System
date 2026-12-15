@@ -48,7 +48,7 @@ def test_8b_stranger_sneaking_behind_authorized_person_is_not_hidden():
     rendered, items = _drawn_labels_and_positions([person_b, person_a])
     labels = [lbl for lbl, _ in items]
     assert "#1 Nguyen Van B" in labels
-    assert "#2 NGUOI LA" in labels
+    assert "#2 UNKNOWN" in labels
     assert len(labels) == 2
 
     # Hai nhãn chữ phải được xếp lệch nhau theo trục Y để không đè mất chữ của nhau
@@ -91,7 +91,7 @@ def test_8b_smaller_person_behind_larger_foreground_person_high_iom_is_drawn():
     _, items = _drawn_labels_and_positions([front_b, behind_a])
     labels = [lbl for lbl, _ in items]
     assert "#10 Tran Thi B" in labels
-    assert "#11 XAC THUC..." in labels
+    assert "#11 VERIFY" in labels
 
 
 def test_8b_two_distinct_identified_people_overlapping_heavily_both_drawn():
@@ -132,7 +132,7 @@ def test_8b_two_distinct_identified_people_overlapping_heavily_both_drawn():
     _, items = _drawn_labels_and_positions([p1, p2])
     labels = [lbl for lbl, _ in items]
     assert "#1 Person One" in labels
-    assert "#2 Person Two KHONG QUYEN" in labels
+    assert "#2 Person Two UNAUTH" in labels
 
 
 def test_8b_same_person_duplicate_boxes_are_still_hidden():
@@ -188,7 +188,7 @@ def test_8b_same_person_duplicate_boxes_are_still_hidden():
         security_display_state="UNKNOWN",
     )
     _, items_glitch = _drawn_labels_and_positions([p_box2, p_box1])
-    assert [lbl for lbl, _ in items_glitch] == ["#20 NGUOI LA"]
+    assert [lbl for lbl, _ in items_glitch] == ["#20 UNKNOWN"]
 
     # 3) Cùng track_id xuất hiện 2 lần trong danh sách
     p_dup_tid = TrackedPerson(
@@ -198,7 +198,7 @@ def test_8b_same_person_duplicate_boxes_are_still_hidden():
         security_display_state="UNKNOWN",
     )
     _, items_same_tid = _drawn_labels_and_positions([p_box1, p_dup_tid])
-    assert [lbl for lbl, _ in items_same_tid] == ["#20 NGUOI LA"]
+    assert [lbl for lbl, _ in items_same_tid] == ["#20 UNKNOWN"]
 
 
 def test_8b_inherited_identity_on_second_track_does_not_hide_second_person():
@@ -270,4 +270,4 @@ def test_8b_end_to_end_engine_and_visualizer_keep_both_close_tracks():
     _, items = _drawn_labels_and_positions(active_persons, only_in_roi=True)
     labels = [lbl for lbl, _ in items]
     assert "#1 Nguyen Van B" in labels
-    assert "#2 XAC THUC..." in labels
+    assert "#2 VERIFY" in labels

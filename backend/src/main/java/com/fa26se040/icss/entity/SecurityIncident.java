@@ -172,6 +172,17 @@ public class SecurityIncident {
     @Column(name = "false_alarm_reason", length = 20)
     private FalseAlarmReason falseAlarmReason;
 
+    // V194: đóng mềm / gộp / nâng cấp tại chỗ thay cho xoá cứng V187 và lọc chuỗi
+    @Column(name = "ai_superseded", nullable = false)
+    @Builder.Default
+    private boolean aiSuperseded = false;
+
+    @Column(name = "merged_into_incident_id")
+    private UUID mergedIntoIncidentId;
+
+    @Column(name = "upgrade_event_id", length = 64)
+    private String upgradeEventId;
+
     @Version
     @Column(name = "version", nullable = false)
     @Builder.Default

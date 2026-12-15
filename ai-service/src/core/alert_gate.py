@@ -17,8 +17,8 @@ Bảng loại cảnh báo -> công tắc:
   DISGUISED_PERSON          disguised; tắt -> chuyển thành người lạ (UNKNOWN_PERSON / PERSON_INTRUSION) nếu loại đó bật
   ANIMAL_INTRUSION          animal
   SUSPICIOUS_MOVING_OBJECT  suspicious_motion (chuyển động lạ và lớp vật thể AI Profile đặt ALERT)
-  TAILGATING_SUSPECTED      tailgating
-  Loại khác (FACE_SPOOF theo liveness_mode, IDENTITY_UPDATE, TAILGATING_RESOLVED, AUTHORIZED_PERSON...) không qua công tắc.
+  TAILGATING                tailgating (bám đuôi / trà trộn sau người có quyền)
+  Loại khác (FACE_SPOOF theo liveness_mode, IDENTITY_UPDATE, AUTHORIZED_PERSON...) không qua công tắc.
 """
 from dataclasses import dataclass
 from typing import Optional
@@ -30,8 +30,8 @@ DISGUISED_PERSON = "DISGUISED_PERSON"
 ANIMAL_INTRUSION = "ANIMAL_INTRUSION"
 SUSPICIOUS_MOVING_OBJECT = "SUSPICIOUS_MOVING_OBJECT"
 SUSPICIOUS_MOTION = "SUSPICIOUS_MOTION"
+TAILGATING = "TAILGATING"
 TAILGATING_SUSPECTED = "TAILGATING_SUSPECTED"
-TAILGATING_RESOLVED = "TAILGATING_RESOLVED"
 
 
 @dataclass(frozen=True)
@@ -76,8 +76,8 @@ class AlertGate:
             return event_type if self.animal else None
         if event_type in (SUSPICIOUS_MOVING_OBJECT, SUSPICIOUS_MOTION):
             return event_type if self.suspicious_motion else None
-        if event_type == TAILGATING_SUSPECTED:
-            return event_type if self.tailgating else None
+        if event_type in (TAILGATING, TAILGATING_SUSPECTED):
+            return TAILGATING if self.tailgating else None
         return event_type
 
     def allows(self, event_type: str, after_hours: bool) -> bool:
