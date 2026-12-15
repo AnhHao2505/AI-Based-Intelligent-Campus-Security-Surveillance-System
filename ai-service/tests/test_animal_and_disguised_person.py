@@ -563,6 +563,14 @@ def test_is_face_masked_ignores_forehead_shadow_but_catches_black_and_white_mask
     white_mask_face[50:, :] = [235, 235, 235]
     assert PoseOrientationChecker.is_face_masked(white_mask_face) is True
 
+    # Full-face monochrome green/blue mask (uniform color across upper & lower bands) -> True
+    green_full_mask = np.full((100, 100, 3), [55, 115, 40], dtype=np.uint8)
+    assert PoseOrientationChecker.is_face_masked(green_full_mask) is True
+
+    # Neutral grayscale IR human face (A=128, B=128) -> False
+    ir_gray_face = np.full((100, 100, 3), [130, 130, 130], dtype=np.uint8)
+    assert PoseOrientationChecker.is_face_masked(ir_gray_face) is False
+
 
 def test_animal_face_disguise_flags_low_score_scrfd_match_with_overlapping_animal():
     from types import SimpleNamespace
