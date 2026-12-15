@@ -612,4 +612,30 @@ def test_animal_face_disguise_flags_low_score_scrfd_match_with_overlapping_anima
     assert len(called) == 1
 
 
+def test_animal_mask_on_person_head_merges_and_flags_disguised_person():
+    # Close-up webcam scenario: person torso box [4, 333, 487, 589] + animal mask [205, 89, 405, 375] sitting on neck
+    boxes = [
+        _FakeBox([4, 333, 487, 589], conf=0.72, cls_id=0, track_id=200),
+        _FakeBox([205, 89, 405, 375], conf=0.65, cls_id=14, track_id=203),
+    ]
+    detector = _detector_with(boxes, {0: "person", 14: "bird"})
+    parsed = detector._parse_yolo_boxes(boxes, with_track_id=True)
+    assert len(parsed) == 1
+    tid, pb = parsed[0]
+    assert tid == 200
+    assert pb.object_type == "person"
+    assert pb.has_animal_mask is True
+    assert pb.y1 == 89
+
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00", access_grace_period=1.5)
+    engine.is_after_hours = lambda *_: False
+    t0 = 5000.0
+    engine.process_frame([(200, pb)], camera_code="CAM-WEBCAM", is_public_area=False, current_time=t0)
+    _, alerts_2s, _ = engine.process_frame([(200, pb)], camera_code="CAM-WEBCAM", is_public_area=False, current_time=t0 + 2.0)
+    assert [a.event_type for a in alerts_2s] == ["UNKNOWN_PERSON"]
+    _, alerts_45s, _ = engine.process_frame([(200, pb)], camera_code="CAM-WEBCAM", is_public_area=False, current_time=t0 + 4.5)
+    assert [a.event_type for a in alerts_45s] == ["DISGUISED_PERSON"]
+
+
+
 
