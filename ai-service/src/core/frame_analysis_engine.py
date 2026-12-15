@@ -887,6 +887,7 @@ class FrameAnalysisEngine:
             location={"label": roi_label},
             roi_session_id=session_id,
             evidence_frame=roi_pass.evidence_frame if roi_pass else None,
+            evidence_bbox=copy.copy(roi_pass.evidence_bbox) if roi_pass and roi_pass.evidence_bbox else None,
             frame_captured_at=roi_pass.captured_at if roi_pass else None,
         ))
         logger.debug(
@@ -1230,7 +1231,9 @@ class FrameAnalysisEngine:
                     camera_code=roi_pass.camera_code, event_type=event_type, track_id=person.track_id,
                     confidence=roi_pass.evidence_bbox.confidence, details=details, location=loc,
                     verification_status=status, roi_session_id=roi_pass.pass_id,
-                    evidence_frame=roi_pass.evidence_frame, frame_captured_at=roi_pass.captured_at,
+                    evidence_frame=roi_pass.evidence_frame,
+                    evidence_bbox=copy.copy(roi_pass.evidence_bbox) if roi_pass.evidence_bbox else None,
+                    frame_captured_at=roi_pass.captured_at,
                 ))
                 roi_pass.alerted = True
                 if safe_face:

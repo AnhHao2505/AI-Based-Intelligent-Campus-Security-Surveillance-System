@@ -46,10 +46,10 @@ _PENDING_LINK_TTL_SECONDS = 900.0
 _UNTRACKED_TTL_SECONDS = 0.60
 _UNTRACKED_MAX_ITEMS = 6
 # Số frame khởi động tối thiểu trước khi kích hoạt PEEL_OFF (tránh báo nhầm ngay frame đầu mở luồng)
-_STARTUP_WARMUP_FRAMES = 3
+_STARTUP_WARMUP_FRAMES = 2
 # Thời gian sống tối thiểu và độ dài mẫu để ước lượng vector vận tốc tin cậy
-_MIN_MOTION_SPAN_SECONDS = 0.25
-_MIN_MOTION_SAMPLES = 3
+_MIN_MOTION_SPAN_SECONDS = 0.15
+_MIN_MOTION_SAMPLES = 2
 _TARGET_MOTION_REF_SECONDS = 0.35
 
 

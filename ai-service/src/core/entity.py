@@ -294,8 +294,9 @@ class SecurityAlertEvent:
     # Ảnh cắt chờ upload; không gửi qua MQTT
     crop_frame: Optional[Any] = field(default=None, repr=False, compare=False)
 
-    # Khung bằng chứng của lượt ROI, chỉ dùng nội bộ để lưu ảnh sự cố.
+    # Khung bằng chứng và bbox của lượt ROI, chỉ dùng nội bộ để lưu ảnh sự cố.
     evidence_frame: Optional[Any] = field(default=None, repr=False, compare=False)
+    evidence_bbox: Optional[Any] = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         data = {

@@ -1583,12 +1583,42 @@ class VideoPipeline:
         except Exception as e:
             logger.error(f"🚨 [VideoPipeline:{self.camera_code}] Upload ảnh cắt của nghi ngờ thất bại: {e}")
 
-    def _snapshot_for_alert(self, alert: SecurityAlertEvent, default_frame: np.ndarray) -> np.ndarray:
+    def _snapshot_for_alert(
+        self,
+        alert: SecurityAlertEvent,
+        default_frame: np.ndarray,
+        raw_frame: Optional[np.ndarray] = None,
+        annotated_frame: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
         override = self._alert_snapshot_overrides.pop(alert.event_id, None)
         if override is not None:
             return override
         evidence = getattr(alert, "evidence_frame", None)
-        return evidence if evidence is not None else default_frame
+        if evidence is not None:
+            if raw_frame is not None and evidence is raw_frame and annotated_frame is not None:
+                return annotated_frame
+            evidence_bbox = getattr(alert, "evidence_bbox", None)
+            if evidence_bbox is not None:
+                annotated = FrameVisualizer.draw_all_rois(
+                    evidence.copy(),
+                    polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None),
+                )
+                state_map = {
+                    "FACE_SPOOF": "SPOOF",
+                    "DISGUISED_PERSON": "DISGUISED",
+                    "PERSON_INTRUSION": "INTRUSION",
+                    "UNAUTHORIZED_PERSON": "UNAUTHORIZED",
+                    "ANIMAL_INTRUSION": "ANIMAL",
+                }
+                evidence_person = TrackedPerson(
+                    track_id=int(getattr(alert, "track_id", -1)),
+                    bbox=evidence_bbox,
+                    is_in_roi=True,
+                    security_display_state=state_map.get(alert.event_type, "UNKNOWN"),
+                )
+                return FrameVisualizer.draw_tracked_persons(annotated, [evidence_person], only_in_roi=False)
+            return evidence
+        return default_frame
 
     def _render_overlay(
         self,
@@ -2196,9 +2226,10 @@ class VideoPipeline:
         is_reverifying = False
         if existing and existing.face_detected and existing.face_info and existing.face_info.matched_code:
             if is_parent_inherited:
-                # G3.5: Track mới mượn danh tính từ cha parent_res phải đánh dấu kế thừa
-                # và bắt buộc kích hoạt kiểm tra khuôn mặt ngay ở frame đầu tiên (reverify_due = True)
-                # bất kể điểm match trước đó của track cha cao bao nhiêu (kể cả >= 0.82).
+                # G3.5: Track mới mượn danh tính từ cha parent_res phải dùng bản sao riêng, không ghi đè
+                # cờ kế thừa lên track cha đang nằm trong active_tracks (tránh làm track cha xác thực liên tục).
+                existing = copy.copy(existing)
+                existing.face_info = copy.copy(existing.face_info)
                 existing.is_inherited_identity = True
                 if existing.face_info:
                     existing.face_info.is_inherited = True
@@ -2918,7 +2949,9 @@ class VideoPipeline:
                     f"🚨 [VideoPipeline:{self.camera_code}] [SecurityAlert] PHÁT HIỆN SỰ CỐ AN NINH: "
                     f"Loại=[{alert.event_type}], Track=#{alert.track_id}, Vị trí=[{alert.camera_code}], Chi tiết: {alert.details}"
                 )
-                alert_snapshot = self._snapshot_for_alert(alert, snapshot_frame)
+                alert_snapshot = self._snapshot_for_alert(
+                    alert, snapshot_frame, raw_frame=frame, annotated_frame=annotated_frame
+                )
                 if self.io_executor and not getattr(self.io_executor, "_shutdown", False):
                     self.io_executor.submit(self._dispatch_alert_async, alert, alert_snapshot)
 

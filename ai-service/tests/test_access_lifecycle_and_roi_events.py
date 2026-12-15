@@ -383,7 +383,11 @@ def test_face_first_recognized_across_roi_checks_entry_without_prewarm(live_pipe
     assert pipeline.face_matcher.check_camera_access.call_count == 1
     pipeline.io_executor.shutdown(wait=True)
     pipeline._dispatch_alert_async.assert_called_once()
-    np.testing.assert_array_equal(pipeline._dispatch_alert_async.call_args.args[1], crossing_frame)
+    delivered = pipeline._dispatch_alert_async.call_args.args[1]
+    assert delivered.shape == crossing_frame.shape
+    assert np.all(crossing_frame == 72)
+    assert not np.array_equal(delivered, crossing_frame)
+    assert not np.all(delivered[int(right.y1) : int(right.y2), int(right.x1) : int(right.x2)] == 72)
 
 
 def _run_delayed_access(live_pipeline, monkeypatch, scenario):
@@ -462,7 +466,10 @@ def test_async_access_concludes_once_in_real_pipeline(
     pipeline.io_executor.shutdown(wait=True)
     pipeline._dispatch_alert_async.assert_called_once()
     delivered = pipeline._dispatch_alert_async.call_args.args[1]
-    np.testing.assert_array_equal(delivered, evidence)
+    assert delivered.shape == evidence.shape
+    assert np.all(evidence == 72)
+    assert not np.array_equal(delivered, evidence)
+    assert not np.all(delivered[int(INSIDE.y1) : int(INSIDE.y2), int(INSIDE.x1) : int(INSIDE.x2)] == 72)
 
 
 def test_alert_snapshot_override_takes_priority_and_is_consumed(live_pipeline):
