@@ -771,12 +771,14 @@ class FrameAnalysisEngine:
             return False
         min_h = float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
         min_dwell = float(getattr(settings, "DISGUISED_PERSON_MIN_DWELL_SECONDS", 4.0))
+        has_identity = bool(person.face_info and getattr(person.face_info, "matched_code", None))
+        if getattr(person, "has_animal_mask", False) and not has_identity:
+            return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
         if person.face_detected:
             is_masked = bool(
                 getattr(person, "is_face_masked", False)
                 or (person.face_info is not None and getattr(person.face_info, "is_masked", False))
             )
-            has_identity = bool(person.face_info and getattr(person.face_info, "matched_code", None))
             if is_masked and not has_identity:
                 return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
             return False
@@ -796,6 +798,7 @@ class FrameAnalysisEngine:
         return bool(
             person.is_facing_camera is True
             or person.is_face_masked
+            or getattr(person, "has_animal_mask", False)
             or getattr(person.face_info, "is_masked", False)
             or person.class_name.strip().lower() in ("bear", "teddy bear")
         )
