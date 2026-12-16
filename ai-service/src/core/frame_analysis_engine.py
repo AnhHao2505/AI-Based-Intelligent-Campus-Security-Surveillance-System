@@ -852,16 +852,11 @@ class FrameAnalysisEngine:
 
         reason_part = f"Lý do: {reason}\n" if reason else ""
         is_spoof = bool(getattr(person, "liveness_flagged", False))
-        spoof_code = getattr(person, "liveness_spoof_code", None)
         if is_spoof:
             self._set_security_display_state(person, "SPOOF", camera_code, "Giả mạo ảnh in")
             evt_type = "FACE_SPOOF"
-            spoof_reason = reason or (
-                f"Giả mạo khuôn mặt ({spoof_code}) bằng ảnh in"
-                if spoof_code
-                else "Giả mạo khuôn mặt bằng ảnh in"
-            )
-            det_msg = f"[FACE_SPOOF] Lý do: {spoof_reason}\nVị trí: {location_display}"
+            # FACE_SPOOF không mang dòng "Lý do" (loại sự cố đã tự nói lên lý do; FE từng suy ra nhầm "Không có quyền")
+            det_msg = f"[FACE_SPOOF] Vị trí: {location_display}"
         elif after_hours:
             self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
             evt_type = "PERSON_INTRUSION"
@@ -879,7 +874,8 @@ class FrameAnalysisEngine:
             evt_type = "UNKNOWN_PERSON"
             det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
         people_in_zone = roi_pass.co_visible_at_pass if roi_pass else self._count_people_in_roi_with(person, current_time)
-        if people_in_zone >= 2:
+        # FACE_SPOOF: ảnh in và người cầm ảnh bị đếm thành 2 người -> dòng này vô nghĩa, không thêm
+        if people_in_zone >= 2 and not is_spoof:
             det_msg += f"\nCùng lúc có {people_in_zone} người trong vùng"
 
         prior_session_id = None
@@ -2406,13 +2402,7 @@ class FrameAnalysisEngine:
                                 if is_spoof:
                                     self._set_security_display_state(person, "SPOOF", camera_code, "Giả mạo ảnh in")
                                     event_type = "FACE_SPOOF"
-                                    spoof_code = getattr(person, "liveness_spoof_code", None)
-                                    spoof_reason = (
-                                        f"Giả mạo khuôn mặt ({spoof_code}) bằng ảnh in"
-                                        if spoof_code
-                                        else "Giả mạo khuôn mặt bằng ảnh in"
-                                    )
-                                    detail_msg = f"[FACE_SPOOF] Lý do: {spoof_reason}\nVị trí: {location_display}"
+                                    detail_msg = f"[FACE_SPOOF] Vị trí: {location_display}"
                                 elif after_hours:
                                     self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
                                     event_type = "PERSON_INTRUSION"

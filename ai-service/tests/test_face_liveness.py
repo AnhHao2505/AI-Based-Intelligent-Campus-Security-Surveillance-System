@@ -493,7 +493,8 @@ def test_enforce_spoof_emits_face_spoof_event_even_in_public_area(*_mocks):
         all_alerts.extend(alerts)
     spoof_alerts = [a for a in all_alerts if a.event_type == "FACE_SPOOF"]
     assert len(spoof_alerts) >= 1
-    assert "USER_GA" in spoof_alerts[0].details
+    assert spoof_alerts[0].details.startswith("[FACE_SPOOF] Vị trí:")
+    assert "Lý do" not in spoof_alerts[0].details
     assert pipeline.analysis_engine.active_tracks[1].security_display_state == "SPOOF"
     assert all(a.event_type != "UNKNOWN_PERSON" for a in all_alerts)
 

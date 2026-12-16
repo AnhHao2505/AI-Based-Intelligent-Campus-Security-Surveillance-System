@@ -394,6 +394,16 @@ const cleanIncidentMessage = (
 		)
 		.trim();
 
+	// FACE_SPOOF: loại sự cố đã nói rõ lý do -> bỏ dòng "Lý do" (minimizeReason sẽ suy nhầm "Không có quyền") và
+	// dòng "Cùng lúc có N người" (ảnh in bị đếm thành thêm 1 người), kể cả sự cố cũ đã lưu 2 dòng này
+	if (String(eventType).toUpperCase() === "FACE_SPOOF") {
+		raw = raw
+			.split("\n")
+			.filter((line) => !/^\s*(Lý do:|Cùng lúc có\s+\d+\s+người)/i.test(line))
+			.join("\n")
+			.trim();
+	}
+
 	// Nếu đã chứa cấu trúc phân dòng chuẩn (Tên: / Lý do: / Vị trí:), chuẩn hóa tối giản dòng Lý do và thay thế vị trí ROI/chung chung bằng tên khu vực thật
 	if (raw.includes("Vị trí:") || raw.includes("Tên:")) {
 		let formatted = raw.replace(
