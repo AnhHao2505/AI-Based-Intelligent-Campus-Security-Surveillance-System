@@ -1,9 +1,5 @@
 package com.fa26se040.icss.dto.incident;
 
-import com.fa26se040.icss.enums.FalseAlarmReason;
-import com.fa26se040.icss.enums.OnSiteCrosscheck;
-import com.fa26se040.icss.enums.OnSiteManualReason;
-import com.fa26se040.icss.enums.OnSiteMethod;
 import com.fa26se040.icss.enums.CameraType;
 import com.fa26se040.icss.enums.IncidentDispatchStage;
 import com.fa26se040.icss.enums.IncidentOutcome;
@@ -66,19 +62,7 @@ public class IncidentDetailResponse {
     private OffsetDateTime mqttPublishedAt;
     private OffsetDateTime mqttReceivedAt;
     private OffsetDateTime wsPushedAt;
-    // G2: xác minh tại chỗ (sự cố vật thể hoặc động vật xâm nhập). Ảnh xác nhận thủ công không trả link
-    private boolean requiresOnSite;
-    private OffsetDateTime onSiteAt;
-    private String onSiteByName;
-    private OnSiteMethod onSiteMethod;
-    private OnSiteManualReason onSiteManualReason;
-    // G2: object key ảnh xác nhận thủ công trong bucket bằng chứng (không phải link); xem qua /api/media/security-evidence/{key}
-    private String onSiteManualImageKey;
-    private OnSiteCrosscheck onSiteCrosscheck;
-    private FalseAlarmReason falseAlarmReason;
     // V194: đánh dấu sự cố tạm đã bị AI tự đóng/gộp (mặc định ẩn ở tra cứu/báo cáo)
     private boolean aiSuperseded;
     private UUID mergedIntoIncidentId;
-    // G2 (E3): sự kiện camera gắn vào sự cố (incident_related_events), cũ trước; rỗng với sự cố không phải vật thể
-    private java.util.List<IncidentRelatedEventResponse> relatedEvents;
 }
