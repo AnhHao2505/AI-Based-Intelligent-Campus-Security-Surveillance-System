@@ -376,12 +376,13 @@ class FrameVisualizer:
                 label = f"{id_prefix} UNKNOWN"
 
             # Lớp chống giả mạo (liveness)
+            # Chỉ hiện SPOOF khi track đã bị khoá (FACE_LIVENESS_SPOOF_FRAMES frame ảnh in liên tiếp). Kết luận ảnh in
+            # của 1 frame lẻ (mặt nghiêng / thiếu sáng) không vẽ lên khung, tránh nhãn nhảy UNKNOWN -> SPOOF? -> UNKNOWN
             lv_flagged = bool(getattr(p, "liveness_flagged", False))
-            lv_verdict = getattr(p, "liveness_verdict", None)
             if lv_flagged and not is_identified:
                 box_color = (127, 0, 255)
                 label = f"{id_prefix} SPOOF"
-            elif lv_flagged or lv_verdict == "SPOOF":
+            elif lv_flagged:
                 label = f"{label} SPOOF?"
             elif getattr(p, "liveness_pending_since", None) is not None and not is_identified and state == "VERIFYING":
                 label = f"{id_prefix} SPOOF_CHECKING"

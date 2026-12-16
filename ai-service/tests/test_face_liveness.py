@@ -372,7 +372,8 @@ def _person(state, matched_code=None, authorized=False, **liveness):
 
 def test_overlay_label_shows_liveness():
     assert _drawn_label(_person("AUTHORIZED", "USER_GA", True, verdict=VERDICT_LIVE)) == "#7 Phan Gia Anh"
-    assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, spoof_code="USER_GA")) == "#7 UNKNOWN SPOOF?"
+    # 1 frame ảnh in lẻ (chưa khoá track): không vẽ SPOOF, tránh nhãn nhảy qua lại
+    assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, spoof_code="USER_GA")) == "#7 UNKNOWN"
     assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, flagged=True, spoof_code="USER_GA")) == "#7 SPOOF"
     # Mặt thật: không thêm chữ (khung xanh đã đủ); chưa đo liveness cũng vậy
     assert _drawn_label(_person("AUTHORIZED", "USER_GA", True)) == "#7 Phan Gia Anh"
