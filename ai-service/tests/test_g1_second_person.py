@@ -147,3 +147,30 @@ def test_stranger_alerted_inside_roi_then_reentering_after_leaving_gets_new_aler
     for t in (9.1, 9.6, 10.1, 10.7, 11.2):
         alerts += _step(engine, t, [(2, A_IN)])
     assert [a.track_id for a in alerts] == [1, 2]
+
+
+def test_anchor_follows_merged_track_so_reentry_after_leaving_gets_new_alert():
+    """
+    CAM-005 16/12 19:36: #153 -> #155 (đổi id, #155 bị cảnh báo trong ROI, anchor ghi tên #155) -> ByteTrack trả lại
+    #153 (gộp, #155 bị xoá) -> #153 đi ra khỏi ROI rồi khuất -> 8 s sau #205 vào đúng chỗ đó phải có cảnh báo mới.
+    Trước đây anchor vẫn mang tên #155 đã xoá: không được cập nhật lúc người ra ROI nên nuốt cảnh báo của #205.
+    """
+    engine = _engine()
+    alerts = []
+    alerts += _step(engine, 0.0, [(153, A_LEFT)])
+    alerts += _step(engine, 0.1, [(153, A_IN)])
+    alerts += _step(engine, 0.2, [(155, A_IN)])            # đổi id ngay trong ROI
+    for t in (0.6, 1.1, 1.7):
+        alerts += _step(engine, t, [(155, A_IN)])
+    assert [a.track_id for a in alerts] == [155]
+    alerts += _step(engine, 1.8, [(153, A_IN)])            # id cũ quay lại, #155 bị gộp
+    assert 155 not in engine.active_tracks
+    alerts += _step(engine, 2.0, [(153, A_RIGHT)])         # ra khỏi ROI
+    for t in (2.5, 4.0, 7.0):
+        alerts += _step(engine, t, [])
+    assert [a.track_id for a in alerts] == [155]
+
+    alerts += _step(engine, 10.0, [(205, A_LEFT)])         # người vào lại, track mới
+    for t in (10.1, 10.6, 11.1, 11.7, 12.2):
+        alerts += _step(engine, t, [(205, A_IN)])
+    assert [a.track_id for a in alerts] == [155, 205]

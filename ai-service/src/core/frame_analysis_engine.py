@@ -720,8 +720,11 @@ class FrameAnalysisEngine:
             old_tid = anchor["track_id"]
             if track_id is not None and track_id in anchor.get("co_visible", ()):
                 continue
+            # Anchor của chính track này: cooldown theo track (track_last_unknown_alert_time) đã lo, không ghép lại
+            if old_tid == track_id:
+                continue
             # Người của anchor đã đi ra khỏi mép khung: người mới ở chỗ đó là người khác -> cảnh báo riêng
-            if anchor.get("exited_frame") and old_tid != track_id:
+            if anchor.get("exited_frame"):
                 continue
             old_p = self.active_tracks.get(old_tid)
             if old_p is not None and getattr(old_p, "is_currently_visible", True):
@@ -781,6 +784,23 @@ class FrameAnalysisEngine:
             "left_roi": left_roi,
         })
         self._zone_unknown_alert_anchors[key] = anchors[-16:]
+
+    def _rekey_zone_anchors(self, old_tid: int, new_tid: int, now: float) -> None:
+        """
+        Track cũ bị gộp sang track mới (cùng một người, đã chuyển cờ cảnh báo): anchor cảnh báo người lạ của track cũ
+        đi theo track mới. Không chuyển thì anchor mồ côi (track cũ đã xoá) không còn được cập nhật lúc người ra ROI và
+        nuốt cảnh báo của người đến sau suốt 30 s (CAM-005 16/12 #153 -> #155 -> #153, rồi #205).
+        """
+        if old_tid == new_tid:
+            return
+        for anchors in self._zone_unknown_alert_anchors.values():
+            for anchor in anchors:
+                if anchor["track_id"] == old_tid:
+                    # Cùng luật ghép anchor: người đã rời ROI quá TRACK_COASTING_SECONDS thì track mới là người khác
+                    if anchor.get("left_roi") and now - anchor.get("last_seen", anchor["alert_time"]) > TRACK_COASTING_SECONDS:
+                        continue
+                    anchor["track_id"] = new_tid
+                    anchor.get("co_visible", set()).discard(new_tid)
 
     def _mark_anchor_left_roi(self, track_id: int, left_roi: bool) -> None:
         """Cập nhật cờ left_roi cho anchor cảnh báo người lạ của track theo lần thấy track ra / vào ROI gần nhất."""
@@ -1054,6 +1074,7 @@ class FrameAnalysisEngine:
         roi_pass.person = person
         roi_pass.last_seen_at = now
         self._roi_pass_by_track[person.track_id] = roi_pass
+        self._rekey_zone_anchors(old_tid, person.track_id, now)
         self._debug_roi_pass(roi_pass, "THAY TRACK", f"{old_tid} → {person.track_id}")
 
     def reset_roi_passes(self) -> None:
@@ -1525,6 +1546,10 @@ class FrameAnalysisEngine:
                     anchor.setdefault("co_visible", set()).update(visible_tids - {anchor["track_id"]})
                     if current_time is not None:
                         anchor["last_seen"] = current_time
+                    owner = self.active_tracks.get(anchor["track_id"])
+                    if owner is not None:
+                        # Lần cuối thấy người của anchor ở ngoài ROI -> coi như đã rời ROI (kể cả track nhận anchor khi gộp)
+                        anchor["left_roi"] = not owner.is_in_roi
 
     @staticmethod
     def _start_unknown_verdict(person: TrackedPerson, current_time: float, session_id: Optional[str] = None) -> str:
@@ -1981,6 +2006,7 @@ class FrameAnalysisEngine:
                         self._forget_shared_frames({best_match_tid})
                         if identity_safe:
                             self.last_merged_tracks.append((best_match_tid, track_id))
+                            self._rekey_zone_anchors(best_match_tid, track_id, current_time)
 
                 self.active_tracks[track_id] = person
             else:
@@ -2720,6 +2746,7 @@ class FrameAnalysisEngine:
                         pb.alert_unknown_sent = pb.alert_unknown_sent or getattr(pa, "alert_unknown_sent", False)
                         pb.alert_after_hours_sent = pb.alert_after_hours_sent or getattr(pa, "alert_after_hours_sent", False)
                         self._inherit_coasting_verdict_state(pb, pa, tid_b, tid_a)
+                        self._rekey_zone_anchors(tid_a, tid_b, current_time)
                         pa.is_currently_visible = False
                         suppressed_tids.add(tid_a)
                         break
@@ -2743,6 +2770,7 @@ class FrameAnalysisEngine:
                         pa.alert_unknown_sent = pa.alert_unknown_sent or getattr(pb, "alert_unknown_sent", False)
                         pa.alert_after_hours_sent = pa.alert_after_hours_sent or getattr(pb, "alert_after_hours_sent", False)
                         self._inherit_coasting_verdict_state(pa, pb, tid_a, tid_b)
+                        self._rekey_zone_anchors(tid_b, tid_a, current_time)
                         pb.is_currently_visible = False
                         suppressed_tids.add(tid_b)
 
