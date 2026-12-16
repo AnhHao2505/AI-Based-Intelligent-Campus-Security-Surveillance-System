@@ -782,6 +782,13 @@ class FrameAnalysisEngine:
         })
         self._zone_unknown_alert_anchors[key] = anchors[-16:]
 
+    def _mark_anchor_left_roi(self, track_id: int, left_roi: bool) -> None:
+        """Cập nhật cờ left_roi cho anchor cảnh báo người lạ của track theo lần thấy track ra / vào ROI gần nhất."""
+        for anchors in self._zone_unknown_alert_anchors.values():
+            for anchor in anchors:
+                if anchor["track_id"] == track_id:
+                    anchor["left_roi"] = left_roi
+
     def _apply_zone_unknown_cooldown_if_matched(
         self,
         person: TrackedPerson,
@@ -2095,6 +2102,7 @@ class FrameAnalysisEngine:
                 last_unauth_t = self.track_last_unauthorized_alert_time.get(person.track_id, 0.0)
                 if (current_time - last_unauth_t) >= self.unauthorized_alert_cooldown:
                     person.alert_unauthorized_sent = False
+                self._mark_anchor_left_roi(person.track_id, False)
                 logger.debug(
                     f"📍 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id} BƯỚC VÀO VÙNG ROI: '{person.entered_roi_label}'"
                 )
@@ -2105,6 +2113,10 @@ class FrameAnalysisEngine:
                 duration = max(0.0, current_time - roi_enter_t)
                 exit_label = person.entered_roi_label or active_roi_label
                 person.roi_exit_time = current_time
+                # Anchor cảnh báo người lạ của track này: người đã ra khỏi ROI -> chỉ ghép track mới xuất hiện trong
+                # TRACK_COASTING_SECONDS (đổi ID). Trước đây anchor ghi ở nhánh cảnh báo trong ROI luôn left_roi=False nên
+                # người vào lại sau vài giây bị nuốt cảnh báo suốt 30 s (CAM-005 16/12 #678 -> #683).
+                self._mark_anchor_left_roi(person.track_id, True)
                 if track_debug_on:
                     self._track_debug_event(camera_code, person, "RA ROI", current_time, bc)
                 # G1 (TH8): vào ở một cạnh, ra ở cạnh khác (cùng track ở 2 frame liên tiếp lúc vào và lúc ra) -> đi xuyên qua

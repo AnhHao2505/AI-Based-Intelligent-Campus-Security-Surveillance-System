@@ -124,3 +124,26 @@ def test_anchor_skips_track_seen_together_with_anchor_track():
     engine.active_tracks[1].is_currently_visible = False
     assert engine._find_active_zone_unknown_anchor(CAM, "Vùng ROI", A_RIGHT, 1.0, track_id=2) is None
     assert engine._find_active_zone_unknown_anchor(CAM, "Vùng ROI", A_RIGHT, 1.0, track_id=99) is not None
+
+
+def test_stranger_alerted_inside_roi_then_reentering_after_leaving_gets_new_alert():
+    """
+    CAM-005 16/12 #678 -> #683: người lạ vào ROI, bị cảnh báo khi còn TRONG ROI (anchor ghi lúc đó), đi ra rồi mất
+    dấu. ~7 s sau (track id mới, quá cửa sổ kế thừa 4 s) lại vào đúng chỗ đó -> phải có cảnh báo mới. Trước đây anchor
+    ghi ở nhánh cảnh báo trong ROI luôn left_roi=False nên bị ghép như người đứng yên bị mất dấu, nuốt cảnh báo 30 s.
+    """
+    engine = _engine()
+    alerts = []
+    alerts += _step(engine, 0.0, [(1, A_LEFT)])
+    for t in (0.1, 0.6, 1.1, 1.7):                       # đứng trong ROI tới khi hết thời gian chờ xác thực
+        alerts += _step(engine, t, [(1, A_IN)])
+    assert [a.track_id for a in alerts] == [1]
+    alerts += _step(engine, 1.9, [(1, A_RIGHT)])         # ra khỏi ROI
+    for t in (2.5, 4.0, 6.0, 8.0):                       # khuất hẳn
+        alerts += _step(engine, t, [])
+    assert [a.track_id for a in alerts] == [1]
+
+    alerts += _step(engine, 9.0, [(2, A_LEFT)])           # vào lại, track mới
+    for t in (9.1, 9.6, 10.1, 10.7, 11.2):
+        alerts += _step(engine, t, [(2, A_IN)])
+    assert [a.track_id for a in alerts] == [1, 2]
