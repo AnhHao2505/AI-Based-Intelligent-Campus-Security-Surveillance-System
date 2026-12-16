@@ -215,6 +215,9 @@ class TrackedPerson:
     # Mã phiên của cảnh báo không danh tính đã chốt (gửi kèm cảnh báo, Backend lưu vào ai_session_id của sự cố).
     # Nhận ra mặt muộn -> gửi IDENTITY_UPDATE cùng mã này để Backend cập nhật / tự đóng đúng sự cố cũ, đúng 1 lần.
     unknown_verdict_session_id: Optional[str] = None
+    # Các phiên cảnh báo không danh tính ĐÃ CHỐT TRƯỚC của cùng người này (cảnh báo lặp sau cooldown ghi đè
+    # unknown_verdict_session_id). Nhận ra danh tính muộn -> gửi IDENTITY_UPDATE cho cả các phiên này, không chỉ phiên mới nhất.
+    prior_unknown_session_ids: List[str] = field(default_factory=list, repr=False, compare=False)
     identity_update_sent: bool = False
     # Đã ghi ENTRY "UNKNOWN" cho lượt vào ROI này: nhận ra mặt sau đó thì ghi bổ sung ENTRY mang mã người thật
     entry_logged_as_unknown: bool = False

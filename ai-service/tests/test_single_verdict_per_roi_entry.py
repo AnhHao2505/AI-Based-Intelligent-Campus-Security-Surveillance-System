@@ -447,3 +447,30 @@ def test_negative_stranger_deleted_after_max_inactive_then_other_person_creates_
     assert second_alerts[0].roi_session_id is not None
     assert second_alerts[0].roi_session_id != stranger_session
     assert "Anh Hào (FM-007)" in second_alerts[0].details
+
+
+def test_repeat_unknown_alert_after_cooldown_then_late_identity_closes_both_sessions():
+    """
+    CAM-005 16/12 20:08: người quay lưng bị UNKNOWN (S1), cooldown 10 s hết vẫn quay lưng -> UNKNOWN lần nữa (S3) ghi đè
+    phiên S1 của track. Nhận ra muộn là người có quyền: phải đóng CẢ S1 lẫn S3 (trước đây chỉ đóng S3, S1 mở mãi).
+    """
+    engine = _engine(unknown_alert_cooldown=10.0)
+    _step(engine, 0.0)
+    first, _ = _step_raw(engine, 1.6)
+    assert [a.event_type for a in first] == ["UNKNOWN_PERSON"]
+    s1 = first[0].roi_session_id
+    collected = []
+    for t in (3.0, 6.0, 9.0, 11.0, 11.8, 12.0):
+        collected += _step_raw(engine, t)[0]
+    second = [a for a in collected if a.event_type == "UNKNOWN_PERSON"]
+    assert len(second) == 1
+    s3 = second[0].roi_session_id
+    assert s3 and s3 != s1
+
+    engine.associate_face(1, _face(12.5, code="A009", authorized=True, checked=True))
+    updates = []
+    for t in (12.5, 13.0, 14.0):
+        updates += [a for a in _step_raw(engine, t)[0] if a.event_type == "IDENTITY_UPDATE"]
+    assert sorted(u.roi_session_id for u in updates) == sorted([s1, s3])
+    assert {u.identity_outcome for u in updates} == {"AUTHORIZED"}
+    assert engine.active_tracks[1].prior_unknown_session_ids == []

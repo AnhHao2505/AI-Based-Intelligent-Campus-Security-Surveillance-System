@@ -485,8 +485,10 @@ class FrameAnalysisEngine:
             receiver.unknown_verdict_time = donor.unknown_verdict_time
             receiver.unknown_verdict_session_id = getattr(donor, "unknown_verdict_session_id", None)
             receiver.identity_update_sent = getattr(donor, "identity_update_sent", False)
+            receiver.prior_unknown_session_ids = list(getattr(donor, "prior_unknown_session_ids", []))
             donor.unknown_verdict_time = None
             donor.unknown_verdict_session_id = None
+            donor.prior_unknown_session_ids = []
         if getattr(donor, "entry_logged_as_unknown", False):
             receiver.entry_logged_as_unknown = True
             receiver.roi_entry_logged = True
@@ -522,6 +524,7 @@ class FrameAnalysisEngine:
         person.alert_after_hours_sent = False
         person.unknown_verdict_time = None
         person.unknown_verdict_session_id = None
+        person.prior_unknown_session_ids = []
         person.identity_update_sent = False
         person.entry_logged_as_unknown = False
         person.roi_entry_logged = False
@@ -964,7 +967,7 @@ class FrameAnalysisEngine:
             if is_spoof or evt_type == "DISGUISED_PERSON":
                 prior_session_id = person.unknown_verdict_session_id
 
-        session_id = self._start_unknown_verdict(person, current_time, roi_pass.pass_id if roi_pass else None)
+        session_id = self._start_unknown_verdict(person, current_time, roi_pass.pass_id if roi_pass else None, prior_session_id)
         if reason == FAST_PASS_REASON:
             marker_bbox = roi_pass.evidence_bbox if roi_pass else (person.last_roi_bbox or person.bbox)
             self.fast_pass_markers[session_id] = {
@@ -1062,6 +1065,7 @@ class FrameAnalysisEngine:
             # A departed person's cooldown only follows an ID switch within the coasting window.
             person.unknown_verdict_time = None
             person.unknown_verdict_session_id = None
+            person.prior_unknown_session_ids = []
             person.alert_unknown_sent = False
             person.alert_after_hours_sent = False
             person.identity_update_sent = False
@@ -1145,6 +1149,7 @@ class FrameAnalysisEngine:
             roi_pass.person = copy.copy(person)
             roi_pass.person.face_info = roi_pass.access_face
             roi_pass.person.unknown_verdict_session_id = None
+            roi_pass.person.prior_unknown_session_ids = []
             roi_pass.person.unknown_verdict_time = None
             roi_pass = self._open_roi_pass(person, roi_pass.camera_code, roi_pass.roi_label, now,
                                           roi_pass.evidence_frame, roi_pass.captured_at)
@@ -1284,7 +1289,7 @@ class FrameAnalysisEngine:
         loc = {"label": roi_pass.roi_label}
         if roi_pass.conclusion:
             if authorized:
-                target.unknown_verdict_session_id = roi_pass.pass_id
+                self._adopt_pass_session(target, roi_pass.pass_id)
                 target.identity_update_sent = False
                 self._emit_authorized_identity_update(target, roi_pass.camera_code, alerts, loc)
                 roi_pass.identity_updated = True
@@ -1296,7 +1301,7 @@ class FrameAnalysisEngine:
                 return True
             if roi_pass.conclusion in ("C4", "C5") and self._violation_alert_allowed(after_hours):
                 _, details, _, _ = self._roi_violation_details(target, roi_pass, area_name, after_hours)
-                target.unknown_verdict_session_id = roi_pass.pass_id
+                self._adopt_pass_session(target, roi_pass.pass_id)
                 target.identity_update_sent = False
                 self._emit_identity_update(target, "UNAUTHORIZED", roi_pass.camera_code, alerts, details, loc)
                 roi_pass.identity_updated = True
@@ -1552,12 +1557,36 @@ class FrameAnalysisEngine:
                         anchor["left_roi"] = not owner.is_in_roi
 
     @staticmethod
-    def _start_unknown_verdict(person: TrackedPerson, current_time: float, session_id: Optional[str] = None) -> str:
-        """Ghi nhận vừa chốt cảnh báo không danh tính; trả mã phiên gửi kèm cảnh báo."""
+    def _start_unknown_verdict(
+        person: TrackedPerson, current_time: float, session_id: Optional[str] = None,
+        superseded_session_id: Optional[str] = None,
+    ) -> str:
+        """
+        Ghi nhận vừa chốt cảnh báo không danh tính; trả mã phiên gửi kèm cảnh báo.
+        Phiên cũ của cùng người không bị mất khi cảnh báo lặp ghi đè: giữ lại để nhận ra muộn thì đóng cả hai
+        (trừ phiên bị chính cảnh báo này thay thế tại chỗ, Backend đã tự đóng).
+        """
+        new_session = session_id or str(uuid.uuid4())
+        previous = getattr(person, "unknown_verdict_session_id", None)
+        if previous and previous != new_session and previous != superseded_session_id \
+                and previous not in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.append(previous)
+        if superseded_session_id in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.remove(superseded_session_id)
+        if new_session in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.remove(new_session)
         person.unknown_verdict_time = current_time
-        person.unknown_verdict_session_id = session_id or str(uuid.uuid4())
+        person.unknown_verdict_session_id = new_session
         person.identity_update_sent = False
         return person.unknown_verdict_session_id
+
+    @staticmethod
+    def _adopt_pass_session(person: TrackedPerson, pass_id: str) -> None:
+        """Phiên của lượt ROI thành phiên chính; phiên đang giữ khác (cảnh báo lặp ghi đè) vẫn được đóng cùng."""
+        current = getattr(person, "unknown_verdict_session_id", None)
+        if current and current != pass_id and current not in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.append(current)
+        person.unknown_verdict_session_id = pass_id
 
     def _emit_identity_update(
         self,
@@ -1592,6 +1621,16 @@ class FrameAnalysisEngine:
             user_code=user_code,
             user_name=user_name,
         ))
+        # Các phiên cũ bị cảnh báo lặp ghi đè (cùng một người) cũng được đóng / cập nhật
+        for old_sid in [x for x in person.prior_unknown_session_ids if x != session_id]:
+            generated_alerts.append(SecurityAlertEvent(
+                camera_code=camera_code, event_type="IDENTITY_UPDATE", track_id=person.track_id,
+                confidence=person.bbox.confidence, details=details, location=location, roi_session_id=old_sid,
+                identity_outcome=outcome, user_code=user_code, user_name=user_name,
+            ))
+            if outcome == "AUTHORIZED":
+                self.fast_pass_markers.pop(old_sid, None)
+        person.prior_unknown_session_ids = []
         person.identity_update_sent = True
         if outcome == "AUTHORIZED":
             # G1-a: người có quyền -> bỏ dấu đỏ của phiên mất dấu ngay
@@ -1971,6 +2010,7 @@ class FrameAnalysisEngine:
                             person.alert_after_hours_sent = old_p.alert_after_hours_sent
                             person.unknown_verdict_time = getattr(old_p, "unknown_verdict_time", None)
                             person.unknown_verdict_session_id = getattr(old_p, "unknown_verdict_session_id", None)
+                            person.prior_unknown_session_ids = list(getattr(old_p, "prior_unknown_session_ids", []))
                             person.identity_update_sent = getattr(old_p, "identity_update_sent", False)
                             person.entry_logged_as_unknown = getattr(old_p, "entry_logged_as_unknown", False)
                             person.first_seen_time = old_p.first_seen_time
@@ -1992,6 +2032,7 @@ class FrameAnalysisEngine:
                             person.alert_after_hours_sent = False
                             person.unknown_verdict_time = None
                             person.unknown_verdict_session_id = None
+                            person.prior_unknown_session_ids = []
                             person.identity_update_sent = False
                             person.entry_logged_as_unknown = False
                             person.roi_entry_logged = False
@@ -2520,7 +2561,7 @@ class FrameAnalysisEngine:
                                 if prior_session_id and prior_session_id == getattr(person, "tailgating_session_id", None):
                                     person.tailgating_superseded_sent = True
                                 session_id = roi_pass.pass_id if roi_pass and disguised_upgrade else None
-                                alert.roi_session_id = self._start_unknown_verdict(person, current_time, session_id)
+                                alert.roi_session_id = self._start_unknown_verdict(person, current_time, session_id, prior_session_id)
                                 self.last_unknown_alert_time[camera_code] = current_time
                                 self.track_last_unknown_alert_time[person.track_id] = current_time
                                 self._record_zone_unknown_anchor(
