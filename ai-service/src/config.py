@@ -130,7 +130,9 @@ class Settings(BaseSettings):
     FACE_REVERIFY_MIN_INTERVAL_SECONDS: float = Field(default=3.0, validation_alias="FACE_REVERIFY_MIN_INTERVAL_SECONDS")
     # Danh tính kế thừa chỉ bị gỡ khi quét lại ra điểm cao nhất DƯỚI mức này (rõ là người khác) 2 lần.
     # Đo trên CAM-002 (14/11/2026): người sai cao nhất 0.308 (99% < 0.27); người thật nghiêng mặt thường 0.30-0.50.
-    FACE_REVOKE_MAX_SCORE: float = Field(default=0.30, validation_alias="FACE_REVOKE_MAX_SCORE")
+    # Đo trên CAM-005 (16/12/2026): người thật nghiêng mặt / mặt chất lượng thấp có lúc ra 0.18-0.30 (bị gỡ nhầm ở 0.30),
+    # nên hạ xuống 0.20: người lạ thật thường ra điểm sát 0.
+    FACE_REVOKE_MAX_SCORE: float = Field(default=0.20, validation_alias="FACE_REVOKE_MAX_SCORE")
     FACE_SCAN_THROTTLING_ENABLED: bool = Field(default=True, validation_alias="FACE_SCAN_THROTTLING_ENABLED")
     FACE_SCAN_INITIAL_INTERVAL: float = Field(default=0.05, validation_alias="FACE_SCAN_INITIAL_INTERVAL")
     FACE_SCAN_INITIAL_WINDOW_SECONDS: float = Field(default=2.0, validation_alias="FACE_SCAN_INITIAL_WINDOW_SECONDS")

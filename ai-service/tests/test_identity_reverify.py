@@ -144,15 +144,15 @@ def test_inherited_identity_kept_in_ambiguous_zone_and_revoked_when_clearly_some
     p.is_inherited_identity = True
     pipeline.face_matcher.match_face.return_value = None
 
-    # Vùng mơ hồ 0.30–0.50 (người thật nghiêng mặt): giữ danh tính, không tính
-    pipeline.face_matcher.last_best_score = 0.40
+    # Vùng mơ hồ 0.20–0.50 (người thật nghiêng mặt): giữ danh tính, không tính
+    pipeline.face_matcher.last_best_score = 0.25
     for t in (0.1, 0.2, 0.3):
         pipeline.process_frame(FRAME, current_time=t)
     assert p.face_info.matched_code == "USER_A"
     assert p.inherited_mismatch_count == 0
 
-    # Rõ là người khác (< 0.30): lần 1 chưa gỡ, lần 2 gỡ
-    pipeline.face_matcher.last_best_score = 0.20
+    # Rõ là người khác (< 0.20): lần 1 chưa gỡ, lần 2 gỡ
+    pipeline.face_matcher.last_best_score = 0.10
     pipeline.process_frame(FRAME, current_time=0.4)
     assert p.face_info.matched_code == "USER_A"
     assert p.inherited_mismatch_count == 1
@@ -180,7 +180,7 @@ def test_ambiguous_frame_between_clear_mismatches_does_not_reset_counter(*_mocks
     p = _identify(pipeline)
     p.is_inherited_identity = True
     pipeline.face_matcher.match_face.return_value = None
-    for t, sc in ((0.1, 0.20), (0.2, 0.45), (0.3, 0.15)):
+    for t, sc in ((0.1, 0.10), (0.2, 0.45), (0.3, 0.15)):
         pipeline.face_matcher.last_best_score = sc
         pipeline.process_frame(FRAME, current_time=t)
     assert not p.face_info.matched_code
@@ -192,7 +192,7 @@ def test_match_same_identity_resets_mismatch_counter_and_inheritance(*_mocks):
     p = _identify(pipeline)
     p.is_inherited_identity = True
     pipeline.face_matcher.match_face.return_value = None
-    pipeline.face_matcher.last_best_score = 0.20
+    pipeline.face_matcher.last_best_score = 0.10
     pipeline.process_frame(FRAME, current_time=0.1)
     assert p.inherited_mismatch_count == 1
 
