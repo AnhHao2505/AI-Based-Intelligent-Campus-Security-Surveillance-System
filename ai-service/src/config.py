@@ -165,12 +165,7 @@ class Settings(BaseSettings):
     #   thời gian đệm ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS) để người đó tiến lại gần. Có LIVE -> nhận danh tính;
     #   hết giờ -> xử lý như người lạ (UNKNOWN_PERSON -> sự cố). 0 = tắt (mặt nhỏ vẫn cho khớp như trước).
     FACE_LIVENESS_PENDING_MAX_SECONDS: float = Field(default=3.0, validation_alias="FACE_LIVENESS_PENDING_MAX_SECONDS")
-    # Lớp A (màu): mặt nhỏ hơn cạnh này thì không đo. Cảnh có độ màu trung bình < SCENE_MIN_CHROMA coi là khung hình
-    # xám (hồng ngoại) -> bỏ qua. Vùng da có độ màu < GRAY_FACE_MAX_CHROMA (Lab 8-bit) trong cảnh có màu -> ảnh in đen trắng.
-    FACE_LIVENESS_COLOR_MIN_FACE_PX: int = Field(default=32, validation_alias="FACE_LIVENESS_COLOR_MIN_FACE_PX")
-    FACE_LIVENESS_SCENE_MIN_CHROMA: float = Field(default=4.0, validation_alias="FACE_LIVENESS_SCENE_MIN_CHROMA")
-    FACE_LIVENESS_GRAY_FACE_MAX_CHROMA: float = Field(default=6.0, validation_alias="FACE_LIVENESS_GRAY_FACE_MAX_CHROMA")
-    # Lớp B (MiniFASNet): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in
+    # MiniFASNet (lớp duy nhất): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in
     FACE_LIVENESS_MODEL_MIN_FACE_PX: int = Field(default=64, validation_alias="FACE_LIVENESS_MODEL_MIN_FACE_PX")
     FACE_LIVENESS_MODEL_THRESHOLD: float = Field(default=0.5, validation_alias="FACE_LIVENESS_MODEL_THRESHOLD")
     ANALYSIS_MAX_FPS: float = Field(default=30.0, validation_alias="ANALYSIS_MAX_FPS")

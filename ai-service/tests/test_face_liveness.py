@@ -1,8 +1,8 @@
 """
 Chống giả mạo bằng ảnh in (src/core/face_liveness.py) và cách VideoPipeline dùng kết quả.
 
-Lớp A (màu): cảnh có màu + vùng da xám -> ảnh in đen trắng; khung hình xám (hồng ngoại) / mặt nhỏ -> không kết luận.
-Lớp B (MiniFASNet): tiền xử lý giữ đúng repo gốc (BGR 0-255, vùng cắt 2.7x / 4.0x, 80x80), điểm = trung bình P(lớp 1).
+Chỉ còn MiniFASNet (lớp đo độ màu da đã bỏ): mặt xám không còn bị kết luận ảnh in nếu model không nói vậy.
+MiniFASNet: tiền xử lý giữ đúng repo gốc (BGR 0-255, vùng cắt 2.7x / 4.0x, 80x80), điểm = trung bình P(lớp 1).
 Pipeline: off không chạy kiểm tra; enforce bỏ kết quả khớp của frame ảnh in, khoá track sau N frame,
 gỡ danh tính track đang có khi bị khoá.
 """
@@ -17,7 +17,6 @@ from src.core.face_liveness import (
     FaceLivenessChecker,
     LivenessResult,
     REASON_FACE_TOO_SMALL,
-    REASON_GRAYSCALE_PRINT,
     REASON_MODEL_LIVE,
     REASON_MODEL_SPOOF,
     REASON_NO_MODEL,
@@ -57,55 +56,14 @@ def _checker(**overrides):
     return checker
 
 
-# ---------------------------------------------------------------- lớp A
-def test_grayscale_face_in_colored_scene_is_spoof():
+# ---------------------------------------------------------------- không còn lớp màu
+def test_grayscale_face_without_model_is_not_judged_spoof():
     frame = _paint_face(_colored_scene(), GRAY_BGR)
     res = _checker().check(frame, FACE_BOX)
-    assert res.verdict == VERDICT_SPOOF
-    assert res.reason == REASON_GRAYSCALE_PRINT
-    assert res.face_chroma < 1.0 and res.scene_chroma > 4.0
+    assert (res.verdict, res.reason) == (VERDICT_UNKNOWN, REASON_NO_MODEL)
 
 
-def test_skin_colored_face_is_not_flagged_by_color_layer():
-    frame = _paint_face(_colored_scene(), SKIN_BGR)
-    res = _checker().check(frame, FACE_BOX)
-    # Lớp màu không bao giờ kết luận LIVE; không có model -> UNKNOWN
-    assert res.verdict == VERDICT_UNKNOWN
-    assert res.reason == REASON_NO_MODEL
-    assert res.face_chroma > 10.0
-
-
-def test_grayscale_whole_frame_infrared_is_not_judged():
-    frame = np.full((480, 640, 3), 90, dtype=np.uint8)
-    _paint_face(frame, GRAY_BGR)
-    is_gray, face_c, scene_c = _checker().check_color(frame, FACE_BOX)
-    assert is_gray is None
-    assert scene_c < 1.0
-    assert _checker().check(frame, FACE_BOX).verdict == VERDICT_UNKNOWN
-
-
-def test_small_face_is_not_judged_by_color():
-    small = (200.0, 100.0, 220.0, 120.0)  # 20 px < 32 px
-    frame = _paint_face(_colored_scene(), GRAY_BGR, small)
-    is_gray, face_c, _ = _checker().check_color(frame, small)
-    assert is_gray is None and face_c is None
-
-
-def test_skin_region_uses_landmarks_between_eyes_and_mouth():
-    frame = _colored_scene()
-    lm = [(220.0, 140.0), (280.0, 140.0), (250.0, 170.0), (225.0, 200.0), (275.0, 200.0)]
-    region = fl.skin_region(frame, FACE_BOX, lm)
-    # Ngang: 220..280; dọc: 140 + 0.25*60 = 155 .. 200
-    assert region.shape[:2] == (45, 60)
-
-
-def test_overexposed_skin_pixels_are_ignored():
-    frame = _paint_face(_colored_scene(), (255, 255, 255))
-    is_gray, face_c, _ = _checker().check_color(frame, FACE_BOX)
-    assert is_gray is None  # toàn điểm cháy sáng -> không đủ điểm da để đo
-
-
-# ---------------------------------------------------------------- lớp B
+# ---------------------------------------------------------------- MiniFASNet
 def test_crop_box_matches_silent_face_reference():
     # Giữa ảnh: phóng 2.7 lần quanh tâm
     assert silent_face_crop_box(640, 480, (300, 200, 40, 40), 2.7) == (266, 166, 374, 274)
@@ -163,16 +121,17 @@ def test_model_verdicts_and_min_face_size():
     assert (res.verdict, res.reason) == (VERDICT_UNKNOWN, REASON_FACE_TOO_SMALL)
 
 
-def test_grayscale_print_short_circuits_model():
+def test_grayscale_face_is_judged_by_model_only():
+    # Trước đây lớp màu chặn trước và kết luận ảnh in, model không được chạy (CAM-005: người thật bị khoá SPOOF)
     frame = _paint_face(_colored_scene(), GRAY_BGR)
     checker = _checker()
     a, _ = _with_models(checker, [0.0, 9.0, 0.0], [0.0, 9.0, 0.0])
     res = checker.check(frame, FACE_BOX)
-    assert res.reason == REASON_GRAYSCALE_PRINT
-    assert a.inputs == []
+    assert (res.verdict, res.reason) == (VERDICT_LIVE, REASON_MODEL_LIVE)
+    assert len(a.inputs) == 1
 
 
-def test_missing_model_files_fall_back_to_color_layer(tmp_path):
+def test_missing_model_files_leave_checker_without_model(tmp_path):
     checker = FaceLivenessChecker(model_paths=[(str(tmp_path / "missing.onnx"), 2.7)])
     assert checker.model_ready is False
 
@@ -207,7 +166,7 @@ def _with_patches(test):
 
 
 def _result(verdict):
-    reason = {VERDICT_SPOOF: REASON_GRAYSCALE_PRINT, VERDICT_LIVE: REASON_MODEL_LIVE}.get(verdict, REASON_NO_MODEL)
+    reason = {VERDICT_SPOOF: REASON_MODEL_SPOOF, VERDICT_LIVE: REASON_MODEL_LIVE}.get(verdict, REASON_NO_MODEL)
     return LivenessResult(verdict, reason)
 
 
