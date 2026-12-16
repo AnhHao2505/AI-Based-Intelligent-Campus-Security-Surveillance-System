@@ -1,9 +1,8 @@
 import React from "react";
 import { AlertCircle, Shuffle } from "lucide-react";
 import { Button, Modal, Select } from "../ui";
-import { PARAM_GROUP_TITLES, formatParamValue } from "../../utils/aiProfileHelpers";
-import { aiDisplayText } from "../../utils/aiProfileHelpers";
-import { CLASS_ACTION_OPTIONS, classActionLabel, imgszChange, modelLabel } from "../../utils/aiModelHelpers";
+import { PARAM_GROUP_TITLES, aiDisplayText, formatParamValue } from "../../utils/aiProfileHelpers";
+import { CLASS_ACTION_OPTIONS, classActionLabel, currentClassActionLabel, imgszChange, modelLabel } from "../../utils/aiModelHelpers";
 import "../../styles/AiProfile.css";
 
 const IMGSZ_KEY = "imgsz";
@@ -13,7 +12,7 @@ const IMGSZ_KEY = "imgsz";
  * - Nhóm A (nhận diện danh tính: ngưỡng mặt, grace, hold, dấu đỏ...): tự giữ, chỉ hiển thị.
  * - Nhóm B (phát hiện người: conf...): checkbox "Giữ giá trị cũ" (mặc định tích); bỏ tích thì nhập giá trị mới.
  *   imgsz hiển thị theo model mới (chỉ đọc), khác model cũ thì có ghi chú.
- * - Nhóm C (theo lớp của model mới): person cố định "Xét quyền ra vào"; lớp cũ giữ hành động cũ; lớp mới mặc định "Bỏ qua".
+ * - Nhóm C: người cố định "Xét quyền ra vào", động vật dùng chung một hành động.
  *   Model mới không có person → chặn (nút Tiếp tục bị khoá, báo rõ lý do).
  */
 export default function AiModelSwitchDialog({
@@ -36,6 +35,11 @@ export default function AiModelSwitchDialog({
 	const imgsz = imgszChange(activeModel?.imgsz, newModel?.imgsz);
 	const paramErrors = errors.params || {};
 	const classErrors = errors.classes || {};
+	const shownClasses = new Set(draft.rows.flatMap((row) => row.classNames));
+	const generalErrors = [...new Set([
+		errors.general,
+		...Object.entries(classErrors).filter(([name]) => !shownClasses.has(name)).map(([, message]) => message),
+	].filter(Boolean))];
 
 	return (
 		<Modal
@@ -68,7 +72,7 @@ export default function AiModelSwitchDialog({
 					</div>
 				)}
 
-				<section className="aim-switch__section" data-testid="aim-switch-group-a">
+				{groupA.length > 0 && <section className="aim-switch__section" data-testid="aim-switch-group-a">
 					<h4 className="aim-switch__title">Nhóm A · {PARAM_GROUP_TITLES.A}: tự giữ nguyên</h4>
 					<table className="aip-change-table">
 						<thead>
@@ -86,7 +90,7 @@ export default function AiModelSwitchDialog({
 							))}
 						</tbody>
 					</table>
-				</section>
+				</section>}
 
 				<section className="aim-switch__section" data-testid="aim-switch-group-b">
 					<h4 className="aim-switch__title">Nhóm B · {PARAM_GROUP_TITLES.B}</h4>
@@ -157,40 +161,44 @@ export default function AiModelSwitchDialog({
 						<tbody>
 							{draft.rows.map((r) => (
 								<tr key={r.className} data-class={r.className} data-locked={r.locked ? "true" : "false"}>
-									<td>{r.className}</td>
-									<td>{r.previousAction ? classActionLabel(r.previousAction) : "Lớp mới"}</td>
+									<td>{r.label}</td>
+									<td>{currentClassActionLabel(r, "Lớp mới")}</td>
 									<td>
 										{r.locked ? (
 											<span data-testid="aim-person-locked">{classActionLabel(r.action)} (cố định)</span>
 										) : (
 											<Select
 												name={`class-${r.className}`}
-												aria-label={`Hành động lớp ${r.className}`}
+												aria-label={`Hành động lớp ${r.label}`}
 												value={r.action}
 												options={CLASS_ACTION_OPTIONS}
 												onChange={(e) => onChangeAction?.(r.className, e.target.value)}
-												error={classErrors[r.className] || undefined}
 											/>
 										)}
-										{r.locked && classErrors[r.className] && <p className="aip-field__error">{classErrors[r.className]}</p>}
+										{r.classNames.filter((name) => classErrors[name]).map((name) => (
+											<p key={name} className="aip-field__error">{classErrors[name]}</p>
+										))}
 									</td>
 								</tr>
 							))}
 						</tbody>
 					</table>
-					<p className="aim-muted" data-testid="aim-switch-class-note">
-						"Cảnh báo" chỉ phát ở camera đang bật công tắc "Chuyển động lạ" (tab Cài đặt phát hiện của camera).
-						"Chỉ ghi nhật ký" chỉ ghi vào nhật ký của thiết bị biên, không tạo cảnh báo.
-					</p>
+					{draft.rows.some((row) => !row.locked) && (
+						<p className="aim-muted" data-testid="aim-switch-class-note">
+							Chính sách áp dụng cho mọi lớp động vật trong mô hình mới. Cảnh báo chỉ phát khi camera bật mục Động vật.
+						</p>
+					)}
 					{draft.removed.length > 0 && (
 						<p className="aim-muted">Lớp không còn trong mô hình mới (bỏ chính sách): {draft.removed.join(", ")}</p>
 					)}
 				</section>
 
-				{errors.general && (
+				{generalErrors.length > 0 && (
 					<div className="syscfg-alert syscfg-alert--error" role="alert" data-testid="aim-switch-error">
 						<AlertCircle size={18} className="syscfg-alert__icon" />
-						<span className="syscfg-alert__text">{errors.general}</span>
+						<ul className="syscfg-alert__text">
+							{generalErrors.map((message) => <li key={message}>{message}</li>)}
+						</ul>
 					</div>
 				)}
 			</div>
