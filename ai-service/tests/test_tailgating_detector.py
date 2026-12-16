@@ -192,13 +192,15 @@ def test_double_box_glitch_is_ignored():
     assert found == []
 
 
-def test_inherited_identity_cannot_be_seed_and_does_not_protect_suspect():
-    # Seed phải khớp mặt thật; người bị nghi ngờ mang danh tính kế thừa vẫn bị bắt
-    found_no_seed = _walk_pair(
+def test_inherited_identity_can_be_seed_and_does_not_protect_suspect():
+    # 16/12/2026: người dẫn đường mang danh tính kế thừa AUTHORIZED cũng được làm seed (nới để dễ bắt);
+    # người bị nghi ngờ mang danh tính kế thừa vẫn bị bắt
+    found_inherited_seed = _walk_pair(
         TailgatingDetector(), HIGH_LEAD, HIGH_BACK, dx_per_frame=18.0, frames=10,
         lead_inherited=True,
     )
-    assert found_no_seed == []
+    assert len(found_inherited_seed) == 1
+    assert found_inherited_seed[0].trigger == TRIGGER_TRAILING
 
     found_inherited_suspect = _walk_pair(
         TailgatingDetector(), HIGH_LEAD, HIGH_BACK, dx_per_frame=18.0, frames=10,

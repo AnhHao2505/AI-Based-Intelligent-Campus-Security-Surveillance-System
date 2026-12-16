@@ -227,21 +227,22 @@ class Settings(BaseSettings):
 
     # Nghi ngờ người nấp / bám đuôi sau người có quyền (core/tailgating_detector.py, Co-Moving Wake & Shadow Tracking).
     # AI_TAILGATING_COOLDOWN_SECONDS do Backend gửi xuống (system_configurations); các tham số dưới đọc mặc định ở code / .env.
-    AI_TAILGATING_OCCLUSION_RATIO: float = Field(default=0.15, validation_alias="AI_TAILGATING_OCCLUSION_RATIO")
-    AI_TAILGATING_MIN_DURATION_SECONDS: float = Field(default=0.4, validation_alias="AI_TAILGATING_MIN_DURATION_SECONDS")
-    AI_TAILGATING_MIN_FRAMES: float = Field(default=3, validation_alias="AI_TAILGATING_MIN_FRAMES")
+    # 16/12/2026: nới để dễ bắt hơn (giá trị cũ ghi ở cuối dòng). Đổi lại: hai người đi cùng nhau dễ bị báo nhầm hơn.
+    AI_TAILGATING_OCCLUSION_RATIO: float = Field(default=0.10, validation_alias="AI_TAILGATING_OCCLUSION_RATIO")  # cũ 0.15
+    AI_TAILGATING_MIN_DURATION_SECONDS: float = Field(default=0.3, validation_alias="AI_TAILGATING_MIN_DURATION_SECONDS")  # cũ 0.4
+    AI_TAILGATING_MIN_FRAMES: float = Field(default=2, validation_alias="AI_TAILGATING_MIN_FRAMES")  # cũ 3
     AI_TAILGATING_REAPPEAR_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_REAPPEAR_SECONDS")
     AI_TAILGATING_REAPPEAR_RADIUS_RATIO: float = Field(default=0.5, validation_alias="AI_TAILGATING_REAPPEAR_RADIUS_RATIO")
     AI_TAILGATING_COOLDOWN_SECONDS: float = Field(default=10.0, validation_alias="AI_TAILGATING_COOLDOWN_SECONDS")
     AI_TAILGATING_GAP_TOLERANCE_SECONDS: float = Field(default=0.7, validation_alias="AI_TAILGATING_GAP_TOLERANCE_SECONDS")
     AI_TAILGATING_MOTION_WINDOW_SECONDS: float = Field(default=1.5, validation_alias="AI_TAILGATING_MOTION_WINDOW_SECONDS")
-    AI_TAILGATING_MIN_MOVE_RATIO: float = Field(default=0.08, validation_alias="AI_TAILGATING_MIN_MOVE_RATIO")
-    AI_TAILGATING_MIN_COSINE: float = Field(default=0.40, validation_alias="AI_TAILGATING_MIN_COSINE")
-    AI_TAILGATING_TRAILING_RADIUS_RATIO: float = Field(default=1.15, validation_alias="AI_TAILGATING_TRAILING_RADIUS_RATIO")
-    AI_TAILGATING_TRAILING_BEHIND_RATIO: float = Field(default=0.08, validation_alias="AI_TAILGATING_TRAILING_BEHIND_RATIO")
+    AI_TAILGATING_MIN_MOVE_RATIO: float = Field(default=0.04, validation_alias="AI_TAILGATING_MIN_MOVE_RATIO")  # cũ 0.08
+    AI_TAILGATING_MIN_COSINE: float = Field(default=0.20, validation_alias="AI_TAILGATING_MIN_COSINE")  # cũ 0.40
+    AI_TAILGATING_TRAILING_RADIUS_RATIO: float = Field(default=1.6, validation_alias="AI_TAILGATING_TRAILING_RADIUS_RATIO")  # cũ 1.15
+    AI_TAILGATING_TRAILING_BEHIND_RATIO: float = Field(default=0.0, validation_alias="AI_TAILGATING_TRAILING_BEHIND_RATIO")  # cũ 0.08
     AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO: float = Field(default=1.10, validation_alias="AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO")
-    AI_TAILGATING_PEEL_OFF_RADIUS_RATIO: float = Field(default=0.80, validation_alias="AI_TAILGATING_PEEL_OFF_RADIUS_RATIO")
-    AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS")
+    AI_TAILGATING_PEEL_OFF_RADIUS_RATIO: float = Field(default=1.2, validation_alias="AI_TAILGATING_PEEL_OFF_RADIUS_RATIO")  # cũ 0.80
+    AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS: float = Field(default=3.0, validation_alias="AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS")  # cũ 2.0
     AI_TAILGATING_SWALLOW_WINDOW_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_SWALLOW_WINDOW_SECONDS")
     AI_TAILGATING_SWALLOW_CREDIT_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_SWALLOW_CREDIT_SECONDS")
     AI_TAILGATING_GROUP_BURST_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_GROUP_BURST_SECONDS")

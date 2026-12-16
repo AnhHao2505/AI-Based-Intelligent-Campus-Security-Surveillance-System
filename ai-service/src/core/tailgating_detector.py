@@ -549,6 +549,22 @@ class TailgatingDetector:
         face = person.face_info
         return bool(face and face.access_checked and face.is_authorized)
 
+    @staticmethod
+    def _is_authorized_lead(person: Optional[TrackedPerson]) -> bool:
+        """
+        Người dẫn đường: AUTHORIZED bằng mặt của chính track HOẶC danh tính kế thừa (track mới nối lại người vừa
+        mất dấu). Ở camera điểm khớp thấp, người có quyền hay mất dấu rồi nối lại; bắt buộc mặt riêng khiến cụm
+        dẫn đường thường rỗng và không bắt được ai đi sau.
+        """
+        if person is None or not person.face_detected or person.face_info is None:
+            return False
+        if not person.face_info.matched_code:
+            return False
+        if person.security_display_state == "AUTHORIZED":
+            return True
+        face = person.face_info
+        return bool(face.access_checked and face.is_authorized)
+
     def _build_lead_cluster(
         self,
         current: Dict[int, BoundingBox],
@@ -577,7 +593,7 @@ class TailgatingDetector:
             if not moving:
                 continue
             person = persons.get(tid)
-            if not self._is_authorized_own_face(person):
+            if not self._is_authorized_lead(person):
                 continue
             state = self._tracks[tid]
             in_zone = roi_flags[tid]
@@ -650,7 +666,7 @@ class TailgatingDetector:
             ltid: (lead.bbox, lead.seed_identity_code) for ltid, lead in cluster.items()
         }
         for tid, bbox in current.items():
-            if tid not in candidates and self._is_authorized_own_face(persons.get(tid)) and roi_flags.get(tid, False):
+            if tid not in candidates and self._is_authorized_lead(persons.get(tid)) and roi_flags.get(tid, False):
                 p = persons[tid]
                 candidates[tid] = (bbox, p.face_info.matched_code if p.face_info else None)
         if not candidates:
