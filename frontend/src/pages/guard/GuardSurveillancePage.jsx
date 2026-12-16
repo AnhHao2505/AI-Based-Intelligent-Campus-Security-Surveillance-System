@@ -394,12 +394,17 @@ const cleanIncidentMessage = (
 		)
 		.trim();
 
-	// FACE_SPOOF: loại sự cố đã nói rõ lý do -> bỏ dòng "Lý do" (minimizeReason sẽ suy nhầm "Không có quyền") và
-	// dòng "Cùng lúc có N người" (ảnh in bị đếm thành thêm 1 người), kể cả sự cố cũ đã lưu 2 dòng này
+	// Dòng "Cùng lúc có N người trong vùng" đã bỏ khỏi AI; sự cố cũ đã lưu vẫn còn dòng này nên lọc khi hiển thị
+	raw = raw
+		.split("\n")
+		.filter((line) => !/^\s*Cùng lúc có\s+\d+\s+người/i.test(line))
+		.join("\n")
+		.trim();
+	// FACE_SPOOF: loại sự cố đã nói rõ lý do -> bỏ dòng "Lý do" (minimizeReason sẽ suy nhầm "Không có quyền")
 	if (String(eventType).toUpperCase() === "FACE_SPOOF") {
 		raw = raw
 			.split("\n")
-			.filter((line) => !/^\s*(Lý do:|Cùng lúc có\s+\d+\s+người)/i.test(line))
+			.filter((line) => !/^\s*Lý do:/i.test(line))
 			.join("\n")
 			.trim();
 	}

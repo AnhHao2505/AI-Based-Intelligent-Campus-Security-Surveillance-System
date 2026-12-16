@@ -4,7 +4,7 @@ G1 (TH9): không mất cảnh báo người thứ hai.
 - Anchor cảnh báo người lạ theo vị trí: track từng hiển thị CÙNG LÚC với track của anchor là người khác -> không ghép.
   Anchor của người đã rời ROI: chỉ ghép khi track mới xuất hiện trong TRACK_COASTING_SECONDS kể từ lúc track cũ mất
   dấu (đổi ID); muộn hơn là người khác -> cảnh báo riêng. Người đứng / biến mất trong ROI: giữ cách ghép cũ.
-- details thêm "Cùng lúc có N người trong vùng" khi N >= 2.
+- details KHÔNG có dòng đếm "Cùng lúc có N người trong vùng" (đã bỏ).
 """
 from src.core.entity import BoundingBox, Point
 from src.core.frame_analysis_engine import FAST_PASS_REASON, FrameAnalysisEngine, TRACK_COASTING_SECONDS
@@ -47,7 +47,7 @@ def test_two_people_less_than_3s_apart_get_two_alerts():
     assert all(f"Lý do: {FAST_PASS_REASON}" in a.details for a in alerts)
 
 
-def test_two_people_side_by_side_exit_together_both_alerted_with_count():
+def test_two_people_side_by_side_exit_together_both_alerted_without_count_line():
     engine = _engine()
     _step(engine, 0.0, [(1, A_LEFT), (2, B_LEFT)])
     _step(engine, 0.1, [(1, A_IN), (2, B_IN)])
@@ -57,7 +57,7 @@ def test_two_people_side_by_side_exit_together_both_alerted_with_count():
     alerts = _step(engine, 2.2, [])
     assert {a.track_id for a in alerts} == {1, 2}
     assert len({a.roi_session_id for a in alerts}) == 2
-    assert all(a.details.endswith("\nCùng lúc có 2 người trong vùng") for a in alerts)
+    assert all("Cùng lúc" not in a.details for a in alerts)
 
 
 def test_single_person_has_no_count_line():

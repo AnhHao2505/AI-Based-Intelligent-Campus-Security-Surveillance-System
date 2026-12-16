@@ -57,7 +57,6 @@ class RoiPass:
     captured_at: Optional[str] = None
     co_visible: Set[int] = field(default_factory=set)
     distinct_tracks: Set[int] = field(default_factory=set)
-    co_visible_at_pass: int = 1
     requested_at: Optional[float] = None
     access_face: Optional[FaceDetectionResult] = None
     inherited_access_pass: Optional["RoiPass"] = field(default=None, repr=False, compare=False)
@@ -873,10 +872,6 @@ class FrameAnalysisEngine:
             self._set_security_display_state(person, "UNKNOWN", camera_code, state_reason)
             evt_type = "UNKNOWN_PERSON"
             det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
-        people_in_zone = roi_pass.co_visible_at_pass if roi_pass else self._count_people_in_roi_with(person, current_time)
-        # FACE_SPOOF: ảnh in và người cầm ảnh bị đếm thành 2 người -> dòng này vô nghĩa, không thêm
-        if people_in_zone >= 2 and not is_spoof:
-            det_msg += f"\nCùng lúc có {people_in_zone} người trong vùng"
 
         prior_session_id = None
         if getattr(person, "tailgating_alert_sent", False) and not getattr(person, "tailgating_superseded_sent", False):
@@ -1321,13 +1316,6 @@ class FrameAnalysisEngine:
                         or person.bbox.is_front_back_pair(box, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE)
                     )
                 )
-                if person.is_in_roi or person.roi_exit_time == now:
-                    count = 1 + sum(
-                        other != tid and other in self.active_tracks and
-                        (self.active_tracks[other].is_in_roi or self.active_tracks[other].roi_exit_time == now)
-                        for other in self._visible_roi_boxes
-                    )
-                    roi_pass.co_visible_at_pass = max(roi_pass.co_visible_at_pass, count)
 
             if yolo_observed and tid in replacement_candidates and not roi_pass.conclusion:
                 candidates = [other for other, box in self._visible_roi_boxes.items()
@@ -1459,16 +1447,6 @@ class FrameAnalysisEngine:
             f"ra ROI t={stats['roi_exit_t']}, bước lớn nhất {stats['max_step_px']:.0f}px, "
             f"tốc độ lớn nhất {stats['max_speed_px_s']:.0f}px/s"
         )
-
-    def _count_people_in_roi_with(self, person: TrackedPerson, current_time: float) -> int:
-        """Số người trong vùng cùng lúc với `person` (tính cả person): người đang hiển thị trong ROI hoặc vừa ra ở frame này."""
-        count = 1
-        for tid, other in self.active_tracks.items():
-            if tid == person.track_id or not getattr(other, "is_currently_visible", True):
-                continue
-            if other.is_in_roi or getattr(other, "roi_exit_time", None) == current_time:
-                count += 1
-        return count
 
     def _update_co_visibility(self, visible_tids: Set[int], current_time: Optional[float] = None) -> None:
         """G1 (TH9): ghi nhận các track hiển thị cùng frame (cho track và cho anchor của track đó, kèm lần cuối thấy)."""
