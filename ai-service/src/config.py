@@ -246,6 +246,18 @@ class Settings(BaseSettings):
     AI_TAILGATING_SWALLOW_WINDOW_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_SWALLOW_WINDOW_SECONDS")
     AI_TAILGATING_SWALLOW_CREDIT_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_SWALLOW_CREDIT_SECONDS")
     AI_TAILGATING_GROUP_BURST_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_GROUP_BURST_SECONDS")
+    # Ngưỡng trước đây ghi cứng trong tailgating_detector.py (giá trị mặc định giữ nguyên như cũ).
+    # Ghi nhận "đang ở gần" người dẫn đường (dùng cho SWALLOWED và ảnh bằng chứng): hai khung đè nhau >= tỷ lệ này
+    AI_TAILGATING_NEAR_LEAD_OCCLUSION_RATIO: float = Field(default=0.20, validation_alias="AI_TAILGATING_NEAR_LEAD_OCCLUSION_RATIO")
+    # SWALLOWED: số frame tối thiểu đã ở gần người dẫn đường trước khi mất khung
+    AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES: int = Field(default=2, validation_alias="AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES")
+    # SWALLOWED: chân lúc mất khung cách đường đi của người dẫn <= tỷ lệ này x chiều cao, HOẶC khung chồng >= OVERLAP
+    AI_TAILGATING_SWALLOW_PATH_RADIUS_RATIO: float = Field(default=0.85, validation_alias="AI_TAILGATING_SWALLOW_PATH_RADIUS_RATIO")
+    AI_TAILGATING_SWALLOW_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_SWALLOW_OVERLAP_RATIO")
+    # PEEL_OFF: khung mới sinh chồng lên khung người dẫn >= tỷ lệ này (ngoài điều kiện PEEL_OFF_RADIUS_RATIO)
+    AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO")
+    # TRAILING camera góc thấp: người sau đang đi thì phải cùng hướng người dẫn với cosine >= giá trị này
+    AI_TAILGATING_LOW_ANGLE_MIN_COSINE: float = Field(default=0.45, validation_alias="AI_TAILGATING_LOW_ANGLE_MIN_COSINE")
     # Giới hạn bộ nhớ của bộ đệm ảnh nghi ngờ (mỗi camera). Tham số kỹ thuật, chỉ đổi qua .env.
     AI_TAILGATING_BUFFER_MAX_IMAGES: int = Field(default=8, validation_alias="AI_TAILGATING_BUFFER_MAX_IMAGES")
     AI_TAILGATING_OSD_HOLD_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_OSD_HOLD_SECONDS")

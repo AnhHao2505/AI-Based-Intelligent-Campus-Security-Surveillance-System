@@ -672,6 +672,7 @@ class TailgatingDetector:
         if not candidates:
             return
         trailing_radius = float(settings.AI_TAILGATING_TRAILING_RADIUS_RATIO)
+        near_occ = float(settings.AI_TAILGATING_NEAR_LEAD_OCCLUSION_RATIO)
         for tid, bbox in current.items():
             if not roi_flags[tid] or has_own_face(persons.get(tid)):
                 continue
@@ -687,7 +688,7 @@ class TailgatingDetector:
                 mean_h = 0.5 * (lead_bbox.height + bbox.height)
                 dist = _distance(lead_bbox.bottom_center, bbox.bottom_center)
                 occ = occlusion_ratio(lead_bbox, bbox)
-                if dist <= trailing_radius * mean_h or occ >= 0.20:
+                if dist <= trailing_radius * mean_h or occ >= near_occ:
                     if dist < best_dist:
                         best_dist = dist
                         best_tid = lead_tid
@@ -757,13 +758,16 @@ class TailgatingDetector:
         gap = float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS)
         swallow_win = float(settings.AI_TAILGATING_SWALLOW_WINDOW_SECONDS)
         credit_ttl = float(settings.AI_TAILGATING_SWALLOW_CREDIT_SECONDS)
+        min_near = int(settings.AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES)
+        path_radius = float(settings.AI_TAILGATING_SWALLOW_PATH_RADIUS_RATIO)
+        swallow_overlap = float(settings.AI_TAILGATING_SWALLOW_OVERLAP_RATIO)
         frame_h, frame_w = frame.shape[:2]
         found: List[TailgatingSuspicion] = []
 
         for tid, state in list(self._tracks.items()):
             if tid in current or tid in self._reported_tracks or state.swallow_reported:
                 continue
-            if not state.in_roi or state.near_lead_frames < 2 or state.last_lead_tid is None or state.last_lead_bbox is None:
+            if not state.in_roi or state.near_lead_frames < min_near or state.last_lead_tid is None or state.last_lead_bbox is None:
                 continue
             if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                 continue
@@ -780,10 +784,10 @@ class TailgatingDetector:
             mean_h = 0.5 * (state.bbox.height + lead.bbox.height)
             seg_dist = _point_to_segment_distance(last_foot, state.last_lead_bbox.bottom_center, lead.bbox.bottom_center)
             overlaps_lead = (
-                state.bbox.intersection_ratio(lead.bbox) >= 0.25
-                or state.bbox.intersection_ratio(state.last_lead_bbox) >= 0.25
+                state.bbox.intersection_ratio(lead.bbox) >= swallow_overlap
+                or state.bbox.intersection_ratio(state.last_lead_bbox) >= swallow_overlap
             )
-            if seg_dist > 0.85 * mean_h and not overlaps_lead:
+            if seg_dist > path_radius * mean_h and not overlaps_lead:
                 continue
             if not self._can_emit(now):
                 continue
@@ -854,6 +858,7 @@ class TailgatingDetector:
         min_duration = float(settings.AI_TAILGATING_MIN_DURATION_SECONDS)
         min_frames = float(settings.AI_TAILGATING_MIN_FRAMES)
         gap = float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS)
+        peel_overlap = float(settings.AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO)
 
         if self._frame_count > _STARTUP_WARMUP_FRAMES and cluster:
             for tid, (first_bbox, first_time) in newly_born.items():
@@ -878,8 +883,8 @@ class TailgatingDetector:
                     mean_h = 0.5 * (first_bbox.height + lead.bbox.height)
                     dist = _distance(first_bbox.bottom_center, lead.bbox.bottom_center)
                     overlaps = (
-                        first_bbox.intersection_ratio(lead.bbox) >= 0.25
-                        or (lead.prev_bbox is not None and first_bbox.intersection_ratio(lead.prev_bbox) >= 0.25)
+                        first_bbox.intersection_ratio(lead.bbox) >= peel_overlap
+                        or (lead.prev_bbox is not None and first_bbox.intersection_ratio(lead.prev_bbox) >= peel_overlap)
                     )
                     if (overlaps or dist <= peel_radius_ratio * mean_h) and dist < best_dist:
                         best_dist = dist
@@ -994,6 +999,7 @@ class TailgatingDetector:
         min_duration = float(settings.AI_TAILGATING_MIN_DURATION_SECONDS)
         min_frames = float(settings.AI_TAILGATING_MIN_FRAMES)
         gap = float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS)
+        low_angle_cos = float(settings.AI_TAILGATING_LOW_ANGLE_MIN_COSINE)
 
         next_trailing: Dict[int, _TrailingState] = {}
         found: List[TailgatingSuspicion] = []
@@ -1033,7 +1039,7 @@ class TailgatingDetector:
                     bbox.y2 < lead.bbox.y2
                     and lead.bbox.is_front_back_pair(bbox, foot_tol)
                     and occ >= occ_thresh
-                    and (not b_moving or _cosine(lead.velocity, b_vel) >= 0.45)
+                    and (not b_moving or _cosine(lead.velocity, b_vel) >= low_angle_cos)
                 ):
                     low_angle_match = True
 
