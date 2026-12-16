@@ -28,7 +28,7 @@ const INCIDENT_TYPE_OPTIONS = [
 	{ value: "ANIMAL_INTRUSION", label: "Động vật xâm nhập" },
 	{ value: "DISGUISED_PERSON", label: "Người hoá trang" },
 	{ value: "FACE_SPOOF", label: "Giả mạo khuôn mặt" },
-	{ value: "TAILGATING", label: "Bám đuôi trái phép" },
+	{ value: "TAILGATING", label: "Trà trộn" },
 ];
 
 const INCIDENT_STATUS_OPTIONS = [

@@ -177,7 +177,7 @@ class IncidentModel {
         return 'Giả mạo khuôn mặt';
       case 'TAILGATING':
       case 'TAILGATING_SUSPECTED':
-        return 'Bám đuôi / đi kèm trái phép';
+        return 'Trà trộn';
       case 'AUTHORIZED_PERSON':
         return 'Hợp lệ';
       default:

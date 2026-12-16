@@ -305,7 +305,7 @@ public class SecurityIncidentService {
                 case "ANIMAL_INTRUSION" -> "Phát hiện động vật xâm nhập vào " + locationName + ".";
                 case "DISGUISED_PERSON" -> "Phát hiện người nghi vấn hoá trang / che mặt tại " + locationName + ".";
                 case "FACE_SPOOF" -> "Phát hiện giả mạo khuôn mặt tại " + locationName + ".";
-                case "TAILGATING" -> "Phát hiện hành vi bám đuôi / đi kèm sau người có quyền tại " + locationName + ".";
+                case "TAILGATING" -> "Phát hiện người trà trộn sau người có quyền tại " + locationName + ".";
                 default -> "Phát hiện sự cố an ninh tại " + locationName + ".";
             };
         }
@@ -318,7 +318,7 @@ public class SecurityIncidentService {
         String extractedSubjectFullName = isFaceSpoof
                 ? "Giả mạo ảnh in"
                 : (isTailgating
-                        ? "Bám đuôi trái phép"
+                        ? "Trà trộn"
                         : (extractedSubjectCode != null
                                 ? subjectFullNameOf(extractedSubjectInfo, extractedSubjectCode)
                                 : guestSubjectFullNameOf(cleanDetails)));
@@ -393,14 +393,14 @@ public class SecurityIncidentService {
                 } else if (isFaceSpoof) {
                     logReason = "Giả mạo khuôn mặt bằng ảnh in";
                 } else if (isTailgating) {
-                    logReason = "Bám đuôi / đi kèm sau người có quyền";
+                    logReason = "Trà trộn sau người có quyền";
                 } else if (!personInfo.isExistingUser || logReason.isBlank()) {
                     logReason = "Phát hiện người chưa đăng ký tại khu vực giám sát.";
                 }
                 if (isFaceSpoof && !logReason.toLowerCase().contains("giả mạo") && !logReason.toLowerCase().contains("ảnh in")) {
                     logReason = "[FACE_SPOOF] " + logReason;
                 }
-                if (isTailgating && !logReason.toLowerCase().contains("bám đuôi") && !logReason.toLowerCase().contains("tailgating")) {
+                if (isTailgating && !logReason.toLowerCase().contains("trà trộn") && !logReason.toLowerCase().contains("bám đuôi") && !logReason.toLowerCase().contains("tailgating")) {
                     logReason = "[TAILGATING] " + logReason;
                 }
 
@@ -409,7 +409,7 @@ public class SecurityIncidentService {
                         .areaId(area != null ? area.getId() : null)
                         .areaName(locationName)
                         .userCode(isFaceSpoof || isTailgating ? "UNKNOWN" : personInfo.userCode)
-                        .fullName(isFaceSpoof ? "Giả mạo ảnh in" : (isTailgating ? "Bám đuôi trái phép" : personInfo.fullName))
+                        .fullName(isFaceSpoof ? "Giả mạo ảnh in" : (isTailgating ? "Trà trộn" : personInfo.fullName))
                         .allowed(false)
                         .source(AccessSource.NONE)
                         .sourceReferenceId(saved.getId())

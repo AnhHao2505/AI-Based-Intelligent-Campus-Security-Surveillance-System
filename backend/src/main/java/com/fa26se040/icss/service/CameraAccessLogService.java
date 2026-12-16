@@ -255,7 +255,7 @@ public class CameraAccessLogService {
         if (reason.contains("giả mạo") || reason.contains("face_spoof") || reason.contains("ảnh in")) {
             return AccessResult.FACE_SPOOF;
         }
-        if (reason.contains("bám đuôi") || reason.contains("tailgating")) {
+        if (reason.contains("trà trộn") || reason.contains("bám đuôi") || reason.contains("tailgating")) {
             return AccessResult.TAILGATING;
         }
         if (reason.contains("hoá trang") || reason.contains("che mặt") || reason.contains("disguised_person")) {

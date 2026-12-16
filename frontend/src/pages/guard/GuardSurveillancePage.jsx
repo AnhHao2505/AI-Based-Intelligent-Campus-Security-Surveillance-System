@@ -151,7 +151,7 @@ const EVENT_SEVERITY_CONFIG = {
 	},
 	TAILGATING: {
 		weight: 2,
-		label: "Bám đuôi trái phép",
+		label: "Trà trộn",
 		badgeClass: "severity-high",
 		color: "#f97316",
 		icon: ShieldAlert,
@@ -2934,7 +2934,7 @@ export function SecuritySurveillancePage() {
 										FACE_SPOOF:
 											"Phát hiện hành vi dùng ảnh in hoặc màn hình giả mạo khuôn mặt",
 										TAILGATING:
-											"Phát hiện người đi bám đuôi / trà trộn sau người có quyền",
+											"Phát hiện người trà trộn sau người có quyền",
 									};
 									const contentDisplay = isDuplicateCorridorLoc
 										? fallbackDescByType[

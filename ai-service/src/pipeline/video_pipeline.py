@@ -1521,7 +1521,7 @@ class VideoPipeline:
 
     def _build_tailgating_alert(self, suspicion: TailgatingSuspicion) -> SecurityAlertEvent:
         from ..utils.clock_sync import to_synced_epoch
-        reason = _TAILGATING_TRIGGER_REASONS.get(suspicion.trigger, "Phát hiện người bám đuôi sau người có quyền")
+        reason = _TAILGATING_TRIGGER_REASONS.get(suspicion.trigger, "Phát hiện người trà trộn sau người có quyền")
         ratio = suspicion.occlusion_ratio
         person = self.analysis_engine.active_tracks.get(suspicion.suspect_track_id)
         prior_unknown = None

@@ -368,9 +368,9 @@ class SecurityIncidentIdentityUpdateTest {
         assertNotNull(res);
         assertEquals("TAILGATING", res.getEventType());
         assertNull(res.getSubjectUserCode());
-        assertEquals("Bám đuôi trái phép", res.getSubjectFullName());
+        assertEquals("Trà trộn", res.getSubjectFullName());
         verify(cameraAccessLogService).recordAccessLog(argThat(log ->
-                "UNKNOWN".equals(log.getUserCode()) && log.getReason().contains("Bám đuôi")), any());
+                "UNKNOWN".equals(log.getUserCode()) && log.getReason().contains("Trà trộn")), any());
     }
 
     @Test
