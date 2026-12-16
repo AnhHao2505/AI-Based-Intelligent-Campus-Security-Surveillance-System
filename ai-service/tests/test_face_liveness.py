@@ -501,3 +501,44 @@ def test_unmatched_close_face_runs_liveness_and_emits_face_spoof(*_mocks):
             _, _, step_alerts = pipeline.process_frame(FRAME, current_time=t)
             alerts.extend([a for a in step_alerts if a.event_type == "FACE_SPOOF"])
     assert len(alerts) == 1
+
+@_with_patches
+def test_inherited_unknown_verdict_does_not_swallow_face_spoof(*_mocks):
+    """
+    CAM-005 16/12 (#1495 -> #1518): track cũ đã bắn UNKNOWN_PERSON; ByteTrack đổi id, track mới kế thừa cảnh báo
+    người lạ còn trong 30 s. Track mới bị khoá ảnh in (2 frame SPOOF) thì vẫn phải bắn FACE_SPOOF, thay thế tại chỗ
+    phiên UNKNOWN cũ. Trước đây ngoại lệ nâng cấp chỉ mở khi chính lượt vào ROI của track đó đã bắn người lạ.
+    """
+    pipeline = _make_pipeline("enforce", [])
+    pipeline.face_matcher.match_face.return_value = None
+    pipeline.face_matcher.last_best_score = 0.1
+    pipeline.face_liveness.check.side_effect = None
+    pipeline.face_liveness.check.return_value = _result(VERDICT_LIVE)
+
+    unknown_session = None
+    t = 0.0
+    while t < 4.0:
+        _, _, step = pipeline.process_frame(FRAME, current_time=t)
+        for a in step:
+            if a.event_type == "UNKNOWN_PERSON":
+                unknown_session = a.roi_session_id
+        t = round(t + 0.2, 2)
+    assert unknown_session is not None
+
+    # Đổi id tại chỗ: track 1 mất, track 2 xuất hiện đúng vị trí đó
+    pipeline.human_detector.detect_and_track.return_value = [(2, PERSON)]
+    _, _, step = pipeline.process_frame(FRAME, current_time=4.2)
+    assert [a for a in step if a.event_type == "UNKNOWN_PERSON"] == []
+    p2 = pipeline.analysis_engine.active_tracks[2]
+    assert p2.alert_unknown_sent is True  # kế thừa cảnh báo người lạ của track 1
+
+    # Người ở track 2 giơ ảnh in -> 2 frame SPOOF -> khoá -> phải có FACE_SPOOF
+    pipeline.face_liveness.check.return_value = _result(VERDICT_SPOOF)
+    spoof = []
+    for t in (4.4, 4.6, 4.8, 5.0):
+        _, _, step = pipeline.process_frame(FRAME, current_time=t)
+        spoof.extend(a for a in step if a.event_type == "FACE_SPOOF")
+    assert len(spoof) == 1
+    assert spoof[0].track_id == 2
+    assert spoof[0].supersedes_session_id == unknown_session
+    assert p2.security_display_state == "SPOOF"

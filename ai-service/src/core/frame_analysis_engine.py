@@ -1088,12 +1088,11 @@ class FrameAnalysisEngine:
             ):
                 # Stranger still standing after unknown_alert_cooldown: the existing reminder logic decides.
                 return False
-            # C4 đã bắn người lạ ở xa -> khi lại gần bị gắn cờ SPOOF thì mở đường nâng cấp lên FACE_SPOOF
+            # Bị khoá ảnh in mà chưa bắn FACE_SPOOF -> mở đường nâng cấp lên FACE_SPOOF, dù cảnh báo người lạ đang còn hiệu
+            # lực là của chính lượt này (C4) hay kế thừa từ track trước khi ByteTrack đổi id (CAM-005 #1495 -> #1518).
+            # Trước đây chỉ mở khi chính lượt này đã C4 + alerted nên FACE_SPOOF của track kế thừa bị nuốt.
             if (
-                roi_pass.conclusion == "C4"
-                and roi_pass.alerted
-                and not roi_pass.identity_updated
-                and person.is_in_roi
+                person.is_in_roi
                 and not (face and face.matched_code)
                 and self._can_upgrade_to_spoof(person)
             ):
