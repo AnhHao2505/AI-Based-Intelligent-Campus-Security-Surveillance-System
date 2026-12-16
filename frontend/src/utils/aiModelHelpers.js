@@ -68,14 +68,20 @@ export const MAX_UPLOAD_CONFIG_KEY = "AI_MODEL_MAX_UPLOAD_MB";
 /** Lớp bắt buộc của model (BR-AIM-07) và hành động cố định của nó. */
 export const PERSON_CLASS = "person";
 export const ACTION_EVALUATE_ACCESS = "EVALUATE_ACCESS";
+export const ANIMAL_CLASS_NAMES = Object.freeze([
+	"bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "teddy bear", "animal",
+]);
+const ANIMAL_POLICY_ROW = "animal";
+const DEFAULT_ANIMAL_ACTION = "ALERT";
 
-/** Hành động chọn được cho lớp khác person (OTHER_CLASS_ACTIONS ở backend), lớp mới mặc định IGNORE. */
+/** Hành động chọn được cho lớp khác person (OTHER_CLASS_ACTIONS ở backend). */
 export const CLASS_ACTION_OPTIONS = [
 	{ value: "IGNORE", label: "Bỏ qua" },
 	{ value: "LOG_ONLY", label: "Chỉ ghi nhật ký" },
 	{ value: "ALERT", label: "Cảnh báo" },
 ];
 export const DEFAULT_NEW_CLASS_ACTION = "IGNORE";
+const CLASS_ACTIONS = new Set(CLASS_ACTION_OPTIONS.map(({ value }) => value));
 
 const ACTION_LABELS = {
 	[ACTION_EVALUATE_ACCESS]: "Xét quyền ra vào",
@@ -324,23 +330,67 @@ export function classActionLabel(action) {
 	return ACTION_LABELS[action] || action || EM_DASH;
 }
 
-/**
- * Nhóm C: bảng chính sách theo lớp của model mới.
- * - person: cố định EVALUATE_ACCESS, không sửa được.
- * - lớp có ở version đang chạy: giữ hành động cũ (hành động cũ không hợp lệ cho lớp thường → IGNORE).
- * - lớp mới: mặc định IGNORE.
- * Model mới không có person → blocked (không cho lưu).
- * @param {Array<{class_name: string, action: string}>} oldPolicies class_policies của version ACTIVE
- * @param {string[]} newClassNames class_names của model mới
- */
+function usesDefaultAnimalAction(row) {
+	return row.className === ANIMAL_POLICY_ROW && row.isNew;
+}
+
+export function currentClassActionLabel(row, noPolicyLabel) {
+	if (row.hasMixedActions) return "Khác nhau";
+	if (usesDefaultAnimalAction(row)) return "Cảnh báo (mặc định)";
+	return row.previousAction ? classActionLabel(row.previousAction) : noPolicyLabel;
+}
+
+function isAnimalClass(name) {
+	return ANIMAL_CLASS_NAMES.includes(name.trim().toLowerCase());
+}
+
+export function animalClassNamesOf(classNames) {
+	return Array.isArray(classNames)
+		? [...new Set(classNames.filter((name) => typeof name === "string" && isAnimalClass(name)))]
+		: [];
+}
+
+/** Nhóm C khi đổi mô hình. Giữ tên lớp gốc để dựng đủ payload từ hai dòng nghiệp vụ. */
 export function buildClassPolicyDraft(oldPolicies, newClassNames, oldClassNames = []) {
+	const classNames = Array.isArray(newClassNames)
+		? [...new Set(newClassNames.filter((name) => typeof name === "string" && name))]
+		: [];
+	const blocked = !classNames.includes(PERSON_CLASS);
+	const previous = new Map((oldPolicies || []).map((policy) => [policyClassName(policy), policy?.action]));
+	const rows = [];
+	if (!blocked) {
+		const previousAction = previous.get(PERSON_CLASS) ?? (oldClassNames.includes(PERSON_CLASS) ? ACTION_EVALUATE_ACCESS : null);
+		rows.push({
+			className: PERSON_CLASS, classNames: [PERSON_CLASS], label: "Người", action: ACTION_EVALUATE_ACCESS,
+			previousAction, locked: true, isNew: previousAction === null,
+		});
+	}
+	const animalNames = animalClassNamesOf(classNames);
+	if (animalNames.length > 0) {
+		const previousAnimalActions = [...new Set(
+			animalClassNamesOf([...previous.keys()]).map((name) => previous.get(name)).filter((action) => CLASS_ACTIONS.has(action)),
+		)];
+		const previousAction = previousAnimalActions.length === 1 ? previousAnimalActions[0] : null;
+		rows.push({
+			className: ANIMAL_POLICY_ROW, classNames: animalNames, label: "Động vật", action: previousAction ?? DEFAULT_ANIMAL_ACTION,
+			previousAction, locked: false, isNew: previousAnimalActions.length === 0, hasMixedActions: previousAnimalActions.length > 1,
+		});
+	}
+	const oldNames = [...new Set([...oldClassNames, ...previous.keys()])];
+	const removed = oldNames.filter((name) =>
+		typeof name === "string" && (name === PERSON_CLASS || isAnimalClass(name)) && !classNames.includes(name),
+	);
+	return { classNames, rows, removed, blocked, blockMessage: blocked ? MODEL_MESSAGES.NO_PERSON : null };
+}
+
+/** Dựng bảng chỉnh từng lớp cho mô hình đang chạy khi giao diện bật tùy chọn này. */
+export function buildPerClassPolicyDraft(oldPolicies, newClassNames, oldClassNames = []) {
 	const names = Array.isArray(newClassNames) ? newClassNames.filter((n) => typeof n === "string" && n) : [];
 	const previous = new Map(oldClassNames.map((name) => [name, DEFAULT_NEW_CLASS_ACTION]));
 	(oldPolicies || []).forEach((p) => {
 		const name = policyClassName(p);
 		if (name) previous.set(name, p.action);
 	});
-	const allowed = new Set(CLASS_ACTION_OPTIONS.map((o) => o.value));
 	const rows = [];
 	const seen = new Set();
 	names.forEach((name) => {
@@ -351,7 +401,7 @@ export function buildClassPolicyDraft(oldPolicies, newClassNames, oldClassNames 
 			rows.push({ className: name, action: ACTION_EVALUATE_ACCESS, previousAction: prev, locked: true, isNew: prev === null });
 			return;
 		}
-		const action = prev !== null && allowed.has(prev) ? prev : DEFAULT_NEW_CLASS_ACTION;
+		const action = prev !== null && CLASS_ACTIONS.has(prev) ? prev : DEFAULT_NEW_CLASS_ACTION;
 		rows.push({ className: name, action, previousAction: prev, locked: false, isNew: prev === null });
 	});
 	// person lên đầu, các lớp khác giữ thứ tự class_names của model
@@ -363,13 +413,15 @@ export function buildClassPolicyDraft(oldPolicies, newClassNames, oldClassNames 
 
 /** Đổi hành động một lớp (person khoá, hành động lạ bị bỏ qua). */
 export function setClassAction(rows, className, action) {
-	const allowed = new Set(CLASS_ACTION_OPTIONS.map((o) => o.value));
-	return (rows || []).map((r) => (r.className === className && !r.locked && allowed.has(action) ? { ...r, action } : r));
+	if (!CLASS_ACTIONS.has(action)) return rows;
+	return rows.map((r) => (r.className === className && !r.locked ? { ...r, action } : r));
 }
 
 /** class_policies gửi backend: [{class_name, action}] theo tên field của AiProfileService. */
-export function toClassPoliciesPayload(rows) {
-	return (rows || []).map((r) => ({ class_name: r.className, action: r.action }));
+export function toClassPoliciesPayload({ rows, classNames }) {
+	if (!classNames) return rows.map((row) => ({ class_name: row.className, action: row.action }));
+	const actionByName = new Map(rows.flatMap((row) => row.classNames.map((name) => [name, row.action])));
+	return classNames.map((name) => ({ class_name: name, action: actionByName.get(name) ?? DEFAULT_NEW_CLASS_ACTION }));
 }
 
 /** imgsz: model mới (chỉ đọc) và ghi chú khi khác model cũ. */
@@ -389,7 +441,7 @@ export function imgszChange(oldImgsz, newImgsz) {
  * Các dòng thêm vào bảng xác nhận khi đổi model: Model, imgsz (nếu khác), lớp đổi hành động / lớp mới / lớp bỏ.
  * Cùng khung { key, label, current, next } với buildChangeRows của aiProfileHelpers.
  */
-export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draftRows, showClassPolicies = true }) {
+export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draft, showClassPolicies = true }) {
 	if (!newModel || newModel.id === activeModel?.id) return [];
 	const rows = [
 		{
@@ -405,20 +457,18 @@ export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draft
 	}
 	if (!showClassPolicies) return rows;
 	const previous = new Map((oldPolicies || []).map((p) => [policyClassName(p), p.action]));
-	(draftRows || []).forEach((r) => {
-		const prev = previous.has(r.className) ? previous.get(r.className) : null;
-		if (prev === r.action) return;
+	(draft?.rows || []).forEach((r) => {
+		const currentAction = usesDefaultAnimalAction(r) ? DEFAULT_ANIMAL_ACTION : r.previousAction;
+		if (currentAction === r.action) return;
 		rows.push({
 			key: `class:${r.className}`,
-			label: `Lớp "${r.className}"`,
-			current: prev === null ? "Chưa có" : classActionLabel(prev),
+			label: r.label,
+			current: currentClassActionLabel(r, "Chưa có"),
 			next: classActionLabel(r.action),
 		});
 	});
-	const kept = new Set((draftRows || []).map((r) => r.className));
-	previous.forEach((action, name) => {
-		if (!name || kept.has(name)) return;
-		rows.push({ key: `class:${name}`, label: `Lớp "${name}"`, current: classActionLabel(action), next: "Không có trong mô hình mới" });
+	(draft?.removed || []).forEach((name) => {
+		rows.push({ key: `class-removed:${name}`, label: `Lớp "${name}"`, current: classActionLabel(previous.get(name)), next: "Không có trong mô hình mới" });
 	});
 	return rows;
 }

@@ -140,6 +140,7 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - run: npm run build
 
       # P-MAP-0: asset bản đồ cho mobile phải khớp seed web (sinh lại vào thư mục tạm rồi so)

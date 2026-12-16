@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
 	AI_MODEL_ERROR,
 	AI_MODEL_STATUS,
+	ANIMAL_CLASS_NAMES,
 	DEFAULT_NEW_CLASS_ACTION,
 	MODEL_MESSAGES,
 	ONNX_RECOMMENDATION,
@@ -194,22 +196,45 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 	const OLD = [
 		{ class_name: "person", action: "EVALUATE_ACCESS" },
 		{ class_name: "knife", action: "ALERT" },
-		{ class_name: "car", action: "LOG_ONLY" },
+		{ class_name: "dog", action: "LOG_ONLY" },
 	];
 
-	it("person khoá 'Xét quyền ra vào'; lớp cũ giữ hành động cũ; lớp mới mặc định Bỏ qua; lớp mất được liệt kê", () => {
-		const draft = buildClassPolicyDraft(OLD, ["knife", "person", "backpack"]);
+	it("chỉ có dòng Người và Động vật; giữ hành động động vật thống nhất và chỉ liệt kê lớp xử lý bị mất", () => {
+		const draft = buildClassPolicyDraft(OLD, ["knife", "person", "cat", "horse"], ["person", "dog", "car"]);
 		assert.equal(draft.blocked, false);
 		assert.deepEqual(
-			draft.rows.map((r) => [r.className, r.action, r.locked, r.isNew]),
+			draft.rows.map((r) => [r.label, r.action, r.previousAction, r.locked, r.isNew]),
 			[
-				["person", "EVALUATE_ACCESS", true, false],
-				["knife", "ALERT", false, false],
-				["backpack", "IGNORE", false, true],
+				["Người", "EVALUATE_ACCESS", "EVALUATE_ACCESS", true, false],
+				["Động vật", "LOG_ONLY", "LOG_ONLY", false, false],
 			],
 		);
-		assert.equal(DEFAULT_NEW_CLASS_ACTION, "IGNORE");
-		assert.deepEqual(draft.removed, ["car"]);
+		assert.deepEqual(draft.removed, ["dog"]);
+	});
+
+	it("thiếu chính sách động vật trong version đang chạy thì mặc định ALERT", () => {
+		const draft = buildClassPolicyDraft([OLD[0]], ["person", "bird"], ["person", "bird"]);
+		assert.equal(draft.rows[1].isNew, true);
+		assert.equal(draft.rows[1].action, "ALERT");
+		assert.equal(draft.rows[1].previousAction, null);
+	});
+
+	it("giữ cả chính sách IGNORE rõ ràng của version đang chạy", () => {
+		const draft = buildClassPolicyDraft([{ className: "Dog", action: "IGNORE" }], ["person", "CAT"]);
+		assert.equal(draft.rows[1].action, "IGNORE");
+		assert.equal(draft.rows[1].previousAction, "IGNORE");
+		assert.deepEqual(draft.rows[1].classNames, ["CAT"]);
+	});
+
+	it("các hành động động vật cũ khác nhau thì hiện trạng thái hỗn hợp và chọn ALERT", () => {
+		const draft = buildClassPolicyDraft([...OLD, { class_name: "cat", action: "IGNORE" }], ["person", "dog", "cat"]);
+		assert.equal(draft.rows[1].hasMixedActions, true);
+		assert.equal(draft.rows[1].action, "ALERT");
+	});
+
+	it("model chỉ có person thì chỉ sinh dòng Người", () => {
+		const draft = buildClassPolicyDraft(OLD, ["person"]);
+		assert.deepEqual(draft.rows.map((row) => row.label), ["Người"]);
 	});
 
 	it("mô hình mới không có person → bị chặn, báo rõ", () => {
@@ -217,21 +242,31 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 		assert.equal(draft.blocked, true);
 		assert.equal(draft.blockMessage, MODEL_MESSAGES.NO_PERSON);
 		assert.match(draft.blockMessage, /không có lớp "person"/);
+		assert.deepEqual(draft.removed, ["person", "dog"]);
 	});
 
-	it("không đổi được hành động của person; lớp khác chỉ nhận IGNORE / LOG_ONLY / ALERT", () => {
-		const draft = buildClassPolicyDraft(OLD, ["person", "backpack"]);
+	it("khóa Người và áp lựa chọn LOG_ONLY cho mọi lớp động vật trong payload", () => {
+		const draft = buildClassPolicyDraft([OLD[0]], ["person", "cat", "dog", "backpack"]);
 		let rows = setClassAction(draft.rows, "person", "IGNORE");
 		assert.equal(rows[0].action, "EVALUATE_ACCESS");
-		rows = setClassAction(rows, "backpack", "ALERT");
-		assert.equal(rows[1].action, "ALERT");
-		rows = setClassAction(rows, "backpack", "EVALUATE_ACCESS");
-		assert.equal(rows[1].action, "ALERT");
+		rows = setClassAction(rows, "animal", "LOG_ONLY");
+		rows = setClassAction(rows, "animal", "EVALUATE_ACCESS");
+		assert.deepEqual(toClassPoliciesPayload({ ...draft, rows }), [
+			{ class_name: "person", action: "EVALUATE_ACCESS" },
+			{ class_name: "cat", action: "LOG_ONLY" },
+			{ class_name: "dog", action: "LOG_ONLY" },
+			{ class_name: "backpack", action: DEFAULT_NEW_CLASS_ACTION },
+		]);
 	});
 
-	it("hành động cũ không hợp lệ cho lớp thường → Bỏ qua", () => {
-		const draft = buildClassPolicyDraft([{ class_name: "car", action: "EVALUATE_ACCESS" }], ["person", "car"]);
-		assert.equal(draft.rows.find((r) => r.className === "car").action, "IGNORE");
+	it("danh sách động vật frontend khớp với ai-service, không phân biệt hoa thường", () => {
+		const path = new URL("../../../../ai-service/src/core/human_detector.py", import.meta.url);
+		const source = readFileSync(path, "utf8");
+		const declaration = source.match(/^ANIMAL_CLASS_NAMES\s*=\s*frozenset\s*\(\s*\{([\s\S]*?)\}\s*\)/m);
+		assert.ok(declaration, "Không tìm thấy khai báo ANIMAL_CLASS_NAMES trong ai-service");
+		const values = declaration[1].replace(/#.*$/gm, "");
+		const names = [...values.matchAll(/["']([^"']+)["']/g)].map((match) => match[1].toLowerCase());
+		assert.deepEqual(new Set(ANIMAL_CLASS_NAMES.map((name) => name.toLowerCase())), new Set(names));
 	});
 
 	it("imgsz theo mô hình mới, ghi chú khi khác model cũ", () => {
@@ -242,24 +277,39 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 	});
 
 	it("bảng xác nhận: dòng Model, imgsz và các lớp đổi hành động / lớp mới / lớp bỏ", () => {
-		const draft = buildClassPolicyDraft(OLD, ["person", "knife", "backpack"]);
+		const draft = buildClassPolicyDraft(OLD, ["person", "knife", "bird"]);
 		const rows = buildModelChangeRows({
 			activeModel: { id: "a", name: "yolo26n", sha256: "9b09cc8bff", imgsz: 640 },
 			newModel: { id: "b", name: "yolo-campus", sha256: "22222222bb", imgsz: 960 },
 			oldPolicies: OLD,
-			draftRows: setClassAction(draft.rows, "knife", "LOG_ONLY"),
+			draft: { ...draft, rows: setClassAction(draft.rows, "animal", "ALERT") },
 		});
 		assert.deepEqual(
 			rows.map((r) => [r.key, r.current, r.next]),
 			[
 				["model", "yolo26n", "yolo-campus"],
 				["imgsz", "640 px", "960 px"],
-				["class:knife", "Cảnh báo", "Chỉ ghi nhật ký"],
-				["class:backpack", "Chưa có", "Bỏ qua"],
-				["class:car", "Chỉ ghi nhật ký", "Không có trong mô hình mới"],
+				["class:animal", "Chỉ ghi nhật ký", "Cảnh báo"],
+				["class-removed:dog", "Chỉ ghi nhật ký", "Không có trong mô hình mới"],
 			],
 		);
 		assert.deepEqual(buildModelChangeRows({ activeModel: { id: "a" }, newModel: { id: "a" } }), []);
+	});
+
+	it("bảng xác nhận so chính sách động vật mới với ALERT mặc định đang có hiệu lực", () => {
+		const oldPolicies = [OLD[0]];
+		const activeModel = { id: "a", name: "yolo26n", classNames: ["person", "cat"] };
+		const newModel = { id: "b", name: "yolo26s", classNames: ["person", "cat", "dog"] };
+		const draft = buildClassPolicyDraft(oldPolicies, newModel.classNames, activeModel.classNames);
+		const args = { activeModel, newModel, oldPolicies, draft };
+		assert.deepEqual(buildModelChangeRows(args).map((row) => row.key), ["model"]);
+
+		for (const [action, label] of [["LOG_ONLY", "Chỉ ghi nhật ký"], ["IGNORE", "Bỏ qua"]]) {
+			const rows = setClassAction(draft.rows, "animal", action);
+			assert.deepEqual(buildModelChangeRows({ ...args, draft: { ...draft, rows } }).slice(1), [
+				{ key: "class:animal", label: "Động vật", current: "Cảnh báo (mặc định)", next: label },
+			]);
+		}
 	});
 });
 
@@ -274,7 +324,7 @@ describe("Đổi model khi lưu version: payload và lỗi", () => {
 			edited: { detection_confidence: "0.4" },
 			reason: "Đổi model",
 			modelId: "m-ok",
-			classPolicies: toClassPoliciesPayload(draft.rows),
+			classPolicies: toClassPoliciesPayload(draft),
 		});
 		assert.deepEqual(body, {
 			baseVersionNo: 7,
@@ -388,13 +438,13 @@ describe("Ẩn bảng chính sách trong Quản lý model AI", () => {
 	const targetModel = { id: "m2", name: "Replacement", imgsz: 320, classNames: ["person", "dog", "bicycle"] };
 
 	it("lớp chưa có chính sách không khiến bản đang chạy có thay đổi hoặc gửi chính sách khi chỉ sửa ngưỡng", () => {
-		const unchangedRows = buildInlineClassDraft({ activeModel, activePolicies }).rows;
-		assert.equal(hasPolicyChanges(unchangedRows, activePolicies), true);
+		const draft = buildInlineClassDraft({ activeModel, activePolicies });
+		assert.equal(hasPolicyChanges(draft.rows, activePolicies), true);
 		assert.deepEqual(buildUnifiedChangeRows({
-			activeModel, targetModel: activeModel, activePolicies, draftRows: unchangedRows, showClassPolicies: false,
+			activeModel, targetModel: activeModel, activePolicies, draft, showClassPolicies: false,
 		}), []);
 		const classPolicies = classPoliciesForSave({
-			modelChanged: false, showClassPolicies: false, draftRows: unchangedRows, activePolicies,
+			modelChanged: false, showClassPolicies: false, draft, activePolicies,
 		});
 		const payload = buildCreatePayload({
 			baseVersionNo: 1, reason: "Điều chỉnh ngưỡng phát hiện", classPolicies,
@@ -406,18 +456,37 @@ describe("Ẩn bảng chính sách trong Quản lý model AI", () => {
 	});
 
 	it("đổi mô hình vẫn gửi chính sách nhưng bỏ các dòng theo lớp khỏi hộp thoại xác nhận", () => {
-		const draftRows = buildInlineClassDraft({ activeModel, selectedModel: targetModel, activePolicies }).rows;
+		const draft = buildInlineClassDraft({ activeModel, selectedModel: targetModel, activePolicies });
 		assert.deepEqual(buildUnifiedChangeRows({
-			activeModel, targetModel, activePolicies, draftRows, showClassPolicies: false,
+			activeModel, targetModel, activePolicies, draft, showClassPolicies: false,
 		}).map((row) => row.key), ["model", "imgsz"]);
 		const payload = buildCreatePayload({
 			baseVersionNo: 1, reason: "Cập nhật mô hình", modelId: targetModel.id,
-			classPolicies: classPoliciesForSave({ modelChanged: true, showClassPolicies: false, draftRows, activePolicies }),
+			classPolicies: classPoliciesForSave({ modelChanged: true, showClassPolicies: false, draft, activePolicies }),
 		});
 		assert.equal(payload.modelId, targetModel.id);
 		assert.deepEqual(payload.classPolicies, [
 			{ class_name: "person", action: "EVALUATE_ACCESS" },
 			{ class_name: "dog", action: "ALERT" },
+			{ class_name: "bicycle", action: "IGNORE" },
+		]);
+	});
+
+	it("giữ lựa chọn LOG_ONLY từ hộp ghép tham số tới lúc lưu khi bảng theo lớp bị ẩn", () => {
+		const selectedModel = { ...targetModel, classNames: ["person", "dog", "cat", "bicycle"] };
+		const original = buildInlineClassDraft({ activeModel, selectedModel, activePolicies });
+		const rows = setClassAction(original.rows, "animal", "LOG_ONLY");
+		const draft = buildInlineClassDraft({
+			activeModel, selectedModel, activePolicies, previousDraft: { modelId: selectedModel.id, rows },
+		});
+		const payload = buildCreatePayload({
+			baseVersionNo: 1, reason: "Cập nhật mô hình", modelId: selectedModel.id,
+			classPolicies: classPoliciesForSave({ modelChanged: true, showClassPolicies: false, draft, activePolicies }),
+		});
+		assert.deepEqual(payload.classPolicies, [
+			{ class_name: "person", action: "EVALUATE_ACCESS" },
+			{ class_name: "dog", action: "LOG_ONLY" },
+			{ class_name: "cat", action: "LOG_ONLY" },
 			{ class_name: "bicycle", action: "IGNORE" },
 		]);
 	});
