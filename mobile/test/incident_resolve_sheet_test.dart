@@ -77,7 +77,6 @@ class FakeIncidentService extends IncidentService {
     required String resolutionCategory,
     String? resolutionNotes,
     String? evidenceImageUrl,
-    String? falseAlarmReason,
   }) async {
     lastOutcome = outcome;
     lastCategory = resolutionCategory;

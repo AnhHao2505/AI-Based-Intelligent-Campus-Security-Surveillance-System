@@ -8,7 +8,6 @@ import 'package:intl/intl.dart';
 import '../../../core/notifications/local_notification_service.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/utils/storage_helper.dart';
-import '../models/incident_action_errors.dart';
 import '../models/incident_model.dart';
 import '../models/incident_offer_model.dart';
 import '../services/incident_service.dart';
@@ -27,15 +26,9 @@ class IncidentProvider extends ChangeNotifier {
     };
     // Kết nối lại: tải lại sự cố đang mở, bù các cảnh báo phát trong lúc mất kết nối (DEF-21)
     stompService.onReconnected = () {
-      if (!_g2DetailUpdates.isClosed) _g2DetailUpdates.add(null);
       loadActiveIncidents();
     };
   }
-
-  final _g2DetailUpdates = StreamController<Map<String, dynamic>?>.broadcast();
-
-  /// Cập nhật STOMP cho chi tiết G2. Null yêu cầu tải lại sau khi kết nối lại.
-  Stream<Map<String, dynamic>?> get g2DetailUpdates => _g2DetailUpdates.stream;
 
   // ═══════════════ MULTI-INCIDENT STATE ═══════════════
 
@@ -75,7 +68,6 @@ class IncidentProvider extends ChangeNotifier {
   bool _isResolveLoading = false;
   bool get isResolveLoading => _isResolveLoading;
 
-  int _g2StateRevision = 0;
   bool _isFetchingActive = false;
   bool get isFetchingActive => _isFetchingActive;
 
@@ -244,7 +236,6 @@ class IncidentProvider extends ChangeNotifier {
 
   /// Lấy danh sách sự cố đang active từ backend khi mở app
   Future<void> loadActiveIncidents({String? building}) async {
-    final g2StateRevision = _g2StateRevision;
     _isFetchingActive = true;
     _errorMessage = null;
     notifyListeners();
@@ -255,16 +246,11 @@ class IncidentProvider extends ChangeNotifier {
         building: building,
       );
       final currentUser = await StorageHelper.getUser();
-      if (g2StateRevision != _g2StateRevision) return;
       final returnedIds = activeList.map((e) => e.id).toSet();
 
       _alertQueue.removeWhere((i) => !returnedIds.contains(i.id));
-      final active = _activeIncident;
-      if (active != null &&
-          (!returnedIds.contains(active.id) ||
-              (active.isG2 &&
-                  !activeList.any((incident) =>
-                      incident.id == active.id && incident.isHeldBy(currentUser?.id))))) {
+      if (_activeIncident != null &&
+          !returnedIds.contains(_activeIncident!.id)) {
         _activeIncident = null;
       }
 
@@ -274,15 +260,9 @@ class IncidentProvider extends ChangeNotifier {
             incident.claimedById == currentUser.id) {
           _activeIncident = incident;
         } else if (incident.isNew && !_clearedAlertIds.contains(incident.id)) {
-          final index = _alertQueue.indexWhere((i) => i.id == incident.id);
-          if (index == -1) {
+          if (!_alertQueue.any((i) => i.id == incident.id)) {
             _alertQueue.add(incident);
-          } else if (incident.isG2) {
-            _alertQueue[index] = incident;
           }
-        }
-        if (incident.isG2 && !incident.isNew) {
-          _alertQueue.removeWhere((queued) => queued.id == incident.id);
         }
       }
       _sortQueue();
@@ -434,26 +414,6 @@ class IncidentProvider extends ChangeNotifier {
     final isDeleted = update['deleted'] == true ||
         newStatus == 'DELETED' ||
         update['mergedIntoIncidentId'] != null;
-    final isArrivalUpdate = update['onSiteAt'] != null && !update.containsKey('claimedById');
-    final isReleaseUpdate = newStatus == 'NEW' &&
-        update.containsKey('claimedById') &&
-        update['claimedById'] == null;
-    if (isReleaseUpdate) {
-      final current = _activeIncident?.id == incidentId ? _activeIncident : null;
-      if (current != null) {
-        _applyReleasedIncident(IncidentModel.fromJson({
-          ...current.toJson(),
-          ...update,
-          'onSiteManualImageKey': null,
-        }));
-      }
-    } else if (isArrivalUpdate && _activeIncident?.id == incidentId) {
-      final current = _activeIncident!;
-      if (current.claimedById == update['onSiteById']?.toString()) {
-        recordOnSiteSnapshot(IncidentModel.fromJson({...current.toJson(), ...update}));
-      }
-    }
-    if (!_g2DetailUpdates.isClosed) _g2DetailUpdates.add(update);
     // V129: AI xác minh danh tính muộn -> backend cập nhật / tự đóng sự cố cũ và gửi kèm identityNotice.
     // Chỉ báo cho bảo vệ đang thấy sự cố (trong hàng đợi hoặc đang xử lý); hiện câu báo, không rung, không còi.
     final identityNotice = update['identityNotice']?.toString();
@@ -481,8 +441,7 @@ class IncidentProvider extends ChangeNotifier {
           _sortQueue();
           notifyListeners();
         }
-      } else if (!isReleaseUpdate &&
-          (newStatus.isEmpty || newStatus == 'NEW') &&
+      } else if ((newStatus.isEmpty || newStatus == 'NEW') &&
           dispatchStage?.toUpperCase() == 'STEP1' &&
           _activeIncident?.id != incidentId) {
         // Bảo vệ không được mời: chỉ thêm vào danh sách (nút claim bị khoá), không rung, không thông báo
@@ -499,7 +458,7 @@ class IncidentProvider extends ChangeNotifier {
     }
 
     // 1. Nếu có người khác Claim
-    if (newStatus == 'CLAIMED' && !isArrivalUpdate) {
+    if (newStatus == 'CLAIMED') {
       final claimantId = update['claimedById']?.toString();
       final claimantName =
           update['claimedByName']?.toString() ?? 'Đồng đội khác';
@@ -668,7 +627,6 @@ class IncidentProvider extends ChangeNotifier {
         }
       }
       _alertQueue.removeWhere((i) => i.id == incidentId);
-      if (_activeIncident?.isG2 == true) _g2StateRevision++;
       return true;
     } on DioException catch (e) {
       // 409 Conflict: Người khác đã claim
@@ -906,51 +864,14 @@ class IncidentProvider extends ChangeNotifier {
   void receiveUpdateForTest(Map<String, dynamic> update) =>
       _onIncidentUpdateReceived(update);
 
-  void recordOnSiteSnapshot(IncidentModel incident) {
-    final active = _activeIncident;
-    if (active?.id != incident.id || active?.claimedById != incident.claimedById) return;
-    _g2StateRevision++;
-    _activeIncident = incident;
-    notifyListeners();
-  }
-
-  void _applyReleasedIncident(IncidentModel released) {
-    _g2StateRevision++;
-    if (_activeIncident?.id == released.id) _activeIncident = null;
-    _alertQueue.removeWhere((incident) => incident.id == released.id);
-    if (released.isNew && !_clearedAlertIds.contains(released.id)) {
-      _alertQueue.add(released);
-      _sortQueue();
-    }
-    notifyListeners();
-  }
-
-  Future<IncidentModel?> releaseIncident(String incidentId) async {
-    _errorMessage = null;
-    try {
-      final released = await incidentService.releaseIncident(incidentId);
-      _applyReleasedIncident(released);
-      return released;
-    } on DioException catch (error) {
-      _errorMessage = incidentReleaseError(error);
-      return null;
-    } catch (_) {
-      _errorMessage = 'Không thể trả lại sự cố. Vui lòng thử lại.';
-      return null;
-    }
-  }
-
   /// Guard hoàn tất xử lý sự cố (Submit resolution)
   Future<bool> resolveIncident({
-    String? incidentId,
     required String outcome,
     required String resolutionCategory,
     String? resolutionNotes,
     String? evidenceImageUrl,
-    String? falseAlarmReason,
   }) async {
-    final targetId = incidentId ?? _activeIncident?.id;
-    if (targetId == null || _isResolveLoading) return false;
+    if (_activeIncident == null || _isResolveLoading) return false;
 
     _isResolveLoading = true;
     _errorMessage = null;
@@ -958,22 +879,18 @@ class IncidentProvider extends ChangeNotifier {
 
     try {
       final resolved = await incidentService.resolveIncident(
-        targetId,
+        _activeIncident!.id,
         outcome: outcome,
         resolutionCategory: resolutionCategory,
         resolutionNotes: resolutionNotes,
         evidenceImageUrl: evidenceImageUrl,
-        falseAlarmReason: falseAlarmReason,
       );
 
-      if (_activeIncident?.id == targetId) {
-        if (_activeIncident!.isG2) _g2StateRevision++;
-        _activeIncident = null;
-      }
+      _activeIncident = null;
       _alertQueue.removeWhere((i) => i.id == resolved.id);
       return true;
     } on DioException catch (e) {
-      _errorMessage = incidentResolutionError(e);
+      _errorMessage = ApiClient.formatError(e);
       return false;
     } catch (e) {
       _errorMessage = 'Lỗi gửi báo cáo xử lý: $e';
@@ -989,7 +906,6 @@ class IncidentProvider extends ChangeNotifier {
     _debounceSortTimer?.cancel();
     _clearOffers();
     stompService.disconnect();
-    unawaited(_g2DetailUpdates.close());
     super.dispose();
   }
 }
