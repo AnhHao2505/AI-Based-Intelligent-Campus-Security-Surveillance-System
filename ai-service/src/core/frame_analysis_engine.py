@@ -270,10 +270,13 @@ class FrameAnalysisEngine:
                 if p.face_detected and p.face_info and getattr(p.face_info, "matched_code", None) == user_code:
                     return tid, p
 
-        # Khớp theo không gian không được nhận người đứng phía trước làm track cha của người phía sau
+        # Khớp theo không gian không được nhận người đứng phía trước làm track cha của người phía sau.
+        # Track đã đi ra khỏi mép khung lúc mất dấu cũng không được làm track cha theo vị trí: người mới
+        # xuất hiện ở mép đó là người đi vào, không phải người vừa đi ra (CAM-005 16/12, kế thừa nhầm ở mép khung).
         spatial_candidates = [
             (tid, p) for tid, p in active_recent
-            if not self._is_overlapping_other_person(p, bbox, current_time)
+            if not getattr(p, "exited_frame_edge", False)
+            and not self._is_overlapping_other_person(p, bbox, current_time)
         ]
 
         # Ưu tiên 2: Không gian (IoU / IoM)
@@ -336,6 +339,57 @@ class FrameAnalysisEngine:
                     return tid, p
 
         return None
+
+    @staticmethod
+    def _left_through_frame_edge(person: TrackedPerson, frame_width: int) -> bool:
+        """
+        Track (đang mất dấu) có đi ra ngoài mép trái/phải khung hình không: bbox cuối chạm mép (trong
+        AI_TRACK_EDGE_MARGIN_RATIO x chiều rộng khung) và tâm bbox dịch về phía mép đó ít nhất
+        AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO x chiều rộng bbox trong AI_TRACK_EDGE_EXIT_WINDOW_SECONDS cuối.
+        Người đứng yên ở mép (ByteTrack chỉ đổi id) không bị tính là đi ra.
+        """
+        if not settings.AI_TRACK_EDGE_EXIT_ENABLED or frame_width <= 0:
+            return False
+        b = person.bbox
+        margin = settings.AI_TRACK_EDGE_MARGIN_RATIO * frame_width
+        at_left = b.x1 <= margin
+        at_right = b.x2 >= frame_width - margin
+        if at_left == at_right:
+            return False
+        history = getattr(person, "recent_center_x", None) or []
+        if len(history) < 2:
+            return False
+        last_t, last_x = history[-1]
+        window_start = last_t - settings.AI_TRACK_EDGE_EXIT_WINDOW_SECONDS
+        ref_x = next((x for t, x in history if t >= window_start), last_x)
+        moved_out = (ref_x - last_x) if at_left else (last_x - ref_x)
+        return moved_out >= settings.AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO * max(1.0, b.width)
+
+    def _mark_frame_edge_exits(self, detected_tids: Set[int], frame_width: int, camera_code: str) -> None:
+        """
+        Đánh dấu track vừa mất dấu khi đang đi ra mép khung (exited_frame_edge) và anchor cooldown người lạ
+        của nó: track mới xuất hiện sau đó không kế thừa / ghép theo vị trí vào chúng. Track hiện lại thì bỏ dấu.
+        """
+        exited: Set[int] = set()
+        returned: Set[int] = set()
+        for tid, p in self.active_tracks.items():
+            if tid in detected_tids:
+                if p.exited_frame_edge:
+                    returned.add(tid)
+                continue
+            if not p.exited_frame_edge and self._left_through_frame_edge(p, frame_width):
+                p.exited_frame_edge = True
+                logger.debug(f"🚪 [FrameAnalysisEngine:{camera_code}] Track #{tid} mất dấu khi đang ra mép khung -> không cho kế thừa theo vị trí")
+            if p.exited_frame_edge:
+                exited.add(tid)
+        if not exited and not returned:
+            return
+        for anchors in self._zone_unknown_alert_anchors.values():
+            for anchor in anchors:
+                if anchor["track_id"] in exited:
+                    anchor["exited_frame"] = True
+                elif anchor["track_id"] in returned:
+                    anchor["exited_frame"] = False
 
     def is_distinct_person_over_time(
         self,
@@ -665,6 +719,9 @@ class FrameAnalysisEngine:
         for anchor in reversed(fresh):
             old_tid = anchor["track_id"]
             if track_id is not None and track_id in anchor.get("co_visible", ()):
+                continue
+            # Người của anchor đã đi ra khỏi mép khung: người mới ở chỗ đó là người khác -> cảnh báo riêng
+            if anchor.get("exited_frame") and old_tid != track_id:
                 continue
             old_p = self.active_tracks.get(old_tid)
             if old_p is not None and getattr(old_p, "is_currently_visible", True):
@@ -1794,6 +1851,8 @@ class FrameAnalysisEngine:
                         self.active_tracks[tid].is_currently_visible = False
             filtered_detected_tracks = kept_tracks
 
+        self._mark_frame_edge_exits({tid for tid, _ in detected_tracks if tid >= 0}, fw, camera_code)
+
         for track_id, bbox in filtered_detected_tracks:
             if track_id < 0:
                 continue
@@ -2590,7 +2649,11 @@ class FrameAnalysisEngine:
                         # Một track đang coasting: hai khung ở hai thời điểm
                         old_p, new_p = (pb, pa) if a_in_curr else (pa, pb)
                         old_tid, new_tid = (tid_b, tid_a) if a_in_curr else (tid_a, tid_b)
-                        two_people = self.is_distinct_person_over_time(old_p, new_p.bbox, current_time, new_tid)
+                        # Track coasting đã đi ra mép khung: track đang thấy ở chỗ đó là người đi vào -> không gộp
+                        two_people = (
+                            getattr(old_p, "exited_frame_edge", False)
+                            or self.is_distinct_person_over_time(old_p, new_p.bbox, current_time, new_tid)
+                        )
                         if two_people:
                             self._remember_distinct_tracks(old_tid, new_tid)
                     if two_people:

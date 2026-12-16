@@ -224,6 +224,15 @@ class Settings(BaseSettings):
     # So track đã mất dấu với khung mới: chân người dịch được tối đa chừng này lần chiều cao khung mỗi giây
     # (cộng thêm sai số ở trên); lùi ra xa hơn mức đó là người khác. Tham số kỹ thuật, đo lại khi có video thật.
     AI_TRACK_MAX_FOOT_SPEED_RATIO: float = Field(default=1.0, validation_alias="AI_TRACK_MAX_FOOT_SPEED_RATIO")
+    # Luật ra ở mép khung: track mất dấu khi bbox chạm mép trái/phải (trong AI_TRACK_EDGE_MARGIN_RATIO x chiều rộng
+    # khung) và tâm bbox đang dịch ra phía mép ít nhất AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO x chiều rộng bbox trong
+    # AI_TRACK_EDGE_EXIT_WINDOW_SECONDS cuối -> coi là đã ra khỏi khung: track mới xuất hiện sau đó không kế thừa
+    # danh tính / cờ cảnh báo / anchor cooldown của nó theo vị trí (vẫn kế thừa khi mặt khớp cùng mã người).
+    # Đổi lại: người thò ra mép rồi quay vào bị xác thực lại và có thể bị báo lại. Tham số kỹ thuật.
+    AI_TRACK_EDGE_EXIT_ENABLED: bool = Field(default=True, validation_alias="AI_TRACK_EDGE_EXIT_ENABLED")
+    AI_TRACK_EDGE_MARGIN_RATIO: float = Field(default=0.03, validation_alias="AI_TRACK_EDGE_MARGIN_RATIO")
+    AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO: float = Field(default=0.10, validation_alias="AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO")
+    AI_TRACK_EDGE_EXIT_WINDOW_SECONDS: float = Field(default=1.0, validation_alias="AI_TRACK_EDGE_EXIT_WINDOW_SECONDS")
 
     # Nghi ngờ người nấp / bám đuôi sau người có quyền (core/tailgating_detector.py, Co-Moving Wake & Shadow Tracking).
     # AI_TAILGATING_COOLDOWN_SECONDS do Backend gửi xuống (system_configurations); các tham số dưới đọc mặc định ở code / .env.
