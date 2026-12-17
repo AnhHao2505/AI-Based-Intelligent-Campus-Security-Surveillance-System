@@ -90,6 +90,10 @@ function find(node, match) {
 }
 
 const model = { classNames: ["person", "dog", "cat"] };
+function alertRow(html, label) {
+	return html.match(/<li\b[^>]*>[\s\S]*?<\/li>/g).find((row) => row.includes(`aria-label="${label}"`));
+}
+
 function checkSwitch(html, label, checked, disabled) {
 	const button = html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0];
 	assert.ok(button, label);
@@ -107,25 +111,26 @@ for (const [name, profile, partial] of [
 		const html = (await mount(profile)).html();
 		checkSwitch(html, "Động vật", true, false);
 		checkSwitch(html, "Người hóa trang động vật", false, false);
-		assert.equal(html.includes("Chỉ một số loài động vật được cảnh báo"), partial);
+		assert.equal(alertRow(html, "Động vật").includes("Chỉ một số loài động vật được cảnh báo"), partial);
+		assert.doesNotMatch(alertRow(html, "Người hóa trang động vật"), /Chỉ một số loài/);
 		assert.doesNotMatch(html, /Không hiệu lực/);
 	});
 }
 
 for (const enabled of [true, false]) {
-	it(`khóa theo model, lưu nguyên animalAlertEnabled=${enabled} và cài đặt hóa trang`, async () => {
+	it(`chỉ khóa Động vật, giữ công tắc hóa trang khả dụng với giá trị đã lưu ${!enabled}`, async () => {
 		const tab = await mount(() => ({
 			model, classPolicies: ["dog", "cat"].map((class_name) => ({ class_name, action: "LOG_ONLY" })),
 		}), enabled);
 		await tab.save();
 		const html = tab.html();
 		checkSwitch(html, "Động vật", false, true);
-		checkSwitch(html, "Người hóa trang động vật", false, true);
+		checkSwitch(html, "Người hóa trang động vật", !enabled, false);
 		checkSwitch(html, "Chạy AI", true, false);
 		assert.match(html, /Không hiệu lực/);
 		assert.match(html, /Động vật: Chỉ ghi nhật ký/);
 		assert.match(html, /href="\/admin\/ai-models"/);
-		assert.match(html, /Người che mặt/);
+		assert.doesNotMatch(alertRow(html, "Người hóa trang động vật"), /Không hiệu lực|Quản lý model AI|Chỉ phần hóa trang/);
 		assert.equal(api.saved.animalAlertEnabled, enabled);
 		assert.equal(api.saved.disguisedAlertEnabled, !enabled);
 		assert.equal(api.saved.livenessMode, "ENFORCE");

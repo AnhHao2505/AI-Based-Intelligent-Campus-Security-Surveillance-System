@@ -288,9 +288,8 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 					<h4 className="cdt-section__title">Loại cảnh báo</h4>
 					<ul className="cdt-list">
 						{DETECTION_ALERTS.map((t) => {
-							const disguised = t.key === "disguisedAlertEnabled";
-							const dependsOnAnimals = t.key === "animalAlertEnabled" || disguised;
-							const blocked = dependsOnAnimals && animalPolicy?.status === "inactive";
+							const isAnimal = t.key === "animalAlertEnabled";
+							const blocked = isAnimal && animalPolicy?.status === "inactive";
 							const inactive = blocked
 								? "Không hiệu lực"
 								: aiOff ? null : alertInactiveReason(t, form);
@@ -312,12 +311,11 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 										<small>{t.hint}</small>
 										{blocked && (
 											<small>
-												{disguised && "Chỉ phần hóa trang toàn thân dạng động vật bị ảnh hưởng. Người che mặt vẫn được xét theo cài đặt đã lưu. "}
 												{animalPolicy.reason} Đổi tại{" "}
 												<Link className="cdt-link" to="/admin/ai-models">Quản lý model AI</Link>.
 											</small>
 										)}
-										{dependsOnAnimals && animalPolicy?.status === "partial" && (
+										{isAnimal && animalPolicy?.status === "partial" && (
 											<small>Chỉ một số loài động vật được cảnh báo</small>
 										)}
 									</span>
