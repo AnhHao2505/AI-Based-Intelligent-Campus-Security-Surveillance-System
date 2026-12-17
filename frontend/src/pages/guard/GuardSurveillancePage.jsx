@@ -344,7 +344,8 @@ const formatIncidentTimestamp = (isoString) => {
 	return getIncidentTimeParts(isoString).full;
 };
 
-// Ba kiểu trà trộn của ai-service (tailgating_detector.py), nhận theo câu AI gửi trong details / resolutionNotes
+// Kiểu trà trộn của ai-service (tailgating_detector.py), nhận theo câu AI gửi trong details / resolutionNotes.
+// AI chỉ còn phát SWALLOWED và PEEL_OFF (17/12/2026); TRAILING giữ lại để hiển thị đúng sự cố cũ.
 const TAILGATING_SCENARIOS = [
 	{ pattern: /nấp kín/i, label: "Nấp kín sau lưng người có quyền rồi mất dấu (SWALLOWED)" },
 	{ pattern: /tách ra/i, label: "Tách ra từ sau lưng người có quyền (PEEL_OFF)" },
@@ -447,12 +448,21 @@ const cleanIncidentMessage = (
 				: "Khu vực giám sát",
 	);
 
-	// TAILGATING: AI gửi câu mô tả theo trigger -> giữ lại dòng "Tình huống" để biết là kiểu nào trong 3 kiểu
+	// TAILGATING: AI gửi câu mô tả theo trigger -> giữ lại dòng "Tình huống" để biết là kiểu nào
+	// Giữ dòng "Tự đóng: ..." Backend nối thêm khi tự đóng sự cố (xác minh danh tính muộn) như thẻ Người lạ
 	if (evUpper === "TAILGATING") {
 		const scenario = tailgatingScenarioOf(raw);
-		return scenario
-			? `Tình huống: ${scenario}\nVị trí: ${locDefault}`
-			: `Vị trí: ${locDefault}`;
+		const autoCloseLines = raw
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => /^Tự đóng:/i.test(line));
+		return [
+			scenario ? `Tình huống: ${scenario}` : null,
+			`Vị trí: ${locDefault}`,
+			...autoCloseLines,
+		]
+			.filter(Boolean)
+			.join("\n");
 	}
 
 	if (evUpper.includes("UNAUTHORIZED")) {
