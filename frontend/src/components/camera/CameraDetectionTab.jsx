@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, RotateCcw, Save, Sun, Moon, ShieldAlert } from "lucide-react";
+import { Link } from "react-router-dom";
+import { getActiveAiProfile } from "../../services/aiProfileService";
+import { effectiveAnimalPolicy } from "../../utils/aiModelHelpers";
 import { toast } from "sonner";
 import {
 	fetchDetectionSettings,
@@ -75,13 +78,18 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
 	const [saving, setSaving] = useState(false);
+	const [animalPolicy, setAnimalPolicy] = useState(null);
 
 	const load = useCallback(async () => {
 		if (!camera?.id) return;
 		setLoading(true);
 		setLoadError("");
 		try {
-			const data = await fetchDetectionSettings(camera.id);
+			const [data, policy] = await Promise.all([
+				fetchDetectionSettings(camera.id),
+				getActiveAiProfile().then(effectiveAnimalPolicy).catch(() => null),
+			]);
+			setAnimalPolicy(policy);
 			setServer(data);
 			setForm(pick(data));
 		} catch (e) {
@@ -280,7 +288,12 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 					<h4 className="cdt-section__title">Loại cảnh báo</h4>
 					<ul className="cdt-list">
 						{DETECTION_ALERTS.map((t) => {
-							const inactive = aiOff ? null : alertInactiveReason(t, form);
+							const disguised = t.key === "disguisedAlertEnabled";
+							const dependsOnAnimals = t.key === "animalAlertEnabled" || disguised;
+							const blocked = dependsOnAnimals && animalPolicy?.status === "inactive";
+							const inactive = blocked
+								? "Không hiệu lực"
+								: aiOff ? null : alertInactiveReason(t, form);
 							return (
 								<li
 									key={t.key}
@@ -297,11 +310,21 @@ export default function CameraDetectionTab({ camera, isAdmin = false }) {
 											)}
 										</span>
 										<small>{t.hint}</small>
+										{blocked && (
+											<small>
+												{disguised && "Chỉ phần hóa trang toàn thân dạng động vật bị ảnh hưởng. Người che mặt vẫn được xét theo cài đặt đã lưu. "}
+												{animalPolicy.reason} Đổi tại{" "}
+												<Link className="cdt-link" to="/admin/ai-models">Quản lý model AI</Link>.
+											</small>
+										)}
+										{dependsOnAnimals && animalPolicy?.status === "partial" && (
+											<small>Chỉ một số loài động vật được cảnh báo</small>
+										)}
 									</span>
 									<Toggle
 										label={t.label}
-										checked={form[t.key]}
-										disabled={locked}
+										checked={!blocked && form[t.key]}
+										disabled={locked || blocked}
 										onChange={(v) => set(t.key, v)}
 									/>
 								</li>

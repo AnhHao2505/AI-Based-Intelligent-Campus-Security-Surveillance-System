@@ -350,6 +350,28 @@ export function animalClassNamesOf(classNames) {
 		: [];
 }
 
+/** null: chưa đọc được model ACTIVE, giữ nguyên quyền thao tác trên camera. */
+export function effectiveAnimalPolicy(profile) {
+	const names = profile?.model?.classNames;
+	if (!Array.isArray(names) || (profile.status && profile.status !== "ACTIVE")) return null;
+	const animals = animalClassNamesOf(names);
+	if (!animals.length) return { status: "inactive", reason: "Mô hình AI không có lớp động vật." };
+
+	const policies = new Map();
+	for (const policy of profile.classPolicies ?? []) {
+		const name = policyClassName(policy);
+		const action = policy?.action?.trim().toUpperCase();
+		if (typeof name === "string" && CLASS_ACTIONS.has(action)) {
+			policies.set(name.trim().toLowerCase(), action);
+		}
+	}
+	const actions = new Set(animals.map((name) => policies.get(name.trim().toLowerCase()) ?? DEFAULT_ANIMAL_ACTION));
+	if (actions.has("ALERT")) return { status: actions.size === 1 ? "active" : "partial" };
+
+	const label = [...actions].map(classActionLabel).join(" / ");
+	return { status: "inactive", reason: `Đang tắt ở cấu hình mô hình AI (Động vật: ${label}).` };
+}
+
 /** Nhóm C khi đổi mô hình. Giữ tên lớp gốc để dựng đủ payload từ hai dòng nghiệp vụ. */
 export function buildClassPolicyDraft(oldPolicies, newClassNames, oldClassNames = []) {
 	const classNames = Array.isArray(newClassNames)

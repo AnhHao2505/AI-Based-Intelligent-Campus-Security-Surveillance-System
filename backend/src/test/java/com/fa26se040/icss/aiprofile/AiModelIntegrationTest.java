@@ -251,6 +251,13 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         return aiModelRepository.findById(id).orElseThrow();
     }
 
+    @Test
+    void builtInYolo26nHasCocoClassesInModelOrder() {
+        AiModel model = builtIn();
+        assertEquals("yolo26n", model.getName());
+        assertEquals(CocoClasses.NAMES, model.getClassNames());
+    }
+
     private AiModel builtIn() {
         return aiModelRepository.findAll().stream().filter(m -> AiModelStatus.BUILT_IN.is(m.getStatus())).findFirst().orElseThrow();
     }

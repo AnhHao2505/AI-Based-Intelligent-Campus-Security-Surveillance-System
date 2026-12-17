@@ -1,5 +1,6 @@
 package com.fa26se040.icss.service;
 
+import com.fa26se040.icss.aiprofile.CocoClasses;
 import com.fa26se040.icss.dto.edge.AiModelConvertedReport;
 import com.fa26se040.icss.dto.edge.EdgeRpcReplyDto;
 import com.fa26se040.icss.entity.AiModel;
@@ -207,7 +208,7 @@ class AiModelRulesTest {
         assertEquals(9, part.get("ai_profile_version"));
         assertFalse(part.containsKey("imgsz"), "imgsz chỉ nằm trong khối model");
 
-        AiModel builtIn = AiModel.builder().id(UUID.randomUUID()).name("yolo26n").format("pt").classNames(List.of("person"))
+        AiModel builtIn = AiModel.builder().id(UUID.randomUUID()).name("yolo26n").format("pt").classNames(CocoClasses.NAMES)
                 .imgsz(640).task("detect").status("BUILT_IN").build();
         AiProfileVersion old = AiProfileVersion.builder().versionNo(3).status(AiProfileVersionStatus.SUPERSEDED).model(builtIn)
                 .params(Map.of("face_match_threshold", 0.5)).classPolicies(List.of(policy("person", "EVALUATE_ACCESS"))).build();

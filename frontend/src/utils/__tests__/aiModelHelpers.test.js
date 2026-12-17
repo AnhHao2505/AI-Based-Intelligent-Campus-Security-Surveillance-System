@@ -10,6 +10,7 @@ import {
 	ONNX_RECOMMENDATION,
 	buildClassPolicyDraft,
 	buildModelChangeRows,
+	effectiveAnimalPolicy,
 	canDeleteModel,
 	canRevalidateModel,
 	canSeeModelBlock,
@@ -489,5 +490,47 @@ describe("Ẩn bảng chính sách trong Quản lý model AI", () => {
 			{ class_name: "cat", action: "LOG_ONLY" },
 			{ class_name: "bicycle", action: "IGNORE" },
 		]);
+	});
+});
+
+describe("effectiveAnimalPolicy", () => {
+	const model = { classNames: ["person", "cat", "DOG", "car"] };
+	const policy = (cat, dog) => effectiveAnimalPolicy({
+		model,
+		classPolicies: [
+			{ class_name: "cat", action: cat },
+			{ className: "dog", action: dog },
+			{ class_name: "car", action: "ALERT" },
+		],
+	});
+
+	it("mặc định ALERT cho lớp thiếu chính sách, bỏ qua lớp ngoài model", () => {
+		assert.equal(policy("ALERT", "ALERT").status, "active");
+		assert.equal(effectiveAnimalPolicy({ model }).status, "active");
+		assert.equal(effectiveAnimalPolicy({ model, classPolicies: [{ class_name: "bird", action: "IGNORE" }] }).status, "active");
+		assert.equal(policy("LOG_ONLY").status, "partial");
+		assert.equal(policy("ALERT", "IGNORE").status, "partial");
+	});
+
+	it("không hiệu lực khi không loài nào ALERT, kể cả trộn hai cách tắt", () => {
+		for (const [cat, dog, label] of [
+			["LOG_ONLY", "LOG_ONLY", "Chỉ ghi nhật ký"],
+			["IGNORE", "IGNORE", "Bỏ qua"],
+			["IGNORE", "LOG_ONLY", "Bỏ qua / Chỉ ghi nhật ký"],
+		]) {
+			assert.deepEqual(policy(cat, dog), {
+				status: "inactive",
+				reason: `Đang tắt ở cấu hình mô hình AI (Động vật: ${label}).`,
+			});
+		}
+	});
+
+	it("phân biệt model không có động vật và thiếu dữ liệu ACTIVE", () => {
+		for (const classNames of [[], ["person", "hot dog"]]) {
+			assert.equal(effectiveAnimalPolicy({ model: { classNames } }).status, "inactive");
+		}
+		for (const profile of [null, {}, { model: { classNames: null } }, { model, status: "SUPERSEDED" }]) {
+			assert.equal(effectiveAnimalPolicy(profile), null);
+		}
 	});
 });
