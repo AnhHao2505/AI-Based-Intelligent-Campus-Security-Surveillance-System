@@ -20,7 +20,7 @@ public enum AccessResult {
     ANIMAL_INTRUSION("Động vật xâm nhập khu vực", "#f59e0b"),
     DISGUISED_PERSON("Người hoá trang / che mặt", "#ec4899"),
     FACE_SPOOF("Giả mạo khuôn mặt", "#e11d48"),
-    TAILGATING("Bám đuôi / đi kèm trái phép", "#f97316"),
+    TAILGATING("Trà trộn", "#f97316"),
 
     // Tương thích dữ liệu cũ trong CSDL (Legacy Compatibility): chỉ để đọc dòng chưa migrate (V95 đã đổi tên),
     // KHÔNG ghi mới. Sai khung giờ (ACCESS_OUT_OF_TIME) nay ghi là UNAUTHORIZED_PERSON.

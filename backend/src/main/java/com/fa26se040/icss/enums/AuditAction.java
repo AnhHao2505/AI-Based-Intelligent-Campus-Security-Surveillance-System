@@ -67,8 +67,7 @@ public enum AuditAction {
     // V182 (G4 P2+P3): model AI (REJECT / DELETE dùng lại hằng có sẵn)
     UPLOAD,
     VALIDATE,
-    // G2: bảo vệ xác nhận đã đến nơi xử lý sự cố (thủ công, kèm ảnh)
+    // Đã gỡ luồng G2 (xác minh tại chỗ). Giữ hai hằng này vì audit_logs cũ vẫn có các action này (đọc enum STRING)
     CONFIRM_ON_SITE,
-    // G2: camera nhận ra bảo vệ đang giữ sự cố đi vào khu (actor SYSTEM)
     ON_SITE_ARRIVED_CAMERA
 }

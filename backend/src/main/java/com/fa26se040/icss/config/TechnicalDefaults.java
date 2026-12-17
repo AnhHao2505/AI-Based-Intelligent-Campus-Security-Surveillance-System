@@ -24,8 +24,6 @@ public final class TechnicalDefaults {
     public static final int DISPATCH_LOAD_WINDOW_MINUTES = 60;
     public static final int INCIDENT_DEAD_LETTER_RETENTION_DAYS = 30;
     public static final int REPORT_MAX_RANGE_DAYS = 366;
-    public static final int ONSITE_CROSSCHECK_SECONDS = 60;
-    public static final int ONSITE_IMAGE_MAX_MB = 10;
 
     public static final double WALKING_SPEED_MPS = 1.45;
     public static final int FLOOR_CHANGE_SECONDS = 14;

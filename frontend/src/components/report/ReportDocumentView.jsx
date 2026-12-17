@@ -330,7 +330,7 @@ export default function ReportDocumentView({ reportData }) {
                   {res.code === 'ANIMAL_INTRUSION' && 'Phát hiện động vật đi vào vùng giám sát'}
                   {res.code === 'DISGUISED_PERSON' && 'Phát hiện người nghi vấn hoá trang / che mặt không nhận diện được khuôn mặt'}
                   {res.code === 'FACE_SPOOF' && 'Phát hiện hành vi dùng ảnh in hoặc màn hình giả mạo khuôn mặt'}
-                  {res.code === 'TAILGATING' && 'Phát hiện người đi bám đuôi / trà trộn sau người có quyền'}
+                  {res.code === 'TAILGATING' && 'Phát hiện người trà trộn sau người có quyền'}
                 </td>
                 <td className="report-col-right font-mono font-medium">{res.count.toLocaleString()}</td>
                 <td className="report-col-right font-mono">{percentFormat(res.percentage)}</td>

@@ -53,6 +53,8 @@ def _parse_bool(raw: Any) -> Optional[bool]:
 # (None: code đọc thẳng settings ở mỗi lần dùng, ví dụ ngưỡng khớp mặt, timeout / TTL check-entry).
 RUNTIME_FIELDS: Dict[str, Tuple[str, Optional[Tuple[str, str]]]] = {
     "face_match_threshold": ("FACE_MATCH_THRESHOLD", None),
+    # V195: ngưỡng chống giả mạo khuôn mặt; FaceLivenessChecker đọc thẳng settings mỗi lần chấm
+    "liveness_model_threshold": ("FACE_LIVENESS_MODEL_THRESHOLD", None),
     "detection_confidence": ("DEFAULT_DETECTION_CONFIDENCE", ("human_detector", "conf_threshold")),
     "animal_detection_confidence": ("ANIMAL_DETECTION_CONFIDENCE", None),
     "face_confidence": ("DEFAULT_FACE_CONFIDENCE", ("face_detector", "score_threshold")),
@@ -161,6 +163,9 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
                 continue
         elif not math.isfinite(val) or val <= 0:
             errors.append((key, f"{key}={raw} phải là số dương"))
+            continue
+        if key == "liveness_model_threshold" and (val < 0.25 or val > 0.40):
+            errors.append((key, f"{key}={raw} phải trong [0.25, 0.40]"))
             continue
         if key == "face_match_threshold" and (val < 0.50 or val > 0.65):
             errors.append((key, f"{key}={raw} phải trong [0.50, 0.65]"))

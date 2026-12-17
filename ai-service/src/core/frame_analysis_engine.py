@@ -57,7 +57,6 @@ class RoiPass:
     captured_at: Optional[str] = None
     co_visible: Set[int] = field(default_factory=set)
     distinct_tracks: Set[int] = field(default_factory=set)
-    co_visible_at_pass: int = 1
     requested_at: Optional[float] = None
     access_face: Optional[FaceDetectionResult] = None
     inherited_access_pass: Optional["RoiPass"] = field(default=None, repr=False, compare=False)
@@ -271,10 +270,13 @@ class FrameAnalysisEngine:
                 if p.face_detected and p.face_info and getattr(p.face_info, "matched_code", None) == user_code:
                     return tid, p
 
-        # Khớp theo không gian không được nhận người đứng phía trước làm track cha của người phía sau
+        # Khớp theo không gian không được nhận người đứng phía trước làm track cha của người phía sau.
+        # Track đã đi ra khỏi mép khung lúc mất dấu cũng không được làm track cha theo vị trí: người mới
+        # xuất hiện ở mép đó là người đi vào, không phải người vừa đi ra (CAM-005 16/12, kế thừa nhầm ở mép khung).
         spatial_candidates = [
             (tid, p) for tid, p in active_recent
-            if not self._is_overlapping_other_person(p, bbox, current_time)
+            if not getattr(p, "exited_frame_edge", False)
+            and not self._is_overlapping_other_person(p, bbox, current_time)
         ]
 
         # Ưu tiên 2: Không gian (IoU / IoM)
@@ -337,6 +339,68 @@ class FrameAnalysisEngine:
                     return tid, p
 
         return None
+
+    @staticmethod
+    def _left_through_frame_edge(person: TrackedPerson, frame_width: int, frame_height: int = 0) -> bool:
+        """
+        Track (đang mất dấu) có đi ra ngoài một trong 4 mép khung hình không: bbox cuối chạm mép (trong
+        AI_TRACK_EDGE_MARGIN_RATIO x kích thước khung theo trục đó) và tâm bbox dịch về phía mép đó ít nhất
+        AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO x kích thước bbox (chiều rộng với mép trái/phải, chiều cao với mép
+        trên/dưới) trong AI_TRACK_EDGE_EXIT_WINDOW_SECONDS cuối.
+        Người đứng yên ở mép (ByteTrack chỉ đổi id) không bị tính là đi ra.
+        """
+        if not settings.AI_TRACK_EDGE_EXIT_ENABLED or frame_width <= 0:
+            return False
+        history = getattr(person, "recent_centers", None) or []
+        if len(history) < 2:
+            return False
+        b = person.bbox
+        last_t, last_x, last_y = history[-1]
+        window_start = last_t - settings.AI_TRACK_EDGE_EXIT_WINDOW_SECONDS
+        _, ref_x, ref_y = next((h for h in history if h[0] >= window_start), history[-1])
+        min_move = settings.AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO
+
+        margin_x = settings.AI_TRACK_EDGE_MARGIN_RATIO * frame_width
+        at_left, at_right = b.x1 <= margin_x, b.x2 >= frame_width - margin_x
+        if at_left != at_right:
+            moved_out = (ref_x - last_x) if at_left else (last_x - ref_x)
+            if moved_out >= min_move * max(1.0, b.width):
+                return True
+
+        if frame_height > 0:
+            margin_y = settings.AI_TRACK_EDGE_MARGIN_RATIO * frame_height
+            at_top, at_bottom = b.y1 <= margin_y, b.y2 >= frame_height - margin_y
+            if at_top != at_bottom:
+                moved_out = (ref_y - last_y) if at_top else (last_y - ref_y)
+                if moved_out >= min_move * max(1.0, b.height):
+                    return True
+        return False
+
+    def _mark_frame_edge_exits(self, detected_tids: Set[int], frame_width: int, frame_height: int, camera_code: str) -> None:
+        """
+        Đánh dấu track vừa mất dấu khi đang đi ra mép khung (exited_frame_edge) và anchor cooldown người lạ
+        của nó: track mới xuất hiện sau đó không kế thừa / ghép theo vị trí vào chúng. Track hiện lại thì bỏ dấu.
+        """
+        exited: Set[int] = set()
+        returned: Set[int] = set()
+        for tid, p in self.active_tracks.items():
+            if tid in detected_tids:
+                if p.exited_frame_edge:
+                    returned.add(tid)
+                continue
+            if not p.exited_frame_edge and self._left_through_frame_edge(p, frame_width, frame_height):
+                p.exited_frame_edge = True
+                logger.debug(f"🚪 [FrameAnalysisEngine:{camera_code}] Track #{tid} mất dấu khi đang ra mép khung -> không cho kế thừa theo vị trí")
+            if p.exited_frame_edge:
+                exited.add(tid)
+        if not exited and not returned:
+            return
+        for anchors in self._zone_unknown_alert_anchors.values():
+            for anchor in anchors:
+                if anchor["track_id"] in exited:
+                    anchor["exited_frame"] = True
+                elif anchor["track_id"] in returned:
+                    anchor["exited_frame"] = False
 
     def is_distinct_person_over_time(
         self,
@@ -432,8 +496,10 @@ class FrameAnalysisEngine:
             receiver.unknown_verdict_time = donor.unknown_verdict_time
             receiver.unknown_verdict_session_id = getattr(donor, "unknown_verdict_session_id", None)
             receiver.identity_update_sent = getattr(donor, "identity_update_sent", False)
+            receiver.prior_unknown_session_ids = list(getattr(donor, "prior_unknown_session_ids", []))
             donor.unknown_verdict_time = None
             donor.unknown_verdict_session_id = None
+            donor.prior_unknown_session_ids = []
         if getattr(donor, "entry_logged_as_unknown", False):
             receiver.entry_logged_as_unknown = True
             receiver.roi_entry_logged = True
@@ -469,6 +535,7 @@ class FrameAnalysisEngine:
         person.alert_after_hours_sent = False
         person.unknown_verdict_time = None
         person.unknown_verdict_session_id = None
+        person.prior_unknown_session_ids = []
         person.identity_update_sent = False
         person.entry_logged_as_unknown = False
         person.roi_entry_logged = False
@@ -667,6 +734,12 @@ class FrameAnalysisEngine:
             old_tid = anchor["track_id"]
             if track_id is not None and track_id in anchor.get("co_visible", ()):
                 continue
+            # Anchor của chính track này: cooldown theo track (track_last_unknown_alert_time) đã lo, không ghép lại
+            if old_tid == track_id:
+                continue
+            # Người của anchor đã đi ra khỏi mép khung: người mới ở chỗ đó là người khác -> cảnh báo riêng
+            if anchor.get("exited_frame"):
+                continue
             old_p = self.active_tracks.get(old_tid)
             if old_p is not None and getattr(old_p, "is_currently_visible", True):
                 continue
@@ -725,6 +798,30 @@ class FrameAnalysisEngine:
             "left_roi": left_roi,
         })
         self._zone_unknown_alert_anchors[key] = anchors[-16:]
+
+    def _rekey_zone_anchors(self, old_tid: int, new_tid: int, now: float) -> None:
+        """
+        Track cũ bị gộp sang track mới (cùng một người, đã chuyển cờ cảnh báo): anchor cảnh báo người lạ của track cũ
+        đi theo track mới. Không chuyển thì anchor mồ côi (track cũ đã xoá) không còn được cập nhật lúc người ra ROI và
+        nuốt cảnh báo của người đến sau suốt 30 s (CAM-005 16/12 #153 -> #155 -> #153, rồi #205).
+        """
+        if old_tid == new_tid:
+            return
+        for anchors in self._zone_unknown_alert_anchors.values():
+            for anchor in anchors:
+                if anchor["track_id"] == old_tid:
+                    # Cùng luật ghép anchor: người đã rời ROI quá TRACK_COASTING_SECONDS thì track mới là người khác
+                    if anchor.get("left_roi") and now - anchor.get("last_seen", anchor["alert_time"]) > TRACK_COASTING_SECONDS:
+                        continue
+                    anchor["track_id"] = new_tid
+                    anchor.get("co_visible", set()).discard(new_tid)
+
+    def _mark_anchor_left_roi(self, track_id: int, left_roi: bool) -> None:
+        """Cập nhật cờ left_roi cho anchor cảnh báo người lạ của track theo lần thấy track ra / vào ROI gần nhất."""
+        for anchors in self._zone_unknown_alert_anchors.values():
+            for anchor in anchors:
+                if anchor["track_id"] == track_id:
+                    anchor["left_roi"] = left_roi
 
     def _apply_zone_unknown_cooldown_if_matched(
         self,
@@ -852,16 +949,11 @@ class FrameAnalysisEngine:
 
         reason_part = f"Lý do: {reason}\n" if reason else ""
         is_spoof = bool(getattr(person, "liveness_flagged", False))
-        spoof_code = getattr(person, "liveness_spoof_code", None)
         if is_spoof:
             self._set_security_display_state(person, "SPOOF", camera_code, "Giả mạo ảnh in")
             evt_type = "FACE_SPOOF"
-            spoof_reason = reason or (
-                f"Giả mạo khuôn mặt ({spoof_code}) bằng ảnh in"
-                if spoof_code
-                else "Giả mạo khuôn mặt bằng ảnh in"
-            )
-            det_msg = f"[FACE_SPOOF] Lý do: {spoof_reason}\nVị trí: {location_display}"
+            # FACE_SPOOF không mang dòng "Lý do" (loại sự cố đã tự nói lên lý do; FE từng suy ra nhầm "Không có quyền")
+            det_msg = f"[FACE_SPOOF] Vị trí: {location_display}"
         elif after_hours:
             self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
             evt_type = "PERSON_INTRUSION"
@@ -878,9 +970,6 @@ class FrameAnalysisEngine:
             self._set_security_display_state(person, "UNKNOWN", camera_code, state_reason)
             evt_type = "UNKNOWN_PERSON"
             det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
-        people_in_zone = roi_pass.co_visible_at_pass if roi_pass else self._count_people_in_roi_with(person, current_time)
-        if people_in_zone >= 2:
-            det_msg += f"\nCùng lúc có {people_in_zone} người trong vùng"
 
         prior_session_id = None
         if getattr(person, "tailgating_alert_sent", False) and not getattr(person, "tailgating_superseded_sent", False):
@@ -889,7 +978,7 @@ class FrameAnalysisEngine:
             if is_spoof or evt_type == "DISGUISED_PERSON":
                 prior_session_id = person.unknown_verdict_session_id
 
-        session_id = self._start_unknown_verdict(person, current_time, roi_pass.pass_id if roi_pass else None)
+        session_id = self._start_unknown_verdict(person, current_time, roi_pass.pass_id if roi_pass else None, prior_session_id)
         if reason == FAST_PASS_REASON:
             marker_bbox = roi_pass.evidence_bbox if roi_pass else (person.last_roi_bbox or person.bbox)
             self.fast_pass_markers[session_id] = {
@@ -987,6 +1076,7 @@ class FrameAnalysisEngine:
             # A departed person's cooldown only follows an ID switch within the coasting window.
             person.unknown_verdict_time = None
             person.unknown_verdict_session_id = None
+            person.prior_unknown_session_ids = []
             person.alert_unknown_sent = False
             person.alert_after_hours_sent = False
             person.identity_update_sent = False
@@ -999,6 +1089,7 @@ class FrameAnalysisEngine:
         roi_pass.person = person
         roi_pass.last_seen_at = now
         self._roi_pass_by_track[person.track_id] = roi_pass
+        self._rekey_zone_anchors(old_tid, person.track_id, now)
         self._debug_roi_pass(roi_pass, "THAY TRACK", f"{old_tid} → {person.track_id}")
 
     def reset_roi_passes(self) -> None:
@@ -1069,6 +1160,7 @@ class FrameAnalysisEngine:
             roi_pass.person = copy.copy(person)
             roi_pass.person.face_info = roi_pass.access_face
             roi_pass.person.unknown_verdict_session_id = None
+            roi_pass.person.prior_unknown_session_ids = []
             roi_pass.person.unknown_verdict_time = None
             roi_pass = self._open_roi_pass(person, roi_pass.camera_code, roi_pass.roi_label, now,
                                           roi_pass.evidence_frame, roi_pass.captured_at)
@@ -1097,12 +1189,11 @@ class FrameAnalysisEngine:
             ):
                 # Stranger still standing after unknown_alert_cooldown: the existing reminder logic decides.
                 return False
-            # C4 đã bắn người lạ ở xa -> khi lại gần bị gắn cờ SPOOF thì mở đường nâng cấp lên FACE_SPOOF
+            # Bị khoá ảnh in mà chưa bắn FACE_SPOOF -> mở đường nâng cấp lên FACE_SPOOF, dù cảnh báo người lạ đang còn hiệu
+            # lực là của chính lượt này (C4) hay kế thừa từ track trước khi ByteTrack đổi id (CAM-005 #1495 -> #1518).
+            # Trước đây chỉ mở khi chính lượt này đã C4 + alerted nên FACE_SPOOF của track kế thừa bị nuốt.
             if (
-                roi_pass.conclusion == "C4"
-                and roi_pass.alerted
-                and not roi_pass.identity_updated
-                and person.is_in_roi
+                person.is_in_roi
                 and not (face and face.matched_code)
                 and self._can_upgrade_to_spoof(person)
             ):
@@ -1209,7 +1300,7 @@ class FrameAnalysisEngine:
         loc = {"label": roi_pass.roi_label}
         if roi_pass.conclusion:
             if authorized:
-                target.unknown_verdict_session_id = roi_pass.pass_id
+                self._adopt_pass_session(target, roi_pass.pass_id)
                 target.identity_update_sent = False
                 self._emit_authorized_identity_update(target, roi_pass.camera_code, alerts, loc)
                 roi_pass.identity_updated = True
@@ -1221,7 +1312,7 @@ class FrameAnalysisEngine:
                 return True
             if roi_pass.conclusion in ("C4", "C5") and self._violation_alert_allowed(after_hours):
                 _, details, _, _ = self._roi_violation_details(target, roi_pass, area_name, after_hours)
-                target.unknown_verdict_session_id = roi_pass.pass_id
+                self._adopt_pass_session(target, roi_pass.pass_id)
                 target.identity_update_sent = False
                 self._emit_identity_update(target, "UNAUTHORIZED", roi_pass.camera_code, alerts, details, loc)
                 roi_pass.identity_updated = True
@@ -1325,13 +1416,6 @@ class FrameAnalysisEngine:
                         or person.bbox.is_front_back_pair(box, settings.AI_TRACK_DEDUP_FOOT_TOLERANCE)
                     )
                 )
-                if person.is_in_roi or person.roi_exit_time == now:
-                    count = 1 + sum(
-                        other != tid and other in self.active_tracks and
-                        (self.active_tracks[other].is_in_roi or self.active_tracks[other].roi_exit_time == now)
-                        for other in self._visible_roi_boxes
-                    )
-                    roi_pass.co_visible_at_pass = max(roi_pass.co_visible_at_pass, count)
 
             if yolo_observed and tid in replacement_candidates and not roi_pass.conclusion:
                 candidates = [other for other, box in self._visible_roi_boxes.items()
@@ -1464,16 +1548,6 @@ class FrameAnalysisEngine:
             f"tốc độ lớn nhất {stats['max_speed_px_s']:.0f}px/s"
         )
 
-    def _count_people_in_roi_with(self, person: TrackedPerson, current_time: float) -> int:
-        """Số người trong vùng cùng lúc với `person` (tính cả person): người đang hiển thị trong ROI hoặc vừa ra ở frame này."""
-        count = 1
-        for tid, other in self.active_tracks.items():
-            if tid == person.track_id or not getattr(other, "is_currently_visible", True):
-                continue
-            if other.is_in_roi or getattr(other, "roi_exit_time", None) == current_time:
-                count += 1
-        return count
-
     def _update_co_visibility(self, visible_tids: Set[int], current_time: Optional[float] = None) -> None:
         """G1 (TH9): ghi nhận các track hiển thị cùng frame (cho track và cho anchor của track đó, kèm lần cuối thấy)."""
         for a, b in combinations(visible_tids, 2):
@@ -1488,14 +1562,42 @@ class FrameAnalysisEngine:
                     anchor.setdefault("co_visible", set()).update(visible_tids - {anchor["track_id"]})
                     if current_time is not None:
                         anchor["last_seen"] = current_time
+                    owner = self.active_tracks.get(anchor["track_id"])
+                    if owner is not None:
+                        # Lần cuối thấy người của anchor ở ngoài ROI -> coi như đã rời ROI (kể cả track nhận anchor khi gộp)
+                        anchor["left_roi"] = not owner.is_in_roi
 
     @staticmethod
-    def _start_unknown_verdict(person: TrackedPerson, current_time: float, session_id: Optional[str] = None) -> str:
-        """Ghi nhận vừa chốt cảnh báo không danh tính; trả mã phiên gửi kèm cảnh báo."""
+    def _start_unknown_verdict(
+        person: TrackedPerson, current_time: float, session_id: Optional[str] = None,
+        superseded_session_id: Optional[str] = None,
+    ) -> str:
+        """
+        Ghi nhận vừa chốt cảnh báo không danh tính; trả mã phiên gửi kèm cảnh báo.
+        Phiên cũ của cùng người không bị mất khi cảnh báo lặp ghi đè: giữ lại để nhận ra muộn thì đóng cả hai
+        (trừ phiên bị chính cảnh báo này thay thế tại chỗ, Backend đã tự đóng).
+        """
+        new_session = session_id or str(uuid.uuid4())
+        previous = getattr(person, "unknown_verdict_session_id", None)
+        if previous and previous != new_session and previous != superseded_session_id \
+                and previous not in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.append(previous)
+        if superseded_session_id in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.remove(superseded_session_id)
+        if new_session in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.remove(new_session)
         person.unknown_verdict_time = current_time
-        person.unknown_verdict_session_id = session_id or str(uuid.uuid4())
+        person.unknown_verdict_session_id = new_session
         person.identity_update_sent = False
         return person.unknown_verdict_session_id
+
+    @staticmethod
+    def _adopt_pass_session(person: TrackedPerson, pass_id: str) -> None:
+        """Phiên của lượt ROI thành phiên chính; phiên đang giữ khác (cảnh báo lặp ghi đè) vẫn được đóng cùng."""
+        current = getattr(person, "unknown_verdict_session_id", None)
+        if current and current != pass_id and current not in person.prior_unknown_session_ids:
+            person.prior_unknown_session_ids.append(current)
+        person.unknown_verdict_session_id = pass_id
 
     def _emit_identity_update(
         self,
@@ -1530,6 +1632,16 @@ class FrameAnalysisEngine:
             user_code=user_code,
             user_name=user_name,
         ))
+        # Các phiên cũ bị cảnh báo lặp ghi đè (cùng một người) cũng được đóng / cập nhật
+        for old_sid in [x for x in person.prior_unknown_session_ids if x != session_id]:
+            generated_alerts.append(SecurityAlertEvent(
+                camera_code=camera_code, event_type="IDENTITY_UPDATE", track_id=person.track_id,
+                confidence=person.bbox.confidence, details=details, location=location, roi_session_id=old_sid,
+                identity_outcome=outcome, user_code=user_code, user_name=user_name,
+            ))
+            if outcome == "AUTHORIZED":
+                self.fast_pass_markers.pop(old_sid, None)
+        person.prior_unknown_session_ids = []
         person.identity_update_sent = True
         if outcome == "AUTHORIZED":
             # G1-a: người có quyền -> bỏ dấu đỏ của phiên mất dấu ngay
@@ -1821,6 +1933,8 @@ class FrameAnalysisEngine:
                         self.active_tracks[tid].is_currently_visible = False
             filtered_detected_tracks = kept_tracks
 
+        self._mark_frame_edge_exits({tid for tid, _ in detected_tracks if tid >= 0}, fw, fh, camera_code)
+
         for track_id, bbox in filtered_detected_tracks:
             if track_id < 0:
                 continue
@@ -1907,6 +2021,7 @@ class FrameAnalysisEngine:
                             person.alert_after_hours_sent = old_p.alert_after_hours_sent
                             person.unknown_verdict_time = getattr(old_p, "unknown_verdict_time", None)
                             person.unknown_verdict_session_id = getattr(old_p, "unknown_verdict_session_id", None)
+                            person.prior_unknown_session_ids = list(getattr(old_p, "prior_unknown_session_ids", []))
                             person.identity_update_sent = getattr(old_p, "identity_update_sent", False)
                             person.entry_logged_as_unknown = getattr(old_p, "entry_logged_as_unknown", False)
                             person.first_seen_time = old_p.first_seen_time
@@ -1928,6 +2043,7 @@ class FrameAnalysisEngine:
                             person.alert_after_hours_sent = False
                             person.unknown_verdict_time = None
                             person.unknown_verdict_session_id = None
+                            person.prior_unknown_session_ids = []
                             person.identity_update_sent = False
                             person.entry_logged_as_unknown = False
                             person.roi_entry_logged = False
@@ -1942,6 +2058,7 @@ class FrameAnalysisEngine:
                         self._forget_shared_frames({best_match_tid})
                         if identity_safe:
                             self.last_merged_tracks.append((best_match_tid, track_id))
+                            self._rekey_zone_anchors(best_match_tid, track_id, current_time)
 
                 self.active_tracks[track_id] = person
             else:
@@ -2063,6 +2180,7 @@ class FrameAnalysisEngine:
                 last_unauth_t = self.track_last_unauthorized_alert_time.get(person.track_id, 0.0)
                 if (current_time - last_unauth_t) >= self.unauthorized_alert_cooldown:
                     person.alert_unauthorized_sent = False
+                self._mark_anchor_left_roi(person.track_id, False)
                 logger.debug(
                     f"📍 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id} BƯỚC VÀO VÙNG ROI: '{person.entered_roi_label}'"
                 )
@@ -2073,6 +2191,10 @@ class FrameAnalysisEngine:
                 duration = max(0.0, current_time - roi_enter_t)
                 exit_label = person.entered_roi_label or active_roi_label
                 person.roi_exit_time = current_time
+                # Anchor cảnh báo người lạ của track này: người đã ra khỏi ROI -> chỉ ghép track mới xuất hiện trong
+                # TRACK_COASTING_SECONDS (đổi ID). Trước đây anchor ghi ở nhánh cảnh báo trong ROI luôn left_roi=False nên
+                # người vào lại sau vài giây bị nuốt cảnh báo suốt 30 s (CAM-005 16/12 #678 -> #683).
+                self._mark_anchor_left_roi(person.track_id, True)
                 if track_debug_on:
                     self._track_debug_event(camera_code, person, "RA ROI", current_time, bc)
                 # G1 (TH8): vào ở một cạnh, ra ở cạnh khác (cùng track ở 2 frame liên tiếp lúc vào và lúc ra) -> đi xuyên qua
@@ -2406,13 +2528,7 @@ class FrameAnalysisEngine:
                                 if is_spoof:
                                     self._set_security_display_state(person, "SPOOF", camera_code, "Giả mạo ảnh in")
                                     event_type = "FACE_SPOOF"
-                                    spoof_code = getattr(person, "liveness_spoof_code", None)
-                                    spoof_reason = (
-                                        f"Giả mạo khuôn mặt ({spoof_code}) bằng ảnh in"
-                                        if spoof_code
-                                        else "Giả mạo khuôn mặt bằng ảnh in"
-                                    )
-                                    detail_msg = f"[FACE_SPOOF] Lý do: {spoof_reason}\nVị trí: {location_display}"
+                                    detail_msg = f"[FACE_SPOOF] Vị trí: {location_display}"
                                 elif after_hours:
                                     self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
                                     event_type = "PERSON_INTRUSION"
@@ -2456,7 +2572,7 @@ class FrameAnalysisEngine:
                                 if prior_session_id and prior_session_id == getattr(person, "tailgating_session_id", None):
                                     person.tailgating_superseded_sent = True
                                 session_id = roi_pass.pass_id if roi_pass and disguised_upgrade else None
-                                alert.roi_session_id = self._start_unknown_verdict(person, current_time, session_id)
+                                alert.roi_session_id = self._start_unknown_verdict(person, current_time, session_id, prior_session_id)
                                 self.last_unknown_alert_time[camera_code] = current_time
                                 self.track_last_unknown_alert_time[person.track_id] = current_time
                                 self._record_zone_unknown_anchor(
@@ -2623,7 +2739,11 @@ class FrameAnalysisEngine:
                         # Một track đang coasting: hai khung ở hai thời điểm
                         old_p, new_p = (pb, pa) if a_in_curr else (pa, pb)
                         old_tid, new_tid = (tid_b, tid_a) if a_in_curr else (tid_a, tid_b)
-                        two_people = self.is_distinct_person_over_time(old_p, new_p.bbox, current_time, new_tid)
+                        # Track coasting đã đi ra mép khung: track đang thấy ở chỗ đó là người đi vào -> không gộp
+                        two_people = (
+                            getattr(old_p, "exited_frame_edge", False)
+                            or self.is_distinct_person_over_time(old_p, new_p.bbox, current_time, new_tid)
+                        )
                         if two_people:
                             self._remember_distinct_tracks(old_tid, new_tid)
                     if two_people:
@@ -2678,6 +2798,7 @@ class FrameAnalysisEngine:
                         pb.alert_unknown_sent = pb.alert_unknown_sent or getattr(pa, "alert_unknown_sent", False)
                         pb.alert_after_hours_sent = pb.alert_after_hours_sent or getattr(pa, "alert_after_hours_sent", False)
                         self._inherit_coasting_verdict_state(pb, pa, tid_b, tid_a)
+                        self._rekey_zone_anchors(tid_a, tid_b, current_time)
                         pa.is_currently_visible = False
                         suppressed_tids.add(tid_a)
                         break
@@ -2701,6 +2822,7 @@ class FrameAnalysisEngine:
                         pa.alert_unknown_sent = pa.alert_unknown_sent or getattr(pb, "alert_unknown_sent", False)
                         pa.alert_after_hours_sent = pa.alert_after_hours_sent or getattr(pb, "alert_after_hours_sent", False)
                         self._inherit_coasting_verdict_state(pa, pb, tid_a, tid_b)
+                        self._rekey_zone_anchors(tid_b, tid_a, current_time)
                         pb.is_currently_visible = False
                         suppressed_tids.add(tid_b)
 

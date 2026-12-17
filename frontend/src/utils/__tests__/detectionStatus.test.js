@@ -29,10 +29,10 @@ describe("DETECTION_ALERTS", () => {
 		}
 	});
 
-	it("giữ nhãn 'Chuyển động lạ', 'Người không có quyền', 'Bám đuôi trái phép'", () => {
+	it("giữ nhãn 'Chuyển động lạ', 'Người không có quyền', 'Trà trộn'", () => {
 		assert.equal(DETECTION_ALERTS.find((a) => a.key === "suspiciousMotionEnabled").label, "Chuyển động lạ");
 		assert.equal(DETECTION_ALERTS.find((a) => a.key === "unauthorizedAlertEnabled").label, "Người không có quyền");
-		assert.equal(DETECTION_ALERTS.find((a) => a.key === "tailgatingAlertEnabled").label, "Bám đuôi trái phép");
+		assert.equal(DETECTION_ALERTS.find((a) => a.key === "tailgatingAlertEnabled").label, "Trà trộn");
 	});
 
 	it("ghi rõ ngày / đêm", () => {

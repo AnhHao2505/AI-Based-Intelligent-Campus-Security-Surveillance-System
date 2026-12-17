@@ -32,14 +32,12 @@ from ..core.tailgating_detector import (
     REASON_SUPERSEDED_BY_INCIDENT,
     TRIGGER_PEEL_OFF,
     TRIGGER_SWALLOWED,
-    TRIGGER_TRAILING,
     TailgatingDetector,
     TailgatingResolution,
     TailgatingSuspicion,
 )
 
 _TAILGATING_TRIGGER_REASONS = {
-    TRIGGER_TRAILING: "Người đi bám sát sau người có quyền",
     TRIGGER_SWALLOWED: "Người nấp kín sau lưng người có quyền",
     TRIGGER_PEEL_OFF: "Người tách ra từ sau người có quyền",
 }
@@ -846,6 +844,24 @@ class VideoPipeline:
             )
         return res.is_spoof
 
+    def _liveness_needed_for_match(self, code: str, existing) -> bool:
+        """
+        Liveness chỉ phục vụ việc chặn người dùng ảnh in để được CẤP QUYỀN. Mặt chưa khớp ai thì không chạy (người lạ
+        vẫn bị báo UNKNOWN_PERSON như thường), và người khớp nhưng ĐÃ BIẾT là không có quyền (quyết định quyền còn hiệu
+        lực trong cache, hoặc track đã được xét quyền và bị từ chối) cũng không chạy: dùng ảnh của họ vẫn bị báo
+        UNAUTHORIZED_PERSON như thường. Chưa biết quyền (lần quét đầu, chưa có quyết định) -> vẫn chạy, an toàn trước.
+        Lỗi hỏi Backend (UNVERIFIED_TIMEOUT) không phải "đã biết không có quyền".
+        """
+        face = getattr(existing, "face_info", None) if existing is not None else None
+        if face is not None and getattr(face, "matched_code", None) == code and getattr(face, "access_checked", False):
+            if not getattr(face, "is_authorized", False) \
+                    and getattr(face, "access_verification_status", None) != "UNVERIFIED_TIMEOUT":
+                return False
+        cached = self.face_matcher.get_cached_access(self.camera_code, code) if self.face_matcher else None
+        if cached is not None and not cached[0] and getattr(cached, "verification_status", None) != "UNVERIFIED_TIMEOUT":
+            return False
+        return True
+
     def _liveness_spoof_blocks_match(self, track_id: int, frame: np.ndarray, face_result, matched_code: str,
                                      existing, current_time: float, perf: Optional[dict] = None,
                                      precomputed=None) -> bool:
@@ -964,29 +980,6 @@ class VideoPipeline:
             person.liveness_flagged = bool(state.get("flagged"))
             person.liveness_pending_since = state.get("pending_since")
             person.liveness_pending_code = state.get("pending_code")
-
-    def _check_unmatched_liveness_spoof(
-        self,
-        track_id: int,
-        frame: np.ndarray,
-        face_result,
-        existing,
-        in_roi: bool,
-        current_time: float,
-        precomputed=None,
-    ) -> None:
-        """Chạy MiniFASNet ở enforce mode cho mặt đủ lớn trong ROI dù ArcFace chưa khớp (ảnh giả người lạ / chói)."""
-        checker = getattr(self, "face_liveness", None)
-        mode = getattr(self, "face_liveness_mode", LIVENESS_MODE_OFF)
-        if not in_roi or checker is None or mode != LIVENESS_MODE_ENFORCE:
-            return
-        fx1, fy1, fx2, fy2 = face_result.bbox.to_int_xyxy()
-        min_px = int(getattr(settings, "FACE_LIVENESS_MODEL_MIN_FACE_PX", 64) or 64)
-        if min(max(0, fx2 - fx1), max(0, fy2 - fy1)) < min_px:
-            return
-        self._liveness_spoof_blocks_match(
-            track_id, frame, face_result, None, existing, current_time, precomputed=precomputed
-        )
 
     def _sync_tailgating_to_tracks(self, current_time: Optional[float] = None) -> None:
         """Đồng bộ phiên TAILGATING chưa đóng & nhãn OSD lên TrackedPerson để Engine / Visualizer dùng."""
@@ -1521,7 +1514,7 @@ class VideoPipeline:
 
     def _build_tailgating_alert(self, suspicion: TailgatingSuspicion) -> SecurityAlertEvent:
         from ..utils.clock_sync import to_synced_epoch
-        reason = _TAILGATING_TRIGGER_REASONS.get(suspicion.trigger, "Phát hiện người bám đuôi sau người có quyền")
+        reason = _TAILGATING_TRIGGER_REASONS.get(suspicion.trigger, "Phát hiện người trà trộn sau người có quyền")
         ratio = suspicion.occlusion_ratio
         person = self.analysis_engine.active_tracks.get(suspicion.suspect_track_id)
         prior_unknown = None
@@ -2602,13 +2595,8 @@ class VideoPipeline:
             return
         cands = [
             j for j in jobs
-            if (j.match or (
-                j.in_roi
-                and min(
-                    max(0, j.face_result.bbox.to_int_xyxy()[2] - j.face_result.bbox.to_int_xyxy()[0]),
-                    max(0, j.face_result.bbox.to_int_xyxy()[3] - j.face_result.bbox.to_int_xyxy()[1]),
-                ) >= int(getattr(settings, "FACE_LIVENESS_MODEL_MIN_FACE_PX", 64) or 64)
-            )) and not (j.ctx.liveness or {}).get("flagged")
+            if j.match and self._liveness_needed_for_match(j.match[0], j.existing)
+            and not (j.ctx.liveness or {}).get("flagged")
         ]
         if len(cands) < 2:
             return
@@ -2630,7 +2618,7 @@ class VideoPipeline:
         face_result, match, can_run_arcface = job.face_result, job.match, job.can_run_arcface
         spoof_blocked = False
         if can_run_arcface:
-            if match and self._liveness_spoof_blocks_match(
+            if match and self._liveness_needed_for_match(match[0], existing) and self._liveness_spoof_blocks_match(
                 track_id, frame, face_result, match[0], existing, current_time,
                 perf=perf_by_tid.get(track_id), precomputed=job.lv_result,
             ):
@@ -2642,10 +2630,6 @@ class VideoPipeline:
                 if track_id in perf_by_tid:
                     perf_by_tid[track_id]["m_res"] = f"{block_kind} ({match[0]})"
                 match = None
-            elif match is None:
-                self._check_unmatched_liveness_spoof(
-                    track_id, frame, face_result, existing, in_roi, current_time, precomputed=job.lv_result
-                )
             if track_id in perf_by_tid:
                 ps = perf_by_tid[track_id]
                 ps["m_ran"] = True

@@ -26,14 +26,12 @@ public enum ConfigKey {
     // V83 (BR-AL-24): FM và ADMIN tạo mới mặc định cấp 3; tài khoản đang có không đổi
     ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER("ACCESS_LEVEL_DEFAULT_FACILITY_MANAGER", "3"),
     ACCESS_LEVEL_DEFAULT_ADMIN("ACCESS_LEVEL_DEFAULT_ADMIN", "3"),
-    // V171 -> V192: chuyển 7 tham số hành vi AI (nhận diện, chốt người lạ, chuyển động lạ) từ AI Profile sang system_configurations
+    // V171 -> V192: tham số hành vi AI nhận diện chuyển từ AI Profile sang system_configurations.
+    // V197: 3 khoá unknown_marker_seconds, suspicious_motion_min_duration, suspicious_motion_confirm_seconds đã gỡ, đọc từ .env của ai-service
     AI_FACE_CONFIDENCE("AI_FACE_CONFIDENCE", "0.45"),
     AI_FACE_MATCH_THRESHOLD("AI_FACE_MATCH_THRESHOLD", "0.50"),
     AI_IDENTITY_GRACE_SECONDS("AI_IDENTITY_GRACE_SECONDS", "1.5"),
     AI_IDENTITY_HOLD_SECONDS("AI_IDENTITY_HOLD_SECONDS", "1.0"),
-    AI_UNKNOWN_MARKER_SECONDS("AI_UNKNOWN_MARKER_SECONDS", "3"),
-    AI_SUSPICIOUS_MOTION_MIN_DURATION("AI_SUSPICIOUS_MOTION_MIN_DURATION", "0.5"),
-    AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS("AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS", "1.0"),
     // V173 (G4 P1): thời gian chờ camera xác nhận đã áp dụng AI Profile mới
     AI_PROFILE_APPLY_TIMEOUT_SECONDS("AI_PROFILE_APPLY_TIMEOUT_SECONDS", "30"),
     AI_AFTER_HOUR_START("AI_AFTER_HOUR_START", "22:00"),
@@ -106,8 +104,8 @@ public enum ConfigKey {
     AI_MODEL_CONVERT_TIMEOUT_SECONDS("AI_MODEL_CONVERT_TIMEOUT_SECONDS", "300"),
     // V182 (G4 P2+P3): gửi xuống edge (model_swap_max_wait_seconds); Backend cộng vào thời hạn PENDING khi version đổi model
     AI_MODEL_SWAP_MAX_WAIT_SECONDS("AI_MODEL_SWAP_MAX_WAIT_SECONDS", "120"),
-    // G2: thời hạn bảo vệ đến nơi sau khi nhận sự cố vật thể ở khu Bảo mật cao
-    ONSITE_ARRIVAL_DEADLINE_MINUTES("ONSITE_ARRIVAL_DEADLINE_MINUTES", "5");
+    // V195/V196: "Độ nhạy phát hiện giả mạo khuôn mặt" (liveness) gửi xuống AI (liveness_model_threshold), cho chỉnh 0.25–0.40
+    AI_LIVENESS_MODEL_THRESHOLD("AI_LIVENESS_MODEL_THRESHOLD", "0.3");
 
     private final String key;
     private final String defaultValue;

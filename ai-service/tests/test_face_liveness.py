@@ -1,8 +1,8 @@
 """
 Chống giả mạo bằng ảnh in (src/core/face_liveness.py) và cách VideoPipeline dùng kết quả.
 
-Lớp A (màu): cảnh có màu + vùng da xám -> ảnh in đen trắng; khung hình xám (hồng ngoại) / mặt nhỏ -> không kết luận.
-Lớp B (MiniFASNet): tiền xử lý giữ đúng repo gốc (BGR 0-255, vùng cắt 2.7x / 4.0x, 80x80), điểm = trung bình P(lớp 1).
+Chỉ còn MiniFASNet (lớp đo độ màu da đã bỏ): mặt xám không còn bị kết luận ảnh in nếu model không nói vậy.
+MiniFASNet: tiền xử lý giữ đúng repo gốc (BGR 0-255, vùng cắt 2.7x / 4.0x, 80x80), điểm = trung bình P(lớp 1).
 Pipeline: off không chạy kiểm tra; enforce bỏ kết quả khớp của frame ảnh in, khoá track sau N frame,
 gỡ danh tính track đang có khi bị khoá.
 """
@@ -17,7 +17,6 @@ from src.core.face_liveness import (
     FaceLivenessChecker,
     LivenessResult,
     REASON_FACE_TOO_SMALL,
-    REASON_GRAYSCALE_PRINT,
     REASON_MODEL_LIVE,
     REASON_MODEL_SPOOF,
     REASON_NO_MODEL,
@@ -57,55 +56,14 @@ def _checker(**overrides):
     return checker
 
 
-# ---------------------------------------------------------------- lớp A
-def test_grayscale_face_in_colored_scene_is_spoof():
+# ---------------------------------------------------------------- không còn lớp màu
+def test_grayscale_face_without_model_is_not_judged_spoof():
     frame = _paint_face(_colored_scene(), GRAY_BGR)
     res = _checker().check(frame, FACE_BOX)
-    assert res.verdict == VERDICT_SPOOF
-    assert res.reason == REASON_GRAYSCALE_PRINT
-    assert res.face_chroma < 1.0 and res.scene_chroma > 4.0
+    assert (res.verdict, res.reason) == (VERDICT_UNKNOWN, REASON_NO_MODEL)
 
 
-def test_skin_colored_face_is_not_flagged_by_color_layer():
-    frame = _paint_face(_colored_scene(), SKIN_BGR)
-    res = _checker().check(frame, FACE_BOX)
-    # Lớp màu không bao giờ kết luận LIVE; không có model -> UNKNOWN
-    assert res.verdict == VERDICT_UNKNOWN
-    assert res.reason == REASON_NO_MODEL
-    assert res.face_chroma > 10.0
-
-
-def test_grayscale_whole_frame_infrared_is_not_judged():
-    frame = np.full((480, 640, 3), 90, dtype=np.uint8)
-    _paint_face(frame, GRAY_BGR)
-    is_gray, face_c, scene_c = _checker().check_color(frame, FACE_BOX)
-    assert is_gray is None
-    assert scene_c < 1.0
-    assert _checker().check(frame, FACE_BOX).verdict == VERDICT_UNKNOWN
-
-
-def test_small_face_is_not_judged_by_color():
-    small = (200.0, 100.0, 220.0, 120.0)  # 20 px < 32 px
-    frame = _paint_face(_colored_scene(), GRAY_BGR, small)
-    is_gray, face_c, _ = _checker().check_color(frame, small)
-    assert is_gray is None and face_c is None
-
-
-def test_skin_region_uses_landmarks_between_eyes_and_mouth():
-    frame = _colored_scene()
-    lm = [(220.0, 140.0), (280.0, 140.0), (250.0, 170.0), (225.0, 200.0), (275.0, 200.0)]
-    region = fl.skin_region(frame, FACE_BOX, lm)
-    # Ngang: 220..280; dọc: 140 + 0.25*60 = 155 .. 200
-    assert region.shape[:2] == (45, 60)
-
-
-def test_overexposed_skin_pixels_are_ignored():
-    frame = _paint_face(_colored_scene(), (255, 255, 255))
-    is_gray, face_c, _ = _checker().check_color(frame, FACE_BOX)
-    assert is_gray is None  # toàn điểm cháy sáng -> không đủ điểm da để đo
-
-
-# ---------------------------------------------------------------- lớp B
+# ---------------------------------------------------------------- MiniFASNet
 def test_crop_box_matches_silent_face_reference():
     # Giữa ảnh: phóng 2.7 lần quanh tâm
     assert silent_face_crop_box(640, 480, (300, 200, 40, 40), 2.7) == (266, 166, 374, 274)
@@ -163,16 +121,17 @@ def test_model_verdicts_and_min_face_size():
     assert (res.verdict, res.reason) == (VERDICT_UNKNOWN, REASON_FACE_TOO_SMALL)
 
 
-def test_grayscale_print_short_circuits_model():
+def test_grayscale_face_is_judged_by_model_only():
+    # Trước đây lớp màu chặn trước và kết luận ảnh in, model không được chạy (CAM-005: người thật bị khoá SPOOF)
     frame = _paint_face(_colored_scene(), GRAY_BGR)
     checker = _checker()
     a, _ = _with_models(checker, [0.0, 9.0, 0.0], [0.0, 9.0, 0.0])
     res = checker.check(frame, FACE_BOX)
-    assert res.reason == REASON_GRAYSCALE_PRINT
-    assert a.inputs == []
+    assert (res.verdict, res.reason) == (VERDICT_LIVE, REASON_MODEL_LIVE)
+    assert len(a.inputs) == 1
 
 
-def test_missing_model_files_fall_back_to_color_layer(tmp_path):
+def test_missing_model_files_leave_checker_without_model(tmp_path):
     checker = FaceLivenessChecker(model_paths=[(str(tmp_path / "missing.onnx"), 2.7)])
     assert checker.model_ready is False
 
@@ -207,7 +166,7 @@ def _with_patches(test):
 
 
 def _result(verdict):
-    reason = {VERDICT_SPOOF: REASON_GRAYSCALE_PRINT, VERDICT_LIVE: REASON_MODEL_LIVE}.get(verdict, REASON_NO_MODEL)
+    reason = {VERDICT_SPOOF: REASON_MODEL_SPOOF, VERDICT_LIVE: REASON_MODEL_LIVE}.get(verdict, REASON_NO_MODEL)
     return LivenessResult(verdict, reason)
 
 
@@ -372,7 +331,8 @@ def _person(state, matched_code=None, authorized=False, **liveness):
 
 def test_overlay_label_shows_liveness():
     assert _drawn_label(_person("AUTHORIZED", "USER_GA", True, verdict=VERDICT_LIVE)) == "#7 Phan Gia Anh"
-    assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, spoof_code="USER_GA")) == "#7 UNKNOWN SPOOF?"
+    # 1 frame ảnh in lẻ (chưa khoá track): không vẽ SPOOF, tránh nhãn nhảy qua lại
+    assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, spoof_code="USER_GA")) == "#7 UNKNOWN"
     assert _drawn_label(_person("UNKNOWN", verdict=VERDICT_SPOOF, flagged=True, spoof_code="USER_GA")) == "#7 SPOOF"
     # Mặt thật: không thêm chữ (khung xanh đã đủ); chưa đo liveness cũng vậy
     assert _drawn_label(_person("AUTHORIZED", "USER_GA", True)) == "#7 Phan Gia Anh"
@@ -493,7 +453,8 @@ def test_enforce_spoof_emits_face_spoof_event_even_in_public_area(*_mocks):
         all_alerts.extend(alerts)
     spoof_alerts = [a for a in all_alerts if a.event_type == "FACE_SPOOF"]
     assert len(spoof_alerts) >= 1
-    assert "USER_GA" in spoof_alerts[0].details
+    assert spoof_alerts[0].details.startswith("[FACE_SPOOF] Vị trí:")
+    assert "Lý do" not in spoof_alerts[0].details
     assert pipeline.analysis_engine.active_tracks[1].security_display_state == "SPOOF"
     assert all(a.event_type != "UNKNOWN_PERSON" for a in all_alerts)
 
@@ -528,15 +489,86 @@ def test_unknown_far_then_spoof_close_emits_face_spoof_with_supersedes_and_no_30
 
 
 @_with_patches
-def test_unmatched_close_face_runs_liveness_and_emits_face_spoof(*_mocks):
+def test_unmatched_face_skips_liveness_and_is_reported_as_unknown(*_mocks):
+    """Liveness chỉ chặn ảnh in để được cấp quyền: mặt chưa khớp ai không chạy liveness, vẫn bị báo người lạ như thường."""
     from src.config import settings
-    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF, VERDICT_SPOOF])
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF] * 20)
     pipeline.face_matcher.match_face.return_value = None
     large_face = BoundingBox(150.0, 120.0, 230.0, 210.0)  # 80x90 >= 64px
     pipeline.face_detector.detect_best_face_in_crop.side_effect = lambda *a, **k: FaceDetectionResult(bbox=large_face, score=0.9)
     alerts = []
     with patch.object(settings, "FACE_LIVENESS_MODEL_MIN_FACE_PX", 64):
-        for t in (0.0, 0.3, 0.6):
-            _, _, step_alerts = pipeline.process_frame(FRAME, current_time=t)
-            alerts.extend([a for a in step_alerts if a.event_type == "FACE_SPOOF"])
-    assert len(alerts) == 1
+        for i in range(0, 12):
+            _, _, step_alerts = pipeline.process_frame(FRAME, current_time=i * 0.3)
+            alerts.extend(step_alerts)
+    assert pipeline.face_liveness.check.call_count == 0
+    assert [a for a in alerts if a.event_type == "FACE_SPOOF"] == []
+    assert [a.event_type for a in alerts if a.event_type == "UNKNOWN_PERSON"] == ["UNKNOWN_PERSON"]
+
+
+@_with_patches
+def test_matched_but_known_unauthorized_skips_liveness_and_reports_unauthorized(*_mocks):
+    """Dùng ảnh của người ĐÃ BIẾT là không có quyền: không chạy liveness, vẫn báo UNAUTHORIZED_PERSON như thường."""
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF] * 20)
+    denied = (False, "Cấp độ không đủ", "Khu vực test", "ACCESS_LEVEL", None)
+    pipeline.face_matcher.get_cached_access.return_value = denied
+    pipeline.face_matcher.check_camera_access.return_value = denied
+    alerts = []
+    for i in range(0, 14):
+        _, _, step_alerts = pipeline.process_frame(FRAME, current_time=i * 0.3)
+        alerts.extend(step_alerts)
+    assert pipeline.face_liveness.check.call_count == 0
+    kinds = {a.event_type for a in alerts}
+    assert "FACE_SPOOF" not in kinds
+    assert "UNAUTHORIZED_PERSON" in kinds
+
+
+@_with_patches
+def test_matched_with_unknown_access_still_runs_liveness(*_mocks):
+    """Chưa biết quyền (chưa có quyết định) -> vẫn chạy liveness, để ảnh in của người có quyền không được cấp quyền."""
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF] * 5)
+    for t in (0.0, 0.3, 0.6):
+        pipeline.process_frame(FRAME, current_time=t)
+    assert pipeline.face_liveness.check.call_count >= 1
+
+@_with_patches
+def test_inherited_unknown_verdict_does_not_swallow_face_spoof(*_mocks):
+    """
+    CAM-005 16/12 (#1495 -> #1518): track cũ đã bắn UNKNOWN_PERSON; ByteTrack đổi id, track mới kế thừa cảnh báo
+    người lạ còn trong 30 s. Track mới bị khoá ảnh in (2 frame SPOOF) thì vẫn phải bắn FACE_SPOOF, thay thế tại chỗ
+    phiên UNKNOWN cũ. Trước đây ngoại lệ nâng cấp chỉ mở khi chính lượt vào ROI của track đó đã bắn người lạ.
+    """
+    pipeline = _make_pipeline("enforce", [])
+    pipeline.face_matcher.match_face.return_value = None
+    pipeline.face_matcher.last_best_score = 0.1
+    pipeline.face_liveness.check.side_effect = None
+    pipeline.face_liveness.check.return_value = _result(VERDICT_LIVE)
+
+    unknown_session = None
+    t = 0.0
+    while t < 4.0:
+        _, _, step = pipeline.process_frame(FRAME, current_time=t)
+        for a in step:
+            if a.event_type == "UNKNOWN_PERSON":
+                unknown_session = a.roi_session_id
+        t = round(t + 0.2, 2)
+    assert unknown_session is not None
+
+    # Đổi id tại chỗ: track 1 mất, track 2 xuất hiện đúng vị trí đó
+    pipeline.human_detector.detect_and_track.return_value = [(2, PERSON)]
+    _, _, step = pipeline.process_frame(FRAME, current_time=4.2)
+    assert [a for a in step if a.event_type == "UNKNOWN_PERSON"] == []
+    p2 = pipeline.analysis_engine.active_tracks[2]
+    assert p2.alert_unknown_sent is True  # kế thừa cảnh báo người lạ của track 1
+
+    # Người ở track 2 giơ ảnh in của một người có quyền (liveness chỉ chạy khi mặt khớp) -> 2 frame SPOOF -> khoá
+    pipeline.face_matcher.match_face.return_value = ("USER_GA", "Phan Gia Anh", 0.90, True, "NORMAL_USER")
+    pipeline.face_liveness.check.return_value = _result(VERDICT_SPOOF)
+    spoof = []
+    for t in (4.4, 4.6, 4.8, 5.0):
+        _, _, step = pipeline.process_frame(FRAME, current_time=t)
+        spoof.extend(a for a in step if a.event_type == "FACE_SPOOF")
+    assert len(spoof) == 1
+    assert spoof[0].track_id == 2
+    assert spoof[0].supersedes_session_id == unknown_session
+    assert p2.security_display_state == "SPOOF"

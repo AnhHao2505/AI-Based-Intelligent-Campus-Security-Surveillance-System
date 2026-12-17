@@ -142,6 +142,23 @@ class FrameVisualizer:
                 return False
         return True
 
+    # Hai khung SPOOF coi là CÙNG một vụ giả mạo khi khung nhỏ nằm gần trọn trong khung lớn (IoM >= ngưỡng)
+    SPOOF_NESTED_BOX_IOM = 0.8
+
+    @staticmethod
+    def _is_spoof_box(p: TrackedPerson) -> bool:
+        return bool(getattr(p, "liveness_flagged", False)) or getattr(p, "security_display_state", "NEUTRAL") == "SPOOF"
+
+    @staticmethod
+    def _is_nested_spoof_pair(a: TrackedPerson, b: TrackedPerson) -> bool:
+        """
+        Giơ ảnh in trước camera làm detector sinh 2 track: người cầm ảnh và người trong ảnh (khung nhỏ nằm lọt trong
+        khung lớn), cả hai cùng bị gắn cờ SPOOF -> chỉ vẽ 1 khung. Hai khung SPOOF rời nhau (2 vụ riêng) vẫn vẽ đủ.
+        """
+        if not (FrameVisualizer._is_spoof_box(a) and FrameVisualizer._is_spoof_box(b)):
+            return False
+        return a.bbox.intersection_ratio(b.bbox) >= FrameVisualizer.SPOOF_NESTED_BOX_IOM
+
     @staticmethod
     def _is_same_person_box(cand: TrackedPerson, chosen: TrackedPerson) -> bool:
         """
@@ -152,6 +169,9 @@ class FrameVisualizer:
         Hai người khác nhau đứng sát / luồn sau lưng nhau (2 track riêng, dù chồng lấn > 35%) vẫn vẽ đủ cả hai.
         """
         if cand.track_id >= 0 and cand.track_id == chosen.track_id:
+            return True
+
+        if FrameVisualizer._is_nested_spoof_pair(cand, chosen):
             return True
 
         cand_code = FrameVisualizer._confirmed_identity_code(cand)
@@ -271,9 +291,18 @@ class FrameVisualizer:
 
         deduped_persons = []
         for cand in visible_candidates:
-            if any(FrameVisualizer._is_same_person_box(cand, chosen) for chosen in deduped_persons):
-                continue
-            deduped_persons.append(cand)
+            dup_idx = next(
+                (i for i, chosen in enumerate(deduped_persons) if FrameVisualizer._is_same_person_box(cand, chosen)),
+                None,
+            )
+            if dup_idx is None:
+                deduped_persons.append(cand)
+            elif (
+                FrameVisualizer._is_nested_spoof_pair(cand, deduped_persons[dup_idx])
+                and cand.bbox.area > deduped_persons[dup_idx].bbox.area
+            ):
+                # Cặp SPOOF lồng nhau: giữ khung lớn bao trọn cả người cầm ảnh lẫn ảnh
+                deduped_persons[dup_idx] = cand
 
         deduped_persons.sort(key=FrameVisualizer._paint_layer_priority)
         placed_badges: List[tuple] = []
@@ -347,12 +376,13 @@ class FrameVisualizer:
                 label = f"{id_prefix} UNKNOWN"
 
             # Lớp chống giả mạo (liveness)
+            # Chỉ hiện SPOOF khi track đã bị khoá (FACE_LIVENESS_SPOOF_FRAMES frame ảnh in liên tiếp). Kết luận ảnh in
+            # của 1 frame lẻ (mặt nghiêng / thiếu sáng) không vẽ lên khung, tránh nhãn nhảy UNKNOWN -> SPOOF? -> UNKNOWN
             lv_flagged = bool(getattr(p, "liveness_flagged", False))
-            lv_verdict = getattr(p, "liveness_verdict", None)
             if lv_flagged and not is_identified:
                 box_color = (127, 0, 255)
                 label = f"{id_prefix} SPOOF"
-            elif lv_flagged or lv_verdict == "SPOOF":
+            elif lv_flagged:
                 label = f"{label} SPOOF?"
             elif getattr(p, "liveness_pending_since", None) is not None and not is_identified and state == "VERIFYING":
                 label = f"{id_prefix} SPOOF_CHECKING"

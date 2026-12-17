@@ -16,13 +16,6 @@ import {
 	toRangeParams,
 } from "../../utils/accessHistoryHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
-import { useStompSubscription } from "../../hooks/useStompSubscription";
-import {
-	INCIDENT_UPDATES_TOPIC,
-	incidentWorkflowFields,
-	isG2IncidentType,
-	needsIncidentDetailsRefresh,
-} from "../../utils/incidentOnSite";
 
 const PAGE_SIZE = 20;
 
@@ -35,7 +28,7 @@ const INCIDENT_TYPE_OPTIONS = [
 	{ value: "ANIMAL_INTRUSION", label: "Động vật xâm nhập" },
 	{ value: "DISGUISED_PERSON", label: "Người hoá trang" },
 	{ value: "FACE_SPOOF", label: "Giả mạo khuôn mặt" },
-	{ value: "TAILGATING", label: "Bám đuôi trái phép" },
+	{ value: "TAILGATING", label: "Trà trộn" },
 ];
 
 const INCIDENT_STATUS_OPTIONS = [
@@ -118,12 +111,10 @@ export default function IncidentHistoryPage({
 		return () => clearTimeout(handler);
 	}, [searchInput]);
 
-	const loadIncidents = useCallback(async ({ silent = false } = {}) => {
+	const loadIncidents = useCallback(async () => {
 		if (rangeError) return;
-		if (!silent) {
-			setLoading(true);
-			setError(null);
-		}
+		setLoading(true);
+		setError(null);
 		try {
 			const res = await incidentApi.searchIncidents({
 				areaId,
@@ -135,55 +126,20 @@ export default function IncidentHistoryPage({
 				page,
 				size: PAGE_SIZE,
 			});
-			const rows = res?.content || [];
-			setIncidents(rows);
-			setEvidenceModal((current) => {
-				if (!current) return current;
-				const fresh = rows.find((row) => row.id === current.incident.id);
-				return fresh ? { ...current, incident: fresh } : current;
-			});
+			setIncidents(res?.content || []);
 			setTotalPages(res?.totalPages || 0);
 			setTotalElements(res?.totalElements || 0);
 		} catch (err) {
-			if (!silent) {
-				setError(err?.message || "Không tải được danh sách sự cố an ninh");
-				setIncidents([]);
-			}
+			setError(err?.message || "Không tải được danh sách sự cố an ninh");
+			setIncidents([]);
 		} finally {
-			if (!silent) setLoading(false);
+			setLoading(false);
 		}
 	}, [areaId, search, eventType, status, includeSuperseded, fromDate, toDate, page, rangeError]);
 
 	useEffect(() => {
 		loadIncidents();
 	}, [loadIncidents]);
-
-	useStompSubscription(evidenceModal ? INCIDENT_UPDATES_TOPIC : null, (update) => {
-		if (!update?.incidentId || update.incidentId !== evidenceModal?.incident.id) return;
-		if (update.deleted || update.status === "DELETED" || update.mergedIntoIncidentId || (update.aiSuperseded && !includeSuperseded)) {
-			setIncidents((rows) => rows.filter((row) => row.id !== update.incidentId));
-			setEvidenceModal((current) => current?.incident.id === update.incidentId ? null : current);
-			loadIncidents({ silent: true });
-			return;
-		}
-		const patch = incidentWorkflowFields(update);
-		setIncidents((rows) => rows.map((row) => row.id === update.incidentId ? { ...row, ...patch } : row));
-		setEvidenceModal((current) => current?.incident.id === update.incidentId
-			? { ...current, incident: { ...current.incident, ...patch } }
-			: current);
-		if (needsIncidentDetailsRefresh(update) || update.status?.startsWith("RESOLVED")) {
-			loadIncidents({ silent: true });
-		}
-	});
-
-	const evidenceOpen = Boolean(evidenceModal);
-	useEffect(() => {
-		if (!evidenceOpen) return undefined;
-		const refresh = () => loadIncidents({ silent: true });
-		refresh();
-		window.addEventListener("icss-ws-reconnected", refresh);
-		return () => window.removeEventListener("icss-ws-reconnected", refresh);
-	}, [evidenceOpen, loadIncidents]);
 
 	const onFilter = (setter) => (e) => {
 		setter(e.target.value);
@@ -241,8 +197,10 @@ export default function IncidentHistoryPage({
 			render: (v, record) => {
 				const placeholder = placeholderUserCodeLabel(v);
 				if (!v || placeholder) {
+					const isObjectIncident =
+						String(record.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
 					const fallbackText =
-						record.subjectFullName || placeholder || (isG2IncidentType(record.eventType) ? null : "Người lạ");
+						record.subjectFullName || placeholder || (isObjectIncident ? null : "Người lạ");
 					if (!fallbackText) {
 						return <span className="ahp-muted">—</span>;
 					}
@@ -334,13 +292,6 @@ export default function IncidentHistoryPage({
 			render: (_, record) => {
 				const hasImage = Boolean(record.imageUrl || record.evidenceImageUrl);
 				const canOpenVideo = canViewVideo && Boolean(record.cameraCode);
-				if (!hasImage && !canOpenVideo && isG2IncidentType(record.eventType)) {
-					return (
-						<Button variant="outline" size="sm" onClick={() => setEvidenceModal({ incident: record, tab: "image" })}>
-							Chi tiết
-						</Button>
-					);
-				}
 				if (!hasImage && !canOpenVideo) {
 					return <span className="ahp-muted">—</span>;
 				}

@@ -1,11 +1,9 @@
 """
 Đo lớp chống giả mạo bằng ảnh in (src/core/face_liveness.py) trên ảnh / video / camera thật. CHỈ ĐỌC, không ghi DB.
 
-Mỗi khuôn mặt SCRFD tìm thấy được chấm bằng cả 2 lớp, in ra:
-  mặt (px) | độ màu da | độ màu cảnh | điểm "thật" MiniFASNet | kết luận
+Mỗi khuôn mặt SCRFD tìm thấy được chấm bằng MiniFASNet, in ra:
+  mặt (px) | điểm "thật" MiniFASNet | kết luận
 và cuối mỗi nguồn là bảng tóm tắt (min / trung vị / max) để chỉnh ngưỡng trong .env:
-  FACE_LIVENESS_GRAY_FACE_MAX_CHROMA  - phải nằm GIỮA độ màu da của ảnh in xám (thấp) và mặt thật (cao)
-  FACE_LIVENESS_SCENE_MIN_CHROMA      - dưới mức độ màu cảnh ban ngày, trên mức của khung hình hồng ngoại
   FACE_LIVENESS_MODEL_THRESHOLD       - giữa điểm "thật" của ảnh in và của mặt thật
 
 Nên quay riêng từng loại để so: mặt thật, ảnh in đen trắng, ảnh in màu; ở 1 m, 2 m, 3 m.
@@ -40,17 +38,11 @@ class Stats:
     def __init__(self, label: str):
         self.label = label
         self.verdicts: Dict[str, int] = {}
-        self.face_chroma: List[float] = []
-        self.scene_chroma: List[float] = []
         self.model_scores: List[float] = []
         self.ms: List[float] = []
 
     def add(self, res) -> None:
         self.verdicts[res.verdict] = self.verdicts.get(res.verdict, 0) + 1
-        if res.face_chroma is not None:
-            self.face_chroma.append(res.face_chroma)
-        if res.scene_chroma is not None:
-            self.scene_chroma.append(res.scene_chroma)
         if res.model_live_score is not None:
             self.model_scores.append(res.model_live_score)
         self.ms.append(res.elapsed_ms)
@@ -67,8 +59,6 @@ class Stats:
         print(f"\n=== {self.label}: {total} lượt mặt ===")
         for v in sorted(self.verdicts):
             print(f"  {v:<8} {self.verdicts[v]:>5}  ({self.verdicts[v] / max(total, 1):.0%})")
-        print(f"  Độ màu da     min/trung vị/max: {self._fmt(self.face_chroma, 1)}")
-        print(f"  Độ màu cảnh   min/trung vị/max: {self._fmt(self.scene_chroma, 1)}")
         print(f"  Điểm 'thật'   min/trung vị/max: {self._fmt(self.model_scores, 3)}")
         print(f"  Thời gian (ms) min/trung vị/max: {self._fmt(self.ms, 2)}")
 
@@ -89,7 +79,7 @@ def process_frame(frame, detector, checker, stats: Stats, tag: str, save_dir: Op
         stats.add(res)
         size = int(min(x2 - x1, y2 - y1))
         print(
-            f"{tag:<28} mặt {size:>4}px | màu da {_fmt_opt(res.face_chroma, 1):>5} | cảnh {_fmt_opt(res.scene_chroma, 1):>5} "
+            f"{tag:<28} mặt {size:>4}px "
             f"| thật {_fmt_opt(res.model_live_score, 3):>5} | {res.verdict:<7} {res.reason} ({res.elapsed_ms:.1f}ms)"
         )
         if annotated is not None:
@@ -141,10 +131,8 @@ def main() -> int:
     prefer_gpu = False if args.cpu else None
     detector = FaceDetector(use_cuda=not args.cpu)
     checker = FaceLivenessChecker(prefer_gpu=prefer_gpu)
-    print(f"MiniFASNet: {'đã nạp' if checker.model_ready else 'KHÔNG có model -> chỉ lớp màu'} | "
-          f"ngưỡng: da xám < {checker.face_max_chroma}, cảnh màu >= {checker.scene_min_chroma}, "
-          f"thật >= {checker.model_threshold}, mặt >= {checker.model_min_face_px}px (model) / "
-          f"{checker.color_min_face_px}px (màu)\n")
+    print(f"MiniFASNet: {'đã nạp' if checker.model_ready else 'KHÔNG có model -> không kết luận được'} | "
+          f"ngưỡng: thật >= {checker.model_threshold}, mặt >= {checker.model_min_face_px}px\n")
 
     all_stats: List[Stats] = []
     every = max(1, args.every)

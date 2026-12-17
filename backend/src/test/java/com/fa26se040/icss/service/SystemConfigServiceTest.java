@@ -399,7 +399,7 @@ class SystemConfigServiceTest {
     }
 
     @Test
-    @DisplayName("V150 + G4 P1 + G1 + V178 + V180 + V182 + V184 + V191: getAiRuntimeConfigMap gửi 21 khoá (10 khoá cấu hình + 11 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
+    @DisplayName("V150 + G4 P1 + G1 + V178 + V180 + V182 + V184 + V191: getAiRuntimeConfigMap gửi 22 khoá (11 khoá cấu hình + 11 khoá AI Profile), gồm night_allowed_access_sources mặc định 4 nguồn")
     void testGetAiRuntimeConfigMap_AdminKeysWithDefaults() {
         when(systemConfigurationRepository.findAll()).thenReturn(List.of());
         systemConfigService.initCache();
@@ -407,16 +407,16 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(21, map.size());
+        assertEquals(19, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(0.25, map.get("animal_detection_confidence"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
-        assertEquals(3, map.get("unknown_marker_seconds"));
-        // G1: 3 tham số thời gian gửi edge; alert_target_seconds chỉ để kiểm, không có trong payload
+        // V197: 3 tham số unknown_marker_seconds, suspicious_motion_min_duration, suspicious_motion_confirm_seconds không còn trong payload
+        assertFalse(map.containsKey("unknown_marker_seconds"));
+        assertFalse(map.containsKey("suspicious_motion_min_duration"));
+        assertFalse(map.containsKey("suspicious_motion_confirm_seconds"));
         assertEquals(1.5, map.get("access_check_timeout_seconds"));
-        assertEquals(0.5, map.get("suspicious_motion_min_duration"));
-        assertEquals(1.0, map.get("suspicious_motion_confirm_seconds"));
         assertFalse(map.containsKey("alert_target_seconds"));
         assertTrue(map.containsKey("ai_profile_version"));
         assertNull(map.get("ai_profile_version"));
@@ -437,6 +437,8 @@ class SystemConfigServiceTest {
         assertEquals(0.0, map.get("incident_no_detection_timeout_seconds"));
         // V191: 7 tham số kỹ thuật tailgating đã chuyển sang config mặc định ở AI Service
         assertEquals(30, map.get("tailgating_cooldown_seconds"));
+        // V195/V196: độ nhạy liveness mặc định 0.3 (cho chỉnh 0.25–0.40 trên màn hình admin)
+        assertEquals(0.3, map.get("liveness_model_threshold"));
         // V182 (G4 P2+P3): thời gian tối đa edge chờ khung không còn phát hiện trước khi thay model
         assertEquals(120, map.get("model_swap_max_wait_seconds"));
     }

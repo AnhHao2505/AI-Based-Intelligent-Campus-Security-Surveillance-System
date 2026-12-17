@@ -254,13 +254,13 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
             assertTrue(sent.containsKey(key), "Thiếu khoá cũ " + key + " trong " + sent);
         }
         assertEquals(created, sent.get("ai_profile_version"));
-        assertEquals(systemConfigService.getIntWithinBounds(ConfigKey.AI_UNKNOWN_MARKER_SECONDS), sent.get("unknown_marker_seconds"));
+        assertFalse(sent.containsKey("unknown_marker_seconds"), sent.toString());
         assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_IDENTITY_GRACE_SECONDS), sent.get("identity_grace_seconds"));
         assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_IDENTITY_HOLD_SECONDS), sent.get("identity_hold_seconds"));
         assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_FACE_MATCH_THRESHOLD), sent.get("face_match_threshold"));
         assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_FACE_CONFIDENCE), sent.get("face_confidence"));
-        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_SUSPICIOUS_MOTION_MIN_DURATION), sent.get("suspicious_motion_min_duration"));
-        assertEquals(systemConfigService.getDoubleWithinBounds(ConfigKey.AI_SUSPICIOUS_MOTION_CONFIRM_SECONDS), sent.get("suspicious_motion_confirm_seconds"));
+        assertFalse(sent.containsKey("suspicious_motion_min_duration"), sent.toString());
+        assertFalse(sent.containsKey("suspicious_motion_confirm_seconds"), sent.toString());
         assertEquals(com.fa26se040.icss.config.TechnicalDefaults.ACCESS_CHECK_TIMEOUT_SECONDS,
                 ((Number) sent.get("access_check_timeout_seconds")).doubleValue(), 1e-9);
         assertFalse(sent.containsKey("alert_target_seconds"), sent.toString());
@@ -268,7 +268,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         List<String> tailgatingKeys = sent.keySet().stream()
                 .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
         assertEquals(1, tailgatingKeys.size(), sent.toString());
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 8 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 6 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
         assertEquals(systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS),
                 sent.get("model_swap_max_wait_seconds"));
         @SuppressWarnings("unchecked")

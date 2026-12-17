@@ -130,7 +130,9 @@ class Settings(BaseSettings):
     FACE_REVERIFY_MIN_INTERVAL_SECONDS: float = Field(default=3.0, validation_alias="FACE_REVERIFY_MIN_INTERVAL_SECONDS")
     # Danh tính kế thừa chỉ bị gỡ khi quét lại ra điểm cao nhất DƯỚI mức này (rõ là người khác) 2 lần.
     # Đo trên CAM-002 (14/11/2026): người sai cao nhất 0.308 (99% < 0.27); người thật nghiêng mặt thường 0.30-0.50.
-    FACE_REVOKE_MAX_SCORE: float = Field(default=0.30, validation_alias="FACE_REVOKE_MAX_SCORE")
+    # Đo trên CAM-005 (16/12/2026): người thật nghiêng mặt / mặt chất lượng thấp có lúc ra 0.18-0.30 (bị gỡ nhầm ở 0.30),
+    # nên hạ xuống 0.20: người lạ thật thường ra điểm sát 0.
+    FACE_REVOKE_MAX_SCORE: float = Field(default=0.20, validation_alias="FACE_REVOKE_MAX_SCORE")
     FACE_SCAN_THROTTLING_ENABLED: bool = Field(default=True, validation_alias="FACE_SCAN_THROTTLING_ENABLED")
     FACE_SCAN_INITIAL_INTERVAL: float = Field(default=0.05, validation_alias="FACE_SCAN_INITIAL_INTERVAL")
     FACE_SCAN_INITIAL_WINDOW_SECONDS: float = Field(default=2.0, validation_alias="FACE_SCAN_INITIAL_WINDOW_SECONDS")
@@ -163,14 +165,12 @@ class Settings(BaseSettings):
     #   thời gian đệm ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS) để người đó tiến lại gần. Có LIVE -> nhận danh tính;
     #   hết giờ -> xử lý như người lạ (UNKNOWN_PERSON -> sự cố). 0 = tắt (mặt nhỏ vẫn cho khớp như trước).
     FACE_LIVENESS_PENDING_MAX_SECONDS: float = Field(default=3.0, validation_alias="FACE_LIVENESS_PENDING_MAX_SECONDS")
-    # Lớp A (màu): mặt nhỏ hơn cạnh này thì không đo. Cảnh có độ màu trung bình < SCENE_MIN_CHROMA coi là khung hình
-    # xám (hồng ngoại) -> bỏ qua. Vùng da có độ màu < GRAY_FACE_MAX_CHROMA (Lab 8-bit) trong cảnh có màu -> ảnh in đen trắng.
-    FACE_LIVENESS_COLOR_MIN_FACE_PX: int = Field(default=32, validation_alias="FACE_LIVENESS_COLOR_MIN_FACE_PX")
-    FACE_LIVENESS_SCENE_MIN_CHROMA: float = Field(default=4.0, validation_alias="FACE_LIVENESS_SCENE_MIN_CHROMA")
-    FACE_LIVENESS_GRAY_FACE_MAX_CHROMA: float = Field(default=6.0, validation_alias="FACE_LIVENESS_GRAY_FACE_MAX_CHROMA")
-    # Lớp B (MiniFASNet): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in
+    # MiniFASNet (lớp duy nhất): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in
     FACE_LIVENESS_MODEL_MIN_FACE_PX: int = Field(default=64, validation_alias="FACE_LIVENESS_MODEL_MIN_FACE_PX")
-    FACE_LIVENESS_MODEL_THRESHOLD: float = Field(default=0.5, validation_alias="FACE_LIVENESS_MODEL_THRESHOLD")
+    # Mặc định 0.3 (trước 0.5: mặt thật quay mặt / chuyển động hay bị đo 0.4-0.5 rồi khoá nhầm thành ảnh in, CAM-005 16/12).
+    # Backend gửi xuống từ khoá AI_LIVENESS_MODEL_THRESHOLD ("Độ nhạy phát hiện giả mạo khuôn mặt", admin chỉnh 0.25-0.40),
+    # giá trị đó ghi đè .env.
+    FACE_LIVENESS_MODEL_THRESHOLD: float = Field(default=0.3, validation_alias="FACE_LIVENESS_MODEL_THRESHOLD")
     ANALYSIS_MAX_FPS: float = Field(default=30.0, validation_alias="ANALYSIS_MAX_FPS")
     AI_PERF_LOG_INTERVAL_SECONDS: float = Field(default=1.0, validation_alias="AI_PERF_LOG_INTERVAL_SECONDS")
     UPPER_BODY_CROP_RATIO: float = 0.60
@@ -198,7 +198,7 @@ class Settings(BaseSettings):
     ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS: float = Field(default=1.5, validation_alias="ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS")
     ACCESS_RESOLUTION_HOLD_SECONDS: float = Field(default=1.0, validation_alias="ACCESS_RESOLUTION_HOLD_SECONDS")
     CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS: float = Field(default=3.0, validation_alias="CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS")
-    # G4 / G1-a: thời gian giữ dấu đỏ "Mất dấu trước khi xác thực xong" trên AI View (backend gửi qua unknown_marker_seconds)
+    # Thời gian giữ dấu đỏ "Mất dấu trước khi xác thực xong" trên AI View. Từ V197 chỉnh ở .env, không còn trên màn hình quản trị
     UNKNOWN_MARKER_SECONDS: float = Field(default=3.0, validation_alias="UNKNOWN_MARKER_SECONDS")
     # Cấu hình ghi hình sự cố an ninh (Incident Recording)
     INCIDENT_RECORDING_START_DELAY_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_START_DELAY_SECONDS")
@@ -206,9 +206,10 @@ class Settings(BaseSettings):
     INCIDENT_RECORDING_MAX_DURATION_SECONDS: float = Field(default=300.0, validation_alias="INCIDENT_RECORDING_MAX_DURATION_SECONDS")
     # V125 / V151: khoảng cách tối thiểu giữa 2 cảnh báo vật chuyển động lạ trên cùng camera (mặc định 30s, sửa được trên màn Cấu hình)
     SUSPICIOUS_MOTION_COOLDOWN_SECONDS: float = Field(default=30.0, validation_alias="SUSPICIOUS_MOTION_COOLDOWN_SECONDS")
+    # Chuyển động liên tục tối thiểu (giây) mới tính là chuyển động lạ. Từ V197 chỉnh ở .env
     SUSPICIOUS_MOTION_MIN_DURATION: float = Field(default=0.5, validation_alias="SUSPICIOUS_MOTION_MIN_DURATION")
     SUSPICIOUS_MOTION_GAP_TOLERANCE: float = Field(default=0.6, validation_alias="SUSPICIOUS_MOTION_GAP_TOLERANCE")
-    # G1 (TH4): chuyển động đủ SUSPICIOUS_MOTION_MIN_DURATION thì chờ thêm chừng này giây; YOLO thấy người trùng vùng chuyển động -> huỷ
+    # G1 (TH4): chuyển động đủ SUSPICIOUS_MOTION_MIN_DURATION thì chờ thêm chừng này giây; YOLO thấy người trùng vùng chuyển động -> huỷ. Từ V197 chỉnh ở .env
     SUSPICIOUS_MOTION_CONFIRM_SECONDS: float = Field(default=1.0, validation_alias="SUSPICIOUS_MOTION_CONFIRM_SECONDS")
     MAX_MOTION_TRACK_HOLD_SECONDS: float = Field(default=1.0, validation_alias="MAX_MOTION_TRACK_HOLD_SECONDS")
     MOTION_GATING_HEARTBEAT_SECONDS: float = Field(default=4.0, validation_alias="MOTION_GATING_HEARTBEAT_SECONDS")
@@ -227,27 +228,47 @@ class Settings(BaseSettings):
     # So track đã mất dấu với khung mới: chân người dịch được tối đa chừng này lần chiều cao khung mỗi giây
     # (cộng thêm sai số ở trên); lùi ra xa hơn mức đó là người khác. Tham số kỹ thuật, đo lại khi có video thật.
     AI_TRACK_MAX_FOOT_SPEED_RATIO: float = Field(default=1.0, validation_alias="AI_TRACK_MAX_FOOT_SPEED_RATIO")
+    # Luật ra ở mép khung: track mất dấu khi bbox chạm một trong 4 mép (trong AI_TRACK_EDGE_MARGIN_RATIO x kích thước
+    # khung theo trục đó) và tâm bbox đang dịch ra phía mép ít nhất AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO x kích thước bbox trong
+    # AI_TRACK_EDGE_EXIT_WINDOW_SECONDS cuối -> coi là đã ra khỏi khung: track mới xuất hiện sau đó không kế thừa
+    # danh tính / cờ cảnh báo / anchor cooldown của nó theo vị trí (vẫn kế thừa khi mặt khớp cùng mã người).
+    # Đổi lại: người thò ra mép rồi quay vào bị xác thực lại và có thể bị báo lại. Tham số kỹ thuật.
+    AI_TRACK_EDGE_EXIT_ENABLED: bool = Field(default=True, validation_alias="AI_TRACK_EDGE_EXIT_ENABLED")
+    AI_TRACK_EDGE_MARGIN_RATIO: float = Field(default=0.03, validation_alias="AI_TRACK_EDGE_MARGIN_RATIO")
+    AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO: float = Field(default=0.10, validation_alias="AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO")
+    AI_TRACK_EDGE_EXIT_WINDOW_SECONDS: float = Field(default=1.0, validation_alias="AI_TRACK_EDGE_EXIT_WINDOW_SECONDS")
 
     # Nghi ngờ người nấp / bám đuôi sau người có quyền (core/tailgating_detector.py, Co-Moving Wake & Shadow Tracking).
     # AI_TAILGATING_COOLDOWN_SECONDS do Backend gửi xuống (system_configurations); các tham số dưới đọc mặc định ở code / .env.
-    AI_TAILGATING_OCCLUSION_RATIO: float = Field(default=0.15, validation_alias="AI_TAILGATING_OCCLUSION_RATIO")
-    AI_TAILGATING_MIN_DURATION_SECONDS: float = Field(default=0.4, validation_alias="AI_TAILGATING_MIN_DURATION_SECONDS")
-    AI_TAILGATING_MIN_FRAMES: float = Field(default=3, validation_alias="AI_TAILGATING_MIN_FRAMES")
+    # 16/12/2026: nới để dễ bắt hơn (giá trị cũ ghi ở cuối dòng). Đổi lại: hai người đi cùng nhau dễ bị báo nhầm hơn.
+    AI_TAILGATING_OCCLUSION_RATIO: float = Field(default=0.10, validation_alias="AI_TAILGATING_OCCLUSION_RATIO")  # cũ 0.15
+    AI_TAILGATING_MIN_DURATION_SECONDS: float = Field(default=0.3, validation_alias="AI_TAILGATING_MIN_DURATION_SECONDS")  # cũ 0.4
+    AI_TAILGATING_MIN_FRAMES: float = Field(default=2, validation_alias="AI_TAILGATING_MIN_FRAMES")  # cũ 3
     AI_TAILGATING_REAPPEAR_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_REAPPEAR_SECONDS")
     AI_TAILGATING_REAPPEAR_RADIUS_RATIO: float = Field(default=0.5, validation_alias="AI_TAILGATING_REAPPEAR_RADIUS_RATIO")
     AI_TAILGATING_COOLDOWN_SECONDS: float = Field(default=10.0, validation_alias="AI_TAILGATING_COOLDOWN_SECONDS")
     AI_TAILGATING_GAP_TOLERANCE_SECONDS: float = Field(default=0.7, validation_alias="AI_TAILGATING_GAP_TOLERANCE_SECONDS")
     AI_TAILGATING_MOTION_WINDOW_SECONDS: float = Field(default=1.5, validation_alias="AI_TAILGATING_MOTION_WINDOW_SECONDS")
-    AI_TAILGATING_MIN_MOVE_RATIO: float = Field(default=0.08, validation_alias="AI_TAILGATING_MIN_MOVE_RATIO")
-    AI_TAILGATING_MIN_COSINE: float = Field(default=0.40, validation_alias="AI_TAILGATING_MIN_COSINE")
-    AI_TAILGATING_TRAILING_RADIUS_RATIO: float = Field(default=1.15, validation_alias="AI_TAILGATING_TRAILING_RADIUS_RATIO")
-    AI_TAILGATING_TRAILING_BEHIND_RATIO: float = Field(default=0.08, validation_alias="AI_TAILGATING_TRAILING_BEHIND_RATIO")
+    AI_TAILGATING_MIN_MOVE_RATIO: float = Field(default=0.04, validation_alias="AI_TAILGATING_MIN_MOVE_RATIO")  # cũ 0.08
+    AI_TAILGATING_MIN_COSINE: float = Field(default=0.20, validation_alias="AI_TAILGATING_MIN_COSINE")  # cũ 0.40
+    # Bán kính "đang ở gần" người dẫn đường (SWALLOWED, ảnh bằng chứng). Tên giữ từ nhánh TRAILING đã bỏ (17/12/2026).
+    AI_TAILGATING_TRAILING_RADIUS_RATIO: float = Field(default=1.6, validation_alias="AI_TAILGATING_TRAILING_RADIUS_RATIO")  # cũ 1.15
     AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO: float = Field(default=1.10, validation_alias="AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO")
-    AI_TAILGATING_PEEL_OFF_RADIUS_RATIO: float = Field(default=0.80, validation_alias="AI_TAILGATING_PEEL_OFF_RADIUS_RATIO")
-    AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS")
+    AI_TAILGATING_PEEL_OFF_RADIUS_RATIO: float = Field(default=1.2, validation_alias="AI_TAILGATING_PEEL_OFF_RADIUS_RATIO")  # cũ 0.80
+    AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS: float = Field(default=3.0, validation_alias="AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS")  # cũ 2.0
     AI_TAILGATING_SWALLOW_WINDOW_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_SWALLOW_WINDOW_SECONDS")
     AI_TAILGATING_SWALLOW_CREDIT_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_SWALLOW_CREDIT_SECONDS")
     AI_TAILGATING_GROUP_BURST_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_GROUP_BURST_SECONDS")
+    # Ngưỡng trước đây ghi cứng trong tailgating_detector.py (giá trị mặc định giữ nguyên như cũ).
+    # Ghi nhận "đang ở gần" người dẫn đường (dùng cho SWALLOWED và ảnh bằng chứng): hai khung đè nhau >= tỷ lệ này
+    AI_TAILGATING_NEAR_LEAD_OCCLUSION_RATIO: float = Field(default=0.20, validation_alias="AI_TAILGATING_NEAR_LEAD_OCCLUSION_RATIO")
+    # SWALLOWED: số frame tối thiểu đã ở gần người dẫn đường trước khi mất khung
+    AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES: int = Field(default=2, validation_alias="AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES")
+    # SWALLOWED: chân lúc mất khung cách đường đi của người dẫn <= tỷ lệ này x chiều cao, HOẶC khung chồng >= OVERLAP
+    AI_TAILGATING_SWALLOW_PATH_RADIUS_RATIO: float = Field(default=0.85, validation_alias="AI_TAILGATING_SWALLOW_PATH_RADIUS_RATIO")
+    AI_TAILGATING_SWALLOW_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_SWALLOW_OVERLAP_RATIO")
+    # PEEL_OFF: khung mới sinh chồng lên khung người dẫn >= tỷ lệ này (ngoài điều kiện PEEL_OFF_RADIUS_RATIO)
+    AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO")
     # Giới hạn bộ nhớ của bộ đệm ảnh nghi ngờ (mỗi camera). Tham số kỹ thuật, chỉ đổi qua .env.
     AI_TAILGATING_BUFFER_MAX_IMAGES: int = Field(default=8, validation_alias="AI_TAILGATING_BUFFER_MAX_IMAGES")
     AI_TAILGATING_OSD_HOLD_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_OSD_HOLD_SECONDS")

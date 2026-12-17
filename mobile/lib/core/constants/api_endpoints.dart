@@ -67,10 +67,6 @@ class ApiEndpoints {
       '$baseUrl/api/incidents/active?building=$building';
   static String claimIncident(String incidentId) =>
       '$baseUrl/api/incidents/$incidentId/claim';
-  static String confirmIncidentOnSite(String incidentId) =>
-      '$baseUrl/api/incidents/$incidentId/on-site';
-  static String releaseIncident(String incidentId) =>
-      '$baseUrl/api/incidents/$incidentId/release';
   static String resolveIncident(String incidentId) =>
       '$baseUrl/api/incidents/$incidentId/resolve';
   static String declineOffer(String incidentId) =>

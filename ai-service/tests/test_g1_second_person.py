@@ -4,7 +4,7 @@ G1 (TH9): không mất cảnh báo người thứ hai.
 - Anchor cảnh báo người lạ theo vị trí: track từng hiển thị CÙNG LÚC với track của anchor là người khác -> không ghép.
   Anchor của người đã rời ROI: chỉ ghép khi track mới xuất hiện trong TRACK_COASTING_SECONDS kể từ lúc track cũ mất
   dấu (đổi ID); muộn hơn là người khác -> cảnh báo riêng. Người đứng / biến mất trong ROI: giữ cách ghép cũ.
-- details thêm "Cùng lúc có N người trong vùng" khi N >= 2.
+- details KHÔNG có dòng đếm "Cùng lúc có N người trong vùng" (đã bỏ).
 """
 from src.core.entity import BoundingBox, Point
 from src.core.frame_analysis_engine import FAST_PASS_REASON, FrameAnalysisEngine, TRACK_COASTING_SECONDS
@@ -47,7 +47,7 @@ def test_two_people_less_than_3s_apart_get_two_alerts():
     assert all(f"Lý do: {FAST_PASS_REASON}" in a.details for a in alerts)
 
 
-def test_two_people_side_by_side_exit_together_both_alerted_with_count():
+def test_two_people_side_by_side_exit_together_both_alerted_without_count_line():
     engine = _engine()
     _step(engine, 0.0, [(1, A_LEFT), (2, B_LEFT)])
     _step(engine, 0.1, [(1, A_IN), (2, B_IN)])
@@ -57,7 +57,7 @@ def test_two_people_side_by_side_exit_together_both_alerted_with_count():
     alerts = _step(engine, 2.2, [])
     assert {a.track_id for a in alerts} == {1, 2}
     assert len({a.roi_session_id for a in alerts}) == 2
-    assert all(a.details.endswith("\nCùng lúc có 2 người trong vùng") for a in alerts)
+    assert all("Cùng lúc" not in a.details for a in alerts)
 
 
 def test_single_person_has_no_count_line():
@@ -124,3 +124,53 @@ def test_anchor_skips_track_seen_together_with_anchor_track():
     engine.active_tracks[1].is_currently_visible = False
     assert engine._find_active_zone_unknown_anchor(CAM, "Vùng ROI", A_RIGHT, 1.0, track_id=2) is None
     assert engine._find_active_zone_unknown_anchor(CAM, "Vùng ROI", A_RIGHT, 1.0, track_id=99) is not None
+
+
+def test_stranger_alerted_inside_roi_then_reentering_after_leaving_gets_new_alert():
+    """
+    CAM-005 16/12 #678 -> #683: người lạ vào ROI, bị cảnh báo khi còn TRONG ROI (anchor ghi lúc đó), đi ra rồi mất
+    dấu. ~7 s sau (track id mới, quá cửa sổ kế thừa 4 s) lại vào đúng chỗ đó -> phải có cảnh báo mới. Trước đây anchor
+    ghi ở nhánh cảnh báo trong ROI luôn left_roi=False nên bị ghép như người đứng yên bị mất dấu, nuốt cảnh báo 30 s.
+    """
+    engine = _engine()
+    alerts = []
+    alerts += _step(engine, 0.0, [(1, A_LEFT)])
+    for t in (0.1, 0.6, 1.1, 1.7):                       # đứng trong ROI tới khi hết thời gian chờ xác thực
+        alerts += _step(engine, t, [(1, A_IN)])
+    assert [a.track_id for a in alerts] == [1]
+    alerts += _step(engine, 1.9, [(1, A_RIGHT)])         # ra khỏi ROI
+    for t in (2.5, 4.0, 6.0, 8.0):                       # khuất hẳn
+        alerts += _step(engine, t, [])
+    assert [a.track_id for a in alerts] == [1]
+
+    alerts += _step(engine, 9.0, [(2, A_LEFT)])           # vào lại, track mới
+    for t in (9.1, 9.6, 10.1, 10.7, 11.2):
+        alerts += _step(engine, t, [(2, A_IN)])
+    assert [a.track_id for a in alerts] == [1, 2]
+
+
+def test_anchor_follows_merged_track_so_reentry_after_leaving_gets_new_alert():
+    """
+    CAM-005 16/12 19:36: #153 -> #155 (đổi id, #155 bị cảnh báo trong ROI, anchor ghi tên #155) -> ByteTrack trả lại
+    #153 (gộp, #155 bị xoá) -> #153 đi ra khỏi ROI rồi khuất -> 8 s sau #205 vào đúng chỗ đó phải có cảnh báo mới.
+    Trước đây anchor vẫn mang tên #155 đã xoá: không được cập nhật lúc người ra ROI nên nuốt cảnh báo của #205.
+    """
+    engine = _engine()
+    alerts = []
+    alerts += _step(engine, 0.0, [(153, A_LEFT)])
+    alerts += _step(engine, 0.1, [(153, A_IN)])
+    alerts += _step(engine, 0.2, [(155, A_IN)])            # đổi id ngay trong ROI
+    for t in (0.6, 1.1, 1.7):
+        alerts += _step(engine, t, [(155, A_IN)])
+    assert [a.track_id for a in alerts] == [155]
+    alerts += _step(engine, 1.8, [(153, A_IN)])            # id cũ quay lại, #155 bị gộp
+    assert 155 not in engine.active_tracks
+    alerts += _step(engine, 2.0, [(153, A_RIGHT)])         # ra khỏi ROI
+    for t in (2.5, 4.0, 7.0):
+        alerts += _step(engine, t, [])
+    assert [a.track_id for a in alerts] == [155]
+
+    alerts += _step(engine, 10.0, [(205, A_LEFT)])         # người vào lại, track mới
+    for t in (10.1, 10.6, 11.1, 11.7, 12.2):
+        alerts += _step(engine, t, [(205, A_IN)])
+    assert [a.track_id for a in alerts] == [155, 205]
