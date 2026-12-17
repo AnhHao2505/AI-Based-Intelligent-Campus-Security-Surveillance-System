@@ -49,6 +49,9 @@ _STARTUP_WARMUP_FRAMES = 2
 _MIN_MOTION_SPAN_SECONDS = 0.15
 _MIN_MOTION_SAMPLES = 2
 _TARGET_MOTION_REF_SECONDS = 0.35
+# Track vừa được xác thực có quyền bằng mặt của chính nó trong khoảng này thì không bị coi là người bám đuôi, kể cả
+# khi danh tính vừa bị gỡ (người đứng chồng lên khiến mặt bị gán nhầm sang track khác rồi bị gỡ)
+_AUTHORIZED_MEMORY_SECONDS = 10.0
 
 
 @dataclass
@@ -103,6 +106,8 @@ class _TrackState:
     last_in_roi_time: Optional[float] = None
     frames: int = 0
     samples: Deque[_MotionSample] = field(default_factory=deque)
+    # Lần gần nhất track này AUTHORIZED bằng mặt của chính nó
+    last_authorized_time: Optional[float] = None
 
     # Bằng chứng rõ nhất chụp khi chưa bị nuốt hoàn toàn
     best_snapshot: Optional[np.ndarray] = None
@@ -111,7 +116,7 @@ class _TrackState:
     best_score: float = -1.0
     best_captured_at: float = 0.0
 
-    # Theo dõi trạng thái đi sát sau cụm dẫn đường để bắt SWALLOWED
+    # Theo dõi trạng thái đi sát sau cụm dẫn đường để bắt SWALLOWED (chỉ đếm frame B đang đi cùng hướng người dẫn)
     near_lead_frames: int = 0
     last_lead_tid: Optional[int] = None
     last_lead_identity: Optional[str] = None
@@ -311,6 +316,9 @@ class TailgatingDetector:
         self._forget_old(current_time)
         self._remember_untracked(frame, person_detections, current, in_roi, current_time)
         newly_born = self._update_tracks(current, roi_flags, current_time)
+        for tid in current:
+            if self._is_authorized_own_face(persons.get(tid)):
+                self._tracks[tid].last_authorized_time = current_time
 
         cluster = self._build_lead_cluster(current, persons, roi_flags, current_time)
         self._record_evidence_and_near_lead(frame, current, persons, roi_flags, cluster, current_time)
@@ -519,6 +527,29 @@ class TailgatingDetector:
             return False, (vx, vy), (0.0, 0.0), avg_h
         return True, (vx, vy), (vx / norm, vy / norm), avg_h
 
+    def _recently_authorized(self, tid: int, now: float) -> bool:
+        state = self._tracks.get(tid)
+        return bool(
+            state is not None and state.last_authorized_time is not None
+            and now - state.last_authorized_time <= _AUTHORIZED_MEMORY_SECONDS
+        )
+
+    def _is_co_moving(self, tid: int, lead_tid: int, cluster: Dict[int, _LeadClusterMember], now: float) -> bool:
+        """
+        B đang đi theo người dẫn: B phải đang di chuyển, và nếu người dẫn đã có vector vận tốc (thuộc cụm dẫn đường)
+        thì hai người đi cùng hướng. Người đứng yên bị người có quyền đi ngang che mất không phải người bám đuôi.
+        Track chưa đủ lịch sử (dưới nửa AI_TAILGATING_MOTION_WINDOW_SECONDS) chưa kết luận được là đứng yên: vẫn tính.
+        """
+        moving, vel, _udir, _h = self._motion_info(tid, now)
+        if not moving:
+            state = self._tracks.get(tid)
+            history = (state.samples[-1].ts - state.samples[0].ts) if state is not None and state.samples else 0.0
+            return history < 0.5 * float(settings.AI_TAILGATING_MOTION_WINDOW_SECONDS)
+        lead = cluster.get(lead_tid)
+        if lead is None:
+            return True
+        return _cosine(lead.velocity, vel) >= float(settings.AI_TAILGATING_MIN_COSINE)
+
     @staticmethod
     def _is_authorized_own_face(person: Optional[TrackedPerson]) -> bool:
         if not has_own_face(person):
@@ -674,7 +705,7 @@ class TailgatingDetector:
                         best_bbox = lead_bbox
                         best_identity = lead_identity
                         best_occ = occ
-            if best_tid is not None and best_bbox is not None:
+            if best_tid is not None and best_bbox is not None and self._is_co_moving(tid, best_tid, cluster, now):
                 state.near_lead_frames += 1
                 state.last_lead_tid = best_tid
                 state.last_lead_identity = best_identity
@@ -750,6 +781,8 @@ class TailgatingDetector:
                 continue
             if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                 continue
+            if self._recently_authorized(tid, now):
+                continue
             missing_sec = now - state.last_time
             if missing_sec <= gap or missing_sec > swallow_win:
                 continue
@@ -799,13 +832,24 @@ class TailgatingDetector:
         return found
 
     def _matches_independent_reappear(self, first_bbox: BoundingBox, first_time: float, current: Dict[int, BoundingBox]) -> bool:
+        """
+        Track mới là người cũ vừa mất dấu tại chỗ rồi hiện lại (ByteTrack cấp ID mới sau khi bị che), không phải người
+        tách ra từ sau người có quyền: track cũ mất dấu gần đó trong AI_TAILGATING_REAPPEAR_SECONDS và trước đó KHÔNG
+        đi theo người dẫn (near_lead_frames chỉ đếm frame đi cùng hướng), hoặc vừa được xác thực có quyền bằng mặt.
+        """
         reappear = float(settings.AI_TAILGATING_REAPPEAR_SECONDS)
         radius = float(settings.AI_TAILGATING_REAPPEAR_RADIUS_RATIO) * max(1.0, first_bbox.height)
         foot = first_bbox.bottom_center
         for other_tid, state in self._tracks.items():
             if other_tid in current:
                 continue
-            if state.swallow_reported or state.near_lead_frames >= 2:
+            if state.swallow_reported:
+                continue
+            recently_authorized = (
+                state.last_authorized_time is not None
+                and first_time - state.last_authorized_time <= _AUTHORIZED_MEMORY_SECONDS
+            )
+            if state.near_lead_frames >= 2 and not recently_authorized:
                 continue
             if 0.0 <= first_time - state.last_time <= reappear and _distance(state.bbox.bottom_center, foot) <= radius:
                 return True
@@ -844,6 +888,8 @@ class TailgatingDetector:
                 if tid in self._reported_tracks or not roi_flags.get(tid, False):
                     continue
                 if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
+                    continue
+                if self._recently_authorized(tid, now):
                     continue
                 if any(
                     first_bbox.is_double_box_glitch(other_bbox)
@@ -909,7 +955,7 @@ class TailgatingDetector:
             state = self._tracks[tid]
             if state.peel_since is None:
                 continue
-            if tid in self._reported_tracks or has_own_face(persons.get(tid)):
+            if tid in self._reported_tracks or has_own_face(persons.get(tid)) or self._recently_authorized(tid, now):
                 state.peel_since = None
                 continue
             if not roi_flags.get(tid, False):

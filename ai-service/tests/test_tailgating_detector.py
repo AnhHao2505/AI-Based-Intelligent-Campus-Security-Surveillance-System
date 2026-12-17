@@ -630,3 +630,45 @@ def test_visualizer_draws_english_tailgate_lost_track_and_suspicious_object_labe
     with patch("src.utils.visualizer.cv2.putText") as put_text:
         FrameVisualizer.draw_motion_boxes(frame.copy(), [BoundingBox(100, 100, 180, 180)])
         assert put_text.call_args_list[0].args[1] == "SUSPICIOUS_OBJECT"
+
+
+# ---------------------------------------------------------------------------
+# Người đứng yên / đã có quyền bị người có quyền đi ngang che khuất: không phải bám đuôi
+# ---------------------------------------------------------------------------
+
+def test_stationary_person_hidden_by_passing_lead_and_reappearing_does_not_trigger():
+    detector = TailgatingDetector()
+    still = _box(300, 150, 360, 350)
+    lead0 = _box(40, 150, 100, 350)
+    found = []
+    for i in range(20):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i < 10:
+            tracks.append((2, still))
+            persons[2] = _person(2, still, state="VERIFYING")
+        elif i >= 14:
+            # ByteTrack cấp ID mới khi người đứng yên hiện ra lại tại chỗ cũ
+            tracks.append((7, still))
+            persons[7] = _person(7, still, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert found == []
+
+
+def test_track_authorized_by_own_face_then_released_is_not_reported_when_hidden():
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    back0 = _box(90, 150, 150, 350)
+    found = []
+    for i in range(8):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i < 4:
+            bb = _shift(back0, 18.0 * i)
+            tracks.append((2, bb))
+            # Frame đầu #2 đã khớp mặt có quyền; sau đó danh tính bị gỡ (mặt bị gán nhầm sang track khác)
+            persons[2] = _person(2, bb, code="SE0002", state="AUTHORIZED") if i == 0 else _person(2, bb, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert found == []

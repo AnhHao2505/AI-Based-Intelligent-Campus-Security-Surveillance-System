@@ -719,13 +719,17 @@ class VideoPipeline:
     @staticmethod
     def _head_fit_cost(face_bbox, person_bbox, require_inside: bool) -> Optional[float]:
         """
-        Độ lệch giữa tâm mặt và vị trí đầu kỳ vọng của một người (giữa-trên khung người), chuẩn hoá theo kích thước khung.
+        Độ lệch giữa tâm mặt và vị trí đầu kỳ vọng của một người (giữa-trên khung người), tính theo đơn vị chiều cao
+        khuôn mặt: cùng một thước đo cho mọi người được so. Trước đây chia cho kích thước khung của TỪNG người, nên khi
+        người phía sau bị che và khung co lại, độ lệch của chính họ bị phóng to và mặt của họ bị gán cho người đứng
+        trước (khung to) -> danh tính chuyền qua lại giữa hai track.
         Càng nhỏ càng có khả năng mặt thuộc người này. require_inside=True: mặt phải nằm trong vùng quét mặt
         (UPPER_BODY_CROP_RATIO phía trên khung) của người đó, ngược lại trả None (không phải ứng viên).
         """
         pw, ph = person_bbox.width, person_bbox.height
         if pw <= 0 or ph <= 0:
             return None
+        unit = max(1.0, face_bbox.y2 - face_bbox.y1)
         fcx = (face_bbox.x1 + face_bbox.x2) / 2.0
         fcy = (face_bbox.y1 + face_bbox.y2) / 2.0
         if require_inside:
@@ -733,7 +737,7 @@ class VideoPipeline:
             if not (person_bbox.x1 <= fcx <= person_bbox.x2 and person_bbox.y1 <= fcy <= upper_y2):
                 return None
         pcx = (person_bbox.x1 + person_bbox.x2) / 2.0
-        return abs(fcx - pcx) / pw + abs(fcy - person_bbox.y1) / ph
+        return (abs(fcx - pcx) + abs(fcy - person_bbox.y1)) / unit
 
     def _is_face_owned_by(self, face_bbox, person_bbox, other_bboxes) -> bool:
         """
