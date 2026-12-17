@@ -489,18 +489,47 @@ def test_unknown_far_then_spoof_close_emits_face_spoof_with_supersedes_and_no_30
 
 
 @_with_patches
-def test_unmatched_close_face_runs_liveness_and_emits_face_spoof(*_mocks):
+def test_unmatched_face_skips_liveness_and_is_reported_as_unknown(*_mocks):
+    """Liveness chỉ chặn ảnh in để được cấp quyền: mặt chưa khớp ai không chạy liveness, vẫn bị báo người lạ như thường."""
     from src.config import settings
-    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF, VERDICT_SPOOF])
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF] * 20)
     pipeline.face_matcher.match_face.return_value = None
     large_face = BoundingBox(150.0, 120.0, 230.0, 210.0)  # 80x90 >= 64px
     pipeline.face_detector.detect_best_face_in_crop.side_effect = lambda *a, **k: FaceDetectionResult(bbox=large_face, score=0.9)
     alerts = []
     with patch.object(settings, "FACE_LIVENESS_MODEL_MIN_FACE_PX", 64):
-        for t in (0.0, 0.3, 0.6):
-            _, _, step_alerts = pipeline.process_frame(FRAME, current_time=t)
-            alerts.extend([a for a in step_alerts if a.event_type == "FACE_SPOOF"])
-    assert len(alerts) == 1
+        for i in range(0, 12):
+            _, _, step_alerts = pipeline.process_frame(FRAME, current_time=i * 0.3)
+            alerts.extend(step_alerts)
+    assert pipeline.face_liveness.check.call_count == 0
+    assert [a for a in alerts if a.event_type == "FACE_SPOOF"] == []
+    assert [a.event_type for a in alerts if a.event_type == "UNKNOWN_PERSON"] == ["UNKNOWN_PERSON"]
+
+
+@_with_patches
+def test_matched_but_known_unauthorized_skips_liveness_and_reports_unauthorized(*_mocks):
+    """Dùng ảnh của người ĐÃ BIẾT là không có quyền: không chạy liveness, vẫn báo UNAUTHORIZED_PERSON như thường."""
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF] * 20)
+    denied = (False, "Cấp độ không đủ", "Khu vực test", "ACCESS_LEVEL", None)
+    pipeline.face_matcher.get_cached_access.return_value = denied
+    pipeline.face_matcher.check_camera_access.return_value = denied
+    alerts = []
+    for i in range(0, 14):
+        _, _, step_alerts = pipeline.process_frame(FRAME, current_time=i * 0.3)
+        alerts.extend(step_alerts)
+    assert pipeline.face_liveness.check.call_count == 0
+    kinds = {a.event_type for a in alerts}
+    assert "FACE_SPOOF" not in kinds
+    assert "UNAUTHORIZED_PERSON" in kinds
+
+
+@_with_patches
+def test_matched_with_unknown_access_still_runs_liveness(*_mocks):
+    """Chưa biết quyền (chưa có quyết định) -> vẫn chạy liveness, để ảnh in của người có quyền không được cấp quyền."""
+    pipeline = _make_pipeline("enforce", [VERDICT_SPOOF] * 5)
+    for t in (0.0, 0.3, 0.6):
+        pipeline.process_frame(FRAME, current_time=t)
+    assert pipeline.face_liveness.check.call_count >= 1
 
 @_with_patches
 def test_inherited_unknown_verdict_does_not_swallow_face_spoof(*_mocks):
@@ -532,7 +561,8 @@ def test_inherited_unknown_verdict_does_not_swallow_face_spoof(*_mocks):
     p2 = pipeline.analysis_engine.active_tracks[2]
     assert p2.alert_unknown_sent is True  # kế thừa cảnh báo người lạ của track 1
 
-    # Người ở track 2 giơ ảnh in -> 2 frame SPOOF -> khoá -> phải có FACE_SPOOF
+    # Người ở track 2 giơ ảnh in của một người có quyền (liveness chỉ chạy khi mặt khớp) -> 2 frame SPOOF -> khoá
+    pipeline.face_matcher.match_face.return_value = ("USER_GA", "Phan Gia Anh", 0.90, True, "NORMAL_USER")
     pipeline.face_liveness.check.return_value = _result(VERDICT_SPOOF)
     spoof = []
     for t in (4.4, 4.6, 4.8, 5.0):
