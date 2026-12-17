@@ -195,6 +195,16 @@ class FaceDetector:
             self.center_cache[key] = anchor_centers
         return anchor_centers
 
+    @staticmethod
+    def _nms_keep(bboxes: np.ndarray, scores: np.ndarray, score_threshold: float, nms_threshold: float) -> np.ndarray:
+        """NMS cho bbox dạng [x1, y1, x2, y2]. cv2.dnn.NMSBoxes đòi [x, y, w, h] nên phải đổi trước,
+        nếu không IoU bị tính sai và hai mặt đứng sát nhau bị gộp thành một."""
+        xywh = np.column_stack([
+            bboxes[:, 0], bboxes[:, 1], bboxes[:, 2] - bboxes[:, 0], bboxes[:, 3] - bboxes[:, 1]
+        ])
+        keep = cv2.dnn.NMSBoxes(xywh.tolist(), scores.tolist(), score_threshold, nms_threshold)
+        return np.asarray(keep, dtype=int).flatten()
+
     def _detect_scrfd(self, image: np.ndarray, offset_xy: Tuple[int, int] = (0, 0)) -> List[FaceDetectionResult]:
         h, w = image.shape[:2]
         fixed = self.fixed_input_size
@@ -259,11 +269,10 @@ class FaceDetector:
         bboxes = np.vstack(bboxes_list)
         kpss = np.vstack(kpss_list).reshape((-1, 5, 2))
 
-        keep = cv2.dnn.NMSBoxes(bboxes.tolist(), scores.tolist(), self.score_threshold, self.nms_threshold)
+        keep = self._nms_keep(bboxes, scores, self.score_threshold, self.nms_threshold)
         if len(keep) == 0:
             return []
 
-        keep = keep.flatten()
         off_x, off_y = offset_xy
         results = []
 
