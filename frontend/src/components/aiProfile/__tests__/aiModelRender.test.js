@@ -153,11 +153,11 @@ describe("Khối Model: danh sách", () => {
 
 	it("REJECTED hiện lý do; .pt CONVERTED có liên kết tới bản .onnx; kết quả kiểm tra FAILED là cảnh báo vàng", () => {
 		const out = html(panel.AiModelList, { models: MODELS, onRevalidate: noop, onDelete: noop, onJump: noop });
-		assert.match(out, /Lý do: class_names không có person/);
+		assert.match(out, /<strong>Mô hình không có lớp &quot;person&quot;/);
 		assert.match(out, /Bản \.onnx: campus-onnx/);
 		assert.match(out, /Chuyển từ campus-pt/);
 		assert.match(out, /data-tone="warning"[^>]*>|data-tone="warning"/);
-		assert.match(out, /Thiết bị biên edge-01 không phản hồi sau 300 s/);
+		assert.match(out, /Thiết bị biên không phản hồi trong thời gian cho phép/);
 		assert.match(out, /aim-check--warning/);
 	});
 
@@ -401,7 +401,27 @@ it("Việt hóa lỗi hệ thống nhưng giữ tên mô hình xuất hiện tro
 		lastCheckMessage: "Edge edge-01 báo lỗi khi kiểm tra model",
 	})] });
 	assert.match(out, /Bản \.onnx sau chuyển đổi trùng mô hình Version Model Rollback ACTIVE/);
-	assert.match(out, /Thiết bị biên edge-01 báo lỗi khi kiểm tra mô hình/);
+	assert.match(out, /Thiết bị biên báo lỗi khi kiểm tra mô hình/);
+});
+
+it("giấu lỗi gốc của cả hai cột trong chi tiết đóng, giữ nguyên kết quả đạt", () => {
+	const raw = "Edge edge-mac-lucas-01 báo lỗi khi kiểm tra model: AssertionError: torch.Size([0, 1]) (ERR_MODEL_LOAD)";
+	const out = html(panel.AiModelList, { models: [
+		model({ id: "a", status: "REJECTED", rejectReason: raw }),
+		model({ id: "b", status: "VALIDATED", lastCheckStatus: "FAILED", lastCheckMessage: raw }),
+		model({ id: "c", status: "VALIDATED", lastCheckStatus: "PASSED", lastCheckMessage: "Chạy thử đạt" }),
+	] });
+	const details = out.match(/<details[^>]*>[\s\S]*?<\/details>/g);
+	assert.ok(details.length >= 2);
+	for (const item of details) {
+		assert.ok(item.startsWith("<details><summary>Chi tiết kỹ thuật</summary>"));
+		assert.ok(item.includes(`>${raw}</pre>`));
+	}
+	const visible = out.replace(/<details[^>]*>[\s\S]*?<\/details>/g, "");
+	assert.doesNotMatch(visible, /AssertionError|torch|ERR_MODEL_LOAD|edge-mac-lucas/);
+	assert.match(visible, /<strong>Thiết bị biên không chạy thử được mô hình.<\/strong>/);
+	assert.match(visible, /xuất lại tệp .onnx/);
+	assert.match(visible, /Chạy thử đạt/);
 });
 
 describe("Chỗ khác", () => {
