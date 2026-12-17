@@ -2,6 +2,7 @@ import React, { useId, useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, AlertTriangle, Link2, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Badge, Button, Input, Modal, Select, Table } from "../ui";
+import { explainModelError } from "../../utils/modelError";
 import { aiDisplayText } from "../../utils/aiProfileHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { deleteAiModel, revalidateAiModel, uploadAiModel } from "../../services/aiProfileService";
@@ -28,6 +29,20 @@ import {
 import "../../styles/AiProfile.css";
 
 const MODEL_PANEL_ID = "aim-model-panel";
+
+function ModelError({ reason }) {
+	const { title, hint, technical } = explainModelError(reason);
+	return (
+		<div className="aim-model-error">
+			<strong>{title}</strong>
+			<span>{hint}</span>
+			<details key={technical}>
+				<summary>Chi tiết kỹ thuật</summary>
+				<pre className="aim-mono">{technical}</pre>
+			</details>
+		</div>
+	);
+}
 
 function ModelJumpLink({ modelId, label, onJump }) {
 	if (!modelId) return null;
@@ -90,9 +105,9 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 							<span className="aim-muted">Thiết bị biên {m.rpcEdgeId}</span>
 						)}
 						{m.status === AI_MODEL_STATUS.REJECTED && m.rejectReason && (
-							<span className="aip-error-text" data-testid="aim-reject-reason">
-								Lý do: {aiDisplayText(m.rejectReason)}
-							</span>
+							<div className="aip-error-text" data-testid="aim-reject-reason">
+								<ModelError reason={m.rejectReason} />
+							</div>
 						)}
 						{m.convertedModelId && (
 							<ModelJumpLink
@@ -147,7 +162,9 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 							{check.tone === "warning" && <AlertTriangle size={12} />}
 							{check.label}
 						</span>
-						{check.message && <span className="aim-check__message">{check.message}</span>}
+						{m.lastCheckStatus === "FAILED" && m.lastCheckMessage ? (
+							<ModelError reason={m.lastCheckMessage} />
+						) : check.message && <span className="aim-check__message">{check.message}</span>}
 						<span className="aim-muted">
 							{check.edgeId || "—"}
 							{check.at ? ` · ${formatDateTime(check.at, true)}` : ""}
