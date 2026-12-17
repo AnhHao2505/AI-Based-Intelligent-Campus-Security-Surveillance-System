@@ -344,6 +344,19 @@ const formatIncidentTimestamp = (isoString) => {
 	return getIncidentTimeParts(isoString).full;
 };
 
+// Ba kiểu trà trộn của ai-service (tailgating_detector.py), nhận theo câu AI gửi trong details / resolutionNotes
+const TAILGATING_SCENARIOS = [
+	{ pattern: /nấp kín/i, label: "Nấp kín sau lưng người có quyền rồi mất dấu (SWALLOWED)" },
+	{ pattern: /tách ra/i, label: "Tách ra từ sau lưng người có quyền (PEEL_OFF)" },
+	{ pattern: /bám sát/i, label: "Đi bám sát phía sau người có quyền (TRAILING)" },
+];
+
+const tailgatingScenarioOf = (text) => {
+	const src = String(text || "");
+	const hit = TAILGATING_SCENARIOS.find((s) => s.pattern.test(src));
+	return hit ? hit.label : null;
+};
+
 const cleanIncidentMessage = (
 	msg,
 	eventType = "",
@@ -433,6 +446,14 @@ const cleanIncidentMessage = (
 				? `Khu vực camera ${cameraCode}`
 				: "Khu vực giám sát",
 	);
+
+	// TAILGATING: AI gửi câu mô tả theo trigger -> giữ lại dòng "Tình huống" để biết là kiểu nào trong 3 kiểu
+	if (evUpper === "TAILGATING") {
+		const scenario = tailgatingScenarioOf(raw);
+		return scenario
+			? `Tình huống: ${scenario}\nVị trí: ${locDefault}`
+			: `Vị trí: ${locDefault}`;
+	}
 
 	if (evUpper.includes("UNAUTHORIZED")) {
 		const nameMatch = raw.match(
