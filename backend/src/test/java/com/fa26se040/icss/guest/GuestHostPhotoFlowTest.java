@@ -4,6 +4,7 @@ import com.fa26se040.icss.TestFaces;
 import com.fa26se040.icss.entity.*;
 import com.fa26se040.icss.enums.*;
 import com.fa26se040.icss.repository.FaceDataRepository;
+import com.fa26se040.icss.service.FaceDuplicateCheckService;
 import com.fa26se040.icss.service.GuestFaceEmbeddingClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
@@ -87,23 +88,30 @@ public class GuestHostPhotoFlowTest extends GuestTestSupport {
         return u;
     }
 
-    /** Vector có cosine ≈ target với base (thêm thành phần ngẫu nhiên gần như vuông góc). */
+    /** Gram–Schmidt: loại thành phần nhiễu cùng hướng với base trước khi ghép hai vector đơn vị. */
     private static List<Float> withCosine(List<Float> base, double target) {
         List<Float> noise = TestFaces.random();
-        double nb = norm(base);
-        double nn = norm(noise);
-        double b = Math.sqrt(1 - target * target);
-        List<Float> v = new ArrayList<>();
+        double baseNorm = Math.sqrt(base.stream().mapToDouble(x -> (double) x * x).sum());
+        double[] unitBase = new double[base.size()];
+        double projection = 0;
         for (int i = 0; i < base.size(); i++) {
-            v.add((float) (target * base.get(i) / nb + b * noise.get(i) / nn));
+            unitBase[i] = base.get(i) / baseNorm;
+            projection += noise.get(i) * unitBase[i];
         }
-        return v;
-    }
 
-    private static double norm(List<Float> v) {
-        double s = 0;
-        for (Float x : v) s += x * x;
-        return Math.sqrt(s);
+        double[] orthogonal = new double[base.size()];
+        double normSquared = 0;
+        for (int i = 0; i < base.size(); i++) {
+            orthogonal[i] = noise.get(i) - projection * unitBase[i];
+            normSquared += orthogonal[i] * orthogonal[i];
+        }
+
+        double noiseScale = Math.sqrt(1 - target * target) / Math.sqrt(normSquared);
+        List<Float> result = new ArrayList<>(base.size());
+        for (int i = 0; i < base.size(); i++) {
+            result.add((float) (target * unitBase[i] + noiseScale * orthogonal[i]));
+        }
+        return result;
     }
 
     @SafeVarargs
@@ -460,6 +468,7 @@ public class GuestHostPhotoFlowTest extends GuestTestSupport {
         List<Float> face = TestFaces.random();
         userWithFace("thr", face, true);
         List<Float> similar = withCosine(face, 0.58);
+        assertEquals(0.58, FaceDuplicateCheckService.cosine(face, similar), 1e-4);
 
         setThreshold("0.64");
         faces(similar);
@@ -467,7 +476,7 @@ public class GuestHostPhotoFlowTest extends GuestTestSupport {
                 List.of(guestInput("Khách hơi giống", null)))).andReturn());
 
         setThreshold("0.52");
-        faces(withCosine(face, 0.58));
+        faces(similar);
         MvcResult r = createVisit(hostL2, createBody(future(120), future(180), List.of(internalArea),
                 List.of(guestInput("Khách hơi giống", null)))).andReturn();
         assertEquals(409, status(r), r.getResponse().getContentAsString());
