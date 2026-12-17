@@ -164,8 +164,8 @@ def _validate_runtime_config(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List
         elif not math.isfinite(val) or val <= 0:
             errors.append((key, f"{key}={raw} phải là số dương"))
             continue
-        if key == "liveness_model_threshold" and (val < 0.30 or val > 0.40):
-            errors.append((key, f"{key}={raw} phải trong [0.30, 0.40]"))
+        if key == "liveness_model_threshold" and (val < 0.25 or val > 0.40):
+            errors.append((key, f"{key}={raw} phải trong [0.25, 0.40]"))
             continue
         if key == "face_match_threshold" and (val < 0.50 or val > 0.65):
             errors.append((key, f"{key}={raw} phải trong [0.50, 0.65]"))

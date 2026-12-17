@@ -437,7 +437,7 @@ class SystemConfigServiceTest {
         assertEquals(0.0, map.get("incident_no_detection_timeout_seconds"));
         // V191: 7 tham số kỹ thuật tailgating đã chuyển sang config mặc định ở AI Service
         assertEquals(30, map.get("tailgating_cooldown_seconds"));
-        // V195: ngưỡng liveness mặc định 0.3 (cho chỉnh 0.30–0.40 trên màn hình admin)
+        // V195/V196: độ nhạy liveness mặc định 0.3 (cho chỉnh 0.25–0.40 trên màn hình admin)
         assertEquals(0.3, map.get("liveness_model_threshold"));
         // V182 (G4 P2+P3): thời gian tối đa edge chờ khung không còn phát hiện trước khi thay model
         assertEquals(120, map.get("model_swap_max_wait_seconds"));

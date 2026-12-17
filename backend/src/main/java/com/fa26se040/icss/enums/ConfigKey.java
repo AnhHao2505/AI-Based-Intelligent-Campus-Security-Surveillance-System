@@ -106,7 +106,7 @@ public enum ConfigKey {
     AI_MODEL_CONVERT_TIMEOUT_SECONDS("AI_MODEL_CONVERT_TIMEOUT_SECONDS", "300"),
     // V182 (G4 P2+P3): gửi xuống edge (model_swap_max_wait_seconds); Backend cộng vào thời hạn PENDING khi version đổi model
     AI_MODEL_SWAP_MAX_WAIT_SECONDS("AI_MODEL_SWAP_MAX_WAIT_SECONDS", "120"),
-    // V195: ngưỡng chống giả mạo khuôn mặt (liveness) gửi xuống AI (liveness_model_threshold), cho chỉnh 0.30–0.40
+    // V195/V196: "Độ nhạy phát hiện giả mạo khuôn mặt" (liveness) gửi xuống AI (liveness_model_threshold), cho chỉnh 0.25–0.40
     AI_LIVENESS_MODEL_THRESHOLD("AI_LIVENESS_MODEL_THRESHOLD", "0.3");
 
     private final String key;

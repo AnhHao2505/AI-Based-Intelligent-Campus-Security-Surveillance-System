@@ -1,6 +1,6 @@
 """
-V195: ngưỡng liveness (FACE_LIVENESS_MODEL_THRESHOLD) mặc định 0.3 và cấu hình được từ Backend (liveness_model_threshold,
-khoảng 0.30-0.40), có hiệu lực ngay cho FaceLivenessChecker đang chạy.
+V195/V196: độ nhạy liveness (FACE_LIVENESS_MODEL_THRESHOLD) mặc định 0.3 và cấu hình được từ Backend
+(liveness_model_threshold, khoảng 0.25-0.40), có hiệu lực ngay cho FaceLivenessChecker đang chạy.
 """
 import pytest
 
@@ -20,7 +20,7 @@ def test_default_threshold_is_0_3():
     assert Settings.model_fields["FACE_LIVENESS_MODEL_THRESHOLD"].default == 0.3
 
 
-@pytest.mark.parametrize("value", [0.30, 0.35, 0.40])
+@pytest.mark.parametrize("value", [0.25, 0.30, 0.35, 0.40])
 def test_backend_value_inside_range_is_applied(value):
     values, errors = apply_runtime_config({"liveness_model_threshold": value}, None, [])
     assert errors == []
@@ -28,7 +28,7 @@ def test_backend_value_inside_range_is_applied(value):
     assert settings.FACE_LIVENESS_MODEL_THRESHOLD == pytest.approx(value)
 
 
-@pytest.mark.parametrize("value", [0.29, 0.41, 0.5, 0, -1])
+@pytest.mark.parametrize("value", [0.24, 0.41, 0.5, 0, -1])
 def test_backend_value_outside_range_is_rejected(value):
     settings.FACE_LIVENESS_MODEL_THRESHOLD = 0.3
     values, errors = apply_runtime_config({"liveness_model_threshold": value}, None, [])
