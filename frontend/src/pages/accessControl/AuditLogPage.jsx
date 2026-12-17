@@ -239,7 +239,6 @@ const CAMERA_DETECTION_FIELDS = [
 	{ key: "suspiciousMotionEnabled", label: "Chuyển động lạ" },
 	{ key: "tailgatingAlertEnabled", label: "Nghi ngờ ẩn nấp sau người khác" },
 	{ key: "animalAlertEnabled", label: "Động vật" },
-	{ key: "disguisedAlertEnabled", label: "Người hóa trang động vật" },
 	{
 		key: "livenessMode",
 		label: "Chống giả mạo ảnh in",

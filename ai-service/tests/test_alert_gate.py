@@ -28,18 +28,10 @@ def test_each_alert_type_follows_its_own_switch():
 
 
 def test_untoggled_types_always_pass():
-    gate = AlertGate(unknown=False, unauthorized=False, intrusion=False, animal=False, disguised=False,
+    gate = AlertGate(unknown=False, unauthorized=False, intrusion=False, animal=False,
                      suspicious_motion=False, tailgating=False)
     for event_type in ("FACE_SPOOF", "IDENTITY_UPDATE", "AUTHORIZED_PERSON"):
         assert gate.allows(event_type, False)
-
-
-def test_disguised_off_falls_back_to_stranger():
-    assert AlertGate(disguised=False).resolve("DISGUISED_PERSON", after_hours=False) == "UNKNOWN_PERSON"
-    assert AlertGate(disguised=False).resolve("DISGUISED_PERSON", after_hours=True) == "PERSON_INTRUSION"
-    assert AlertGate(disguised=False, unknown=False).resolve("DISGUISED_PERSON", after_hours=False) is None
-    # allows() chỉ đúng khi phát đúng loại đó: DISGUISED_PERSON bị tắt không lọt qua lưới cuối
-    assert not AlertGate(disguised=False).allows("DISGUISED_PERSON", False)
 
 
 def test_gate_has_no_public_area_input():
@@ -63,9 +55,9 @@ def test_pipeline_final_net_drops_disallowed_alerts():
     from src.pipeline.video_pipeline import VideoPipeline
 
     pipe = MagicMock()
-    pipe.alert_gate = AlertGate(animal=False, disguised=False)
+    pipe.alert_gate = AlertGate(animal=False)
     pipe.analysis_engine.is_after_hours = MagicMock(return_value=False)
     pipe.camera_code = "CAM-G"
-    alerts = [_alert("ANIMAL_INTRUSION"), _alert("DISGUISED_PERSON"), _alert("UNKNOWN_PERSON"), _alert("FACE_SPOOF")]
+    alerts = [_alert("ANIMAL_INTRUSION"), _alert("UNKNOWN_PERSON"), _alert("FACE_SPOOF")]
     kept = VideoPipeline._gate_alerts(pipe, alerts, current_time=0.0)
     assert [a.event_type for a in kept] == ["UNKNOWN_PERSON", "FACE_SPOOF"]

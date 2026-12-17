@@ -17,13 +17,12 @@ const base = {
 	suspiciousMotionEnabled: true,
 	tailgatingAlertEnabled: false,
 	animalAlertEnabled: true,
-	disguisedAlertEnabled: true,
 };
 
 describe("DETECTION_ALERTS", () => {
-	it("đủ 7 loại cảnh báo, khoá không trùng, khung giờ hợp lệ", () => {
-		assert.equal(DETECTION_ALERTS.length, 7);
-		assert.equal(new Set(DETECTION_ALERTS.map((a) => a.key)).size, 7);
+	it("đủ 6 loại cảnh báo, khoá không trùng, khung giờ hợp lệ", () => {
+		assert.equal(DETECTION_ALERTS.length, 6);
+		assert.equal(new Set(DETECTION_ALERTS.map((a) => a.key)).size, 6);
 		for (const a of DETECTION_ALERTS) {
 			assert.ok(a.periods.length >= 1 && a.periods.every((p) => p === "day" || p === "night"), a.key);
 		}
@@ -79,17 +78,17 @@ describe("summarizeDetection", () => {
 		assert.deepEqual(summarizeDetection(base), {
 			state: "on",
 			headline: "",
-			detail: "Ban ngày + Ban đêm · 6/7 cảnh báo",
-			alertText: "6/7 cảnh báo",
+			detail: "Ban ngày + Ban đêm · 5/6 cảnh báo",
+			alertText: "5/6 cảnh báo",
 		});
 	});
 
 	it("nêu đúng khung giờ được bật", () => {
-		assert.equal(summarizeDetection({ ...base, dayEnabled: false }).detail, "Chỉ ban đêm · 6/7 cảnh báo");
-		assert.equal(summarizeDetection({ ...base, nightEnabled: false }).detail, "Chỉ ban ngày · 6/7 cảnh báo");
+		assert.equal(summarizeDetection({ ...base, dayEnabled: false }).detail, "Chỉ ban đêm · 5/6 cảnh báo");
+		assert.equal(summarizeDetection({ ...base, nightEnabled: false }).detail, "Chỉ ban ngày · 5/6 cảnh báo");
 		assert.equal(
 			summarizeDetection({ ...base, dayEnabled: false, nightEnabled: false }).detail,
-			"Chưa bật khung giờ · 6/7 cảnh báo",
+			"Chưa bật khung giờ · 5/6 cảnh báo",
 		);
 	});
 
@@ -99,10 +98,10 @@ describe("summarizeDetection", () => {
 		assert.equal(off.headline, "Đã tắt Chạy AI");
 	});
 
-	it("đếm số cảnh báo theo đủ 7 loại, không còn cố định /4", () => {
+	it("đếm số cảnh báo theo đủ 6 loại, không còn cố định /4", () => {
 		const none = Object.fromEntries(DETECTION_ALERTS.map((a) => [a.key, false]));
-		assert.equal(summarizeDetection({ ...base, ...none }).alertText, "0/7 cảnh báo");
+		assert.equal(summarizeDetection({ ...base, ...none }).alertText, "0/6 cảnh báo");
 		const all = Object.fromEntries(DETECTION_ALERTS.map((a) => [a.key, true]));
-		assert.equal(summarizeDetection({ ...base, ...all }).alertText, "7/7 cảnh báo");
+		assert.equal(summarizeDetection({ ...base, ...all }).alertText, "6/6 cảnh báo");
 	});
 });

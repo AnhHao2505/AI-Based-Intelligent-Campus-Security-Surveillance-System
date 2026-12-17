@@ -251,15 +251,12 @@ public class CameraAccessLogService {
         String reason = entryResponse.getReason() != null ? entryResponse.getReason().toLowerCase() : "";
         String userCode = entryResponse.getUserCode() != null ? entryResponse.getUserCode() : "";
 
-        // 0. Kiểm tra Giả mạo khuôn mặt (FACE_SPOOF) & Bám đuôi (TAILGATING) & Hoá trang (DISGUISED_PERSON) trước UNKNOWN_PERSON
+        // 0. Kiểm tra Giả mạo khuôn mặt (FACE_SPOOF) & Bám đuôi (TAILGATING) trước UNKNOWN_PERSON
         if (reason.contains("giả mạo") || reason.contains("face_spoof") || reason.contains("ảnh in")) {
             return AccessResult.FACE_SPOOF;
         }
         if (reason.contains("trà trộn") || reason.contains("bám đuôi") || reason.contains("tailgating")) {
             return AccessResult.TAILGATING;
-        }
-        if (reason.contains("hoá trang") || reason.contains("che mặt") || reason.contains("disguised_person")) {
-            return AccessResult.DISGUISED_PERSON;
         }
 
         // 1. Kiểm tra Người lạ (UNKNOWN_PERSON) TRƯỚC TIÊN:
@@ -547,7 +544,7 @@ public class CameraAccessLogService {
 
     /**
      * V194: nâng cấp trực tiếp bản ghi nhật ký ra vào gắn với sự cố tạm (UNKNOWN_PERSON / TAILGATING)
-     * sang kết quả mới nghiêm trọng hơn (FACE_SPOOF / DISGUISED_PERSON) mà không bị debounce 30s nuốt mất.
+     * sang kết quả mới nghiêm trọng hơn (FACE_SPOOF) mà không bị debounce 30s nuốt mất.
      */
     @Transactional
     public void reconcileSupersededAccessLog(

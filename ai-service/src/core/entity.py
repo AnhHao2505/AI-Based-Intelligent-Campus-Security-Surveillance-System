@@ -29,7 +29,6 @@ class BoundingBox:
     class_id: int = 0
     class_name: str = "person"
     object_type: str = "person"  # "person" | "animal"
-    has_animal_mask: bool = False
 
     @property
     def width(self) -> float:
@@ -135,7 +134,6 @@ class FaceDetectionResult:
     access_checked: bool = False
     access_verification_status: Optional[str] = None
     is_inherited: bool = False
-    is_masked: bool = False
     # Thời điểm khuôn mặt được khớp ra danh tính này (cùng đồng hồ với current_time của pipeline).
     # Engine dùng để chờ quyết định quyền tính từ lúc nhận ra mặt, không chỉ từ lúc vào ROI.
     matched_at: Optional[float] = None
@@ -154,7 +152,6 @@ class TrackedPerson:
     class_id: int = 0
     class_name: str = "person"
     object_type: str = "person"  # "person" | "animal"
-    has_animal_mask: bool = False
     first_seen_time: float = field(default_factory=time.time)
     last_seen_time: float = field(default_factory=time.time)
     yolo_last_seen_time: Optional[float] = None
@@ -176,10 +173,6 @@ class TrackedPerson:
     # Thông tin khuôn mặt
     face_detected: bool = False
     face_info: Optional[FaceDetectionResult] = None
-    is_facing_camera: Optional[bool] = None  # True=đối diện camera, False=quay lưng, None=chưa kiểm tra pose
-    is_face_masked: bool = False
-    has_animal_mask: bool = False
-    last_animal_mask_time: Optional[float] = None
     expires_at: Optional[float] = None
     starts_at: Optional[float] = None
     # Backend vừa trả kết quả cho lượt hỏi lại do chạm mốc starts_at / expires_at: engine xét lại trạng thái hiển thị
@@ -198,7 +191,6 @@ class TrackedPerson:
     alert_unknown_sent: bool = False
     alert_after_hours_sent: bool = False
     alert_animal_sent: bool = False
-    alert_disguised_sent: bool = False
     alert_spoof_sent: bool = False
     tailgating_active: bool = False
     tailgating_trigger: Optional[str] = None

@@ -12,7 +12,6 @@ export const ACCESS_RESULT_META = {
 	PERSON_INTRUSION: { label: "Đột nhập ngoài giờ", icon: AlertTriangle, badge: "danger" },
 	SUSPICIOUS_MOVING_OBJECT: { label: "Vật thể bất thường", icon: AlertTriangle, badge: "warning" },
 	ANIMAL_INTRUSION: { label: "Động vật xâm nhập", icon: AlertTriangle, badge: "warning" },
-	DISGUISED_PERSON: { label: "Người hoá trang", icon: ShieldAlert, badge: "danger" },
 	FACE_SPOOF: { label: "Giả mạo khuôn mặt", icon: ShieldAlert, badge: "danger" },
 	TAILGATING: { label: "Trà trộn", icon: ShieldAlert, badge: "warning" },
 
@@ -129,7 +128,6 @@ export const CANONICAL_ACCESS_RESULTS = [
 	"PERSON_INTRUSION",
 	"SUSPICIOUS_MOVING_OBJECT",
 	"ANIMAL_INTRUSION",
-	"DISGUISED_PERSON",
 	"FACE_SPOOF",
 	"TAILGATING",
 ];

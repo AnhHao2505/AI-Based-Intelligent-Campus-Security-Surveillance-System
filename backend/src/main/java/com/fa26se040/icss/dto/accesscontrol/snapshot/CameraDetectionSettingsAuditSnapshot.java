@@ -15,7 +15,6 @@ public record CameraDetectionSettingsAuditSnapshot(
         boolean suspiciousMotionEnabled,
         boolean tailgatingAlertEnabled,
         boolean animalAlertEnabled,
-        boolean disguisedAlertEnabled,
         LivenessMode livenessMode
 ) implements AuditSnapshot {
 
@@ -23,6 +22,6 @@ public record CameraDetectionSettingsAuditSnapshot(
         return new CameraDetectionSettingsAuditSnapshot(cameraCode, s.isAiEnabled(), s.isDayEnabled(), s.isNightEnabled(),
                 s.isUnknownAlertEnabled(), s.isUnauthorizedAlertEnabled(), s.isIntrusionAlertEnabled(),
                 s.isSuspiciousMotionEnabled(), s.isTailgatingAlertEnabled(), s.isAnimalAlertEnabled(),
-                s.isDisguisedAlertEnabled(), s.getLivenessMode());
+                s.getLivenessMode());
     }
 }

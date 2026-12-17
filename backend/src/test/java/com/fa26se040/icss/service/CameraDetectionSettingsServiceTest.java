@@ -124,29 +124,24 @@ class CameraDetectionSettingsServiceTest {
     }
 
     @Test
-    @DisplayName("V185: động vật / hoá trang mặc định bật; gửi false thì lưu và xuống edge; bỏ trống thì giữ giá trị đang lưu")
-    void animalAndDisguisedSwitches() {
+    @DisplayName("V185: động vật mặc định bật; gửi false thì lưu và xuống edge; bỏ trống thì giữ giá trị đang lưu")
+    void animalSwitch() {
         Camera cam = camera(CameraType.RESTRICTED_AREA, AreaLevel.CONFIDENTIAL);
         CameraDetectionSettingsResponse def = service.get(cam.getId());
         assertTrue(def.animalAlertEnabled());
-        assertTrue(def.disguisedAlertEnabled());
 
         CameraDetectionSettingsResponse off = service.update(cam.getId(), new CameraDetectionSettingsRequest(
-                true, true, true, true, true, true, LivenessMode.ENFORCE, false, false, false));
+                true, true, true, true, true, true, LivenessMode.ENFORCE, false, false));
         assertFalse(off.animalAlertEnabled());
-        assertFalse(off.disguisedAlertEnabled());
 
         CameraDetectionSettings saved = CameraDetectionSettingsService.defaultsFor(cam);
         saved.setAnimalAlertEnabled(false);
-        saved.setDisguisedAlertEnabled(false);
         when(settingsRepository.findById(cam.getId())).thenReturn(Optional.of(saved));
         assertEquals(false, service.edgePayload("CAM-T1").get("animal_alert_enabled"));
-        assertEquals(false, service.edgePayload("CAM-T1").get("disguised_alert_enabled"));
 
         CameraDetectionSettingsResponse kept = service.update(cam.getId(),
                 new CameraDetectionSettingsRequest(true, true, true, true, true, true, LivenessMode.ENFORCE, null));
         assertFalse(kept.animalAlertEnabled());
-        assertFalse(kept.disguisedAlertEnabled());
     }
 
     @Test
@@ -156,7 +151,7 @@ class CameraDetectionSettingsServiceTest {
         assertTrue(service.get(cam.getId()).aiEnabled());
 
         CameraDetectionSettingsResponse off = service.update(cam.getId(), new CameraDetectionSettingsRequest(
-                false, false, true, true, true, true, LivenessMode.ENFORCE, false, true, true, false));
+                false, false, true, true, true, true, LivenessMode.ENFORCE, false, true, false));
         assertFalse(off.aiEnabled());
         assertFalse(off.dayEnabled());
         assertFalse(off.nightEnabled());
@@ -168,7 +163,7 @@ class CameraDetectionSettingsServiceTest {
 
         // Client V185 không gửi aiEnabled -> giữ giá trị đang lưu (tắt), nên tắt cả hai khung vẫn hợp lệ
         CameraDetectionSettingsResponse kept = service.update(cam.getId(), new CameraDetectionSettingsRequest(
-                false, false, true, true, true, true, LivenessMode.ENFORCE, false, true, true));
+                false, false, true, true, true, true, LivenessMode.ENFORCE, false, true));
         assertFalse(kept.aiEnabled());
     }
 
@@ -227,9 +222,8 @@ class CameraDetectionSettingsServiceTest {
         assertEquals(false, p.get("area_public"));
         assertEquals(false, p.get("tailgating_alert_enabled"));
         assertEquals(true, p.get("animal_alert_enabled"));
-        assertEquals(true, p.get("disguised_alert_enabled"));
         assertEquals(true, p.get("ai_enabled"));
-        assertEquals(12, p.size());
+        assertEquals(11, p.size());
         assertNull(service.edgePayload("CAM-KHONG-CO"));
     }
 

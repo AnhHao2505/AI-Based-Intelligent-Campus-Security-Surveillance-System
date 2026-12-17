@@ -135,13 +135,6 @@ const EVENT_SEVERITY_CONFIG = {
 		color: "#f59e0b",
 		icon: AlertTriangle,
 	},
-	DISGUISED_PERSON: {
-		weight: 3,
-		label: "Người hoá trang",
-		badgeClass: "severity-critical",
-		color: "#ec4899",
-		icon: ShieldAlert,
-	},
 	FACE_SPOOF: {
 		weight: 3,
 		label: "Giả mạo khuôn mặt",
@@ -2955,8 +2948,6 @@ export function SecuritySurveillancePage() {
 											"Phát hiện vật thể chuyển động bất thường",
 										ANIMAL_INTRUSION:
 											"Phát hiện động vật xâm nhập khu vực",
-										DISGUISED_PERSON:
-											"Phát hiện người nghi vấn hoá trang / che mặt",
 										PERSON_INTRUSION:
 											"Phát hiện đối tượng xuất hiện ngoài giờ hoạt động",
 										UNAUTHORIZED_PERSON:

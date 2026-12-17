@@ -171,7 +171,6 @@ def _has_open_violation_alert(person: Optional[TrackedPerson]) -> bool:
     return bool(
         getattr(person, "alert_unauthorized_sent", False)
         or getattr(person, "alert_spoof_sent", False)
-        or getattr(person, "alert_disguised_sent", False)
         or getattr(person, "liveness_flagged", False)
     )
 

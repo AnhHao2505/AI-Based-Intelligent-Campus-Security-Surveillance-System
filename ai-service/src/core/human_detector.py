@@ -393,7 +393,6 @@ class HumanDetector:
                 masked_owner.y1 = min(masked_owner.y1, cand_box.y1)
                 masked_owner.x2 = max(masked_owner.x2, cand_box.x2)
                 masked_owner.y2 = max(masked_owner.y2, cand_box.y2)
-                masked_owner.has_animal_mask = True
                 continue
             if any(
                 cand_box.iou(p_box) >= 0.30 and (p_conf >= self.conf_threshold or conf < p_conf + 0.20)

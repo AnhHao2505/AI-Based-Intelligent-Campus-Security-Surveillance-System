@@ -350,9 +350,6 @@ class FrameVisualizer:
             elif state == "ANIMAL":
                 box_color = (212, 182, 6)  # Xanh Cyan ngọc: Động vật xâm nhập ROI
                 label = f"{id_prefix} ANIMAL"
-            elif state == "DISGUISED":
-                box_color = (234, 51, 147)  # Tím Violet: Nghi vấn người hoá trang / che mặt
-                label = f"{id_prefix} DISGUISED"
             elif state == "VERIFYING":
                 box_color = (0, 165, 255)  # Vàng cam (vừa chạm ROI, đang quét mặt / chờ backend xét quyền)
                 label = f"{who} ..." if is_identified else f"{id_prefix} VERIFY"
