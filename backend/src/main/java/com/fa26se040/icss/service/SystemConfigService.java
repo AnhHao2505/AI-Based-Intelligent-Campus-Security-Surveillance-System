@@ -131,6 +131,7 @@ public class SystemConfigService {
             ConfigKey.RECORDING_RETENTION_HOURS.getKey(),
             ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS.getKey(),
             ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS.getKey(),
+            ConfigKey.AI_LIVENESS_MODEL_THRESHOLD.getKey(),
             // V182 (G4 P2+P3): edge chờ khung không còn phát hiện tối đa bấy nhiêu giây rồi mới thay model
             ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS.getKey());
 
@@ -594,6 +595,8 @@ public class SystemConfigService {
         map.put("incident_no_detection_timeout_seconds", getDouble(ConfigKey.INCIDENT_RECORDING_NO_DETECTION_TIMEOUT_SECONDS));
         // V191: 7 tham số thuật toán tailgating đọc mặc định ở ai-service (.env / config.py); chỉ gửi cooldown
         map.put("tailgating_cooldown_seconds", getInt(ConfigKey.AI_TAILGATING_COOLDOWN_SECONDS));
+        // V195: ngưỡng liveness (điểm "người thật" dưới ngưỡng này mới bị coi là ảnh in), 0.30–0.40
+        map.put("liveness_model_threshold", getDoubleWithinBounds(ConfigKey.AI_LIVENESS_MODEL_THRESHOLD));
         // V182 (G4 P2+P3): thời gian tối đa edge chờ khung không còn phát hiện trước khi thay model (0 = thay ngay)
         map.put("model_swap_max_wait_seconds", getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS));
         return map;

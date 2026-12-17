@@ -167,7 +167,9 @@ class Settings(BaseSettings):
     FACE_LIVENESS_PENDING_MAX_SECONDS: float = Field(default=3.0, validation_alias="FACE_LIVENESS_PENDING_MAX_SECONDS")
     # MiniFASNet (lớp duy nhất): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in
     FACE_LIVENESS_MODEL_MIN_FACE_PX: int = Field(default=64, validation_alias="FACE_LIVENESS_MODEL_MIN_FACE_PX")
-    FACE_LIVENESS_MODEL_THRESHOLD: float = Field(default=0.5, validation_alias="FACE_LIVENESS_MODEL_THRESHOLD")
+    # Mặc định 0.3 (trước 0.5: mặt thật quay mặt / chuyển động hay bị đo 0.4-0.5 rồi khoá nhầm thành ảnh in, CAM-005 16/12).
+    # Backend gửi xuống từ khoá AI_LIVENESS_MODEL_THRESHOLD (admin chỉnh 0.30-0.40), giá trị đó ghi đè .env.
+    FACE_LIVENESS_MODEL_THRESHOLD: float = Field(default=0.3, validation_alias="FACE_LIVENESS_MODEL_THRESHOLD")
     ANALYSIS_MAX_FPS: float = Field(default=30.0, validation_alias="ANALYSIS_MAX_FPS")
     AI_PERF_LOG_INTERVAL_SECONDS: float = Field(default=1.0, validation_alias="AI_PERF_LOG_INTERVAL_SECONDS")
     UPPER_BODY_CROP_RATIO: float = 0.60

@@ -104,6 +104,17 @@ def _softmax(logits: np.ndarray) -> np.ndarray:
 class FaceLivenessChecker:
     """Kiểm tra mặt thật / ảnh in cho 1 khuôn mặt đã phát hiện trên khung hình gốc."""
 
+    @property
+    def model_threshold(self) -> float:
+        """Đọc settings mỗi lần chấm: Backend đổi ngưỡng trên màn hình admin có hiệu lực ngay, không cần khởi động lại."""
+        if self._model_threshold_override is not None:
+            return self._model_threshold_override
+        return float(settings.FACE_LIVENESS_MODEL_THRESHOLD)
+
+    @model_threshold.setter
+    def model_threshold(self, value: float) -> None:
+        self._model_threshold_override = float(value)
+
     def __init__(
         self,
         model_paths: Optional[Sequence[Tuple[str, float]]] = None,
@@ -112,7 +123,7 @@ class FaceLivenessChecker:
         load_models: bool = True,
     ):
         self.model_min_face_px = int(settings.FACE_LIVENESS_MODEL_MIN_FACE_PX)
-        self.model_threshold = float(settings.FACE_LIVENESS_MODEL_THRESHOLD)
+        self._model_threshold_override: Optional[float] = None
         self.device_id = device_id
         self.prefer_gpu = bool(settings.AI_PREFER_GPU) if prefer_gpu is None else bool(prefer_gpu)
         if model_paths is None:
