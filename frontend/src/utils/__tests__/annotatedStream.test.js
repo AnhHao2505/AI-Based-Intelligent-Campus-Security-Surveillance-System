@@ -27,7 +27,12 @@ test("stops the current image request before reopening AI View or switching came
 
 test("cancels the token request and ignores a late response after cleanup", async () => {
 	const image = new ImageStub();
-	const firstUrl = Promise.withResolvers();
+	// Node 20 (CI) chưa có Promise.withResolvers
+	const firstUrl = {};
+	firstUrl.promise = new Promise((resolve, reject) => {
+		firstUrl.resolve = resolve;
+		firstUrl.reject = reject;
+	});
 	const statuses = [];
 	let signal;
 	const closeFirst = openAnnotatedStream(image, (requestSignal) => {
