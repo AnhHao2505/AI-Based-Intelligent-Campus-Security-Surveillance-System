@@ -3,9 +3,8 @@ Nghi ngờ người cố tình trà trộn / bám đuôi sau người hoặc nh�
 theo mô hình Co-Moving Wake & Shadow Tracking (rule-based trên khung người YOLO + ByteTrack + SCRFD/ArcFace).
 Chỉ chạy khi cài đặt phát hiện của camera bật tailgating_alert_enabled.
 
-Ba dấu hiệu phát hiện (tập trung vào hành vi bám đuôi / nhập-tách bóng của người có quyền đang di chuyển):
-- TRAILING: B chưa khớp mặt thật đi bám sát sau cụm người có quyền đang di chuyển trong ROI
-  (hỗ trợ cả camera góc cao theo vùng bóng quỹ đạo ngược vector vận tốc lẫn camera góc thấp đè box động).
+Hai dấu hiệu phát hiện (tập trung vào hành vi nhập-tách bóng của người có quyền đang di chuyển).
+TRAILING (chỉ đi bám sát phía sau, không bị che) đã bỏ ngày 17/12/2026: chỉ còn SWALLOWED và PEEL_OFF.
 - SWALLOWED: B đang bám sát phía sau cụm người có quyền thì lách nấp kín làm mất box trong khi cụm trước
   vẫn đang tiếp tục di chuyển trong ROI; dùng ảnh rõ nhất của B chụp ngay trước khi bị nuốt bóng.
 - PEEL_OFF: B chưa khớp mặt thật tách trực tiếp ra từ hộp giới hạn / chân của cụm người có quyền đang đi
@@ -29,7 +28,6 @@ import numpy as np
 from ..config import settings
 from .entity import BoundingBox, Point, TrackedPerson
 
-TRIGGER_TRAILING = "TRAILING"
 TRIGGER_SWALLOWED = "SWALLOWED"
 TRIGGER_PEEL_OFF = "PEEL_OFF"
 
@@ -128,16 +126,6 @@ class _TrackState:
     peel_lead_tid: Optional[int] = None
     peel_front_code: Optional[str] = None
     peel_first_bbox: Optional[BoundingBox] = None
-
-
-@dataclass
-class _TrailingState:
-    since: float
-    last_time: float
-    lead_tid: int
-    front_identity_code: Optional[str]
-    frames: int = 0
-    last_occlusion_ratio: Optional[float] = None
 
 
 @dataclass
@@ -262,7 +250,6 @@ class TailgatingDetector:
 
     def reset(self) -> None:
         self._tracks: Dict[int, _TrackState] = {}
-        self._trailing: Dict[int, _TrailingState] = {}
         self._reported_tracks: Set[int] = set()
         self._untracked: List[_UntrackedHint] = []
         self._swallow_credits: List[_SwallowCredit] = []
@@ -291,11 +278,6 @@ class TailgatingDetector:
         for osd in self._osd_states.values():
             if osd.front_track_id == old_tid:
                 osd.front_track_id = new_tid
-        if old_tid in self._trailing and new_tid not in self._trailing:
-            self._trailing[new_tid] = self._trailing.pop(old_tid)
-        for trail in self._trailing.values():
-            if trail.lead_tid == old_tid:
-                trail.lead_tid = new_tid
         for credit in self._swallow_credits:
             if credit.lead_tid == old_tid:
                 credit.lead_tid = new_tid
@@ -337,7 +319,6 @@ class TailgatingDetector:
         suspicions: List[TailgatingSuspicion] = []
         suspicions.extend(self._check_swallowed(frame, current, persons, cluster, current_time))
         suspicions.extend(self._check_peel_off(frame, newly_born, current, persons, roi_flags, cluster, current_time))
-        suspicions.extend(self._check_trailing(frame, current, persons, roi_flags, cluster, current_time))
 
         self._limit_buffer()
         return suspicions
@@ -410,7 +391,6 @@ class TailgatingDetector:
         for tid in expired:
             del self._tracks[tid]
             self._reported_tracks.discard(tid)
-            self._trailing.pop(tid, None)
             self._osd_states.pop(tid, None)
         self._untracked = [u for u in self._untracked if now - u.last_time <= _UNTRACKED_TTL_SECONDS]
         self._swallow_credits = [c for c in self._swallow_credits if c.expires_at > now]
@@ -745,7 +725,7 @@ class TailgatingDetector:
         )
 
     # ------------------------------------------------------------------
-    # Ba mẫu phát hiện: SWALLOWED, PEEL_OFF, TRAILING
+    # Hai mẫu phát hiện: SWALLOWED, PEEL_OFF
     # ------------------------------------------------------------------
     def _check_swallowed(
         self,
@@ -973,122 +953,4 @@ class TailgatingDetector:
                 if now - state.peel_last_time > gap:
                     state.peel_since = None
                     state.peel_frames = 0
-        return found
-
-    def _check_trailing(
-        self,
-        frame: np.ndarray,
-        current: Dict[int, BoundingBox],
-        persons: Dict[int, TrackedPerson],
-        roi_flags: Dict[int, bool],
-        cluster: Dict[int, _LeadClusterMember],
-        now: float,
-    ) -> List[TailgatingSuspicion]:
-        if not cluster:
-            self._trailing = {
-                tid: st for tid, st in self._trailing.items()
-                if now - st.last_time <= float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS)
-            }
-            return []
-
-        foot_tol = float(settings.AI_TRACK_DEDUP_FOOT_TOLERANCE)
-        occ_thresh = float(settings.AI_TAILGATING_OCCLUSION_RATIO)
-        min_cos = float(settings.AI_TAILGATING_MIN_COSINE)
-        trail_radius = float(settings.AI_TAILGATING_TRAILING_RADIUS_RATIO)
-        trail_behind = float(settings.AI_TAILGATING_TRAILING_BEHIND_RATIO)
-        min_duration = float(settings.AI_TAILGATING_MIN_DURATION_SECONDS)
-        min_frames = float(settings.AI_TAILGATING_MIN_FRAMES)
-        gap = float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS)
-        low_angle_cos = float(settings.AI_TAILGATING_LOW_ANGLE_MIN_COSINE)
-
-        next_trailing: Dict[int, _TrailingState] = {}
-        found: List[TailgatingSuspicion] = []
-
-        for tid, bbox in current.items():
-            if not roi_flags.get(tid, False) or tid in self._reported_tracks:
-                continue
-            if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
-                continue
-
-            b_moving, b_vel, _, b_avg_h = self._motion_info(tid, now)
-            b_foot = bbox.bottom_center
-
-            matched_lead: Optional[_LeadClusterMember] = None
-            matched_occ: Optional[float] = None
-            best_score = float("inf")
-
-            for lead_tid, lead in cluster.items():
-                if lead_tid == tid or lead.bbox.is_double_box_glitch(bbox):
-                    continue
-                mean_h = 0.5 * (lead.avg_height + b_avg_h)
-                dist = _distance(lead.bbox.bottom_center, b_foot)
-
-                # Nhánh 1: Góc cao / chéo — bám vùng bóng phía sau theo hướng di chuyển
-                high_angle_match = False
-                if b_moving and _cosine(lead.velocity, b_vel) >= min_cos and dist <= trail_radius * mean_h:
-                    rel_x = lead.bbox.bottom_center.x - b_foot.x
-                    rel_y = lead.bbox.bottom_center.y - b_foot.y
-                    behind_proj = rel_x * lead.unit_dir[0] + rel_y * lead.unit_dir[1]
-                    if behind_proj >= trail_behind * mean_h:
-                        high_angle_match = True
-
-                # Nhánh 2: Góc thấp / ngang — đè box động + không đi ngược chiều
-                occ = occlusion_ratio(lead.bbox, bbox)
-                low_angle_match = False
-                if (
-                    bbox.y2 < lead.bbox.y2
-                    and lead.bbox.is_front_back_pair(bbox, foot_tol)
-                    and occ >= occ_thresh
-                    and (not b_moving or _cosine(lead.velocity, b_vel) >= low_angle_cos)
-                ):
-                    low_angle_match = True
-
-                if (high_angle_match or low_angle_match) and dist < best_score:
-                    best_score = dist
-                    matched_lead = lead
-                    matched_occ = occ
-
-            if matched_lead is None:
-                continue
-
-            state = self._trailing.get(tid) or _TrailingState(
-                since=now,
-                last_time=now,
-                lead_tid=matched_lead.tid,
-                front_identity_code=matched_lead.seed_identity_code,
-            )
-            state.frames += 1
-            state.last_time = now
-            state.lead_tid = matched_lead.tid
-            if matched_lead.seed_identity_code:
-                state.front_identity_code = matched_lead.seed_identity_code
-            state.last_occlusion_ratio = matched_occ
-            next_trailing[tid] = state
-
-            duration = now - state.since
-            if state.frames < min_frames or duration < min_duration:
-                continue
-            if not self._can_emit(now):
-                continue
-
-            suspicion = TailgatingSuspicion(
-                trigger=TRIGGER_TRAILING,
-                track_ids=[state.lead_tid, tid],
-                suspect_track_id=tid,
-                suspect_bbox=bbox,
-                started_at=state.since,
-                duration_seconds=duration,
-                snapshot=frame.copy(),
-                crop=_crop(frame, bbox),
-                front_identity_code=state.front_identity_code,
-                occlusion_ratio=matched_occ,
-            )
-            self._register_emission(suspicion, now)
-            next_trailing.pop(tid, None)
-            found.append(suspicion)
-
-        for tid, state in self._trailing.items():
-            if tid not in next_trailing and tid not in self._reported_tracks and now - state.last_time <= gap:
-                next_trailing[tid] = state
-        self._trailing = next_trailing
         return found

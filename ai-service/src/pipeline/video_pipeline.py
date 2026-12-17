@@ -32,14 +32,12 @@ from ..core.tailgating_detector import (
     REASON_SUPERSEDED_BY_INCIDENT,
     TRIGGER_PEEL_OFF,
     TRIGGER_SWALLOWED,
-    TRIGGER_TRAILING,
     TailgatingDetector,
     TailgatingResolution,
     TailgatingSuspicion,
 )
 
 _TAILGATING_TRIGGER_REASONS = {
-    TRIGGER_TRAILING: "Người đi bám sát sau người có quyền",
     TRIGGER_SWALLOWED: "Người nấp kín sau lưng người có quyền",
     TRIGGER_PEEL_OFF: "Người tách ra từ sau người có quyền",
 }

@@ -250,8 +250,8 @@ class Settings(BaseSettings):
     AI_TAILGATING_MOTION_WINDOW_SECONDS: float = Field(default=1.5, validation_alias="AI_TAILGATING_MOTION_WINDOW_SECONDS")
     AI_TAILGATING_MIN_MOVE_RATIO: float = Field(default=0.04, validation_alias="AI_TAILGATING_MIN_MOVE_RATIO")  # cũ 0.08
     AI_TAILGATING_MIN_COSINE: float = Field(default=0.20, validation_alias="AI_TAILGATING_MIN_COSINE")  # cũ 0.40
+    # Bán kính "đang ở gần" người dẫn đường (SWALLOWED, ảnh bằng chứng). Tên giữ từ nhánh TRAILING đã bỏ (17/12/2026).
     AI_TAILGATING_TRAILING_RADIUS_RATIO: float = Field(default=1.6, validation_alias="AI_TAILGATING_TRAILING_RADIUS_RATIO")  # cũ 1.15
-    AI_TAILGATING_TRAILING_BEHIND_RATIO: float = Field(default=0.0, validation_alias="AI_TAILGATING_TRAILING_BEHIND_RATIO")  # cũ 0.08
     AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO: float = Field(default=1.10, validation_alias="AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO")
     AI_TAILGATING_PEEL_OFF_RADIUS_RATIO: float = Field(default=1.2, validation_alias="AI_TAILGATING_PEEL_OFF_RADIUS_RATIO")  # cũ 0.80
     AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS: float = Field(default=3.0, validation_alias="AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS")  # cũ 2.0
@@ -268,8 +268,6 @@ class Settings(BaseSettings):
     AI_TAILGATING_SWALLOW_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_SWALLOW_OVERLAP_RATIO")
     # PEEL_OFF: khung mới sinh chồng lên khung người dẫn >= tỷ lệ này (ngoài điều kiện PEEL_OFF_RADIUS_RATIO)
     AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO")
-    # TRAILING camera góc thấp: người sau đang đi thì phải cùng hướng người dẫn với cosine >= giá trị này
-    AI_TAILGATING_LOW_ANGLE_MIN_COSINE: float = Field(default=0.45, validation_alias="AI_TAILGATING_LOW_ANGLE_MIN_COSINE")
     # Giới hạn bộ nhớ của bộ đệm ảnh nghi ngờ (mỗi camera). Tham số kỹ thuật, chỉ đổi qua .env.
     AI_TAILGATING_BUFFER_MAX_IMAGES: int = Field(default=8, validation_alias="AI_TAILGATING_BUFFER_MAX_IMAGES")
     AI_TAILGATING_OSD_HOLD_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_OSD_HOLD_SECONDS")
