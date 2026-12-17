@@ -97,3 +97,43 @@ def test_exit_at_edge_is_cleared_when_same_track_returns():
     assert engine.active_tracks[1].exited_frame_edge is True
     _run(engine, [(1, EDGE_BOX)], round(t + 0.2, 2))
     assert engine.active_tracks[1].exited_frame_edge is False
+
+
+# ---------------------------------------------------------------- đủ 4 mép
+def _walk(engine, track_id, boxes, t0=0.0, dt=0.2):
+    t = t0
+    for box in boxes:
+        _run(engine, [(track_id, box)], t)
+        t = round(t + dt, 2)
+    return t
+
+
+def _lost_exited(boxes):
+    engine = _engine()
+    t = _walk(engine, 1, boxes)
+    _run(engine, [], t)
+    return engine.active_tracks[1].exited_frame_edge
+
+
+def test_exit_through_left_edge_is_detected():
+    assert _lost_exited([BoundingBox(x, 100, x + 92, 400) for x in (160, 120, 80, 40, 2)]) is True
+
+
+def test_exit_through_top_edge_is_detected():
+    # Người đi lên cao dần khỏi khung (đỉnh bbox chạm mép trên, tâm dịch lên)
+    assert _lost_exited([BoundingBox(300, y, 360, y + 160) for y in (90, 60, 30, 10, 1)]) is True
+
+
+def test_exit_through_bottom_edge_is_detected():
+    # Người đi xuống đáy khung (chân chạm mép dưới 480, tâm dịch xuống)
+    assert _lost_exited([BoundingBox(300, y, 400, y + 200) for y in (200, 230, 260, 275, 279)]) is True
+
+
+def test_standing_at_bottom_or_top_edge_is_not_an_exit():
+    assert _lost_exited([BoundingBox(300, 280, 400, 479)] * 5) is False
+    assert _lost_exited([BoundingBox(300, 1, 360, 161)] * 5) is False
+
+
+def test_moving_away_from_the_edge_is_not_an_exit():
+    # Chân vẫn chạm đáy khung nhưng tâm đang dịch lên (người đứng thẳng dậy / lùi ra xa)
+    assert _lost_exited([BoundingBox(300, y, 400, 479) for y in (300, 290, 280, 270, 260)]) is False

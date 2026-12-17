@@ -341,31 +341,42 @@ class FrameAnalysisEngine:
         return None
 
     @staticmethod
-    def _left_through_frame_edge(person: TrackedPerson, frame_width: int) -> bool:
+    def _left_through_frame_edge(person: TrackedPerson, frame_width: int, frame_height: int = 0) -> bool:
         """
-        Track (đang mất dấu) có đi ra ngoài mép trái/phải khung hình không: bbox cuối chạm mép (trong
-        AI_TRACK_EDGE_MARGIN_RATIO x chiều rộng khung) và tâm bbox dịch về phía mép đó ít nhất
-        AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO x chiều rộng bbox trong AI_TRACK_EDGE_EXIT_WINDOW_SECONDS cuối.
+        Track (đang mất dấu) có đi ra ngoài một trong 4 mép khung hình không: bbox cuối chạm mép (trong
+        AI_TRACK_EDGE_MARGIN_RATIO x kích thước khung theo trục đó) và tâm bbox dịch về phía mép đó ít nhất
+        AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO x kích thước bbox (chiều rộng với mép trái/phải, chiều cao với mép
+        trên/dưới) trong AI_TRACK_EDGE_EXIT_WINDOW_SECONDS cuối.
         Người đứng yên ở mép (ByteTrack chỉ đổi id) không bị tính là đi ra.
         """
         if not settings.AI_TRACK_EDGE_EXIT_ENABLED or frame_width <= 0:
             return False
-        b = person.bbox
-        margin = settings.AI_TRACK_EDGE_MARGIN_RATIO * frame_width
-        at_left = b.x1 <= margin
-        at_right = b.x2 >= frame_width - margin
-        if at_left == at_right:
-            return False
-        history = getattr(person, "recent_center_x", None) or []
+        history = getattr(person, "recent_centers", None) or []
         if len(history) < 2:
             return False
-        last_t, last_x = history[-1]
+        b = person.bbox
+        last_t, last_x, last_y = history[-1]
         window_start = last_t - settings.AI_TRACK_EDGE_EXIT_WINDOW_SECONDS
-        ref_x = next((x for t, x in history if t >= window_start), last_x)
-        moved_out = (ref_x - last_x) if at_left else (last_x - ref_x)
-        return moved_out >= settings.AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO * max(1.0, b.width)
+        _, ref_x, ref_y = next((h for h in history if h[0] >= window_start), history[-1])
+        min_move = settings.AI_TRACK_EDGE_EXIT_MIN_MOVE_RATIO
 
-    def _mark_frame_edge_exits(self, detected_tids: Set[int], frame_width: int, camera_code: str) -> None:
+        margin_x = settings.AI_TRACK_EDGE_MARGIN_RATIO * frame_width
+        at_left, at_right = b.x1 <= margin_x, b.x2 >= frame_width - margin_x
+        if at_left != at_right:
+            moved_out = (ref_x - last_x) if at_left else (last_x - ref_x)
+            if moved_out >= min_move * max(1.0, b.width):
+                return True
+
+        if frame_height > 0:
+            margin_y = settings.AI_TRACK_EDGE_MARGIN_RATIO * frame_height
+            at_top, at_bottom = b.y1 <= margin_y, b.y2 >= frame_height - margin_y
+            if at_top != at_bottom:
+                moved_out = (ref_y - last_y) if at_top else (last_y - ref_y)
+                if moved_out >= min_move * max(1.0, b.height):
+                    return True
+        return False
+
+    def _mark_frame_edge_exits(self, detected_tids: Set[int], frame_width: int, frame_height: int, camera_code: str) -> None:
         """
         Đánh dấu track vừa mất dấu khi đang đi ra mép khung (exited_frame_edge) và anchor cooldown người lạ
         của nó: track mới xuất hiện sau đó không kế thừa / ghép theo vị trí vào chúng. Track hiện lại thì bỏ dấu.
@@ -377,7 +388,7 @@ class FrameAnalysisEngine:
                 if p.exited_frame_edge:
                     returned.add(tid)
                 continue
-            if not p.exited_frame_edge and self._left_through_frame_edge(p, frame_width):
+            if not p.exited_frame_edge and self._left_through_frame_edge(p, frame_width, frame_height):
                 p.exited_frame_edge = True
                 logger.debug(f"🚪 [FrameAnalysisEngine:{camera_code}] Track #{tid} mất dấu khi đang ra mép khung -> không cho kế thừa theo vị trí")
             if p.exited_frame_edge:
@@ -1922,7 +1933,7 @@ class FrameAnalysisEngine:
                         self.active_tracks[tid].is_currently_visible = False
             filtered_detected_tracks = kept_tracks
 
-        self._mark_frame_edge_exits({tid for tid, _ in detected_tracks if tid >= 0}, fw, camera_code)
+        self._mark_frame_edge_exits({tid for tid, _ in detected_tracks if tid >= 0}, fw, fh, camera_code)
 
         for track_id, bbox in filtered_detected_tracks:
             if track_id < 0:

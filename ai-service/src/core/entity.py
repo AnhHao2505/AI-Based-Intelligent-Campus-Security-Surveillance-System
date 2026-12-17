@@ -243,16 +243,17 @@ class TrackedPerson:
     # Bộ đếm ổn định loại đối tượng: tránh 1-2 frame YOLO nhận nhầm khi người cúi/nằm làm lật sang "animal"
     person_seen_frames: int = 0
     animal_seen_frames: int = 0
-    # Luật ra ở mép khung (phương án A): tâm ngang của bbox các lần thấy gần đây [(thời điểm, x)], để biết người
-    # có đang đi ra ngoài mép khung lúc mất dấu không. exited_frame_edge: đã mất dấu khi đang đi ra mép khung.
-    recent_center_x: List[Tuple[float, float]] = field(default_factory=list, repr=False, compare=False)
+    # Luật ra ở mép khung: tâm bbox các lần thấy gần đây [(thời điểm, x, y)], để biết người có đang đi ra ngoài
+    # mép khung (trái / phải / trên / dưới) lúc mất dấu không. exited_frame_edge: đã mất dấu khi đang đi ra mép khung.
+    recent_centers: List[Tuple[float, float, float]] = field(default_factory=list, repr=False, compare=False)
     exited_frame_edge: bool = False
 
     def __post_init__(self):
         if self.yolo_last_seen_time is None:
             self.yolo_last_seen_time = self.first_seen_time
-        if not self.recent_center_x:
-            self.recent_center_x.append((self.last_seen_time, (self.bbox.x1 + self.bbox.x2) / 2.0))
+        if not self.recent_centers:
+            self.recent_centers.append((self.last_seen_time, (self.bbox.x1 + self.bbox.x2) / 2.0,
+                                        (self.bbox.y1 + self.bbox.y2) / 2.0))
         if self.object_type == "person" and self.person_seen_frames == 0:
             self.person_seen_frames = 1
         elif self.object_type == "animal" and self.animal_seen_frames == 0:
@@ -263,9 +264,9 @@ class TrackedPerson:
         self.last_seen_time = current_time
         self.yolo_last_seen_time = current_time
         self.exited_frame_edge = False
-        self.recent_center_x.append((current_time, (new_bbox.x1 + new_bbox.x2) / 2.0))
-        if len(self.recent_center_x) > 32:
-            del self.recent_center_x[:-32]
+        self.recent_centers.append((current_time, (new_bbox.x1 + new_bbox.x2) / 2.0, (new_bbox.y1 + new_bbox.y2) / 2.0))
+        if len(self.recent_centers) > 32:
+            del self.recent_centers[:-32]
 
 @dataclass
 class MotionResult:
