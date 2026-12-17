@@ -198,7 +198,7 @@ class Settings(BaseSettings):
     ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS: float = Field(default=1.5, validation_alias="ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS")
     ACCESS_RESOLUTION_HOLD_SECONDS: float = Field(default=1.0, validation_alias="ACCESS_RESOLUTION_HOLD_SECONDS")
     CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS: float = Field(default=3.0, validation_alias="CAMERA_UNKNOWN_ALERT_MIN_INTERVAL_SECONDS")
-    # G4 / G1-a: thời gian giữ dấu đỏ "Mất dấu trước khi xác thực xong" trên AI View (backend gửi qua unknown_marker_seconds)
+    # Thời gian giữ dấu đỏ "Mất dấu trước khi xác thực xong" trên AI View. Từ V197 chỉnh ở .env, không còn trên màn hình quản trị
     UNKNOWN_MARKER_SECONDS: float = Field(default=3.0, validation_alias="UNKNOWN_MARKER_SECONDS")
     # Cấu hình ghi hình sự cố an ninh (Incident Recording)
     INCIDENT_RECORDING_START_DELAY_SECONDS: float = Field(default=0.0, validation_alias="INCIDENT_RECORDING_START_DELAY_SECONDS")
@@ -206,9 +206,10 @@ class Settings(BaseSettings):
     INCIDENT_RECORDING_MAX_DURATION_SECONDS: float = Field(default=300.0, validation_alias="INCIDENT_RECORDING_MAX_DURATION_SECONDS")
     # V125 / V151: khoảng cách tối thiểu giữa 2 cảnh báo vật chuyển động lạ trên cùng camera (mặc định 30s, sửa được trên màn Cấu hình)
     SUSPICIOUS_MOTION_COOLDOWN_SECONDS: float = Field(default=30.0, validation_alias="SUSPICIOUS_MOTION_COOLDOWN_SECONDS")
+    # Chuyển động liên tục tối thiểu (giây) mới tính là chuyển động lạ. Từ V197 chỉnh ở .env
     SUSPICIOUS_MOTION_MIN_DURATION: float = Field(default=0.5, validation_alias="SUSPICIOUS_MOTION_MIN_DURATION")
     SUSPICIOUS_MOTION_GAP_TOLERANCE: float = Field(default=0.6, validation_alias="SUSPICIOUS_MOTION_GAP_TOLERANCE")
-    # G1 (TH4): chuyển động đủ SUSPICIOUS_MOTION_MIN_DURATION thì chờ thêm chừng này giây; YOLO thấy người trùng vùng chuyển động -> huỷ
+    # G1 (TH4): chuyển động đủ SUSPICIOUS_MOTION_MIN_DURATION thì chờ thêm chừng này giây; YOLO thấy người trùng vùng chuyển động -> huỷ. Từ V197 chỉnh ở .env
     SUSPICIOUS_MOTION_CONFIRM_SECONDS: float = Field(default=1.0, validation_alias="SUSPICIOUS_MOTION_CONFIRM_SECONDS")
     MAX_MOTION_TRACK_HOLD_SECONDS: float = Field(default=1.0, validation_alias="MAX_MOTION_TRACK_HOLD_SECONDS")
     MOTION_GATING_HEARTBEAT_SECONDS: float = Field(default=4.0, validation_alias="MOTION_GATING_HEARTBEAT_SECONDS")

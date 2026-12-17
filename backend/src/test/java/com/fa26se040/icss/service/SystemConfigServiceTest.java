@@ -407,16 +407,16 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(22, map.size());
+        assertEquals(19, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(0.25, map.get("animal_detection_confidence"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
         assertEquals(1.0, map.get("identity_hold_seconds"));
-        assertEquals(3, map.get("unknown_marker_seconds"));
-        // G1: 3 tham số thời gian gửi edge; alert_target_seconds chỉ để kiểm, không có trong payload
+        // V197: 3 tham số unknown_marker_seconds, suspicious_motion_min_duration, suspicious_motion_confirm_seconds không còn trong payload
+        assertFalse(map.containsKey("unknown_marker_seconds"));
+        assertFalse(map.containsKey("suspicious_motion_min_duration"));
+        assertFalse(map.containsKey("suspicious_motion_confirm_seconds"));
         assertEquals(1.5, map.get("access_check_timeout_seconds"));
-        assertEquals(0.5, map.get("suspicious_motion_min_duration"));
-        assertEquals(1.0, map.get("suspicious_motion_confirm_seconds"));
         assertFalse(map.containsKey("alert_target_seconds"));
         assertTrue(map.containsKey("ai_profile_version"));
         assertNull(map.get("ai_profile_version"));

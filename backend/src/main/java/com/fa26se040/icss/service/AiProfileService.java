@@ -82,11 +82,8 @@ public class AiProfileService {
     public static final String PARAM_FACE_CONFIDENCE = "face_confidence";
     public static final String PARAM_IDENTITY_GRACE_SECONDS = "identity_grace_seconds";
     public static final String PARAM_IDENTITY_HOLD_SECONDS = "identity_hold_seconds";
-    public static final String PARAM_UNKNOWN_MARKER_SECONDS = "unknown_marker_seconds";
     /** G1 (V175): 3 tham số thời gian gửi xuống edge. */
     public static final String PARAM_ACCESS_CHECK_TIMEOUT_SECONDS = "access_check_timeout_seconds";
-    public static final String PARAM_SUSPICIOUS_MOTION_MIN_DURATION = "suspicious_motion_min_duration";
-    public static final String PARAM_SUSPICIOUS_MOTION_CONFIRM_SECONDS = "suspicious_motion_confirm_seconds";
     /** G1 (V175): mục tiêu tổng thời gian ra cảnh báo, CHỈ để kiểm khi tạo version, không có trong payload gửi edge. */
     public static final String PARAM_ALERT_TARGET_SECONDS = "alert_target_seconds";
     /** Chỉ đọc: lấy theo model (ai_models.imgsz), không lưu trong params. */
