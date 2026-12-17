@@ -160,11 +160,6 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
                 "ANIMAL_INTRUSION/CONFIDENTIAL/IN_HOURS=MEDIUM",
                 "ANIMAL_INTRUSION/CONFIDENTIAL/AFTER_HOURS=HIGH",
                 "ANIMAL_INTRUSION/HIGHLY_CONFIDENTIAL/ANY=HIGH",
-                "DISGUISED_PERSON/PUBLIC/IN_HOURS=MEDIUM",
-                "DISGUISED_PERSON/PUBLIC/AFTER_HOURS=HIGH",
-                "DISGUISED_PERSON/CONFIDENTIAL/IN_HOURS=HIGH",
-                "DISGUISED_PERSON/CONFIDENTIAL/AFTER_HOURS=CRITICAL",
-                "DISGUISED_PERSON/HIGHLY_CONFIDENTIAL/ANY=CRITICAL",
                 "TAILGATING/PUBLIC/ANY=MEDIUM",
                 "TAILGATING/CONFIDENTIAL/ANY=HIGH",
                 "TAILGATING/HIGHLY_CONFIDENTIAL/ANY=CRITICAL");
@@ -240,7 +235,7 @@ class IncidentPolicyIntegrationTest extends AbstractIntegrationTest {
     void severityRules_access() throws Exception {
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(admin)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(27));
+                .andExpect(jsonPath("$.data.length()").value(22));
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(fm)))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/incident-severity-rules").header("Authorization", bearer(guard)))

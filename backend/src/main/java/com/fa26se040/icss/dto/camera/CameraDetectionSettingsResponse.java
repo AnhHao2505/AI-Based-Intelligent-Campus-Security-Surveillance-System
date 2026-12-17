@@ -22,7 +22,6 @@ public record CameraDetectionSettingsResponse(
         boolean suspiciousMotionEnabled,
         boolean tailgatingAlertEnabled,
         boolean animalAlertEnabled,
-        boolean disguisedAlertEnabled,
         LivenessMode livenessMode,
         boolean saved,
         String nightStart,

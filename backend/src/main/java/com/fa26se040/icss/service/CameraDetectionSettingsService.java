@@ -83,7 +83,6 @@ public class CameraDetectionSettingsService {
                 .suspiciousMotionEnabled(true)
                 .tailgatingAlertEnabled(false)
                 .animalAlertEnabled(true)
-                .disguisedAlertEnabled(true)
                 .livenessMode(LivenessMode.ENFORCE)
                 .build();
     }
@@ -136,9 +135,6 @@ public class CameraDetectionSettingsService {
         if (req.animalAlertEnabled() != null) {
             s.setAnimalAlertEnabled(req.animalAlertEnabled());
         }
-        if (req.disguisedAlertEnabled() != null) {
-            s.setDisguisedAlertEnabled(req.disguisedAlertEnabled());
-        }
         s.setLivenessMode(req.livenessMode());
         s.setUpdatedAt(OffsetDateTime.now());
         User actor = currentUser();
@@ -189,7 +185,6 @@ public class CameraDetectionSettingsService {
         m.put("suspicious_motion_enabled", s.isSuspiciousMotionEnabled());
         m.put("tailgating_alert_enabled", s.isTailgatingAlertEnabled());
         m.put("animal_alert_enabled", s.isAnimalAlertEnabled());
-        m.put("disguised_alert_enabled", s.isDisguisedAlertEnabled());
         m.put("liveness_mode", s.getLivenessMode().name().toLowerCase());
         m.put("area_public", isPublicCamera(camera));
         return m;
@@ -236,7 +231,6 @@ public class CameraDetectionSettingsService {
                 s.isSuspiciousMotionEnabled(),
                 s.isTailgatingAlertEnabled(),
                 s.isAnimalAlertEnabled(),
-                s.isDisguisedAlertEnabled(),
                 s.getLivenessMode(),
                 saved,
                 systemConfigService.getString(ConfigKey.AI_AFTER_HOUR_START),
@@ -279,7 +273,6 @@ public class CameraDetectionSettingsService {
         addBoolChange(changes, "Chuyển động lạ", oldSnap.suspiciousMotionEnabled(), newSnap.suspiciousMotionEnabled());
         addBoolChange(changes, "Nghi ngờ người ẩn nấp sau người khác", oldSnap.tailgatingAlertEnabled(), newSnap.tailgatingAlertEnabled());
         addBoolChange(changes, "Động vật", oldSnap.animalAlertEnabled(), newSnap.animalAlertEnabled());
-        addBoolChange(changes, "Người hóa trang động vật", oldSnap.disguisedAlertEnabled(), newSnap.disguisedAlertEnabled());
         if (oldSnap.livenessMode() != newSnap.livenessMode()) {
             String oldMode = oldSnap.livenessMode() == LivenessMode.ENFORCE ? "Bật" : "Tắt";
             String newMode = newSnap.livenessMode() == LivenessMode.ENFORCE ? "Bật" : "Tắt";

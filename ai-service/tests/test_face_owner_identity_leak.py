@@ -259,3 +259,14 @@ class TestDetectorFaceFilter(unittest.TestCase):
         with patch.object(self.detector, "detect_in_image", return_value=self._faces()):
             res = self.detector.detect_best_face_in_crop(crop, offset_xy=(0, 0), face_filter=lambda f: False)
         self.assertIsNone(res)
+
+
+def test_face_of_partly_hidden_person_behind_is_not_given_to_bigger_front_box():
+    # Người sau bị che còn một khung nhỏ lệch về bên phải, mặt nằm sát mép trái khung đó. Trước đây độ lệch chia cho
+    # kích thước khung của từng người nên khung nhỏ bị phạt nặng -> mặt bị gán cho người đứng trước (khung to).
+    pipeline = VideoPipeline.__new__(VideoPipeline)
+    front = BoundingBox(100.0, 100.0, 300.0, 600.0)
+    hidden_behind = BoundingBox(250.0, 80.0, 330.0, 250.0)
+    behind_face = BoundingBox(245.0, 95.0, 275.0, 135.0)
+    assert pipeline._is_face_owned_by(behind_face, hidden_behind, [front]) is True
+    assert pipeline._is_face_owned_by(behind_face, front, [hidden_behind]) is False

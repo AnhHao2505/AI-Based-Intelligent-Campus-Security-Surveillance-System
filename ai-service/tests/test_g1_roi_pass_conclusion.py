@@ -420,75 +420,24 @@ def test_fresh_entry_denial_can_override_cached_allow_after_loss():
     assert step(a, 0.6)[0] == []
 
 
-DISGUISE_BOX = BoundingBox(260, 70, 330, 250, confidence=0.8)
+STRANGER_BOX = BoundingBox(260, 70, 330, 250, confidence=0.8)
 
 
 def _visible_unknown_pass(analysis):
-    assert step(analysis, 0.0, [(1, DISGUISE_BOX)])[0] == []
-    alert, = step(analysis, 2.0, [(1, DISGUISE_BOX)])[0]
+    assert step(analysis, 0.0, [(1, STRANGER_BOX)])[0] == []
+    alert, = step(analysis, 2.0, [(1, STRANGER_BOX)])[0]
     assert alert.event_type == "UNKNOWN_PERSON"
     assert analysis.roi_passes[alert.roi_session_id].conclusion == "C4"
     return alert.roi_session_id
 
 
-def test_visible_c4_upgrades_to_disguised_once_in_the_same_pass():
+def test_visible_c4_stranger_is_not_upgraded_to_another_alert_in_the_same_pass():
     analysis = engine()
     pass_id = _visible_unknown_pass(analysis)
-    person = analysis.active_tracks[1]
-    person.is_facing_camera = True
-
-    alert, = step(analysis, 4.5, [(1, DISGUISE_BOX)])[0]
-    assert alert.event_type == "DISGUISED_PERSON"
-    assert alert.roi_session_id == pass_id
     assert analysis.roi_passes[pass_id].conclusion == "C4"
-    assert person.alert_disguised_sent
-    assert step(analysis, 5.0, [(1, DISGUISE_BOX)])[0] == []
-    # Same as main: a person who is still standing there after unknown_alert_cooldown gets one reminder alert.
-    reminder, = step(analysis, 5.0 + analysis.unknown_alert_cooldown, [(1, DISGUISE_BOX)])[0]
-    assert reminder.event_type == "DISGUISED_PERSON"
-
-
-@pytest.mark.parametrize("blocked_by", ["no-evidence", "already-sent", "gate", "after-hours", "spoof", "outside"])
-def test_visible_c4_disguise_upgrade_respects_evidence_and_existing_guards(blocked_by):
-    analysis = engine()
-    _visible_unknown_pass(analysis)
-    person = analysis.active_tracks[1]
-    person.is_facing_camera = None if blocked_by == "no-evidence" else True
-    person.alert_disguised_sent = blocked_by == "already-sent"
-    person.liveness_flagged = blocked_by == "spoof"
-    if blocked_by == "gate":
-        analysis.alert_gate = AlertGate(disguised=False)
-    if blocked_by == "after-hours":
-        analysis.is_after_hours = lambda *_: True
-    # The size and dwell alone make this a candidate. An upgrade also needs disguise evidence.
-    assert analysis._is_disguised_candidate(person, elapsed_in_roi=4.5)
-
-    bbox = RIGHT if blocked_by == "outside" else DISGUISE_BOX
-    out = step(analysis, 4.5, [(1, bbox)])[0]
-    if blocked_by == "spoof":
-        assert [a.event_type for a in out] == ["FACE_SPOOF"]
-    else:
-        assert out == []
-
-
-@pytest.mark.parametrize("conclusion", ["C5", "C1"], ids=["lost", "allowed"])
-def test_c5_and_allow_do_not_upgrade_to_disguised(conclusion):
-    analysis = engine()
-    if conclusion == "C1":
-        analysis.associate_face(1, face(0.0, allowed=True, checked=True))
-    assert step(analysis, 0.0, [(1, DISGUISE_BOX)])[0] == []
-    if conclusion == "C5":
-        alert, = step(analysis, 1.7)[0]
-        assert alert.event_type == "UNKNOWN_PERSON" and FAST_PASS_REASON in alert.details
-    roi_pass, = analysis.roi_passes.values()
-    assert roi_pass.conclusion == conclusion
-    person = analysis.active_tracks[1]
-    # A later frame can contain pose evidence without a usable face.
-    person.face_info = None
-    person.face_detected = False
-    person.is_facing_camera = True
-    assert step(analysis, 4.5, [(1, DISGUISE_BOX)])[0] == []
-    assert not person.alert_disguised_sent
+    # A stranger who stays visible keeps the one UNKNOWN_PERSON alert: no second alert type replaces it.
+    assert step(analysis, 4.5, [(1, STRANGER_BOX)])[0] == []
+    assert step(analysis, 5.0, [(1, STRANGER_BOX)])[0] == []
 
 
 def test_snapshot_for_alert_uses_annotated_frame_when_evidence_is_current_frame():
@@ -508,7 +457,7 @@ def test_snapshot_for_alert_uses_annotated_frame_when_evidence_is_current_frame(
         event_type="UNKNOWN_PERSON",
         track_id=1,
         evidence_frame=raw_frame,
-        evidence_bbox=DISGUISE_BOX,
+        evidence_bbox=STRANGER_BOX,
     )
     snap = pipeline._snapshot_for_alert(alert, annotated_frame, raw_frame=raw_frame, annotated_frame=annotated_frame)
     assert snap is annotated_frame
@@ -532,7 +481,7 @@ def test_snapshot_for_alert_draws_bbox_and_roi_on_earlier_evidence_frame():
         event_type="UNKNOWN_PERSON",
         track_id=7,
         evidence_frame=earlier_frame,
-        evidence_bbox=DISGUISE_BOX,
+        evidence_bbox=STRANGER_BOX,
     )
     snap = pipeline._snapshot_for_alert(
         alert, current_annotated, raw_frame=current_raw, annotated_frame=current_annotated
@@ -542,4 +491,4 @@ def test_snapshot_for_alert_draws_bbox_and_roi_on_earlier_evidence_frame():
     # Raw earlier_frame must remain untouched; snap must have drawn ROI/bbox pixels.
     assert np.all(earlier_frame == 50)
     assert not np.array_equal(snap, earlier_frame)
-    assert not np.array_equal(snap[DISGUISE_BOX.y1 : DISGUISE_BOX.y2, DISGUISE_BOX.x1 : DISGUISE_BOX.x2], 50)
+    assert not np.array_equal(snap[STRANGER_BOX.y1 : STRANGER_BOX.y2, STRANGER_BOX.x1 : STRANGER_BOX.x2], 50)

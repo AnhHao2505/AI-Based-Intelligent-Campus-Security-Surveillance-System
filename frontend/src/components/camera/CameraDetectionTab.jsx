@@ -26,7 +26,6 @@ const FIELDS = [
 	"suspiciousMotionEnabled",
 	"tailgatingAlertEnabled",
 	"animalAlertEnabled",
-	"disguisedAlertEnabled",
 	"livenessMode",
 ];
 

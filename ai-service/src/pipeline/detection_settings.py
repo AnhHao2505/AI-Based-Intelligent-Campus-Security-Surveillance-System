@@ -10,8 +10,6 @@ từ loại camera / cấp khu vực (truy vấn DB trong SharedFaceCache):
   và lớp vật thể AI Profile đặt ALERT.
 - tailgating_alert_enabled: nghi ngờ người nấp sau người có quyền (TAILGATING_SUSPECTED, V180). Mặc định tắt.
 - animal_alert_enabled: cảnh báo động vật xâm nhập (ANIMAL_INTRUSION, V185). Mặc định bật.
-- disguised_alert_enabled: cảnh báo người hoá trang / che mặt (DISGUISED_PERSON, V185). Mặc định bật. Tắt thì người
-  che mặt rơi về luật người lạ (UNKNOWN_PERSON theo unknown_alert_enabled), người mặc đồ thú rơi về luật động vật.
 - liveness_mode: off | enforce (chống giả mạo khuôn mặt bằng ảnh in). Không còn chế độ chỉ ghi log;
   dùng tools/eval_liveness.py để chỉnh ngưỡng trong .env.
 - area_public: camera thuộc khu công cộng. CHỈ dùng cho phân quyền (Backend không phản hồi thì cho qua, người đã
@@ -42,7 +40,6 @@ _BOOL_KEYS: Tuple[str, ...] = (
     "suspicious_motion_enabled",
     "tailgating_alert_enabled",
     "animal_alert_enabled",
-    "disguised_alert_enabled",
 )
 
 
@@ -58,9 +55,8 @@ class DetectionSettings:
     suspicious_motion_enabled: bool = True
     # V180: nghi ngờ người nấp sau người có quyền. Mặc định tắt: chỉ bật ở camera mà ai đi qua cũng phải nhận diện mặt
     tailgating_alert_enabled: bool = False
-    # V185: động vật xâm nhập / người hoá trang. Mặc định bật (giữ hành vi trước V185)
+    # V185: động vật xâm nhập. Mặc định bật (giữ hành vi trước V185)
     animal_alert_enabled: bool = True
-    disguised_alert_enabled: bool = True
     # None: dùng FACE_LIVENESS_MODE của edge (.env)
     liveness_mode: Optional[str] = None
     # None: không rõ -> FaceMatcher dùng danh sách camera công cộng đọc từ DB (cách cũ)
@@ -73,7 +69,6 @@ class DetectionSettings:
             unauthorized=self.unauthorized_alert_enabled,
             intrusion=self.intrusion_alert_enabled,
             animal=self.animal_alert_enabled,
-            disguised=self.disguised_alert_enabled,
             suspicious_motion=self.suspicious_motion_enabled,
             tailgating=self.tailgating_alert_enabled,
         )

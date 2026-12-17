@@ -182,15 +182,6 @@ class FrameAnalysisEngine:
         """Có phát ANIMAL_INTRUSION không."""
         return self.alert_gate.animal
 
-    def _disguised_alert_candidate(self, person: TrackedPerson, elapsed_in_roi: float = 0.0) -> bool:
-        """
-        V185: nghi vấn hoá trang VÀ camera cho phép DISGUISED_PERSON. Camera tắt loại này -> False: người che mặt đi
-        theo luật người lạ, người mặc đồ thú đi theo luật động vật.
-        """
-        if not self.alert_gate.disguised:
-            return False
-        return self._is_disguised_candidate(person, elapsed_in_roi=elapsed_in_roi)
-
     def _violation_alert_allowed(self, after_hours: bool) -> bool:
         """Có phát cảnh báo cho người ĐÃ nhận diện mà không có quyền (UNAUTHORIZED_PERSON / PERSON_INTRUSION) không."""
         return self.alert_gate.violation_allowed(after_hours)
@@ -235,7 +226,7 @@ class FrameAnalysisEngine:
         if (track.last_seen_time - track.first_seen_time) >= 0.25:
             return True
         return getattr(track, "security_display_state", "NEUTRAL") in (
-            "AUTHORIZED", "UNAUTHORIZED", "UNKNOWN", "INTRUSION", "DISGUISED", "SPOOF"
+            "AUTHORIZED", "UNAUTHORIZED", "UNKNOWN", "INTRUSION", "SPOOF"
         )
 
     def find_matching_parent_track(
@@ -851,56 +842,6 @@ class FrameAnalysisEngine:
         return True
 
     @staticmethod
-    def _is_disguised_candidate(person: TrackedPerson, elapsed_in_roi: float = 0.0) -> bool:
-        """
-        Kiểm tra nghi vấn người hoá trang / che mặt:
-        - Trường hợp 1: Trang phục mascot/đồ thú toàn thân (lớp bear hoặc teddy bear với tỷ lệ đứng giống người).
-        - Trường hợp 2: Người (object_type == 'person') ở cự ly gần (h >= DISGUISED_PERSON_MIN_BOX_HEIGHT)
-          lưu lại trong ROI đủ lâu (>= DISGUISED_PERSON_MIN_DWELL_SECONDS) nhưng không phát hiện được khuôn mặt.
-        """
-        if not getattr(settings, "DISGUISED_PERSON_DETECTION_ENABLED", True):
-            return False
-        if getattr(person, "class_name", "").strip().lower() in ("bear", "teddy bear"):
-            ar = person.bbox.height / max(1.0, person.bbox.width)
-            if ar >= 1.1:
-                return True
-        if getattr(person, "object_type", "person") != "person":
-            return False
-        min_h = float(getattr(settings, "DISGUISED_PERSON_MIN_BOX_HEIGHT", 120))
-        min_dwell = float(getattr(settings, "DISGUISED_PERSON_MIN_DWELL_SECONDS", 4.0))
-        has_identity = bool(person.face_info and getattr(person.face_info, "matched_code", None))
-        if getattr(person, "has_animal_mask", False) and not has_identity:
-            return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
-        if person.face_detected:
-            is_masked = bool(
-                getattr(person, "is_face_masked", False)
-                or (person.face_info is not None and getattr(person.face_info, "is_masked", False))
-            )
-            if is_masked and not has_identity:
-                return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
-            return False
-        # Nếu Pose xác nhận người đang quay lưng / cúi đầu (is_facing_camera is False) -> không phải che mặt/hoá trang
-        if getattr(person, "is_facing_camera", None) is False:
-            return False
-        # Tránh suy đoán DISGUISED_PERSON từ box person tin cậy thấp (< 0.55) không có mặt hay mask
-        if float(getattr(person.bbox, "confidence", 1.0) or 0.0) < 0.55:
-            return False
-        return person.bbox.height >= min_h and elapsed_in_roi >= min_dwell
-
-    @staticmethod
-    def _can_upgrade_to_disguised(person: TrackedPerson, is_disguised: bool) -> bool:
-        """Require evidence of concealment to upgrade a previous stranger alert."""
-        if not is_disguised or not person.alert_unknown_sent or person.alert_disguised_sent:
-            return False
-        return bool(
-            person.is_facing_camera is True
-            or person.is_face_masked
-            or getattr(person, "has_animal_mask", False)
-            or getattr(person.face_info, "is_masked", False)
-            or person.class_name.strip().lower() in ("bear", "teddy bear")
-        )
-
-    @staticmethod
     def _can_upgrade_to_spoof(person: TrackedPerson) -> bool:
         """Nâng cấp lên FACE_SPOOF khi đã bị gắn cờ ảnh in và chưa phát FACE_SPOOF cho track này."""
         return bool(getattr(person, "liveness_flagged", False) and not getattr(person, "alert_spoof_sent", False))
@@ -925,7 +866,7 @@ class FrameAnalysisEngine:
         roi_pass: Optional[RoiPass] = None,
     ) -> None:
         """
-        Chốt cảnh báo KHÔNG danh tính cho người chưa xác thực: FACE_SPOOF, DISGUISED_PERSON, UNKNOWN_PERSON (trong giờ) / PERSON_INTRUSION (ngoài giờ).
+        Chốt cảnh báo KHÔNG danh tính cho người chưa xác thực: FACE_SPOOF, UNKNOWN_PERSON (trong giờ) / PERSON_INTRUSION (ngoài giờ).
         reason (nếu có) ghi vào details dạng "Lý do: ..." trước "Vị trí: ..." (Backend lấy phần sau "Lý do:" làm lý do
         nhật ký ra vào camera, FE parseIncidentNotes tách nhãn "Lý do").
         """
@@ -958,14 +899,6 @@ class FrameAnalysisEngine:
             self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
             evt_type = "PERSON_INTRUSION"
             det_msg = f"[{evt_type}] {reason_part}Vị trí: {location_display}"
-        elif self._disguised_alert_candidate(person, elapsed_in_roi=current_time - (roi_pass.entered_at if roi_pass else (person.roi_enter_time or current_time))):
-            self._set_security_display_state(person, "DISGUISED", camera_code, "Nghi vấn người hoá trang / che mặt")
-            evt_type = "DISGUISED_PERSON"
-            det_msg = (
-                f"[DISGUISED_PERSON] Nghi vấn người hoá trang / che mặt (không phát hiện khuôn mặt ở cự ly gần)\n{reason_part}"
-                f"Vị trí: {location_display}"
-            )
-            person.alert_disguised_sent = True
         else:
             self._set_security_display_state(person, "UNKNOWN", camera_code, state_reason)
             evt_type = "UNKNOWN_PERSON"
@@ -975,7 +908,7 @@ class FrameAnalysisEngine:
         if getattr(person, "tailgating_alert_sent", False) and not getattr(person, "tailgating_superseded_sent", False):
             prior_session_id = getattr(person, "tailgating_session_id", None)
         elif getattr(person, "alert_unknown_sent", False) and getattr(person, "unknown_verdict_session_id", None):
-            if is_spoof or evt_type == "DISGUISED_PERSON":
+            if is_spoof:
                 prior_session_id = person.unknown_verdict_session_id
 
         session_id = self._start_unknown_verdict(person, current_time, roi_pass.pass_id if roi_pass else None, prior_session_id)
@@ -1198,25 +1131,6 @@ class FrameAnalysisEngine:
                 and self._can_upgrade_to_spoof(person)
             ):
                 return False
-            # A visible C4 stranger can still enter the existing disguise-upgrade path once.
-            if (
-                roi_pass.conclusion == "C4"
-                and roi_pass.alerted
-                and not roi_pass.identity_updated
-                and person.security_display_state == "UNKNOWN"
-                and person.unknown_verdict_session_id == roi_pass.pass_id
-                and person.is_in_roi
-                and not (face and face.matched_code)
-                and not after_hours
-                and not person.liveness_flagged
-            ):
-                entered_at = person.roi_enter_time
-                if entered_at is None:
-                    entered_at = person.roi_first_entered_time
-                elapsed = now - entered_at if entered_at is not None else 0.0
-                is_disguised = self._disguised_alert_candidate(person, elapsed_in_roi=elapsed)
-                if self._can_upgrade_to_disguised(person, is_disguised):
-                    return False
             return True
         if roi_pass.requested_at is not None:
             return True
@@ -1235,11 +1149,10 @@ class FrameAnalysisEngine:
         ):
             self._set_security_display_state(person, "VERIFYING", roi_pass.camera_code, "Đang xác thực")
             return not person.is_in_roi or bool(face and face.matched_code)
-        disguised = not after_hours and self._disguised_alert_candidate(person, elapsed_in_roi=elapsed)
-        if getattr(person, "tailgating_alert_sent", False) and not spoof and not disguised:
+        if getattr(person, "tailgating_alert_sent", False) and not spoof:
             self._conclude_roi_pass(roi_pass, "C4 (tailgating)", now)
             return True
-        allowed = spoof or disguised or self._stranger_alert_allowed(after_hours)
+        allowed = spoof or self._stranger_alert_allowed(after_hours)
         last = self.last_unknown_alert_time.get(roi_pass.camera_code)
         if person.is_in_roi and not person.roi_entry_logged and not getattr(person, "tailgating_alert_sent", False):
             roi_access_events.append({
@@ -1452,9 +1365,7 @@ class FrameAnalysisEngine:
                         if getattr(person, "tailgating_alert_sent", False) and not person.liveness_flagged:
                             self._conclude_roi_pass(roi_pass, "C5 (tailgating)", now)
                             continue
-                        allowed = (person.liveness_flagged or self._stranger_alert_allowed(after_hours)
-                                   or (not after_hours and self._disguised_alert_candidate(
-                                       person, elapsed_in_roi=roi_pass.last_seen_at - roi_pass.entered_at)))
+                        allowed = person.liveness_flagged or self._stranger_alert_allowed(after_hours)
                         count = len(alerts)
                         if allowed:
                             if person.is_in_roi:
@@ -1951,8 +1862,6 @@ class FrameAnalysisEngine:
                     class_id=getattr(bbox, "class_id", 0),
                     class_name=getattr(bbox, "class_name", "person"),
                     object_type=getattr(bbox, "object_type", "person"),
-                    has_animal_mask=bool(getattr(bbox, "has_animal_mask", False)),
-                    last_animal_mask_time=current_time if getattr(bbox, "has_animal_mask", False) else None,
                     first_seen_time=current_time,
                     last_seen_time=current_time
                 )
@@ -2073,14 +1982,6 @@ class FrameAnalysisEngine:
                     person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
                     person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "person"))
                     person.object_type = "person"
-                    if getattr(bbox, "has_animal_mask", False):
-                        person.has_animal_mask = True
-                        person.last_animal_mask_time = current_time
-                    elif (
-                        getattr(person, "last_animal_mask_time", None) is None
-                        or (current_time - person.last_animal_mask_time) > 2.0
-                    ):
-                        person.has_animal_mask = False
                 elif incoming_type == "animal":
                     if self._is_established_person_track(person):
                         # Track đã xác nhận là người: khi người cúi/nằm xuống tuyệt đối không lật thành animal
@@ -2328,25 +2229,16 @@ class FrameAnalysisEngine:
                 if getattr(person, "object_type", "person") == "animal":
                     roi_start = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
                     elapsed_in_roi = current_time - roi_start
-                    is_costume_mascot = self._disguised_alert_candidate(person, elapsed_in_roi=elapsed_in_roi)
-                    if is_costume_mascot:
-                        self._set_security_display_state(person, "DISGUISED", camera_code, "Nghi vấn người hoá trang")
-                    else:
-                        self._set_security_display_state(person, "ANIMAL", camera_code, "Phát hiện động vật")
+                    self._set_security_display_state(person, "ANIMAL", camera_code, "Phát hiện động vật")
                     last_track_ts = self.track_last_unknown_alert_time.get(person.track_id)
                     track_cooldown_ok = (last_track_ts is None) or (not getattr(person, "alert_animal_sent", False)) or ((current_time - last_track_ts) >= self.unknown_alert_cooldown)
-                    # V185: camera tắt loại cảnh báo tương ứng -> vẫn vẽ trạng thái, không phát
-                    kind_allowed = is_costume_mascot or self._animal_alert_allowed()
-                    if kind_allowed and track_cooldown_ok and elapsed_in_roi >= ROI_MIN_DWELL_SECONDS:
+                    # V185: camera tắt loại cảnh báo động vật -> vẫn vẽ trạng thái, không phát
+                    if self._animal_alert_allowed() and track_cooldown_ok and elapsed_in_roi >= ROI_MIN_DWELL_SECONDS:
                         last_camera_ts = self.last_unknown_alert_time.get(camera_code)
                         camera_interval_ok = (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
                         if camera_interval_ok:
-                            ev_type = "DISGUISED_PERSON" if is_costume_mascot else "ANIMAL_INTRUSION"
-                            ev_details = (
-                                f"[DISGUISED_PERSON] Nghi vấn người hoá trang đồ thú\nVị trí: {location_display}"
-                                if is_costume_mascot
-                                else f"[ANIMAL_INTRUSION] Phát hiện động vật xâm nhập khu vực\nVị trí: {location_display}"
-                            )
+                            ev_type = "ANIMAL_INTRUSION"
+                            ev_details = f"[ANIMAL_INTRUSION] Phát hiện động vật xâm nhập khu vực\nVị trí: {location_display}"
                             alert = SecurityAlertEvent(
                                 camera_code=camera_code,
                                 event_type=ev_type,
@@ -2357,8 +2249,6 @@ class FrameAnalysisEngine:
                             )
                             generated_alerts.append(alert)
                             person.alert_animal_sent = True
-                            if is_costume_mascot:
-                                person.alert_disguised_sent = True
                             self.track_last_unknown_alert_time[person.track_id] = current_time
                             self.last_unknown_alert_time[camera_code] = current_time
                     continue
@@ -2466,19 +2356,13 @@ class FrameAnalysisEngine:
                     last_track_ts = self.track_last_unknown_alert_time.get(person.track_id)
                     track_cooldown_ok = (last_track_ts is None) or (not getattr(person, "alert_unknown_sent", False)) or ((current_time - last_track_ts) >= self.unknown_alert_cooldown)
                     is_spoof = bool(getattr(person, "liveness_flagged", False))
-                    roi_start_pre = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
-                    is_disguised = (not after_hours) and (not is_spoof) and self._disguised_alert_candidate(person, elapsed_in_roi=(current_time - roi_start_pre))
-                    # Trong stream thật (~10 FPS), UNKNOWN_PERSON thường chốt ở ~1.5-2.0s trước ngưỡng 4.0s của
-                    # DISGUISED_PERSON; chỉ nâng cấp sang DISGUISED_PERSON khi có bằng chứng hoá trang/che mặt rõ
-                    # (pose xác nhận đang quay mặt vào cam mà không thấy mặt, hoặc đã phát hiện khẩu trang/đồ thú).
-                    disguised_upgrade = self._can_upgrade_to_disguised(person, is_disguised)
                     spoof_upgrade = self._can_upgrade_to_spoof(person)
-                    suppressed_by_tailgating = bool(getattr(person, "tailgating_alert_sent", False) and not is_spoof and not is_disguised)
+                    suppressed_by_tailgating = bool(getattr(person, "tailgating_alert_sent", False) and not is_spoof)
 
-                    if not suppressed_by_tailgating and (track_cooldown_ok or disguised_upgrade or spoof_upgrade):
+                    if not suppressed_by_tailgating and (track_cooldown_ok or spoof_upgrade):
                         # Có phát hay không do cổng cảnh báo quyết định (công tắc người lạ ban ngày / đột nhập ban đêm của
                         # camera). Khu công cộng không còn được miễn (V186).
-                        should_alert_stranger = is_spoof or is_disguised or self._stranger_alert_allowed(after_hours)
+                        should_alert_stranger = is_spoof or self._stranger_alert_allowed(after_hours)
                         if should_alert_stranger:
                             roi_start = person.roi_enter_time if person.roi_enter_time is not None else (person.roi_first_entered_time if getattr(person, "roi_first_entered_time", None) is not None else current_time)
                             elapsed_in_roi = current_time - roi_start
@@ -2518,11 +2402,11 @@ class FrameAnalysisEngine:
                                 continue
 
                             zone_key_label = person.entered_roi_label or matched_label or "Vùng giám sát"
-                            if not is_spoof and not disguised_upgrade and self._apply_zone_unknown_cooldown_if_matched(person, camera_code, zone_key_label, after_hours, current_time):
+                            if not is_spoof and self._apply_zone_unknown_cooldown_if_matched(person, camera_code, zone_key_label, after_hours, current_time):
                                 continue
 
                             last_camera_ts = self.last_unknown_alert_time.get(camera_code)
-                            camera_interval_ok = is_spoof or disguised_upgrade or (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
+                            camera_interval_ok = is_spoof or (last_camera_ts is None) or ((current_time - last_camera_ts) >= self.camera_unknown_min_interval)
                             if camera_interval_ok:
                                 is_identity_resolved = person.face_detected and person.face_info and bool(getattr(person.face_info, "matched_code", None))
                                 if is_spoof:
@@ -2533,14 +2417,6 @@ class FrameAnalysisEngine:
                                     self._set_security_display_state(person, "INTRUSION", camera_code, "Đột nhập ngoài giờ")
                                     event_type = "PERSON_INTRUSION"
                                     detail_msg = f"[PERSON_INTRUSION] Vị trí: {location_display}"
-                                elif is_disguised:
-                                    self._set_security_display_state(person, "DISGUISED", camera_code, "Nghi vấn người hoá trang / che mặt")
-                                    event_type = "DISGUISED_PERSON"
-                                    detail_msg = (
-                                        f"[DISGUISED_PERSON] Nghi vấn người hoá trang / che mặt (không phát hiện khuôn mặt ở cự ly gần)\n"
-                                        f"Vị trí: {location_display}"
-                                    )
-                                    person.alert_disguised_sent = True
                                 else:
                                     event_type = "UNKNOWN_PERSON"
                                     detail_msg = f"[UNKNOWN_PERSON] Vị trí: {location_display}"
@@ -2549,7 +2425,7 @@ class FrameAnalysisEngine:
                                 if getattr(person, "tailgating_alert_sent", False) and not getattr(person, "tailgating_superseded_sent", False):
                                     prior_session_id = getattr(person, "tailgating_session_id", None)
                                 elif getattr(person, "alert_unknown_sent", False) and getattr(person, "unknown_verdict_session_id", None):
-                                    if is_spoof or disguised_upgrade:
+                                    if is_spoof:
                                         prior_session_id = person.unknown_verdict_session_id
 
                                 alert = SecurityAlertEvent(
@@ -2571,8 +2447,7 @@ class FrameAnalysisEngine:
                                     person.alert_spoof_sent = True
                                 if prior_session_id and prior_session_id == getattr(person, "tailgating_session_id", None):
                                     person.tailgating_superseded_sent = True
-                                session_id = roi_pass.pass_id if roi_pass and disguised_upgrade else None
-                                alert.roi_session_id = self._start_unknown_verdict(person, current_time, session_id, prior_session_id)
+                                alert.roi_session_id = self._start_unknown_verdict(person, current_time, None, prior_session_id)
                                 self.last_unknown_alert_time[camera_code] = current_time
                                 self.track_last_unknown_alert_time[person.track_id] = current_time
                                 self._record_zone_unknown_anchor(
@@ -2582,7 +2457,7 @@ class FrameAnalysisEngine:
                                     pass
                                 elif after_hours:
                                     person.alert_after_hours_sent = True
-                                elif not is_disguised:
+                                else:
                                     self._set_security_display_state(person, "UNKNOWN", camera_code, "Người lạ trong vùng ROI")
 
             if not person.is_in_roi:

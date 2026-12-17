@@ -14,7 +14,6 @@ Bảng loại cảnh báo -> công tắc:
   UNKNOWN_PERSON            unknown (ban ngày)
   UNAUTHORIZED_PERSON       unauthorized (ban ngày)
   PERSON_INTRUSION          intrusion (ban đêm: người lạ lẫn người không có quyền đều là loại này)
-  DISGUISED_PERSON          disguised; tắt -> chuyển thành người lạ (UNKNOWN_PERSON / PERSON_INTRUSION) nếu loại đó bật
   ANIMAL_INTRUSION          animal
   SUSPICIOUS_MOVING_OBJECT  suspicious_motion (chuyển động lạ và lớp vật thể AI Profile đặt ALERT)
   TAILGATING                tailgating (bám đuôi / trà trộn sau người có quyền)
@@ -26,7 +25,6 @@ from typing import Optional
 UNKNOWN_PERSON = "UNKNOWN_PERSON"
 UNAUTHORIZED_PERSON = "UNAUTHORIZED_PERSON"
 PERSON_INTRUSION = "PERSON_INTRUSION"
-DISGUISED_PERSON = "DISGUISED_PERSON"
 ANIMAL_INTRUSION = "ANIMAL_INTRUSION"
 SUSPICIOUS_MOVING_OBJECT = "SUSPICIOUS_MOVING_OBJECT"
 SUSPICIOUS_MOTION = "SUSPICIOUS_MOTION"
@@ -40,7 +38,6 @@ class AlertGate:
     unauthorized: bool = True
     intrusion: bool = True
     animal: bool = True
-    disguised: bool = True
     suspicious_motion: bool = True
     tailgating: bool = False
 
@@ -66,12 +63,6 @@ class AlertGate:
             return event_type if self.unauthorized else None
         if event_type == PERSON_INTRUSION:
             return event_type if self.intrusion else None
-        if event_type == DISGUISED_PERSON:
-            if self.disguised:
-                return event_type
-            if self.stranger_allowed(after_hours):
-                return PERSON_INTRUSION if after_hours else UNKNOWN_PERSON
-            return None
         if event_type == ANIMAL_INTRUSION:
             return event_type if self.animal else None
         if event_type in (SUSPICIOUS_MOVING_OBJECT, SUSPICIOUS_MOTION):

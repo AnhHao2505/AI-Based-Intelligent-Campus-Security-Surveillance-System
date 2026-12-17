@@ -17,7 +17,7 @@ from src.integration.edge_agent import EdgeMqttAgent
 from src.integration.mqtt_client import SecurityMqttClient
 from src.pipeline import model_switcher, runtime_config
 from src.pipeline.runtime_config import RUNTIME_FIELDS
-from tests.test_animal_and_disguised_person import _FakeBox, _FakeYoloModel
+from tests.test_animal_intrusion import _FakeBox, _FakeYoloModel
 
 
 @pytest.fixture(autouse=True)

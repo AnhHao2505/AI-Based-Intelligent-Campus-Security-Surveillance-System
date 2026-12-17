@@ -170,8 +170,6 @@ class IncidentModel {
         return 'Vật thể chuyển động bất thường';
       case 'ANIMAL_INTRUSION':
         return 'Động vật xâm nhập khu vực';
-      case 'DISGUISED_PERSON':
-        return 'Người hóa trang động vật';
       case 'FACE_SPOOF':
       case 'FACE_SPOOFING':
         return 'Giả mạo khuôn mặt';

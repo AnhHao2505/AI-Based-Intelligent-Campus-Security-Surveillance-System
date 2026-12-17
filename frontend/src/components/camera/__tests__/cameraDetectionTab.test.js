@@ -51,7 +51,7 @@ after(() => server?.close());
 async function mount(profile, enabled = true) {
 	api.settings = {
 		aiEnabled: true, dayEnabled: true, nightEnabled: true, livenessMode: "OFF",
-		animalAlertEnabled: enabled, disguisedAlertEnabled: !enabled,
+		animalAlertEnabled: enabled,
 	};
 	api.profile = profile;
 	api.saved = null;
@@ -110,29 +110,27 @@ for (const [name, profile, partial] of [
 	it(`giữ công tắc camera khi ${name}`, async () => {
 		const html = (await mount(profile)).html();
 		checkSwitch(html, "Động vật", true, false);
-		checkSwitch(html, "Người hóa trang động vật", false, false);
 		assert.equal(alertRow(html, "Động vật").includes("Chỉ một số loài động vật được cảnh báo"), partial);
-		assert.doesNotMatch(alertRow(html, "Người hóa trang động vật"), /Chỉ một số loài/);
+		assert.doesNotMatch(html, /hóa trang/);
 		assert.doesNotMatch(html, /Không hiệu lực/);
 	});
 }
 
 for (const enabled of [true, false]) {
-	it(`chỉ khóa Động vật, giữ công tắc hóa trang khả dụng với giá trị đã lưu ${!enabled}`, async () => {
+	it(`chỉ khóa Động vật khi model chỉ ghi nhật ký (đang lưu ${enabled})`, async () => {
 		const tab = await mount(() => ({
 			model, classPolicies: ["dog", "cat"].map((class_name) => ({ class_name, action: "LOG_ONLY" })),
 		}), enabled);
 		await tab.save();
 		const html = tab.html();
 		checkSwitch(html, "Động vật", false, true);
-		checkSwitch(html, "Người hóa trang động vật", !enabled, false);
 		checkSwitch(html, "Chạy AI", true, false);
 		assert.match(html, /Không hiệu lực/);
 		assert.match(html, /Động vật: Chỉ ghi nhật ký/);
 		assert.match(html, /href="\/admin\/ai-models"/);
-		assert.doesNotMatch(alertRow(html, "Người hóa trang động vật"), /Không hiệu lực|Quản lý model AI|Chỉ phần hóa trang/);
+		assert.doesNotMatch(html, /hóa trang/);
 		assert.equal(api.saved.animalAlertEnabled, enabled);
-		assert.equal(api.saved.disguisedAlertEnabled, !enabled);
+		assert.equal("disguisedAlertEnabled" in api.saved, false);
 		assert.equal(api.saved.livenessMode, "ENFORCE");
 	});
 }

@@ -13,7 +13,7 @@ const PERIOD_LABELS = { [PERIOD_DAY]: "Ban ngày", [PERIOD_NIGHT]: "Ban đêm" }
 
 /**
  * Loại cảnh báo có công tắc theo camera. periods = khung giờ mà công tắc có tác dụng.
- * Ban đêm, người lạ và người không có quyền đều gộp thành "Đột nhập ngoài giờ"; người che mặt cũng vậy.
+ * Ban đêm, người lạ và người không có quyền đều gộp thành "Đột nhập ngoài giờ".
  */
 export const DETECTION_ALERTS = [
 	{
@@ -57,13 +57,6 @@ export const DETECTION_ALERTS = [
 		code: "ANIMAL_INTRUSION",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
 		hint: "Chó, mèo, chim... đi vào vùng giám sát.",
-	},
-	{
-		key: "disguisedAlertEnabled",
-		label: "Người hóa trang động vật",
-		code: "DISGUISED_PERSON",
-		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Người hóa trang thành động vật. Tắt thì được xét như người lạ. Ban đêm, người che mặt tính là Đột nhập ngoài giờ.",
 	},
 ];
 

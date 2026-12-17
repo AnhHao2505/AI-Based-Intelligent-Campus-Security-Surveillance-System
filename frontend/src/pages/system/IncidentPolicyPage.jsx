@@ -31,7 +31,6 @@ const EVENT_TYPE_LABELS = {
 	UNAUTHORIZED_PERSON: "Không có quyền",
 	SUSPICIOUS_MOVING_OBJECT: "Vật thể chuyển động bất thường",
 	ANIMAL_INTRUSION: "Động vật xâm nhập khu vực",
-	DISGUISED_PERSON: "Người hoá trang / che mặt",
 	FACE_SPOOF: "Giả mạo khuôn mặt",
 	TAILGATING: "Trà trộn",
 	INTRUSION: "Đột nhập sau giờ hoạt động",

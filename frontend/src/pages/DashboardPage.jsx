@@ -93,7 +93,6 @@ const ACCESS_RESULT_FILL = {
 	PERSON_INTRUSION: "var(--theme-danger-text)",
 	SUSPICIOUS_MOVING_OBJECT: "var(--theme-warning)",
 	ANIMAL_INTRUSION: "#f59e0b",
-	DISGUISED_PERSON: "#ec4899",
 	FACE_SPOOF: "var(--theme-danger)",
 	TAILGATING: "#f97316",
 };

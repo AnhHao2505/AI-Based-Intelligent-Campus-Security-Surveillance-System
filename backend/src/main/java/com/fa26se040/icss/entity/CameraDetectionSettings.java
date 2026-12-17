@@ -65,10 +65,6 @@ public class CameraDetectionSettings {
     @Column(name = "animal_alert_enabled", nullable = false)
     private boolean animalAlertEnabled;
 
-    /** V185: cảnh báo người hoá trang / che mặt (DISGUISED_PERSON). Mặc định bật. */
-    @Column(name = "disguised_alert_enabled", nullable = false)
-    private boolean disguisedAlertEnabled;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "liveness_mode", nullable = false, length = 10)
     private LivenessMode livenessMode;
