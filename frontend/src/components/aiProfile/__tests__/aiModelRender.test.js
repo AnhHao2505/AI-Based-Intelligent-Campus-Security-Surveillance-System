@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
+import { buildClassPolicyDraft, toClassPoliciesPayload } from "../../../utils/aiModelHelpers.js";
 
 // Như aiProfileRender.test.js: dựng component bằng Vite SSR rồi kiểm HTML tĩnh (frontend chưa có jsdom / testing-library).
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -46,6 +47,17 @@ after(async () => {
 });
 
 const html = (Component, props) => renderToStaticMarkup(createElement(Component, props));
+const COCO_CLASSES = [
+	"person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
+	"fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
+	"elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
+	"skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle",
+	"wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+	"broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant", "bed",
+	"dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone", "microwave", "oven",
+	"toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush",
+];
+const COCO_ANIMALS = COCO_CLASSES.slice(14, 24).concat("teddy bear");
 
 // Dạng AiModelDetailResponse (nhánh feat/g4-model-upload)
 function model(overrides) {
@@ -97,6 +109,18 @@ it("tooltip chạy thử phân biệt ảnh mẫu và video thực tế", () => 
 });
 
 describe("Khối Model: danh sách", () => {
+	it("cột Lớp xử lý chỉ tóm tắt người và động vật; tooltip chỉ có lớp động vật", () => {
+		const classes = Object.freeze([...COCO_CLASSES]);
+		const out = html(panel.AiModelList, {
+			models: [model({ id: "coco", name: "yolo26s", classNames: classes }), model({ id: "person", classNames: ["person"] })],
+		});
+		assert.match(out, />Lớp xử lý</);
+		assert.match(out, new RegExp(`title="${COCO_ANIMALS.join(", ")}">Người · Động vật \\(11 loài\\)<`));
+		assert.match(out, /<span>Người<\/span>/);
+		assert.doesNotMatch(out, /Số lớp|>80<|knife|toothbrush/);
+		assert.deepEqual(classes, COCO_CLASSES);
+	});
+
 	it("hiện đủ 8 trạng thái với badge, tên, định dạng, số lớp, imgsz, thời gian 1 khung, số version", () => {
 		const out = html(panel.AiModelList, { models: MODELS, onRevalidate: noop, onDelete: noop, onJump: noop });
 		["BUILT_IN", "UPLOADED", "CONVERTING", "CONVERTED", "VALIDATING", "VALIDATED", "REJECTED", "RETIRED"].forEach((s) =>
@@ -244,17 +268,12 @@ describe("Đổi model khi lưu version", () => {
 	];
 	const EDITED = { face_match_threshold: "0.55", identity_grace_seconds: "1.5", detection_confidence: "0.4", imgsz: "640" };
 	const ACTIVE_MODEL = { id: "m-built", name: "yolo26n", sha256: "9b09cc8bf347f0fc", imgsz: 640 };
-	const NEW_MODEL = { id: "m-onnx", name: "campus-onnx", sha256: "aaaaaaaabbbb", imgsz: 960, classNames: ["person", "knife", "backpack"] };
-	const DRAFT = {
-		rows: [
-			{ className: "person", action: "EVALUATE_ACCESS", previousAction: "EVALUATE_ACCESS", locked: true, isNew: false },
-			{ className: "knife", action: "ALERT", previousAction: "ALERT", locked: false, isNew: false },
-			{ className: "backpack", action: "IGNORE", previousAction: null, locked: false, isNew: true },
-		],
-		removed: ["car"],
-		blocked: false,
-		blockMessage: null,
-	};
+	const NEW_MODEL = { id: "m-onnx", name: "campus-onnx", sha256: "aaaaaaaabbbb", imgsz: 960, classNames: COCO_CLASSES };
+	const PERSON_ONLY = [{ class_name: "person", action: "EVALUATE_ACCESS" }];
+	const DRAFT = buildClassPolicyDraft(PERSON_ONLY, NEW_MODEL.classNames);
+	const renderGroupC = (draft, extra = {}) => html(switchDialog.default, {
+		isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, draft, onClose: noop, ...extra,
+	}).split('data-testid="aim-switch-group-c"')[1].split("</section>")[0];
 
 	it("nhóm A chỉ hiển thị; nhóm B có 'Giữ giá trị cũ' (mặc định tích); imgsz theo mô hình mới, có ghi chú khi khác", () => {
 		const out = html(switchDialog.default, {
@@ -279,29 +298,63 @@ describe("Đổi model khi lưu version", () => {
 		assert.match(unticked, /name="switch-detection_confidence"/);
 	});
 
-	it("nhóm C: person cố định 'Xét quyền ra vào' (không có ô chọn); lớp mới mặc định Bỏ qua; lớp cũ giữ hành động", () => {
-		const out = html(switchDialog.default, {
-			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
-			keepB: {}, draft: DRAFT, onClose: noop,
-		});
+	it("model COCO 80 lớp chỉ render hai dòng và mặc định Cảnh báo khi version cũ chỉ có person", () => {
+		const out = renderGroupC(DRAFT);
+		assert.deepEqual([...out.matchAll(/<tr data-class="([^"]+)"/g)].map((match) => match[1]), ["person", "animal"]);
+		assert.match(out, /<td>Người<\/td><td>Xét quyền ra vào<\/td>/);
 		assert.match(out, /Xét quyền ra vào \(cố định\)/);
 		assert.doesNotMatch(out, /name="class-person"/);
-		const backpack = out.match(/<select[^>]*name="class-backpack"[\s\S]*?<\/select>/)[0];
-		assert.match(backpack, /<option value="IGNORE" selected="">Bỏ qua<\/option>/);
-		assert.match(backpack, /Chỉ ghi nhật ký/);
-		assert.match(backpack, /Cảnh báo/);
-		const knife = out.match(/<select[^>]*name="class-knife"[\s\S]*?<\/select>/)[0];
-		assert.match(knife, /<option value="ALERT" selected="">/);
-		assert.match(out, /Lớp mới/);
-		assert.match(out, /Lớp không còn trong mô hình mới \(bỏ chính sách\): car/);
-		assert.doesNotMatch(out, /data-testid="aim-switch-blocked"/);
+		assert.match(out, /<td>Động vật<\/td><td>Cảnh báo \(mặc định\)<\/td>/);
+		const select = out.match(/<select[^>]*name="class-animal"[\s\S]*?<\/select>/)[0];
+		assert.match(select, /<option value="ALERT" selected="">Cảnh báo<\/option>/);
+		assert.match(select, /Chỉ ghi nhật ký/);
+		assert.match(select, /Bỏ qua/);
+		assert.doesNotMatch(out, /knife|backpack/);
+	});
+
+	it("payload COCO có đủ 80 lớp với chính sách đúng từng lớp", () => {
+		const payload = toClassPoliciesPayload(DRAFT);
+		assert.equal(payload.length, 80);
+		assert.deepEqual(payload.map(({ class_name }) => class_name), COCO_CLASSES);
+		for (const { class_name, action } of payload) {
+			assert.equal(action, class_name === "person" ? "EVALUATE_ACCESS" : COCO_ANIMALS.includes(class_name) ? "ALERT" : "IGNORE", class_name);
+		}
+	});
+
+	it("model chỉ có person không render Động vật và ghi chú lớp mất chỉ có lớp động vật", () => {
+		const draft = buildClassPolicyDraft([
+			...PERSON_ONLY,
+			{ class_name: "dog", action: "LOG_ONLY" },
+			{ class_name: "knife", action: "ALERT" },
+		], ["person"]);
+		const out = renderGroupC(draft, { newModel: { ...NEW_MODEL, classNames: ["person"] } });
+		assert.deepEqual([...out.matchAll(/<tr data-class="([^"]+)"/g)].map((match) => match[1]), ["person"]);
+		assert.doesNotMatch(out, /Động vật|knife/);
+		assert.match(out, /Lớp không còn trong mô hình mới \(bỏ chính sách\): dog<\/p>/);
+	});
+
+	it("Người chưa có chính sách vẫn hiển thị Lớp mới", () => {
+		const draft = buildClassPolicyDraft([], ["person", "dog"]);
+		const out = renderGroupC(draft);
+		assert.match(out, /<td>Người<\/td><td>Lớp mới<\/td>/);
+		assert.match(out, /<td>Động vật<\/td><td>Cảnh báo \(mặc định\)<\/td>/);
+	});
+
+	it("chính sách đồng nhất hiện hành động cũ và chính sách khác nhau chọn Cảnh báo", () => {
+		const dog = { class_name: "dog", action: "LOG_ONLY" };
+		const matching = renderGroupC(buildClassPolicyDraft([...PERSON_ONLY, dog], COCO_CLASSES));
+		assert.match(matching, /<td>Động vật<\/td><td>Chỉ ghi nhật ký<\/td>/);
+		assert.match(matching, /<option value="LOG_ONLY" selected="">/);
+		const mixed = renderGroupC(buildClassPolicyDraft([...PERSON_ONLY, dog, { class_name: "cat", action: "IGNORE" }], COCO_CLASSES));
+		assert.match(mixed, /<td>Động vật<\/td><td>Khác nhau<\/td>/);
+		assert.match(mixed, /<option value="ALERT" selected="">/);
 	});
 
 	it("mô hình mới không có person → báo rõ và khoá nút Tiếp tục", () => {
 		const out = html(switchDialog.default, {
 			isOpen: true, activeModel: ACTIVE_MODEL, newModel: { ...NEW_MODEL, classNames: ["car"] }, params: PARAMS, edited: EDITED,
 			keepB: {},
-			draft: { rows: [{ className: "car", action: "IGNORE", previousAction: null, locked: false, isNew: true }], removed: [], blocked: true, blockMessage: 'Mô hình mới không có lớp "person" nên không dùng để xét quyền ra vào được. Vui lòng chọn model khác.' },
+			draft: buildClassPolicyDraft(PERSON_ONLY, ["car"]),
 			onClose: noop,
 		});
 		assert.match(out, /data-testid="aim-switch-blocked"/);
@@ -309,13 +362,14 @@ describe("Đổi model khi lưu version", () => {
 		assert.match(out, /<button[^>]*disabled=""[^>]*>[\s\S]*?Tiếp tục/);
 	});
 
-	it("lỗi theo lớp từ backend (classPolicies.<lớp>) hiện đúng dòng lớp", () => {
+	it("lỗi lớp động vật nằm ở dòng Động vật và lỗi lớp ẩn vẫn hiện trong cảnh báo", () => {
 		const out = html(switchDialog.default, {
 			isOpen: true, activeModel: ACTIVE_MODEL, newModel: NEW_MODEL, params: PARAMS, edited: EDITED,
-			keepB: {}, draft: DRAFT, errors: { classes: { knife: 'Model campus-onnx không có lớp "knife"' } }, onClose: noop,
+			keepB: {}, draft: DRAFT, errors: { classes: { dog: "Lỗi chính sách chó", knife: 'Model campus-onnx không có lớp "knife"' } }, onClose: noop,
 		});
-		const knifeRow = out.match(/<tr data-class="knife"[\s\S]*?<\/tr>/)[0];
-		assert.match(knifeRow, /không có lớp &quot;knife&quot;/);
+		const animalRow = out.match(/<tr data-class="animal"[\s\S]*?<\/tr>/)[0];
+		assert.match(animalRow, /Lỗi chính sách chó/);
+		assert.match(out, /aim-switch-error[^]*không có lớp &quot;knife&quot;/);
 	});
 });
 

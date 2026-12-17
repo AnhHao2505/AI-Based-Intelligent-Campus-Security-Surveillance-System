@@ -18,6 +18,18 @@ function dialogsElement() {
 }
 
 describe("AiProfileSection: nối hộp thoại xác nhận bằng lý do (ba luồng)", () => {
+	it("đổi model mở hộp ghép tham số trước hộp lý do và nối lựa chọn Động vật tới payload lưu", () => {
+		const start = source.indexOf("<AiModelSwitchDialog");
+		assert.ok(start >= 0);
+		const element = source.slice(start, source.indexOf("/>", start) + 2);
+		for (const prop of ["draft={classDraft}", "onChangeAction={handleChangeClassAction}", "onContinue={handleContinueSwitch}"]) {
+			assert.ok(element.includes(prop), `thiếu ${prop}`);
+		}
+		assert.match(source, /if \(modelChanged\) \{\s*setSwitchKeepB\(/);
+		assert.match(source, /previousDraft: \(modelChanged \|\| showClassPolicies\) \? classDraftState : null/);
+		assert.match(source, /classPolicies: classPoliciesForSave\(\{\s*modelChanged,\s*showClassPolicies,\s*draft: classDraft,/);
+	});
+
 	it("render AiProfileReasonDialogs và truyền đủ props: trạng thái hộp thoại, giới hạn lý do, ba handler", () => {
 		const element = dialogsElement();
 		for (const prop of [

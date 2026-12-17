@@ -4,6 +4,7 @@ import { Cpu, Database, Settings } from "lucide-react";
 import { ErrorState, LoadingState } from "../ui";
 import AiHeroStatusStrip from "./AiHeroStatusStrip";
 import AiModelTuningTab from "./AiModelTuningTab";
+import AiModelSwitchDialog from "./AiModelSwitchDialog";
 import AiModelWarehouseTab from "./AiModelWarehouseTab";
 import AiModelOpsHistoryTab from "./AiModelOpsHistoryTab";
 import { AiProfileVersionDetailModal } from "./AiProfileHistoryPanel";
@@ -15,6 +16,7 @@ import {
 	buildRollbackPayload,
 	canManageAiProfile,
 	initialEditValues,
+	isParamModified,
 	mapAiProfileError,
 	validateParamInputs,
 } from "../../utils/aiProfileHelpers";
@@ -104,6 +106,7 @@ export default function AiProfileSection({
 	const [historyLoading, setHistoryLoading] = useState(false);
 
 	const [detail, setDetail] = useState({ open: false, loading: false, data: null, error: null });
+	const [switchKeepB, setSwitchKeepB] = useState(null);
 	const [saveDialog, setSaveDialog] = useState(null);
 	const [rollbackTarget, setRollbackTarget] = useState(null);
 	const [dialog, setDialog] = useState(EMPTY_DIALOG);
@@ -126,9 +129,9 @@ export default function AiProfileSection({
 				selectedModel: newModel,
 				activeModel,
 				activePolicies: active?.classPolicies,
-				previousDraft: showClassPolicies ? classDraftState : null,
+				previousDraft: (modelChanged || showClassPolicies) ? classDraftState : null,
 			}),
-		[newModel, activeModel, active?.classPolicies, classDraftState, showClassPolicies],
+		[newModel, activeModel, active?.classPolicies, classDraftState, modelChanged, showClassPolicies],
 	);
 
 	const loadActive = useCallback(async () => {
@@ -259,12 +262,8 @@ export default function AiProfileSection({
 		if (!canManage) return;
 		const nextRows = setClassAction(classDraft.rows, className, action);
 		setClassDraftState({ modelId: newModel?.id || activeModel?.id || null, rows: nextRows });
-		setClassErrors((prev) => {
-			if (!prev[className]) return prev;
-			const next = { ...prev };
-			delete next[className];
-			return next;
-		});
+		const classNames = classDraft.rows.find((row) => row.className === className)?.classNames || [className];
+		setClassErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([name]) => !classNames.includes(name))));
 		setFormAlert(null);
 	};
 
@@ -279,6 +278,7 @@ export default function AiProfileSection({
 	};
 
 	const closeDialogs = () => {
+		setSwitchKeepB(null);
 		setSaveDialog(null);
 		setRollbackTarget(null);
 		setDialog(EMPTY_DIALOG);
@@ -305,13 +305,19 @@ export default function AiProfileSection({
 				activeModel,
 				targetModel: newModel,
 				activePolicies: active?.classPolicies,
-				draftRows: classDraft.rows,
+				draft: classDraft,
 				params,
 				edited,
 				showClassPolicies,
 			}),
-		[activeModel, newModel, active?.classPolicies, classDraft.rows, params, edited, showClassPolicies],
+		[activeModel, newModel, active?.classPolicies, classDraft, params, edited, showClassPolicies],
 	);
+
+	const openSaveDialog = () => {
+		setSwitchKeepB(null);
+		setDialog(EMPTY_DIALOG);
+		setSaveDialog({ rows: unifiedChanges });
+	};
 
 	const handleSaveClick = () => {
 		const errors = validateParamInputs(params, edited);
@@ -321,8 +327,22 @@ export default function AiProfileSection({
 			setFormAlert({ kind: "info", message: NO_CHANGE_MESSAGE });
 			return;
 		}
-		setDialog(EMPTY_DIALOG);
-		setSaveDialog({ rows: unifiedChanges });
+		if (modelChanged) {
+			setSwitchKeepB(Object.fromEntries(params.map((param) => [param.key, !isParamModified(param, edited[param.key])])));
+			return;
+		}
+		openSaveDialog();
+	};
+
+	const handleToggleSwitchParam = (key, keep) => {
+		setSwitchKeepB((previous) => ({ ...previous, [key]: keep }));
+		if (keep) handleChange(key, initialEditValues(params)[key]);
+	};
+
+	const handleContinueSwitch = () => {
+		const errors = validateParamInputs(params, edited);
+		setFieldErrors(errors);
+		if (modelChanged && !classDraft.blocked && Object.keys(errors).length === 0) openSaveDialog();
 	};
 
 	const finishSuccess = async (message) => {
@@ -396,7 +416,7 @@ export default function AiProfileSection({
 					classPolicies: classPoliciesForSave({
 						modelChanged,
 						showClassPolicies,
-						draftRows: classDraft.rows,
+						draft: classDraft,
 						activePolicies: active?.classPolicies,
 					}),
 				}),
@@ -488,7 +508,7 @@ export default function AiProfileSection({
 					modelError={modelError}
 					classDraft={classDraft}
 					classErrors={classErrors}
-					showClassPolicies={showClassPolicies}
+					showClassPolicies={showClassPolicies && !modelChanged}
 					params={params}
 					edited={edited}
 					fieldErrors={fieldErrors}
@@ -548,6 +568,24 @@ export default function AiProfileSection({
 				error={detail.error}
 				onClose={() => setDetail((prev) => ({ ...prev, open: false }))}
 			/>
+
+			{modelChanged && switchKeepB !== null && (
+				<AiModelSwitchDialog
+					isOpen
+					activeModel={activeModel}
+					newModel={newModel}
+					params={params}
+					edited={edited}
+					keepB={switchKeepB}
+					draft={classDraft}
+					errors={{ params: fieldErrors, classes: classErrors }}
+					onToggleKeep={handleToggleSwitchParam}
+					onChangeValue={handleChange}
+					onChangeAction={handleChangeClassAction}
+					onContinue={handleContinueSwitch}
+					onClose={closeDialogs}
+				/>
+			)}
 
 			<AiProfileReasonDialogs
 				saveDialog={saveDialog}

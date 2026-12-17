@@ -7,6 +7,7 @@ import {
 import {
 	buildClassPolicyDraft,
 	buildModelChangeRows,
+	buildPerClassPolicyDraft,
 	classActionLabel,
 	toClassPoliciesPayload,
 } from "./aiModelHelpers.js";
@@ -107,12 +108,14 @@ export function buildInlineClassDraft({
 	if (!target) {
 		return { rows: [], removed: [], blocked: false, blockMessage: null };
 	}
+	const switching = target.id !== activeModel?.id;
 	const classNames = Array.isArray(target.classNames)
 		? target.classNames
-		: (activePolicies || [])
+		: switching ? [] : (activePolicies || [])
 				.map((p) => p?.class_name ?? p?.className)
 				.filter(Boolean);
-	const draft = buildClassPolicyDraft(
+	const buildDraft = switching ? buildClassPolicyDraft : buildPerClassPolicyDraft;
+	const draft = buildDraft(
 		activePolicies,
 		classNames,
 		activeModel?.classNames || [],
@@ -141,11 +144,11 @@ export function hasPolicyChanges(draftRows = [], activePolicies = []) {
 }
 
 /** Chỉ gửi chính sách khi đổi mô hình hoặc khi bảng chỉnh chính sách được bật. */
-export function classPoliciesForSave({ modelChanged, showClassPolicies, draftRows, activePolicies }) {
-	if (!modelChanged && !(showClassPolicies && hasPolicyChanges(draftRows, activePolicies))) {
+export function classPoliciesForSave({ modelChanged, showClassPolicies, draft, activePolicies }) {
+	if (!modelChanged && !(showClassPolicies && hasPolicyChanges(draft.rows, activePolicies))) {
 		return null;
 	}
-	return toClassPoliciesPayload(draftRows);
+	return toClassPoliciesPayload(draft);
 }
 
 /** Dòng tóm tắt thay đổi dùng cho hộp thoại xác nhận (gộp param + model + class policies). */
@@ -153,7 +156,7 @@ export function buildUnifiedChangeRows({
 	activeModel,
 	targetModel,
 	activePolicies,
-	draftRows,
+	draft,
 	params,
 	edited,
 	showClassPolicies = true,
@@ -164,7 +167,7 @@ export function buildUnifiedChangeRows({
 			activeModel,
 			newModel: targetModel,
 			oldPolicies: activePolicies,
-			draftRows,
+			draft,
 			showClassPolicies,
 		});
 		return [...modelRows, ...paramRows];
@@ -174,7 +177,7 @@ export function buildUnifiedChangeRows({
 	const prevMap = new Map(
 		(activePolicies || []).map((p) => [p?.class_name ?? p?.className, p?.action]),
 	);
-	const classRows = (draftRows || [])
+	const classRows = (draft?.rows || [])
 		.filter((row) => prevMap.get(row.className) !== row.action)
 		.map((row) => ({
 			key: `class:${row.className}`,

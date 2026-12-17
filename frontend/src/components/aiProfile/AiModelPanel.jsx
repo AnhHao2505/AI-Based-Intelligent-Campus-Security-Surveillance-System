@@ -8,7 +8,9 @@ import { deleteAiModel, revalidateAiModel, uploadAiModel } from "../../services/
 import {
 	AI_MODEL_STATUS,
 	ONNX_RECOMMENDATION,
+	PERSON_CLASS,
 	UPLOAD_ACCEPT,
+	animalClassNamesOf,
 	canDeleteModel,
 	canRevalidateModel,
 	formatBytes,
@@ -105,8 +107,15 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 		},
 		{
 			key: "classNames",
-			title: "Số lớp",
-			render: (v) => (Array.isArray(v) ? <span title={v.join(", ")}>{v.length}</span> : "—"),
+			title: "Lớp xử lý",
+			render: (names) => {
+				if (!Array.isArray(names)) return "—";
+				const animals = animalClassNamesOf(names);
+				const labels = [];
+				if (names.includes(PERSON_CLASS)) labels.push("Người");
+				if (animals.length > 0) labels.push(`Động vật (${animals.length} loài)`);
+				return labels.length ? <span title={animals.length ? animals.join(", ") : undefined}>{labels.join(" · ")}</span> : "—";
+			},
 		},
 		{ key: "imgsz", title: "Kích thước ảnh đầu vào", render: (v) => (v ? `${v} px` : "—") },
 		{ key: "inferMs", title: "Thời gian 1 khung", render: (v) => formatInferMs(v) },
