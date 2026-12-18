@@ -876,6 +876,14 @@ class TailgatingDetector:
                 skip("mất ở mép khung (đi ra ngoài)")
                 continue
 
+            # Lúc mất dấu đứng TRƯỚC người dẫn (chân thấp hơn hẳn, gần camera): người dẫn không thể che khuất người này
+            ref_lead = state.last_lead_bbox if state.last_lead_time == state.last_time else lead.bbox
+            max_front = float(getattr(settings, "AI_TAILGATING_PEEL_OFF_MAX_FRONT_RATIO", 0.15))
+            front_gap = state.bbox.y2 - ref_lead.y2
+            if front_gap > max_front * 0.5 * (state.bbox.height + ref_lead.height):
+                skip(f"lúc mất dấu đứng TRƯỚC người dẫn (chân thấp hơn {front_gap:.0f}px) -> người dẫn không che được")
+                continue
+
             mean_h = 0.5 * (state.bbox.height + lead.bbox.height)
             seg_dist = _point_to_segment_distance(last_foot, state.last_lead_bbox.bottom_center, lead.bbox.bottom_center)
             overlaps_lead = (

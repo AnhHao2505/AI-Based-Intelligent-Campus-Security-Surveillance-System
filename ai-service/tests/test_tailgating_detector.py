@@ -931,3 +931,21 @@ def test_person_appearing_in_front_of_the_lead_is_not_peel_off():
         persons = {1: _person(1, lead_cut, code="SE0001", state="AUTHORIZED"), 5: _person(5, pb, state="VERIFYING")}
         emitted.extend(_step(detector, [(1, lead_cut), (5, pb)], persons, t=101.0 + k * 0.25))
     assert emitted == []
+
+
+def test_follower_vanishing_in_front_of_the_lead_is_not_swallowed():
+    # Đứng TRƯỚC người dẫn (chân thấp hơn, gần camera) rồi mất khung: người dẫn không thể che khuất người này
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    back0 = _box(135, 200, 195, 440)
+    found = []
+    for i in range(8):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i < 4:
+            bb = _shift(back0, 18.0 * i)
+            tracks.append((2, bb))
+            persons[2] = _person(2, bb, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert found == []
