@@ -62,7 +62,6 @@ import {
 	readSocClearedBefore,
 	readSocStoredSet,
 	summarizeGuardRoster,
-	summarizeIncidents,
 	summarizeRecordings,
 	vnDateTimeParts,
 } from "../utils/dashboardHelpers";
@@ -227,7 +226,7 @@ function AccessResultsPanel({ days, rangeLabel }) {
 	);
 }
 
-function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRetry, isFetching }) {
+function IncidentBreakdownAndRiskPanel({ stats, rangeLabel, isLoading, isError, error, onRetry, isFetching }) {
 	const byStatus = stats?.incidentsByStatus ?? {};
 	const areas = stats?.topAreas ?? [];
 
@@ -288,7 +287,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 							</ResponsiveContainer>
 							<div className="incident-donut-center">
 								<span className="incident-donut-center__val">{totalIncidents}</span>
-								<span className="incident-donut-center__lbl">sự cố</span>
+								<span className="incident-donut-center__lbl">{`sự cố ${rangeLabel.toLowerCase()}`}</span>
 							</div>
 						</div>
 						<ul className="incident-donut-legend">
@@ -340,7 +339,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 	return (
 		<DashboardPanel
 			icon={MapPinned}
-			title="Phân bổ sự cố & Khu vực rủi ro"
+			title={`Phân bổ sự cố & Khu vực rủi ro (${rangeLabel.toLowerCase()})`}
 		>
 			{body}
 		</DashboardPanel>
@@ -768,11 +767,6 @@ export default function DashboardPage() {
 		queryFn: () => apiGet("/api/incidents/active"),
 		enabled: canCountIncidents,
 	});
-	const allIncidentsQuery = useQuery({
-		queryKey: ["dashboard", "all-incidents"],
-		queryFn: () => apiGet("/api/incidents"),
-		enabled: canCountIncidents,
-	});
 	const recordingsQuery = useQuery({
 		queryKey: ["dashboard", "recordings"],
 		queryFn: () => fetchDiskRecordings(),
@@ -831,13 +825,7 @@ export default function DashboardPage() {
 		clearedIncidentIds,
 		clearedResolvedBeforeMs,
 	);
-	const visibleAllIncidents = filterOutClearedIncidents(
-		allIncidentsQuery.data,
-		clearedIncidentIds,
-		clearedResolvedBeforeMs,
-	);
 
-	const incidentSummary = summarizeIncidents(visibleAllIncidents, 8);
 	const recordingSummary = summarizeRecordings(recordingsQuery.data, 6);
 	const rosterSummary = summarizeGuardRoster(guardRosterQuery.data);
 	const selfOnDuty =
@@ -900,7 +888,12 @@ export default function DashboardPage() {
 			visible: canCountIncidents,
 			label: "Sự cố đang mở",
 			value: incidentQuery.isLoading ? "…" : activeIncidentsCount ?? "—",
-			subtext: `Tổng ${incidentSummary.total} ghi nhận trong hệ thống`,
+			// Số "đang mở" là toàn bộ thời gian (không đổi theo bộ lọc); dòng phụ tách ra phần nằm trong khoảng đang chọn
+			// để khớp biểu đồ tròn, phần còn lại là sự cố cũ hơn khoảng đó.
+			subtext:
+				canSeeSecurityStats && !statsQuery.isLoading && activeIncidentsCount !== null
+					? `${statsPendingCount} trong ${rangeLabel.toLowerCase()} · ${Math.max(0, activeIncidentsCount - statsPendingCount)} cũ hơn`
+					: undefined,
 			visual: (
 				<span
 					className={`kpi-icon-badge ${
@@ -1046,6 +1039,7 @@ export default function DashboardPage() {
 						/>
 						<IncidentBreakdownAndRiskPanel
 							stats={stats}
+							rangeLabel={rangeLabel}
 							isLoading={statsQuery.isLoading}
 							isError={statsQuery.isError}
 							error={statsQuery.error}
