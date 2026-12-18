@@ -213,7 +213,9 @@ class VideoPipeline:
         self._suspicious_best_boxes: List[BoundingBox] = []
         # event_id -> ảnh bằng chứng riêng của cảnh báo (thay cho frame lúc phát)
         self._alert_snapshot_overrides: Dict[str, np.ndarray] = {}
-        self.tailgating_detector = TailgatingDetector()
+        # Phiên cảnh báo người lạ vừa gửi theo track: TAILGATING của cùng track thay thế thẻ đó
+        self._unknown_session_by_track: Dict[int, Tuple[str, float]] = {}
+        self.tailgating_detector = TailgatingDetector(camera_code=getattr(self, "camera_code", ""))
         self._pending_access_checks = set()
         self._pending_checks_lock = threading.Lock()
         self._invalidated_users_lock = threading.Lock()
@@ -805,6 +807,7 @@ class VideoPipeline:
             f"2 lần ra điểm rõ là người khác (< {revoke_max:.2f}) -> gỡ danh tính, xử lý như người lạ"
         )
         self._clear_track_identity(existing, face_result, f"Danh tính kế thừa {old_code} không khớp khuôn mặt")
+        self.analysis_engine.drop_inherited_roi_history(existing, self.camera_code)
         return True
 
     def _clear_track_identity(self, existing, face_result, display_reason: str) -> None:
@@ -1520,6 +1523,12 @@ class VideoPipeline:
             and getattr(person, "unknown_verdict_session_id", None)
         ):
             prior_unknown = person.unknown_verdict_session_id
+        if prior_unknown is None:
+            # Track đã bị engine gộp / xoá hoặc cờ đã reset: dùng phiên người lạ pipeline đã gửi cho chính track này
+            # (18/12 13:55 #53: UNKNOWN rồi 1.2s sau TAILGATING thành 2 thẻ riêng vì thiếu supersedes_session_id)
+            remembered = getattr(self, "_unknown_session_by_track", {}).get(suspicion.suspect_track_id)
+            if remembered is not None and suspicion.started_at - remembered[1] <= 30.0:
+                prior_unknown = remembered[0]
         alert = SecurityAlertEvent(
             event_id=suspicion.event_id,
             camera_code=self.camera_code,
@@ -1556,6 +1565,17 @@ class VideoPipeline:
         snapshot = FrameVisualizer.draw_tracked_persons(snapshot, [suspect_person], only_in_roi=False)
         self._alert_snapshot_overrides[alert.event_id] = snapshot
         return alert
+
+    def _remember_unknown_sessions(self, alerts, current_time: float) -> None:
+        """Nhớ phiên cảnh báo người lạ theo track để TAILGATING sau đó của cùng track thay thế thẻ đó."""
+        memory = getattr(self, "_unknown_session_by_track", None)
+        if memory is None:
+            memory = self._unknown_session_by_track = {}
+        for alert in alerts or ():
+            if alert.event_type in ("UNKNOWN_PERSON", "PERSON_INTRUSION") and alert.roi_session_id and alert.track_id >= 0:
+                memory[alert.track_id] = (alert.roi_session_id, current_time)
+        for tid in [tid for tid, (_sid, at) in memory.items() if current_time - at > 60.0]:
+            memory.pop(tid, None)
 
     def _reconcile_tailgating_resolutions(
         self,
@@ -1831,6 +1851,7 @@ class VideoPipeline:
             captured_at=captured_at,
             access_fallback=self._roi_access_fallback if self.face_matcher else None,
         )
+        self._remember_unknown_sessions(alerts, current_time)
         self._sync_liveness_to_tracks()
         if hasattr(self, "tailgating_detector") and self.tailgating_detector is not None:
             for old_tid, new_tid in getattr(self.analysis_engine, "last_merged_tracks", ()):
@@ -2784,6 +2805,20 @@ class VideoPipeline:
                 f"Người: {chosen_ps['h_score']:.2f}/{human_conf:.2f} ({human_ms:4.1f}ms) | "
                 f"{face_part} | {match_part:<34}{lv_part} | {st:<12} | Tổng: {total_ms:5.1f}ms{budget_flag}"
             )
+            # Có từ 2 người trở lên: in thêm toàn cảnh (mỗi track: trạng thái, trong/ngoài ROI, khung, danh tính) để
+            # đọc lại được chuyện che khuất / chuyền danh tính / trà trộn từ log (dòng trên chỉ in 1 track).
+            scene = [p for p in active_persons if getattr(p, "is_currently_visible", True)]
+            if len(scene) >= 2:
+                parts = []
+                for p in sorted(scene, key=lambda q: q.track_id):
+                    code = p.face_info.matched_code if (p.face_detected and p.face_info and p.face_info.matched_code) else "-"
+                    flags = ("ROI" if p.is_in_roi else "out") + (" kế_thừa" if getattr(p, "is_inherited_identity", False) else "")
+                    flags += " TAILGATE" if getattr(p, "tailgating_active", False) else ""
+                    parts.append(
+                        f"#{p.track_id} {getattr(p, 'security_display_state', 'NEUTRAL')} {code} {flags} "
+                        f"{p.bbox.to_int_xyxy()}"
+                    )
+                logger.info(f"[{self.camera_code}] Cảnh {len(scene)} người: " + " ; ".join(parts))
 
 
     def _cleanup_track_state(self, current_time: float) -> None:

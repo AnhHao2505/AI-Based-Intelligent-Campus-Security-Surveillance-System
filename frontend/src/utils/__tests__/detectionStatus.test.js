@@ -28,8 +28,8 @@ describe("DETECTION_ALERTS", () => {
 		}
 	});
 
-	it("giữ nhãn 'Chuyển động lạ', 'Người không có quyền', 'Trà trộn'", () => {
-		assert.equal(DETECTION_ALERTS.find((a) => a.key === "suspiciousMotionEnabled").label, "Chuyển động lạ");
+	it("giữ nhãn 'Chuyển động trong khung hình', 'Người không có quyền', 'Trà trộn'", () => {
+		assert.equal(DETECTION_ALERTS.find((a) => a.key === "suspiciousMotionEnabled").label, "Chuyển động trong khung hình");
 		assert.equal(DETECTION_ALERTS.find((a) => a.key === "unauthorizedAlertEnabled").label, "Người không có quyền");
 		assert.equal(DETECTION_ALERTS.find((a) => a.key === "tailgatingAlertEnabled").label, "Trà trộn");
 	});

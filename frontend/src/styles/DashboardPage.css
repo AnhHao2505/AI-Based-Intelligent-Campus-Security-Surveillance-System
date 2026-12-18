@@ -810,3 +810,33 @@
     align-items: flex-start;
   }
 }
+
+/* Chú thích biểu đồ cột (nằm ngoài vùng vẽ) */
+.access-result-legend {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  font-size: 0.78rem;
+  color: var(--theme-text-secondary);
+}
+
+.access-result-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.access-result-legend__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.access-result-legend__count {
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}

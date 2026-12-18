@@ -23,7 +23,6 @@ import {
 	BarChart,
 	CartesianGrid,
 	Cell,
-	Legend,
 	Pie,
 	PieChart,
 	ResponsiveContainer,
@@ -62,7 +61,6 @@ import {
 	readSocClearedBefore,
 	readSocStoredSet,
 	summarizeGuardRoster,
-	summarizeIncidents,
 	summarizeRecordings,
 	vnDateTimeParts,
 } from "../utils/dashboardHelpers";
@@ -86,18 +84,29 @@ const INCIDENT_STATUS_DONUT = [
 	{ code: "RESOLVED_DISMISSED", label: "Báo động giả", color: "#64748b" },
 ];
 
+// Mỗi kết quả một màu riêng (trước đây Không có quyền / Giả mạo trùng đỏ, Vật thể / Động vật trùng vàng)
 const ACCESS_RESULT_FILL = {
-	AUTHORIZED_PERSON: "var(--theme-success)",
-	UNAUTHORIZED_PERSON: "var(--theme-danger)",
-	UNKNOWN_PERSON: "var(--theme-text-muted)",
-	PERSON_INTRUSION: "var(--theme-danger-text)",
-	SUSPICIOUS_MOVING_OBJECT: "var(--theme-warning)",
-	ANIMAL_INTRUSION: "#f59e0b",
-	FACE_SPOOF: "var(--theme-danger)",
+	AUTHORIZED_PERSON: "#0db14b",
+	UNAUTHORIZED_PERSON: "#ef4444",
+	UNKNOWN_PERSON: "#64748b",
+	PERSON_INTRUSION: "#7f1d1d",
+	FACE_SPOOF: "#a855f7",
 	TAILGATING: "#f97316",
+	ANIMAL_INTRUSION: "#eab308",
+	SUSPICIOUS_MOVING_OBJECT: "#0ea5e9",
 };
 
-const ACCESS_RESULT_CODES = CANONICAL_ACCESS_RESULTS;
+// Thứ tự hiển thị: hợp lệ trước, rồi các cảnh báo về người, cuối cùng là động vật / vật thể
+const ACCESS_RESULT_CODES = [
+	"AUTHORIZED_PERSON",
+	"UNAUTHORIZED_PERSON",
+	"UNKNOWN_PERSON",
+	"PERSON_INTRUSION",
+	"FACE_SPOOF",
+	"TAILGATING",
+	"ANIMAL_INTRUSION",
+	"SUSPICIOUS_MOVING_OBJECT",
+].filter((code) => CANONICAL_ACCESS_RESULTS.includes(code));
 const byAccessResultOrder = (item) => ACCESS_RESULT_CODES.indexOf(item?.dataKey);
 const numberFormat = new Intl.NumberFormat("vi-VN");
 const totalOf = (page) => (typeof page?.totalElements === "number" ? page.totalElements : null);
@@ -154,10 +163,11 @@ function AccessResultsPanel({ days, rangeLabel }) {
 		label: format(parseISO(d.date), "dd/MM"),
 		...d.counts,
 	}));
-	const total = days.reduce(
-		(sum, d) => sum + ACCESS_RESULT_CODES.reduce((s, code) => s + (d.counts?.[code] ?? 0), 0),
-		0,
-	);
+	const totalsByCode = ACCESS_RESULT_CODES.map((code) => ({
+		code,
+		count: days.reduce((sum, d) => sum + (d.counts?.[code] ?? 0), 0),
+	}));
+	const total = totalsByCode.reduce((sum, item) => sum + item.count, 0);
 
 	return (
 		<DashboardPanel
@@ -172,6 +182,7 @@ function AccessResultsPanel({ days, rangeLabel }) {
 			{total === 0 ? (
 				<EmptyState size="sm" icon={ChartColumnStacked} title="Không có lượt ra vào nào trong khoảng này" />
 			) : (
+				<>
 				<div className="dash-stats__chart">
 					<ResponsiveContainer width="100%" height="100%">
 						<BarChart data={rows} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
@@ -190,6 +201,7 @@ function AccessResultsPanel({ days, rangeLabel }) {
 							/>
 							<Tooltip
 								cursor={{ fill: "var(--theme-bg-surface-elevated)" }}
+								wrapperStyle={{ zIndex: 20 }}
 								contentStyle={{
 									background: "var(--theme-bg-surface)",
 									border: "1px solid var(--theme-border)",
@@ -205,10 +217,6 @@ function AccessResultsPanel({ days, rangeLabel }) {
 										: ""
 								}
 							/>
-							<Legend
-								wrapperStyle={{ fontSize: 12, color: "var(--theme-text-secondary)" }}
-								itemSorter={byAccessResultOrder}
-							/>
 							{ACCESS_RESULT_CODES.map((code) => (
 								<Bar
 									key={code}
@@ -222,12 +230,29 @@ function AccessResultsPanel({ days, rangeLabel }) {
 						</BarChart>
 					</ResponsiveContainer>
 				</div>
+				{/* Chú thích nằm ngoài vùng vẽ để tooltip không bị che; chỉ liệt kê loại có lượt trong khoảng, kèm số lượt */}
+				<ul className="access-result-legend" aria-label="Chú thích kết quả">
+					{totalsByCode
+						.filter((item) => item.count > 0)
+						.map((item) => (
+							<li key={item.code} className="access-result-legend__item">
+								<span
+									className="access-result-legend__dot"
+									style={{ background: ACCESS_RESULT_FILL[item.code] }}
+									aria-hidden="true"
+								/>
+								<span>{ACCESS_RESULT_META[item.code].label}</span>
+								<span className="access-result-legend__count">{numberFormat.format(item.count)}</span>
+							</li>
+						))}
+				</ul>
+				</>
 			)}
 		</DashboardPanel>
 	);
 }
 
-function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRetry, isFetching }) {
+function IncidentBreakdownAndRiskPanel({ stats, rangeLabel, isLoading, isError, error, onRetry, isFetching }) {
 	const byStatus = stats?.incidentsByStatus ?? {};
 	const areas = stats?.topAreas ?? [];
 
@@ -288,7 +313,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 							</ResponsiveContainer>
 							<div className="incident-donut-center">
 								<span className="incident-donut-center__val">{totalIncidents}</span>
-								<span className="incident-donut-center__lbl">sự cố</span>
+								<span className="incident-donut-center__lbl">{`sự cố ${rangeLabel.toLowerCase()}`}</span>
 							</div>
 						</div>
 						<ul className="incident-donut-legend">
@@ -340,7 +365,7 @@ function IncidentBreakdownAndRiskPanel({ stats, isLoading, isError, error, onRet
 	return (
 		<DashboardPanel
 			icon={MapPinned}
-			title="Phân bổ sự cố & Khu vực rủi ro"
+			title={`Phân bổ sự cố & Khu vực rủi ro (${rangeLabel.toLowerCase()})`}
 		>
 			{body}
 		</DashboardPanel>
@@ -768,11 +793,6 @@ export default function DashboardPage() {
 		queryFn: () => apiGet("/api/incidents/active"),
 		enabled: canCountIncidents,
 	});
-	const allIncidentsQuery = useQuery({
-		queryKey: ["dashboard", "all-incidents"],
-		queryFn: () => apiGet("/api/incidents"),
-		enabled: canCountIncidents,
-	});
 	const recordingsQuery = useQuery({
 		queryKey: ["dashboard", "recordings"],
 		queryFn: () => fetchDiskRecordings(),
@@ -831,13 +851,7 @@ export default function DashboardPage() {
 		clearedIncidentIds,
 		clearedResolvedBeforeMs,
 	);
-	const visibleAllIncidents = filterOutClearedIncidents(
-		allIncidentsQuery.data,
-		clearedIncidentIds,
-		clearedResolvedBeforeMs,
-	);
 
-	const incidentSummary = summarizeIncidents(visibleAllIncidents, 8);
 	const recordingSummary = summarizeRecordings(recordingsQuery.data, 6);
 	const rosterSummary = summarizeGuardRoster(guardRosterQuery.data);
 	const selfOnDuty =
@@ -896,15 +910,11 @@ export default function DashboardPage() {
 			),
 		},
 		{
+			// GUARD không có thống kê theo khoảng -> vẫn xem số sự cố đang mở; ADMIN / FM xem "Tổng sự cố" theo bộ lọc
 			id: "incidents",
-			visible: canCountIncidents,
+			visible: canCountIncidents && !canSeeSecurityStats,
 			label: "Sự cố đang mở",
 			value: incidentQuery.isLoading ? "…" : activeIncidentsCount ?? "—",
-			badge:
-				incidentSummary.criticalCount > 0
-					? { text: `${incidentSummary.criticalCount} Nghiêm trọng`, tone: "danger" }
-					: null,
-			subtext: `Tổng ${incidentSummary.total} ghi nhận trong hệ thống`,
 			visual: (
 				<span
 					className={`kpi-icon-badge ${
@@ -917,8 +927,9 @@ export default function DashboardPage() {
 		},
 		{
 			id: "stats-incidents",
-			visible: !canCountIncidents && canSeeSecurityStats,
-			label: `Sự cố (${rangeLabel.toLowerCase()})`,
+			// Cùng nguồn và cùng khoảng với biểu đồ tròn "Phân bổ sự cố" nên hai số luôn khớp
+			visible: canSeeSecurityStats,
+			label: `Tổng sự cố (${rangeLabel.toLowerCase()})`,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(statsIncidentTotal),
 			visual: (
 				<span
@@ -933,7 +944,7 @@ export default function DashboardPage() {
 		{
 			id: "access-volume",
 			visible: canSeeSecurityStats,
-			label: `Lượt vào khu vực ghi nhận (${rangeLabel.toLowerCase()})`,
+			label: `Lượt vào khu vực ghi nhận & Cảnh báo (${rangeLabel.toLowerCase()})`,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(totalAccessInRange),
 			visual: (
 				<span className="kpi-icon-badge kpi-icon-badge--blue">
@@ -1050,6 +1061,7 @@ export default function DashboardPage() {
 						/>
 						<IncidentBreakdownAndRiskPanel
 							stats={stats}
+							rangeLabel={rangeLabel}
 							isLoading={statsQuery.isLoading}
 							isError={statsQuery.isError}
 							error={statsQuery.error}

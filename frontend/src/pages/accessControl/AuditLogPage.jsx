@@ -236,7 +236,7 @@ const CAMERA_DETECTION_FIELDS = [
 	{ key: "unknownAlertEnabled", label: "Người lạ" },
 	{ key: "unauthorizedAlertEnabled", label: "Người không có quyền" },
 	{ key: "intrusionAlertEnabled", label: "Đột nhập ngoài giờ" },
-	{ key: "suspiciousMotionEnabled", label: "Chuyển động lạ" },
+	{ key: "suspiciousMotionEnabled", label: "Chuyển động trong khung hình" },
 	{ key: "tailgatingAlertEnabled", label: "Nghi ngờ ẩn nấp sau người khác" },
 	{ key: "animalAlertEnabled", label: "Động vật" },
 	{

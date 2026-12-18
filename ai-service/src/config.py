@@ -214,6 +214,11 @@ class Settings(BaseSettings):
     # giá trị này x chiều cao khung thấp hơn VÀ chiều cao hai khung lệch không quá mức đó; ngược lại là hai người
     # đứng trước sau. Tham số kỹ thuật, đo lại khi có video thật.
     AI_TRACK_DEDUP_FOOT_TOLERANCE: float = Field(default=0.15, validation_alias="AI_TRACK_DEDUP_FOOT_TOLERANCE")
+    # Người chưa xác thực biến mất ngay sau lưng một người khác vẫn đang thấy (khung cũ bị khung đó che >= tỉ lệ dưới):
+    # là bị che khuất, chưa phải đi mất. Chờ thêm tối đa chừng này giây (tính từ lúc mất dấu) để người đó hiện lại /
+    # bộ phát hiện trà trộn kết luận, rồi mới chốt "Mất dấu trước khi xác thực". Tham số kỹ thuật.
+    AI_OCCLUDED_VANISH_HOLD_SECONDS: float = Field(default=3.5, validation_alias="AI_OCCLUDED_VANISH_HOLD_SECONDS")
+    AI_OCCLUDED_VANISH_MIN_COVER: float = Field(default=0.30, validation_alias="AI_OCCLUDED_VANISH_MIN_COVER")
     # So track đã mất dấu với khung mới: chân người dịch được tối đa chừng này lần chiều cao khung mỗi giây
     # (cộng thêm sai số ở trên); lùi ra xa hơn mức đó là người khác. Tham số kỹ thuật, đo lại khi có video thật.
     AI_TRACK_MAX_FOOT_SPEED_RATIO: float = Field(default=1.0, validation_alias="AI_TRACK_MAX_FOOT_SPEED_RATIO")
@@ -258,6 +263,12 @@ class Settings(BaseSettings):
     AI_TAILGATING_SWALLOW_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_SWALLOW_OVERLAP_RATIO")
     # PEEL_OFF: khung mới sinh chồng lên khung người dẫn >= tỷ lệ này (ngoài điều kiện PEEL_OFF_RADIUS_RATIO)
     AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO: float = Field(default=0.25, validation_alias="AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO")
+    # PEEL_OFF: khung mới sinh phải chồng lên khung người dẫn ít nhất tỷ lệ này (từng bị che sau lưng);
+    # sinh ra hẳn bên cạnh (đứng song song) thì không phải tách từ sau lưng
+    AI_TAILGATING_PEEL_OFF_MIN_BIRTH_OVERLAP: float = Field(default=0.05, validation_alias="AI_TAILGATING_PEEL_OFF_MIN_BIRTH_OVERLAP")
+    # PEEL_OFF / SWALLOWED: chân khung thấp hơn chân người dẫn quá tỷ lệ này x chiều cao -> đứng TRƯỚC người dẫn
+    # (gần camera), không thể đã bị người dẫn che khuất
+    AI_TAILGATING_PEEL_OFF_MAX_FRONT_RATIO: float = Field(default=0.15, validation_alias="AI_TAILGATING_PEEL_OFF_MAX_FRONT_RATIO")
     # Giới hạn bộ nhớ của bộ đệm ảnh nghi ngờ (mỗi camera). Tham số kỹ thuật, chỉ đổi qua .env.
     AI_TAILGATING_BUFFER_MAX_IMAGES: int = Field(default=8, validation_alias="AI_TAILGATING_BUFFER_MAX_IMAGES")
     AI_TAILGATING_OSD_HOLD_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_OSD_HOLD_SECONDS")

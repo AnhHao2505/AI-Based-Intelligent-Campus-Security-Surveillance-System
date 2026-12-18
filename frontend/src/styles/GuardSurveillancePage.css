@@ -2135,7 +2135,10 @@ body.soc-theater-active .sidebar {
   line-height: 1;
   letter-spacing: 0.01em;
   transition: all 0.15s ease;
-  user-select: none;
+  /* Cho phép bôi đen / sao chép giờ phát hiện */
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .soc-incident-card:hover .soc-incident-time-pill,
