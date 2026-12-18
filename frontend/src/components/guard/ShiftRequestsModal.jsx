@@ -344,7 +344,7 @@ export default function ShiftRequestsModal({
                           Người trực thay được duyệt: {substituteName ? (
                             <strong className="text-slate-900 dark:text-white">{substituteName}</strong>
                           ) : (
-                            <span className="text-slate-400 italic">Chưa chỉ định / Hủy ca</span>
+                            <span className="text-slate-400 italic">Chưa chỉ định / Huỷ ca</span>
                           )}
                         </div>
                       )}
@@ -430,7 +430,7 @@ export default function ShiftRequestsModal({
                 <div className="schedule-modal__header-text">
                   <h3 className="schedule-modal__title">Duyệt Yêu Cầu Nghỉ Đột Xuất</h3>
                   <p className="schedule-modal__subtitle">
-                    Chỉ định nhân sự trực thay hoặc hủy ca trực
+                    Chỉ định nhân sự trực thay hoặc huỷ ca trực
                   </p>
                 </div>
               </div>
@@ -477,7 +477,7 @@ export default function ShiftRequestsModal({
                           {sub.fullName} ({sub.userCode || 'NV-BV'}) — {sub.isSameTeam ? `[Cùng đội] ${sub.teamName}` : (sub.teamName || 'Chưa phân đội')}
                         </option>
                       ))}
-                      <option value="CANCEL_SHIFT">Không có người thay (Hủy bỏ ca trực này)</option>
+                      <option value="CANCEL_SHIFT">Không có người thay (Huỷ bỏ ca trực này)</option>
                     </select>
                   )}
                   <p className="text-[11px] text-slate-500">
@@ -493,7 +493,7 @@ export default function ShiftRequestsModal({
                   disabled={leaveSubModal.submitting}
                   className="schedule-btn-modal schedule-btn-modal--cancel"
                 >
-                  Hủy
+                  Huỷ
                 </button>
                 <button
                   type="submit"
@@ -554,7 +554,7 @@ export default function ShiftRequestsModal({
                   disabled={rejectDialog.submitting}
                   className="schedule-btn-modal schedule-btn-modal--cancel"
                 >
-                  Hủy
+                  Huỷ
                 </button>
                 <button
                   type="submit"

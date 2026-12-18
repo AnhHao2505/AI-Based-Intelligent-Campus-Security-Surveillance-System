@@ -1072,7 +1072,7 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
                 <div className="schedule-modal__header-text">
                   <h3 className="schedule-modal__title">Duyệt Đơn Xin Nghỉ</h3>
                   <p className="schedule-modal__subtitle">
-                    Chọn người trực thay hoặc hủy ca
+                    Chọn người trực thay hoặc huỷ ca
                   </p>
                 </div>
               </div>
@@ -1157,7 +1157,7 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
                           value: s.id,
                           label: `${s.fullName} (${s.userCode || 'NV-BV'}) — ${s.isSameTeam ? `[Cùng đội] ${s.teamName}` : s.teamName}`,
                         })),
-                        { value: 'CANCEL_SHIFT', label: 'Hủy ca này (không cần người thay)' },
+                        { value: 'CANCEL_SHIFT', label: 'Huỷ ca này (không cần người thay)' },
                       ]}
                     />
                   )}
@@ -1174,7 +1174,7 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
                   disabled={leaveModal.submitting}
                   className="schedule-btn-secondary"
                 >
-                  Hủy
+                  Huỷ
                 </button>
                 <button
                   type="submit"
@@ -1253,7 +1253,7 @@ export default function ShiftRequestsTab({ onRequestsUpdated }) {
                   disabled={rejectDialog.submitting}
                   className="schedule-btn-secondary"
                 >
-                  Hủy
+                  Huỷ
                 </button>
                 <button
                   type="submit"

@@ -239,7 +239,7 @@ export function AiModelUploadDialog({
 			footer={
 				<>
 					<Button variant="secondary" onClick={onClose} disabled={submitting}>
-						Hủy
+						Huỷ
 					</Button>
 					<Button variant="primary" onClick={onSubmit} loading={submitting}>
 						Tải mô hình lên
@@ -348,7 +348,7 @@ export function AiModelDeleteDialog({ model, submitting = false, error = null, o
 			footer={
 				<>
 					<Button variant="secondary" onClick={onClose} disabled={submitting}>
-						Hủy
+						Huỷ
 					</Button>
 					<Button variant="danger" onClick={onConfirm} loading={submitting}>
 						Xoá

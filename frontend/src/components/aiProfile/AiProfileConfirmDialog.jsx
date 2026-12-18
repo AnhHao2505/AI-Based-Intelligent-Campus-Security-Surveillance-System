@@ -35,7 +35,7 @@ export default function AiProfileConfirmDialog({
 			footer={
 				<>
 					<Button variant="secondary" onClick={onClose} disabled={submitting}>
-						Hủy
+						Huỷ
 					</Button>
 					<Button variant="primary" onClick={onSubmit} loading={submitting} disabled={submitDisabled}>
 						{submitLabel}

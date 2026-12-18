@@ -2312,7 +2312,7 @@ export default function AreaListPage() {
 								variant="ghost"
 								onClick={() => setSidebarDecommissionTarget(null)}
 							>
-								Hủy
+								Huỷ
 							</Button>
 							<Button
 								variant="danger"
@@ -2347,7 +2347,7 @@ export default function AreaListPage() {
 								variant="ghost"
 								onClick={() => setSidebarDeleteTarget(null)}
 							>
-								Hủy
+								Huỷ
 							</Button>
 							<Button
 								variant="danger"

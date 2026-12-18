@@ -238,7 +238,7 @@ export default function ConfirmPresenceModal({ item, onClose, onSuccess }) {
 
           <div className="schedule-modal__footer flex items-center justify-end gap-2.5">
             <button type="button" onClick={handleClose} disabled={submitting} className="schedule-btn-secondary">
-              Hủy
+              Huỷ
             </button>
             <button type="submit" disabled={!formState.canSubmit} className="schedule-btn-primary">
               {submitting ? 'Đang xác nhận...' : 'Xác nhận có mặt'}

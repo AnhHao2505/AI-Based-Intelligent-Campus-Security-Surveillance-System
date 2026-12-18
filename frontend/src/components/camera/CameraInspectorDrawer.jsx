@@ -735,7 +735,7 @@ export default function CameraInspectorDrawer({
 						variant="secondary"
 						onClick={() => setConfirmDecommissionOpen(false)}
 					>
-						Hủy
+						Huỷ
 					</Button>
 					<Button variant="danger" onClick={handleToggleStatus} disabled={saving}>
 						Xác nhận tắt
@@ -754,14 +754,14 @@ export default function CameraInspectorDrawer({
 					<strong>
 						{formatCameraCodeOrUnknown(camera)}
 					</strong>
-					? Hành động này sẽ gỡ camera khỏi danh sách giám sát và hủy kết nối.
+					? Hành động này sẽ gỡ camera khỏi danh sách giám sát và huỷ kết nối.
 				</p>
 				<div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
 					<Button
 						variant="secondary"
 						onClick={() => setConfirmDeleteOpen(false)}
 					>
-						Hủy
+						Huỷ
 					</Button>
 					<Button variant="danger" onClick={handleConfirmDelete} disabled={saving}>
 						Xác nhận xóa

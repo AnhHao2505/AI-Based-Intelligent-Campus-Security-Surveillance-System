@@ -586,7 +586,7 @@ export default function GuestVisitReviewPage({ embedded = false, actionsContaine
               onClick={() => setApproveTarget(null)}
               disabled={actionLoading}
             >
-              Huỷ bỏ
+              Huỷ
             </Button>
             <Button
               variant="primary"
@@ -647,7 +647,7 @@ export default function GuestVisitReviewPage({ embedded = false, actionsContaine
               }}
               disabled={actionLoading}
             >
-              Huỷ bỏ
+              Huỷ
             </Button>
             <Button
               variant="danger"
@@ -715,7 +715,7 @@ export default function GuestVisitReviewPage({ embedded = false, actionsContaine
               }}
               disabled={actionLoading}
             >
-              Huỷ bỏ
+              Huỷ
             </Button>
             <Button
               variant="danger"

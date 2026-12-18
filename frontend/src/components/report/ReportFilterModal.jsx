@@ -112,7 +112,7 @@ export default function ReportFilterModal({ isOpen, onClose, onReportGenerated }
       footer={
         <div className="flex items-center justify-end gap-3 w-full">
           <Button variant="ghost" onClick={onClose} disabled={loading}>
-            Hủy
+            Huỷ
           </Button>
           <Button
             variant="primary"

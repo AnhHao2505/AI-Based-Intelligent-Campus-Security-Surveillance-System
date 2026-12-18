@@ -410,7 +410,7 @@ export default function GuardTeamManagementPage() {
     return null;
   }, [guards, teams]);
 
-  // Shifts filtered for current building view (loại bỏ các ca đã hủy / đã nghỉ)
+  // Shifts filtered for current building view (loại bỏ các ca đã huỷ / đã nghỉ)
   const displayShifts = useMemo(() => {
     const activeShifts = (shifts || []).filter((s) => s.status !== 'CANCELLED');
     if (selectedBuilding === 'ALL') return activeShifts;
@@ -931,7 +931,7 @@ export default function GuardTeamManagementPage() {
                       ) : shift.status === 'ABSENT' ? (
                         <span className="text-rose-600 dark:text-rose-400 font-bold">Vắng mặt</span>
                       ) : shift.status === 'CANCELLED' ? (
-                        <span className="text-slate-500 font-medium line-through">Đã hủy</span>
+                        <span className="text-slate-500 font-medium line-through">Đã huỷ</span>
                       ) : (
                         <span className="opacity-75">Đã lên lịch</span>
                       )}
@@ -1688,7 +1688,7 @@ export default function GuardTeamManagementPage() {
                   }}
                   className="schedule-btn-modal schedule-btn-modal--cancel"
                 >
-                  Hủy
+                  Huỷ
                 </button>
                 <button
                   type="submit"
@@ -1832,7 +1832,7 @@ export default function GuardTeamManagementPage() {
                 disabled={clearingShifts}
                 className="schedule-btn-secondary"
               >
-                Hủy
+                Huỷ
               </button>
               <button
                 type="button"

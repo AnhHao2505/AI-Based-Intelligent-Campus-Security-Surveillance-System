@@ -376,7 +376,7 @@ export default function RoiEditorModal({
 	const handleSave = async () => {
 		if (drawMode) {
 			setError(
-				"Vui lòng hoàn tất hoặc hủy đối tượng đang vẽ dở trước khi lưu.",
+				"Vui lòng hoàn tất hoặc huỷ đối tượng đang vẽ dở trước khi lưu.",
 			);
 			return;
 		}
@@ -493,7 +493,7 @@ export default function RoiEditorModal({
 							onClick={onClose}
 							disabled={saving}
 						>
-							Hủy
+							Huỷ
 						</button>
 						<button
 							className="roi-btn roi-btn-primary"
@@ -563,7 +563,7 @@ export default function RoiEditorModal({
 											className="roi-btn roi-btn-danger"
 											onClick={cancelDrawing}
 										>
-											Hủy vẽ (Esc)
+											Huỷ vẽ (Esc)
 										</button>
 									</>
 								)}

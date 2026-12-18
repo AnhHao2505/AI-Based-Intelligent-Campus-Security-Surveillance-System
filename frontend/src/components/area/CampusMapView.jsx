@@ -2519,8 +2519,8 @@ export default function CampusMapView({
 							<span className="campus-draw-bar__sep">·</span>
 							<span className="campus-draw-bar__hint">
 								{allowRoomSwitchOnMapPick
-									? "Nhấp phòng hoặc sàn hành lang · Esc để hủy"
-									: "Nhấn vào phòng được gán để ghim · Esc để hủy"}
+									? "Nhấp phòng hoặc sàn hành lang · Esc để huỷ"
+									: "Nhấn vào phòng được gán để ghim · Esc để huỷ"}
 							</span>
 						</div>
 						<div className="campus-draw-bar__actions">
@@ -2529,7 +2529,7 @@ export default function CampusMapView({
 								className="campus-draw-btn campus-draw-btn--cancel"
 								onClick={onCancelPickCameraLocation}
 							>
-								Hủy
+								Huỷ
 							</button>
 						</div>
 					</div>
