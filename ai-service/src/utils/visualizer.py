@@ -381,8 +381,7 @@ class FrameVisualizer:
                 label = f"{id_prefix} SPOOF"
             elif lv_flagged:
                 label = f"{label} SPOOF?"
-            elif getattr(p, "liveness_pending_since", None) is not None and not is_identified and state == "VERIFYING":
-                label = f"{id_prefix} SPOOF_CHECKING"
+            # Chờ xác minh người thật (mặt quá nhỏ) không vẽ nhãn riêng: vẫn là VERIFY, chi tiết nằm trong log [Liveness]
 
             # Lớp bám đuôi / trà trộn (TAILGATE)
             if getattr(p, "tailgating_active", False) and not lv_flagged and state != "TAILGATING":

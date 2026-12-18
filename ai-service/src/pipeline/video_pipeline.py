@@ -213,7 +213,7 @@ class VideoPipeline:
         self._suspicious_best_boxes: List[BoundingBox] = []
         # event_id -> ảnh bằng chứng riêng của cảnh báo (thay cho frame lúc phát)
         self._alert_snapshot_overrides: Dict[str, np.ndarray] = {}
-        self.tailgating_detector = TailgatingDetector()
+        self.tailgating_detector = TailgatingDetector(camera_code=getattr(self, "camera_code", ""))
         self._pending_access_checks = set()
         self._pending_checks_lock = threading.Lock()
         self._invalidated_users_lock = threading.Lock()
@@ -2784,6 +2784,20 @@ class VideoPipeline:
                 f"Người: {chosen_ps['h_score']:.2f}/{human_conf:.2f} ({human_ms:4.1f}ms) | "
                 f"{face_part} | {match_part:<34}{lv_part} | {st:<12} | Tổng: {total_ms:5.1f}ms{budget_flag}"
             )
+            # Có từ 2 người trở lên: in thêm toàn cảnh (mỗi track: trạng thái, trong/ngoài ROI, khung, danh tính) để
+            # đọc lại được chuyện che khuất / chuyền danh tính / trà trộn từ log (dòng trên chỉ in 1 track).
+            scene = [p for p in active_persons if getattr(p, "is_currently_visible", True)]
+            if len(scene) >= 2:
+                parts = []
+                for p in sorted(scene, key=lambda q: q.track_id):
+                    code = p.face_info.matched_code if (p.face_detected and p.face_info and p.face_info.matched_code) else "-"
+                    flags = ("ROI" if p.is_in_roi else "out") + (" kế_thừa" if getattr(p, "is_inherited_identity", False) else "")
+                    flags += " TAILGATE" if getattr(p, "tailgating_active", False) else ""
+                    parts.append(
+                        f"#{p.track_id} {getattr(p, 'security_display_state', 'NEUTRAL')} {code} {flags} "
+                        f"{p.bbox.to_int_xyxy()}"
+                    )
+                logger.info(f"[{self.camera_code}] Cảnh {len(scene)} người: " + " ; ".join(parts))
 
 
     def _cleanup_track_state(self, current_time: float) -> None:

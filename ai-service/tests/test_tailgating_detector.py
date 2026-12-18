@@ -672,3 +672,68 @@ def test_track_authorized_by_own_face_then_released_is_not_reported_when_hidden(
             persons[2] = _person(2, bb, code="SE0002", state="AUTHORIZED") if i == 0 else _person(2, bb, state="VERIFYING")
         found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
     assert found == []
+
+def test_track_denied_then_given_another_persons_face_is_still_reported_when_hidden():
+    # 18/12 CAM-005 #922: người không có quyền bị từ chối bằng mặt, rồi nhận nhầm mặt người có quyền khác (chuyền danh tính)
+    # -> không được miễn trà trộn 10s, nấp sau người dẫn rồi mất dấu vẫn là SWALLOWED
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    back0 = _box(90, 150, 150, 350)
+    found = []
+    for i in range(8):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i < 5:
+            bb = _shift(back0, 18.0 * i)
+            tracks.append((2, bb))
+            if i == 0:
+                persons[2] = _person(2, bb, code="SO0001", state="UNAUTHORIZED", is_authorized=False)
+            elif i == 1:
+                persons[2] = _person(2, bb, code="SE0002", state="AUTHORIZED")
+            else:
+                persons[2] = _person(2, bb, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
+    assert found[0].suspect_track_id == 2
+
+
+def _peel_warmup(detector, lead0):
+    for i in range(4):
+        lb = _shift(lead0, 18.0 * i)
+        _step(detector, [(1, lb)], {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}, t=100.0 + i * 0.25)
+
+
+def test_peel_off_track_that_takes_over_the_lead_box_is_not_reported():
+    # Người dẫn cúi xuống làm lộ người sau một chút rồi che lại: ByteTrack chuyển id người sau sang khung người dẫn
+    # -> không được vẽ / phát TAILGATING lên khung người dẫn
+    detector = TailgatingDetector()
+    lead0 = _box(120, 150, 180, 350)
+    _peel_warmup(detector, lead0)
+    lb_birth = _shift(lead0, 18.0 * 4)
+    peel_birth = _box(lb_birth.x1 - 20, 150, lb_birth.x2 - 20, 350)
+    emitted = []
+    persons = {1: _person(1, lb_birth, code="SE0001", state="AUTHORIZED"), 5: _person(5, peel_birth, state="VERIFYING")}
+    emitted.extend(_step(detector, [(1, lb_birth), (5, peel_birth)], persons, t=101.0))
+    for k in range(1, 8):
+        lb = _shift(lead0, 18.0 * (4 + k))
+        # #1 không còn: id #5 nằm trên khung của người dẫn
+        emitted.extend(_step(detector, [(5, lb)], {5: _person(5, lb, state="VERIFYING")}, t=101.0 + k * 0.25))
+    assert emitted == []
+
+
+def test_peel_off_evidence_is_the_frame_where_the_suspect_was_most_visible():
+    detector = TailgatingDetector()
+    lead0 = _box(120, 150, 180, 350)
+    _peel_warmup(detector, lead0)
+    emitted = []
+    for k in range(8):
+        lb = _shift(lead0, 18.0 * (4 + k))
+        # k = 2: người sau lộ hẳn ra (lệch 60px khỏi người dẫn); các frame khác bị che một phần
+        offset = 60.0 if k == 2 else 20.0
+        pb = _box(lb.x1 - offset, 150, lb.x2 - offset, 350)
+        frame = np.full((H, W, 3), 50 + k, dtype=np.uint8)
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED"), 5: _person(5, pb, state="VERIFYING")}
+        emitted.extend(_step(detector, [(1, lb), (5, pb)], persons, t=101.0 + k * 0.25, frame=frame))
+    assert [s.trigger for s in emitted] == [TRIGGER_PEEL_OFF]
+    assert int(emitted[0].snapshot[0, 0, 0]) == 52

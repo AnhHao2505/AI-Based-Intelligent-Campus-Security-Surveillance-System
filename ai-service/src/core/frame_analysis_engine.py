@@ -534,9 +534,12 @@ class FrameAnalysisEngine:
         self.track_last_unauthorized_alert_time.pop(person.track_id, None)
         if person.is_in_roi:
             person.roi_enter_time = current_time
-        new_state = "VERIFYING" if (person.is_in_roi or getattr(person, "has_entered_roi", False)) else "NEUTRAL"
+        # Chỉ về VERIFYING khi đang đứng trong ROI. Đang ở ngoài ROI (thường là sát mép khung) thì về NEUTRAL: logic
+        # xét quyền bỏ qua track ngoài ROI nên trước đây track bị kẹt VERIFYING tới khi chân chạm lại ROI (18/12).
+        new_state = "VERIFYING" if person.is_in_roi else "NEUTRAL"
         logger.warning(
-            f"🧭 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id}: gỡ danh tính [{old_code}] ({reason})"
+            f"🧭 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id}: gỡ danh tính [{old_code}] ({reason}) "
+            f"-> {new_state} ({'trong' if person.is_in_roi else 'ngoài'} ROI, khung {person.bbox.to_int_xyxy()})"
         )
         self._set_security_display_state(person, new_state, camera_code, reason)
 
@@ -1700,7 +1703,7 @@ class FrameAnalysisEngine:
                 f" ({person.face_info.matched_code})" if (person.face_detected and person.face_info and person.face_info.matched_code) else ""
             )
             reason_part = f" [{reason}]" if reason else ""
-            logger.debug(
+            logger.info(
                 f"🔄 [{camera_code}] Track #{person.track_id}{name_part} đổi trạng thái: {old_state} ➔ {new_state}{reason_part}"
             )
         else:

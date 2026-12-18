@@ -16,6 +16,7 @@ Cơ chế chống lặp & thu hồi (TAILGATING_RESOLVED):
 - Tự phát TAILGATING_RESOLVED (xoá hẳn thẻ PENDING) khi đối tượng khớp mặt muộn là AUTHORIZED
   hoặc khi đối tượng đã phát Sự cố đỏ thật qua AlertGate.
 """
+import logging
 import math
 import uuid
 from collections import deque
@@ -27,6 +28,8 @@ import numpy as np
 
 from ..config import settings
 from .entity import BoundingBox, Point, TrackedPerson
+
+logger = logging.getLogger(__name__)
 
 TRIGGER_SWALLOWED = "SWALLOWED"
 TRIGGER_PEEL_OFF = "PEEL_OFF"
@@ -50,8 +53,18 @@ _MIN_MOTION_SPAN_SECONDS = 0.15
 _MIN_MOTION_SAMPLES = 2
 _TARGET_MOTION_REF_SECONDS = 0.35
 # Track vừa được xác thực có quyền bằng mặt của chính nó trong khoảng này thì không bị coi là người bám đuôi, kể cả
-# khi danh tính vừa bị gỡ (người đứng chồng lên khiến mặt bị gán nhầm sang track khác rồi bị gỡ)
+# khi danh tính vừa bị gỡ (người đứng chồng lên khiến mặt bị gán nhầm sang track khác rồi bị gỡ).
+# Không miễn khi track mang danh tính mâu thuẫn trong cùng khoảng: mặt của người khác, hoặc bị từ chối bằng chính mặt
+# của nó (CAM-005 18/12 #922: SO001 bị từ chối rồi nhận nhầm mặt SE194249 -> được miễn oan).
 _AUTHORIZED_MEMORY_SECONDS = 10.0
+# Khung của track PEEL_OFF trùng khung người dẫn (IoU) -> đó là người dẫn (ByteTrack chuyển id), không phải người tách ra
+_PEEL_SAME_AS_LEAD_IOU = 0.60
+
+
+def _fmt_box(bbox: Optional[BoundingBox]) -> str:
+    if bbox is None:
+        return "-"
+    return f"({bbox.x1:.0f},{bbox.y1:.0f},{bbox.x2:.0f},{bbox.y2:.0f})"
 
 
 @dataclass
@@ -106,8 +119,15 @@ class _TrackState:
     last_in_roi_time: Optional[float] = None
     frames: int = 0
     samples: Deque[_MotionSample] = field(default_factory=deque)
-    # Lần gần nhất track này AUTHORIZED bằng mặt của chính nó
+    # Lần gần nhất track này AUTHORIZED bằng mặt của chính nó, và mã người lúc đó
     last_authorized_time: Optional[float] = None
+    authorized_code: Optional[str] = None
+    # Lần gần nhất track mang danh tính mâu thuẫn (mặt người khác / bị từ chối bằng chính mặt nó)
+    identity_conflict_time: Optional[float] = None
+    # Đã ghi log kết luận SWALLOWED / lý do bỏ qua cho lần mất dấu này
+    swallow_decision_logged: bool = False
+    conflict_block_logged: bool = False
+    not_co_moving_logged: bool = False
 
     # Bằng chứng rõ nhất chụp khi chưa bị nuốt hoàn toàn
     best_snapshot: Optional[np.ndarray] = None
@@ -131,6 +151,11 @@ class _TrackState:
     peel_lead_tid: Optional[int] = None
     peel_front_code: Optional[str] = None
     peel_first_bbox: Optional[BoundingBox] = None
+    # Ảnh rõ nhất của người tách ra trong lúc chờ đủ frame (không dùng frame lúc phát: lúc đó có thể đã bị che lại)
+    peel_best_snapshot: Optional[np.ndarray] = None
+    peel_best_crop: Optional[np.ndarray] = None
+    peel_best_bbox: Optional[BoundingBox] = None
+    peel_best_score: float = -1.0
 
 
 @dataclass
@@ -249,8 +274,12 @@ def _is_person_box(bbox: BoundingBox, person: Optional[TrackedPerson] = None) ->
 class TailgatingDetector:
     """Trạng thái theo một camera. Không thread-safe: chỉ gọi từ luồng xử lý frame của pipeline đó."""
 
-    def __init__(self) -> None:
+    def __init__(self, camera_code: str = "") -> None:
+        self.camera_code = camera_code or ""
         self.reset()
+
+    def _log(self, message: str) -> None:
+        logger.info(f"🕵️ [Tailgating:{self.camera_code}] {message}")
 
     def reset(self) -> None:
         self._tracks: Dict[int, _TrackState] = {}
@@ -317,8 +346,7 @@ class TailgatingDetector:
         self._remember_untracked(frame, person_detections, current, in_roi, current_time)
         newly_born = self._update_tracks(current, roi_flags, current_time)
         for tid in current:
-            if self._is_authorized_own_face(persons.get(tid)):
-                self._tracks[tid].last_authorized_time = current_time
+            self._update_authorization_memory(tid, self._tracks[tid], persons.get(tid), current_time)
 
         cluster = self._build_lead_cluster(current, persons, roi_flags, current_time)
         self._record_evidence_and_near_lead(frame, current, persons, roi_flags, cluster, current_time)
@@ -539,6 +567,8 @@ class TailgatingDetector:
         B đang đi theo người dẫn: B phải đang di chuyển, và nếu người dẫn đã có vector vận tốc (thuộc cụm dẫn đường)
         thì hai người đi cùng hướng. Người đứng yên bị người có quyền đi ngang che mất không phải người bám đuôi.
         Track chưa đủ lịch sử (dưới nửa AI_TAILGATING_MOTION_WINDOW_SECONDS) chưa kết luận được là đứng yên: vẫn tính.
+        Hướng đi chỉ loại khi rõ ràng ngược chiều (cos < 0): ở 1-3 FPS vector vận tốc nhiễu, ngưỡng
+        AI_TAILGATING_MIN_COSINE làm người đi chậm / đi chéo phía sau bị loại oan (18/12).
         """
         moving, vel, _udir, _h = self._motion_info(tid, now)
         if not moving:
@@ -548,7 +578,56 @@ class TailgatingDetector:
         lead = cluster.get(lead_tid)
         if lead is None:
             return True
-        return _cosine(lead.velocity, vel) >= float(settings.AI_TAILGATING_MIN_COSINE)
+        return _cosine(lead.velocity, vel) >= 0.0
+
+    def _update_authorization_memory(
+        self, tid: int, state: _TrackState, person: Optional[TrackedPerson], now: float
+    ) -> None:
+        """
+        Ghi nhận track được xác thực có quyền bằng mặt của chính nó (để miễn trà trộn _AUTHORIZED_MEMORY_SECONDS),
+        trừ khi trong cùng khoảng đó track mang danh tính mâu thuẫn: mặt của người khác, hoặc bị từ chối bằng chính mặt.
+        Track chỉ mất danh tính (không còn mặt) thì giữ nguyên việc miễn.
+        """
+        if not has_own_face(person):
+            return
+        face = person.face_info
+        code = face.matched_code
+        if self._is_authorized_own_face(person):
+            other_code = state.authorized_code is not None and state.authorized_code != code
+            recent_conflict = (
+                state.identity_conflict_time is not None
+                and now - state.identity_conflict_time <= _AUTHORIZED_MEMORY_SECONDS
+            )
+            if other_code:
+                self._log(f"Track #{tid}: bỏ miễn trà trộn ({state.authorized_code} -> {code}, hai người khác nhau)")
+                state.last_authorized_time = None
+                state.authorized_code = None
+                state.identity_conflict_time = now
+                return
+            if recent_conflict:
+                if not state.conflict_block_logged:
+                    state.conflict_block_logged = True
+                    self._log(
+                        f"Track #{tid}: KHÔNG miễn trà trộn cho {code} (track vừa bị từ chối / mang mặt người khác "
+                        f"{now - state.identity_conflict_time:.1f}s trước)"
+                    )
+                return
+            state.conflict_block_logged = False
+            if state.last_authorized_time is None:
+                self._log(f"Track #{tid}: có quyền bằng mặt {code} -> miễn trà trộn {_AUTHORIZED_MEMORY_SECONDS:.0f}s")
+            state.last_authorized_time = now
+            state.authorized_code = code
+            return
+        denied = bool(face.access_checked and not face.is_authorized) or person.security_display_state == "UNAUTHORIZED"
+        if denied or (state.authorized_code is not None and code != state.authorized_code):
+            if state.last_authorized_time is not None:
+                self._log(
+                    f"Track #{tid}: bỏ miễn trà trộn ({state.authorized_code} -> {code}"
+                    f"{', bị từ chối' if denied else ''})"
+                )
+            state.last_authorized_time = None
+            state.authorized_code = None
+            state.identity_conflict_time = now
 
     @staticmethod
     def _is_authorized_own_face(person: Optional[TrackedPerson]) -> bool:
@@ -705,8 +784,20 @@ class TailgatingDetector:
                         best_bbox = lead_bbox
                         best_identity = lead_identity
                         best_occ = occ
+            if best_tid is not None and best_bbox is not None and not self._is_co_moving(tid, best_tid, cluster, now):
+                if not state.not_co_moving_logged:
+                    state.not_co_moving_logged = True
+                    self._log(
+                        f"Track #{tid} {_fmt_box(bbox)} sát người dẫn #{best_tid} nhưng không cùng hướng / đứng yên "
+                        f"-> không đếm"
+                    )
             if best_tid is not None and best_bbox is not None and self._is_co_moving(tid, best_tid, cluster, now):
                 state.near_lead_frames += 1
+                if state.near_lead_frames in (1, int(settings.AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES)):
+                    self._log(
+                        f"Track #{tid} {_fmt_box(bbox)} đi sát người dẫn #{best_tid} ({best_identity or '?'}) "
+                        f"frame={state.near_lead_frames} che={best_occ:.2f} khoảng_cách={best_dist:.0f}px"
+                    )
                 state.last_lead_tid = best_tid
                 state.last_lead_identity = best_identity
                 state.last_lead_bbox = best_bbox
@@ -775,22 +866,43 @@ class TailgatingDetector:
         found: List[TailgatingSuspicion] = []
 
         for tid, state in list(self._tracks.items()):
-            if tid in current or tid in self._reported_tracks or state.swallow_reported:
+            if tid in current:
+                state.swallow_decision_logged = False
                 continue
-            if not state.in_roi or state.near_lead_frames < min_near or state.last_lead_tid is None or state.last_lead_bbox is None:
-                continue
-            if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
-                continue
-            if self._recently_authorized(tid, now):
+            if tid in self._reported_tracks or state.swallow_reported or state.near_lead_frames <= 0:
                 continue
             missing_sec = now - state.last_time
             if missing_sec <= gap or missing_sec > swallow_win:
                 continue
+
+            def skip(reason: str) -> None:
+                # Ghi một lần cho mỗi lần mất dấu: track từng đi sát người dẫn nhưng không thành SWALLOWED
+                if not state.swallow_decision_logged:
+                    state.swallow_decision_logged = True
+                    self._log(
+                        f"Track #{tid} mất dấu {missing_sec:.1f}s tại {_fmt_box(state.bbox)} (sát #{state.last_lead_tid} "
+                        f"{state.near_lead_frames} frame) -> không SWALLOWED: {reason}"
+                    )
+
+            if not state.in_roi:
+                skip("lúc mất dấu không ở trong ROI")
+                continue
+            if state.near_lead_frames < min_near or state.last_lead_tid is None or state.last_lead_bbox is None:
+                skip(f"chưa đủ {min_near} frame đi sát")
+                continue
+            if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
+                skip("đã khớp mặt chính nó / đã có cảnh báo vi phạm")
+                continue
+            if self._recently_authorized(tid, now):
+                skip(f"vừa có quyền bằng mặt {state.authorized_code} (miễn {_AUTHORIZED_MEMORY_SECONDS:.0f}s)")
+                continue
             lead = cluster.get(state.last_lead_tid)
             if lead is None or not lead.in_roi:
+                skip(f"người dẫn #{state.last_lead_tid} không còn di chuyển trong ROI")
                 continue
             last_foot = state.bbox.bottom_center
             if _frame_edge_distance(last_foot, frame_w, frame_h) < 0.05 * max(1.0, state.bbox.height):
+                skip("mất ở mép khung (đi ra ngoài)")
                 continue
 
             mean_h = 0.5 * (state.bbox.height + lead.bbox.height)
@@ -800,8 +912,10 @@ class TailgatingDetector:
                 or state.bbox.intersection_ratio(state.last_lead_bbox) >= swallow_overlap
             )
             if seg_dist > path_radius * mean_h and not overlaps_lead:
+                skip(f"chỗ mất dấu xa đường đi của người dẫn ({seg_dist:.0f}px > {path_radius * mean_h:.0f}px)")
                 continue
             if not self._can_emit(now):
+                skip("đang trong thời gian giãn cách cảnh báo")
                 continue
 
             snap = state.best_snapshot.copy() if state.best_snapshot is not None else frame.copy()
@@ -821,6 +935,10 @@ class TailgatingDetector:
                 occlusion_ratio=occ,
             )
             state.swallow_reported = True
+            self._log(
+                f"PHÁT SWALLOWED: Track #{tid} nấp sau #{lead.tid} ({suspicion.front_identity_code or '?'}), "
+                f"khung bằng chứng {_fmt_box(ev_bbox)} chụp lúc -{now - state.best_captured_at:.1f}s, che={occ:.2f}"
+            )
             self._register_emission(suspicion, now)
             self._swallow_credits.append(_SwallowCredit(
                 event_id=suspicion.event_id,
@@ -936,6 +1054,12 @@ class TailgatingDetector:
                     )
                     continue
 
+                if first_bbox.iou(matched_lead.bbox) >= _PEEL_SAME_AS_LEAD_IOU:
+                    self._log(
+                        f"Track #{tid} {_fmt_box(first_bbox)} mới xuất hiện trùng khung người dẫn #{matched_lead.tid} "
+                        f"{_fmt_box(matched_lead.bbox)} -> không theo dõi PEEL_OFF"
+                    )
+                    continue
                 state = self._tracks[tid]
                 state.peel_since = first_time
                 state.peel_last_time = now
@@ -943,12 +1067,17 @@ class TailgatingDetector:
                 state.peel_lead_tid = matched_lead.tid
                 state.peel_front_code = matched_lead.seed_identity_code
                 state.peel_first_bbox = first_bbox
+                self._remember_peel_evidence(state, frame, current.get(tid, first_bbox), matched_lead.bbox, now)
                 if state.best_snapshot is None:
                     state.best_snapshot = frame.copy()
                     state.best_crop = _crop(frame, first_bbox)
                     state.best_bbox = first_bbox
                     state.best_captured_at = now
                     state.best_score = max(1.0, first_bbox.area * 0.5)
+                self._log(
+                    f"Track #{tid} {_fmt_box(first_bbox)} tách ra cạnh người dẫn #{matched_lead.tid} "
+                    f"({matched_lead.seed_identity_code or '?'}) {_fmt_box(matched_lead.bbox)} -> theo dõi PEEL_OFF"
+                )
 
         found: List[TailgatingSuspicion] = []
         for tid, bbox in current.items():
@@ -956,10 +1085,35 @@ class TailgatingDetector:
             if state.peel_since is None:
                 continue
             if tid in self._reported_tracks or has_own_face(persons.get(tid)) or self._recently_authorized(tid, now):
-                state.peel_since = None
+                self._log(f"Track #{tid}: huỷ theo dõi PEEL_OFF (đã báo / đã khớp mặt / vừa có quyền)")
+                self._clear_peel(state)
                 continue
             if not roi_flags.get(tid, False):
                 continue
+            # ByteTrack có thể chuyển id người tách ra sang khung người dẫn (người dẫn cúi xuống làm lộ người sau một
+            # chút rồi che lại): khung trùng người dẫn thì đó là người dẫn, không phát TAILGATING lên khung đó.
+            # Người dẫn biến mất đúng lúc người tách ra còn lại một mình: thường là id người sau đã nhảy sang khung người dẫn.
+            lead_tid = state.peel_lead_tid
+            lead_now = current.get(lead_tid) if lead_tid is not None else None
+            if lead_now is None:
+                lead_state = self._tracks.get(lead_tid) if lead_tid is not None else None
+                lead_gone = lead_state is None or now - lead_state.last_time > gap
+                took_lead_box = lead_state is not None and bbox.iou(lead_state.bbox) >= 0.40
+                if lead_gone or took_lead_box:
+                    self._log(
+                        f"Track #{tid} {_fmt_box(bbox)}: huỷ PEEL_OFF, người dẫn #{lead_tid} không còn trong khung "
+                        f"(khung cuối {_fmt_box(lead_state.bbox if lead_state else None)}"
+                        f"{'; khung người sau nằm đúng chỗ người dẫn: nghi ByteTrack chuyển id' if took_lead_box else ''})"
+                    )
+                    self._clear_peel(state)
+                    continue
+            if lead_now is not None and bbox.iou(lead_now) >= _PEEL_SAME_AS_LEAD_IOU:
+                self._log(
+                    f"Track #{tid} {_fmt_box(bbox)}: huỷ PEEL_OFF, khung trùng người dẫn #{lead_tid} {_fmt_box(lead_now)}"
+                )
+                self._clear_peel(state)
+                continue
+            self._remember_peel_evidence(state, frame, bbox, lead_now, now)
             if tid not in newly_born:
                 if state.peel_last_time is not None and now - state.peel_last_time > gap:
                     state.peel_since = now
@@ -972,16 +1126,22 @@ class TailgatingDetector:
                 continue
             if not self._can_emit(now):
                 continue
-            snap = frame.copy()
-            crop = _crop(snap, bbox)
-            lead_tid = state.peel_lead_tid
+            # Dùng ảnh lúc người tách ra lộ rõ nhất, không phải frame lúc phát (có thể đã bị che lại)
+            if state.peel_best_snapshot is not None and state.peel_best_bbox is not None:
+                snap = state.peel_best_snapshot.copy()
+                ev_bbox = state.peel_best_bbox
+                crop = state.peel_best_crop.copy() if state.peel_best_crop is not None else _crop(snap, ev_bbox)
+            else:
+                snap = frame.copy()
+                ev_bbox = bbox
+                crop = _crop(snap, bbox)
             track_ids = [lead_tid, tid] if lead_tid is not None else [tid]
             occ = occlusion_ratio(cluster[lead_tid].bbox, bbox) if (lead_tid is not None and lead_tid in cluster) else None
             suspicion = TailgatingSuspicion(
                 trigger=TRIGGER_PEEL_OFF,
                 track_ids=track_ids,
                 suspect_track_id=tid,
-                suspect_bbox=bbox,
+                suspect_bbox=ev_bbox,
                 started_at=state.peel_since,
                 duration_seconds=duration,
                 snapshot=snap,
@@ -989,13 +1149,39 @@ class TailgatingDetector:
                 front_identity_code=state.peel_front_code,
                 occlusion_ratio=occ,
             )
-            state.peel_since = None
+            self._log(
+                f"PHÁT PEEL_OFF: Track #{tid} tách khỏi #{lead_tid} ({state.peel_front_code or '?'}) sau {duration:.1f}s / "
+                f"{state.peel_frames} frame, khung hiện tại {_fmt_box(bbox)}, khung bằng chứng {_fmt_box(ev_bbox)}"
+            )
+            self._clear_peel(state)
             self._register_emission(suspicion, now)
             found.append(suspicion)
 
         for tid, state in self._tracks.items():
             if tid not in current and state.peel_since is not None and state.peel_last_time is not None:
                 if now - state.peel_last_time > gap:
-                    state.peel_since = None
-                    state.peel_frames = 0
+                    self._log(f"Track #{tid}: huỷ PEEL_OFF, mất dấu {now - state.peel_last_time:.1f}s trước khi đủ frame")
+                    self._clear_peel(state)
         return found
+
+    @staticmethod
+    def _clear_peel(state: _TrackState) -> None:
+        state.peel_since = None
+        state.peel_frames = 0
+        state.peel_best_snapshot = None
+        state.peel_best_crop = None
+        state.peel_best_bbox = None
+        state.peel_best_score = -1.0
+
+    @staticmethod
+    def _remember_peel_evidence(
+        state: _TrackState, frame: np.ndarray, bbox: BoundingBox, lead_bbox: Optional[BoundingBox], now: float
+    ) -> None:
+        """Giữ ảnh người tách ra lúc ít bị người dẫn che nhất (diện tích lộ ra lớn nhất)."""
+        occ = occlusion_ratio(lead_bbox, bbox) if lead_bbox is not None else 0.0
+        score = bbox.area * max(0.05, 1.0 - occ)
+        if score > state.peel_best_score or state.peel_best_snapshot is None:
+            state.peel_best_score = score
+            state.peel_best_snapshot = frame.copy()
+            state.peel_best_crop = _crop(frame, bbox)
+            state.peel_best_bbox = bbox
