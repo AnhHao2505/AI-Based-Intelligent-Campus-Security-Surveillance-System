@@ -1113,6 +1113,10 @@ class TailgatingDetector:
                         front_track_id=matched_lead.tid,
                         expires_at=now + hold,
                     )
+                    self._log(
+                        f"Track #{tid} {_fmt_box(first_bbox)} tách ra cạnh người dẫn #{matched_lead.tid} sau SWALLOWED "
+                        f"-> nối vào thẻ trà trộn cũ, không phát cảnh báo mới"
+                    )
                     continue
 
                 birth_overlap = max(
