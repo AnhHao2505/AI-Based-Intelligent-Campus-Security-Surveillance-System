@@ -1442,29 +1442,16 @@ class FrameAnalysisEngine:
                         occluder is not None and roi_pass.entry_kind and not person.liveness_flagged
                         and inactive_sec < float(settings.AI_OCCLUDED_VANISH_HOLD_SECONDS)
                     )
-                    # Ghi nhớ cặp: bộ phát hiện trà trộn đang chờ người dẫn (còn xác thực) có kết quả
-                    pair_hold = (
-                        not overlapped and getattr(person, "tailgating_pair_pending", False) and roi_pass.entry_kind
-                        and not person.liveness_flagged
-                        and inactive_sec < float(settings.AI_TAILGATING_PAIR_WAIT_SECONDS)
-                    )
-                    if occluded_hold or pair_hold:
+                    if occluded_hold:
                         # Khuất sau lưng người khác (18/12 CAM-005: người sau nhô ra khỏi người trước một chút rồi lùi
                         # lại -> bị bắn "Mất dấu trước khi xác thực" dù vẫn đứng đó). Chờ hiện lại / trà trộn kết luận.
                         if not roi_pass.occlusion_hold_logged:
                             roi_pass.occlusion_hold_logged = True
-                            if occluded_hold:
-                                logger.info(
-                                    f"🫣 [FrameAnalysisEngine:{camera_code}] Track #{tid} chưa xác thực khuất sau Track "
-                                    f"#{occluder} (khung cuối {person.bbox.to_int_xyxy()}) -> chờ tối đa "
-                                    f"{float(settings.AI_OCCLUDED_VANISH_HOLD_SECONDS):.1f}s trước khi chốt mất dấu"
-                                )
-                            else:
-                                logger.info(
-                                    f"🫣 [FrameAnalysisEngine:{camera_code}] Track #{tid} chưa xác thực mất dấu cạnh người "
-                                    f"dẫn đang xác thực -> chờ tối đa "
-                                    f"{float(settings.AI_TAILGATING_PAIR_WAIT_SECONDS):.1f}s (nhớ cặp trà trộn)"
-                                )
+                            logger.info(
+                                f"🫣 [FrameAnalysisEngine:{camera_code}] Track #{tid} chưa xác thực khuất sau Track "
+                                f"#{occluder} (khung cuối {person.bbox.to_int_xyxy()}) -> chờ tối đa "
+                                f"{float(settings.AI_OCCLUDED_VANISH_HOLD_SECONDS):.1f}s trước khi chốt mất dấu"
+                            )
                         continue
                     if roi_pass.entry_kind and not overlapped:
                         if getattr(person, "tailgating_alert_sent", False) and not person.liveness_flagged:

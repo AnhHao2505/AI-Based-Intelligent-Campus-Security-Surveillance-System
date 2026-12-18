@@ -87,21 +87,3 @@ def test_new_track_replacing_a_tailgating_track_is_not_alerted_as_stranger_in_th
         t = round(t + 0.3, 2)
     assert got == [] and reborn == []
     assert engine.active_tracks[3].tailgating_session_id == "tg-1"
-
-def test_pair_pending_holds_the_lost_alert_up_to_the_pair_wait(monkeypatch):
-    # Bộ phát hiện trà trộn đang nhớ cặp (người dẫn còn xác thực): giữ "Mất dấu" tới AI_TAILGATING_PAIR_WAIT_SECONDS,
-    # kể cả khi người mất dấu không bị ai che (không có giữ chờ 3.5s)
-    monkeypatch.setattr(settings, "AI_TAILGATING_PAIR_WAIT_SECONDS", 5.0)
-    engine = _engine()
-    for t in (0.0, 0.3):
-        assert _alerts_for(engine, t, [(1, FRONT), (2, AWAY)], 2) == []
-    held, late = [], []
-    t = 0.6
-    while t < 8.0:
-        if 2 in engine.active_tracks:
-            engine.active_tracks[2].tailgating_pair_pending = t < 5.0
-        got = _alerts_for(engine, t, [(1, FRONT)], 2)
-        (held if t < 5.0 else late).extend(got)
-        t = round(t + 0.3, 2)
-    assert held == []
-    assert [a.event_type for a in late] == ["UNKNOWN_PERSON"] and FAST_PASS_REASON in late[0].details

@@ -251,8 +251,6 @@ class Settings(BaseSettings):
     AI_TAILGATING_PEEL_OFF_RADIUS_RATIO: float = Field(default=1.2, validation_alias="AI_TAILGATING_PEEL_OFF_RADIUS_RATIO")  # cũ 0.80
     AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS: float = Field(default=3.0, validation_alias="AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS")  # cũ 2.0
     AI_TAILGATING_SWALLOW_WINDOW_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_SWALLOW_WINDOW_SECONDS")
-    # Ghi nhớ cặp: người núp sau người dẫn còn đang xác thực -> chờ người dẫn có kết quả tối đa chừng này giây
-    AI_TAILGATING_PAIR_WAIT_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_PAIR_WAIT_SECONDS")
     AI_TAILGATING_SWALLOW_CREDIT_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_SWALLOW_CREDIT_SECONDS")
     AI_TAILGATING_GROUP_BURST_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_GROUP_BURST_SECONDS")
     # Ngưỡng trước đây ghi cứng trong tailgating_detector.py (giá trị mặc định giữ nguyên như cũ).

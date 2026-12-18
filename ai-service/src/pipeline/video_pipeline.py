@@ -989,9 +989,7 @@ class VideoPipeline:
         sessions = detector.active_alert_sessions() if callable(getattr(detector, "active_alert_sessions", None)) else {}
         now = time.time() if current_time is None else current_time
         osd = detector.active_osd_states(now) if callable(getattr(detector, "active_osd_states", None)) else {}
-        pair_pending = detector.pending_pair_tracks() if callable(getattr(detector, "pending_pair_tracks", None)) else set()
         for tid, person in engine.active_tracks.items():
-            person.tailgating_pair_pending = tid in pair_pending
             if tid in sessions:
                 person.tailgating_alert_sent = True
                 person.tailgating_session_id = sessions[tid]

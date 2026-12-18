@@ -785,20 +785,18 @@ def test_track_peeling_off_beside_lead_then_leaving_view_is_labelled_peel_off():
     assert [s.trigger for s in found] == [TRIGGER_PEEL_OFF]
     assert found[0].suspect_track_id == 2 and found[0].front_identity_code == "SE0001"
 
-def _pair_memory_run(lead_result_at, lead_result_state, frames=40, lead_waiting_state="VERIFYING"):
-    """Người dẫn đang xác thực (VERIFYING) đi trước, người sau đi sát 6 frame rồi núp mất; người dẫn có kết quả sau."""
+def _lead_verifying_run(lead_result_at, lead_result_state, lead_waiting_state="VERIFYING", frames=40):
+    """Người dẫn chưa có quyền đi trước, người sau đi sát 6 frame rồi núp mất; người dẫn có kết quả sau."""
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
     back0 = _box(90, 150, 150, 350)
-    found, pending_seen = [], set()
+    found = []
     for i in range(frames):
         t = 100.0 + i * 0.25
         lb = _shift(lead0, 18.0 * i)
         if lead_result_at is not None and t >= lead_result_at:
-            if lead_result_state == "AUTHORIZED":
-                lead = _person(1, lb, code="SE0001", state="AUTHORIZED")
-            else:
-                lead = _person(1, lb, state=lead_result_state)
+            lead = _person(1, lb, code="SE0001", state="AUTHORIZED") if lead_result_state == "AUTHORIZED" \
+                else _person(1, lb, state=lead_result_state)
         else:
             lead = _person(1, lb, state=lead_waiting_state)
         tracks, persons = [(1, lb)], {1: lead}
@@ -806,33 +804,17 @@ def _pair_memory_run(lead_result_at, lead_result_state, frames=40, lead_waiting_
             bb = _shift(back0, 18.0 * i)
             tracks.append((2, bb))
             persons[2] = _person(2, bb, state="VERIFYING")
-        else:
-            persons[2] = _person(2, _shift(back0, 90.0), state="VERIFYING")
         found.extend(_step(detector, tracks, persons, t=t))
-        pending_seen |= detector.pending_pair_tracks()
-    return found, pending_seen, detector
+    return found
 
 
-def test_pair_memory_reports_tailgating_when_the_lead_is_authorized_later():
-    # Người sau núp sau lưng người dẫn khi người dẫn chưa kịp AUTHORIZED: nhớ cặp, người dẫn có quyền -> TAILGATING
-    found, pending_seen, detector = _pair_memory_run(lead_result_at=102.5, lead_result_state="AUTHORIZED")
-    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
-    assert found[0].suspect_track_id == 2 and found[0].front_identity_code == "SE0001"
-    assert pending_seen == {2} and detector.pending_pair_tracks() == set()
+@pytest.mark.parametrize("result_at, state, waiting", [
+    (102.5, "AUTHORIZED", "VERIFYING"), (102.5, "AUTHORIZED", "UNKNOWN"), (102.5, "UNKNOWN", "VERIFYING"), (None, None, "VERIFYING"),
+], ids=["verifying-then-authorized", "unknown-then-authorized", "verifying-then-unknown", "never-verified"])
+def test_no_tailgating_when_the_lead_was_not_authorized_while_the_follower_hid(result_at, state, waiting):
+    # 18/12: bỏ "nhớ cặp" -> người dẫn phải AUTHORIZED ngay lúc người sau núp, có quyền muộn cũng không tính
+    assert _lead_verifying_run(result_at, state, lead_waiting_state=waiting) == []
 
-
-@pytest.mark.parametrize("result_at, state", [(102.5, "UNKNOWN"), (None, None)], ids=["lead-unknown", "lead-never-verified"])
-def test_pair_memory_gives_up_when_the_lead_is_not_authorized_in_time(result_at, state):
-    found, pending_seen, detector = _pair_memory_run(lead_result_at=result_at, lead_result_state=state)
-    assert found == []
-    assert pending_seen == {2} and detector.pending_pair_tracks() == set()
-
-
-def test_pair_memory_waits_at_most_the_configured_time(monkeypatch):
-    monkeypatch.setattr(settings, "AI_TAILGATING_PAIR_WAIT_SECONDS", 5.0)
-    # Mất dấu sau frame 101.25; người dẫn có quyền sau hơn 5s -> quá thời gian chờ
-    found, _, _ = _pair_memory_run(lead_result_at=107.0, lead_result_state="AUTHORIZED")
-    assert found == []
 
 def test_duplicate_box_of_the_lead_that_disappears_is_not_swallowed():
     # 18/12 13:38 #306: YOLO tách người dẫn #305 thành 2 khung (khung nửa người trên, IoU 0.73) rồi bỏ khung thừa
@@ -884,14 +866,6 @@ def test_follower_reappearing_with_a_denied_face_supersedes_the_swallowed_card()
     assert detector.active_alert_sessions().get(3) == event_id
     res = detector.reconcile_resolutions(persons, {3}, 102.3)
     assert [(r.target_event_id, r.reason, r.track_id) for r in res] == [(event_id, REASON_SUPERSEDED_BY_INCIDENT, 3)]
-
-def test_pair_memory_also_waits_for_a_lead_already_concluded_unknown():
-    # 18/12 13:54 #37: thời gian chờ ngắn -> Minh đã là UNKNOWN (chưa khớp mặt) lúc người sau núp, khớp mặt sau đó
-    found, pending_seen, _ = _pair_memory_run(
-        lead_result_at=102.5, lead_result_state="AUTHORIZED", lead_waiting_state="UNKNOWN")
-    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
-    assert found[0].front_identity_code == "SE0001" and pending_seen == {2}
-
 
 def test_tailgating_supersedes_the_stranger_card_of_the_same_track_even_if_the_engine_lost_it():
     # 18/12 13:55 #53: UNKNOWN_PERSON rồi 1.2s sau TAILGATING cùng track nhưng thiếu supersedes_session_id -> 2 thẻ

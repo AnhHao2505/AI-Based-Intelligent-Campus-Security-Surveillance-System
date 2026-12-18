@@ -143,11 +143,8 @@ class _TrackState:
     last_lead_bbox: Optional[BoundingBox] = None
     last_lead_time: float = 0.0
     swallow_reported: bool = False
-    # Người dẫn ở frame đi sát gần nhất còn đang xác thực (chưa AUTHORIZED): nhớ cặp, chờ người dẫn có kết quả
-    last_lead_pending: bool = False
     # IoU nhỏ nhất với khung người dẫn qua các frame đi sát: luôn >= _PEEL_SAME_AS_LEAD_IOU -> khung nhân đôi của người dẫn
     min_lead_iou: float = 1.0
-    pair_wait_since: Optional[float] = None
 
     # Theo dõi nhánh PEEL_OFF
     peel_since: Optional[float] = None
@@ -416,10 +413,6 @@ class TailgatingDetector:
         }
         return {tid: (st.trigger, st.front_track_id) for tid, st in self._osd_states.items()}
 
-    def pending_pair_tracks(self) -> Set[int]:
-        """Track đã mất dấu sau lưng người dẫn còn đang xác thực: đang chờ người dẫn có kết quả để kết luận trà trộn."""
-        return {tid for tid, st in self._tracks.items() if st.pair_wait_since is not None and not st.swallow_reported}
-
     def active_alert_sessions(self) -> Dict[int, str]:
         """Trả {track_id: event_id} của các phiên TAILGATING đã bắn và chưa đóng/nâng cấp (gồm track con PEEL_OFF)."""
         return {tid: link.event_id for tid, link in self._pending_links.items()}
@@ -662,18 +655,6 @@ class TailgatingDetector:
         face = person.face_info
         return bool(face.access_checked and face.is_authorized)
 
-    def _is_pending_lead(self, person: Optional[TrackedPerson]) -> bool:
-        """Người có thể là người dẫn nhưng chưa có kết quả xác thực (đang VERIFYING, chưa có cảnh báo nào)."""
-        if person is None or getattr(person, "object_type", "person") != "person":
-            return False
-        if self._is_authorized_lead(person) or _has_open_violation_alert(person):
-            return False
-        if getattr(person, "tailgating_alert_sent", False) or has_own_face(person):
-            return False
-        # UNKNOWN: thời gian chờ ngắn (cấu hình admin) đã chốt người lạ nhưng vẫn có thể khớp mặt muộn rồi có quyền
-        # (18/12 13:54 #37 Minh VERIFYING -> UNKNOWN -> AUTHORIZED sau 4s)
-        return person.security_display_state in ("VERIFYING", "UNKNOWN")
-
     def _build_lead_cluster(
         self,
         current: Dict[int, BoundingBox],
@@ -771,20 +752,13 @@ class TailgatingDetector:
     ) -> None:
         # Cho phép ghi nhận đi sát sau cụm dẫn đường HOẶC người đã AUTHORIZED (lúc cụm mới bắt đầu đi chưa đủ mẫu vận tốc);
         # ở thời điểm mất dấu, _check_swallowed vẫn bắt buộc người dẫn đầu phải đang nằm trong cluster (đang di chuyển).
-        candidates: Dict[int, Tuple[BoundingBox, Optional[str], bool]] = {
-            ltid: (lead.bbox, lead.seed_identity_code, False) for ltid, lead in cluster.items()
+        candidates: Dict[int, Tuple[BoundingBox, Optional[str]]] = {
+            ltid: (lead.bbox, lead.seed_identity_code) for ltid, lead in cluster.items()
         }
         for tid, bbox in current.items():
             if tid not in candidates and self._is_authorized_lead(persons.get(tid)) and roi_flags.get(tid, False):
                 p = persons[tid]
-                candidates[tid] = (bbox, p.face_info.matched_code if p.face_info else None, False)
-        for tid, bbox in current.items():
-            # Người dẫn chưa kịp xác thực nhưng đang đi trong ROI: vẫn ghi nhận ai đi sát sau (ghi nhớ cặp)
-            if (
-                tid not in candidates and roi_flags.get(tid, False) and self._is_pending_lead(persons.get(tid))
-                and self._motion_info(tid, now)[0]
-            ):
-                candidates[tid] = (bbox, None, True)
+                candidates[tid] = (bbox, p.face_info.matched_code if p.face_info else None)
         if not candidates:
             return
         trailing_radius = float(settings.AI_TAILGATING_TRAILING_RADIUS_RATIO)
@@ -798,8 +772,7 @@ class TailgatingDetector:
             best_identity: Optional[str] = None
             best_dist = float("inf")
             best_occ = 0.0
-            best_pending = False
-            for lead_tid, (lead_bbox, lead_identity, lead_pending) in candidates.items():
+            for lead_tid, (lead_bbox, lead_identity) in candidates.items():
                 if lead_tid == tid or lead_bbox.is_double_box_glitch(bbox):
                     continue
                 mean_h = 0.5 * (lead_bbox.height + bbox.height)
@@ -812,7 +785,6 @@ class TailgatingDetector:
                         best_bbox = lead_bbox
                         best_identity = lead_identity
                         best_occ = occ
-                        best_pending = lead_pending
             if best_tid is not None and best_bbox is not None and not self._is_co_moving(tid, best_tid, cluster, now):
                 if not state.not_co_moving_logged:
                     state.not_co_moving_logged = True
@@ -824,13 +796,11 @@ class TailgatingDetector:
                 state.near_lead_frames += 1
                 if state.near_lead_frames in (1, int(settings.AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES)):
                     self._log(
-                        f"Track #{tid} {_fmt_box(bbox)} đi sát người dẫn #{best_tid} "
-                        f"({best_identity or ('đang xác thực' if best_pending else '?')}) "
+                        f"Track #{tid} {_fmt_box(bbox)} đi sát người dẫn #{best_tid} ({best_identity or '?'}) "
                         f"frame={state.near_lead_frames} che={best_occ:.2f} khoảng_cách={best_dist:.0f}px"
                     )
                 state.last_lead_tid = best_tid
                 state.last_lead_identity = best_identity
-                state.last_lead_pending = best_pending
                 state.min_lead_iou = min(state.min_lead_iou, bbox.iou(best_bbox))
                 state.last_lead_bbox = best_bbox
                 state.last_lead_time = now
@@ -894,25 +864,17 @@ class TailgatingDetector:
         min_near = int(settings.AI_TAILGATING_SWALLOW_MIN_NEAR_FRAMES)
         path_radius = float(settings.AI_TAILGATING_SWALLOW_PATH_RADIUS_RATIO)
         swallow_overlap = float(settings.AI_TAILGATING_SWALLOW_OVERLAP_RATIO)
-        pair_wait = float(settings.AI_TAILGATING_PAIR_WAIT_SECONDS)
         frame_h, frame_w = frame.shape[:2]
         found: List[TailgatingSuspicion] = []
 
         for tid, state in list(self._tracks.items()):
             if tid in current:
                 state.swallow_decision_logged = False
-                state.pair_wait_since = None
                 continue
             if tid in self._reported_tracks or state.swallow_reported or state.near_lead_frames <= 0:
                 continue
             missing_sec = now - state.last_time
-            window = max(swallow_win, pair_wait) if state.pair_wait_since is not None else swallow_win
-            if missing_sec > window and state.pair_wait_since is not None:
-                state.pair_wait_since = None
-                self._log(
-                    f"Track #{tid}: hết {pair_wait:.0f}s chờ người dẫn #{state.last_lead_tid} xác thực -> không trà trộn"
-                )
-            if missing_sec <= gap or missing_sec > window:
+            if missing_sec <= gap or missing_sec > swallow_win:
                 continue
 
             def skip(reason: str) -> None:
@@ -935,7 +897,7 @@ class TailgatingDetector:
                 # (18/12 CAM-005 13:38 #306 trùng khung #305 SO001, IoU 0.73 -> từng bị báo SWALLOWED)
                 skip(f"khung luôn trùng khung người dẫn (IoU >= {_PEEL_SAME_AS_LEAD_IOU:.2f}) -> khung nhân đôi")
                 continue
-            lead, lead_pending = self._lead_for_vanished(state, current, persons, cluster)
+            lead = cluster.get(state.last_lead_tid)
             hidden_cover = self._hidden_behind_lead_cover(state, lead)
             hidden_min = float(settings.AI_OCCLUDED_VANISH_MIN_COVER)
             if state.near_lead_frames < min_near and hidden_cover < hidden_min:
@@ -948,9 +910,6 @@ class TailgatingDetector:
                 skip(f"vừa có quyền bằng mặt {state.authorized_code} (miễn {_AUTHORIZED_MEMORY_SECONDS:.0f}s)")
                 continue
             if lead is None or not lead.in_roi:
-                if state.pair_wait_since is not None:
-                    state.pair_wait_since = None
-                    self._log(f"Track #{tid}: người dẫn #{state.last_lead_tid} không có quyền / rời ROI -> thôi chờ")
                 skip(f"người dẫn #{state.last_lead_tid} không còn di chuyển trong ROI")
                 continue
             last_foot = state.bbox.bottom_center
@@ -967,19 +926,6 @@ class TailgatingDetector:
             if seg_dist > path_radius * mean_h and not overlaps_lead:
                 skip(f"chỗ mất dấu xa đường đi của người dẫn ({seg_dist:.0f}px > {path_radius * mean_h:.0f}px)")
                 continue
-            if lead_pending:
-                # Nhớ cặp: người dẫn chưa có kết quả xác thực -> chờ tối đa AI_TAILGATING_PAIR_WAIT_SECONDS
-                if missing_sec > pair_wait:
-                    continue
-                if state.pair_wait_since is None:
-                    state.pair_wait_since = now
-                    self._log(
-                        f"Track #{tid} mất dấu {missing_sec:.1f}s cạnh người dẫn #{lead.tid} đang xác thực "
-                        f"(che={hidden_cover:.2f}) -> nhớ cặp, chờ tối đa {pair_wait:.0f}s"
-                    )
-                continue
-            if state.pair_wait_since is not None:
-                self._log(f"Track #{tid}: người dẫn #{lead.tid} vừa có quyền ({lead.seed_identity_code}) -> xét trà trộn")
             if not self._can_emit(now):
                 skip("đang trong thời gian giãn cách cảnh báo")
                 continue
@@ -1020,7 +966,6 @@ class TailgatingDetector:
                 occlusion_ratio=occ,
             )
             state.swallow_reported = True
-            state.pair_wait_since = None
             self._log(
                 f"PHÁT {suspicion.trigger}: Track #{tid} "
                 f"{'tách khỏi rồi rời tầm nhìn cạnh' if peeled_away else 'nấp sau'} #{lead.tid} "
@@ -1036,44 +981,6 @@ class TailgatingDetector:
             ))
             found.append(suspicion)
         return found
-
-    def _lead_for_vanished(
-        self,
-        state: _TrackState,
-        current: Dict[int, BoundingBox],
-        persons: Dict[int, TrackedPerson],
-        cluster: Dict[int, _LeadClusterMember],
-    ) -> Tuple[Optional[_LeadClusterMember], bool]:
-        """
-        Người dẫn để xét track vừa mất dấu: (người dẫn, còn đang xác thực?).
-        - Thuộc cụm dẫn đường (có quyền, đang di chuyển trong ROI): như trước.
-        - Lúc đi sát người dẫn còn đang xác thực (ghi nhớ cặp): người dẫn vẫn thấy trong ROI và nay đã có quyền ->
-          dùng người dẫn đó (không bắt buộc đang đi); còn đang xác thực -> báo đang chờ; khác -> không có người dẫn.
-        """
-        lead_tid = state.last_lead_tid
-        lead = cluster.get(lead_tid)
-        if lead is not None or not state.last_lead_pending:
-            return lead, False
-        bbox = current.get(lead_tid)
-        lead_state = self._tracks.get(lead_tid)
-        person = persons.get(lead_tid)
-        if bbox is None or lead_state is None or not lead_state.in_roi:
-            return None, False
-        authorized = self._is_authorized_lead(person)
-        if not authorized and not self._is_pending_lead(person):
-            return None, False
-        member = _LeadClusterMember(
-            tid=lead_tid,
-            bbox=bbox,
-            prev_bbox=lead_state.prev_bbox,
-            velocity=(0.0, 0.0),
-            unit_dir=(0.0, 0.0),
-            avg_height=max(1.0, bbox.height),
-            seed_identity_code=person.face_info.matched_code if authorized and person.face_info else None,
-            is_seed=True,
-            in_roi=True,
-        )
-        return member, not authorized
 
     @staticmethod
     def _hidden_behind_lead_cover(state: _TrackState, lead: Optional[_LeadClusterMember]) -> float:
