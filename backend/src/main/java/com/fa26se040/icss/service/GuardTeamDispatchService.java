@@ -129,6 +129,22 @@ public class GuardTeamDispatchService {
         return result;
     }
 
+    /** guard_shifts.cross_building_reason là VARCHAR(255) (V91). */
+    static final int CROSS_BUILDING_REASON_MAX_LENGTH = 255;
+
+    /**
+     * Chuỗi "Điều động sang &lt;tên đội&gt;: &lt;lý do&gt;" có thể dài hơn cột (lý do ≤ 255 + tên đội ≤ 100): cắt còn tối đa
+     * 255 ký tự (đếm theo code point như PostgreSQL), bị cắt thì kết thúc bằng "…". Lý do đầy đủ vẫn ở
+     * guard_team_dispatches.reason.
+     */
+    static String truncateCrossBuildingReason(String text) {
+        if (text == null || text.codePointCount(0, text.length()) <= CROSS_BUILDING_REASON_MAX_LENGTH) {
+            return text;
+        }
+        int end = text.offsetByCodePoints(0, CROSS_BUILDING_REASON_MAX_LENGTH - 1);
+        return text.substring(0, end) + "…";
+    }
+
     @Transactional
     public List<GuardTeamDispatchDto> createDispatches(GuardTeamDispatchCreateRequest request, String creatorEmail) {
         if (request.getEndDate().isBefore(request.getStartDate())) {
@@ -268,7 +284,7 @@ public class GuardTeamDispatchService {
             boolean isCross = fromTeam != null && fromTeam.getBuilding() != null && dispatchBuilding != null
                     && !fromTeam.getBuilding().getId().equals(dispatchBuilding.getId());
             String crossReason = isCross
-                    ? ("Điều động sang " + toTeam.getTeamName() + (request.getReason() != null && !request.getReason().isBlank() ? ": " + request.getReason().trim() : ""))
+                    ? truncateCrossBuildingReason("Điều động sang " + toTeam.getTeamName() + (request.getReason() != null && !request.getReason().isBlank() ? ": " + request.getReason().trim() : ""))
                     : null;
 
             for (com.fa26se040.icss.enums.ShiftType st : shiftTypesToCreate) {

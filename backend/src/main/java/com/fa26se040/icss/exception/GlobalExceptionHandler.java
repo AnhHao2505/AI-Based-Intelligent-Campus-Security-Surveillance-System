@@ -207,16 +207,75 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
     }
 
+    static final String SQLSTATE_UNIQUE_VIOLATION = "23505";
+    static final String SQLSTATE_VALUE_TOO_LONG = "22001";
+    static final String SQLSTATE_NOT_NULL_VIOLATION = "23502";
+    static final String SQLSTATE_FOREIGN_KEY_VIOLATION = "23503";
+
+    static final String MSG_DUPLICATE = "Dữ liệu bị trùng lặp";
+    static final String MSG_VALUE_TOO_LONG = "Dữ liệu nhập quá dài";
+    static final String MSG_NOT_NULL = "Thiếu thông tin bắt buộc";
+    static final String MSG_FOREIGN_KEY = "Dữ liệu đang được tham chiếu hoặc không tồn tại";
+
+    /**
+     * Phân loại lỗi ràng buộc DB theo SQLState của SQLException gốc (PSQLException là lớp con của SQLException), không
+     * gộp mọi trường hợp thành 409 "trùng lặp". Client chỉ nhận câu chung: tên ràng buộc, câu SQL, giá trị không trả ra,
+     * chỉ ghi log server.
+     * <ul>
+     *   <li>23505 unique: 409. Hai index của khu vực giữ câu riêng (ERR_AREA_020, ERR_AREA_030).</li>
+     *   <li>22001 quá độ dài cột: 400.</li>
+     *   <li>23502 NOT NULL: 400.</li>
+     *   <li>23503 khoá ngoại: 409.</li>
+     *   <li>Mã khác (gồm không tìm được SQLState): 500 với mã tra cứu như handleGeneral.</li>
+     * </ul>
+     */
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<ApiResponse<Object>> handleDataIntegrityViolation(org.springframework.dao.DataIntegrityViolationException ex) {
-        String msg = (ex.getMessage() + " " + (ex.getRootCause() != null ? ex.getRootCause().getMessage() : "")).toLowerCase();
-        if (msg.contains("ux_areas_floor_name_active")) {
-            return handleAreaException(new AreaException(AreaErrorCode.ERR_AREA_020));
+        java.sql.SQLException sqlEx = findSqlException(ex);
+        String sqlState = sqlEx != null ? sqlEx.getSQLState() : null;
+        if (SQLSTATE_UNIQUE_VIOLATION.equals(sqlState)) {
+            String msg = (ex.getMessage() + " " + (ex.getRootCause() != null ? ex.getRootCause().getMessage() : "")).toLowerCase();
+            if (msg.contains("ux_areas_floor_name_active")) {
+                return handleAreaException(new AreaException(AreaErrorCode.ERR_AREA_020));
+            }
+            if (msg.contains("ux_area_event_sessions_active")) {
+                return handleAreaException(new AreaException(AreaErrorCode.ERR_AREA_030, "Trạng thái sự kiện đã thay đổi do có thao tác đồng thời. Vui lòng tải lại trang."));
+            }
+            log.warn("Unique constraint violation [sqlState={}]: {}", sqlState, sqlEx.getMessage());
+            return buildResponse(HttpStatus.CONFLICT, MSG_DUPLICATE);
         }
-        if (msg.contains("ux_area_event_sessions_active")) {
-            return handleAreaException(new AreaException(AreaErrorCode.ERR_AREA_030, "Trạng thái sự kiện đã thay đổi do có thao tác đồng thời. Vui lòng tải lại trang."));
+        if (SQLSTATE_VALUE_TOO_LONG.equals(sqlState)) {
+            log.warn("Value too long for column [sqlState={}]: {}", sqlState, sqlEx.getMessage());
+            return buildResponse(HttpStatus.BAD_REQUEST, MSG_VALUE_TOO_LONG);
         }
-        return buildResponse(HttpStatus.CONFLICT, "Dữ liệu bị trùng lặp hoặc vi phạm ràng buộc toàn vẹn");
+        if (SQLSTATE_NOT_NULL_VIOLATION.equals(sqlState)) {
+            log.warn("Not-null constraint violation [sqlState={}]: {}", sqlState, sqlEx.getMessage());
+            return buildResponse(HttpStatus.BAD_REQUEST, MSG_NOT_NULL);
+        }
+        if (SQLSTATE_FOREIGN_KEY_VIOLATION.equals(sqlState)) {
+            log.warn("Foreign key violation [sqlState={}]: {}", sqlState, sqlEx.getMessage());
+            return buildResponse(HttpStatus.CONFLICT, MSG_FOREIGN_KEY);
+        }
+        String errorId = SystemErrorReference.newErrorId();
+        log.error("Unclassified data integrity violation [errorId={}, sqlState={}]: ", errorId, sqlState, ex);
+        return buildResponse(HttpStatus.INTERNAL_SERVER_ERROR, SystemErrorReference.message(errorId));
+    }
+
+    /** SQLException có SQLState nằm sâu nhất trong chuỗi cause (Spring -> Hibernate -> PSQLException). */
+    private static java.sql.SQLException findSqlException(Throwable ex) {
+        java.sql.SQLException found = null;
+        Throwable current = ex;
+        int depth = 0;
+        while (current != null && depth++ < 20) {
+            if (current instanceof java.sql.SQLException sql && sql.getSQLState() != null) {
+                found = sql;
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+            current = current.getCause();
+        }
+        return found;
     }
 
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
