@@ -59,6 +59,7 @@
 }
 
 .ui-state__title {
+  text-wrap-style: balance;
   margin: 0;
   font-size: 0.9375rem;
   font-weight: 600;
@@ -66,6 +67,7 @@
 }
 
 .ui-state__text {
+  text-wrap-style: pretty;
   margin: 0;
   max-width: 480px;
   font-size: 0.875rem;

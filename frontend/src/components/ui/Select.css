@@ -93,6 +93,7 @@
 }
 
 .ui-select__error {
+  text-wrap-style: pretty;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -109,6 +110,7 @@
 
 /* Hint */
 .ui-select__hint {
+  text-wrap-style: pretty;
   font-size: 0.75rem;
   color: var(--theme-text-muted);
   margin-top: 5px;
