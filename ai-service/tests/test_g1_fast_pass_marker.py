@@ -121,8 +121,8 @@ def test_visualizer_draws_red_box_and_pipeline_uses_engine_markers():
     out = FrameVisualizer.draw_fast_pass_markers(frame.copy(), [{"bbox": INSIDE, "time": 0.0}])
     assert tuple(out[200, 270]) == (12, 88, 234)    # cạnh trái của khung: cam san hô đậm (BGR)
     assert out[200, 300].sum() == 0                  # giữa khung: không tô
-    assert out[228, 350].sum() == 0                  # không có nhãn phía trên/trong khung
-    assert out[256, 350].sum() > 0                   # nhãn nằm dưới khung
+    assert out[140, 350].sum() > 0                   # nhãn nằm phía trên khung (như nhãn track)
+    assert out[256, 350].sum() == 0                  # không còn nhãn dưới khung
 
     engine = _engine()
     _fast_pass(engine)
