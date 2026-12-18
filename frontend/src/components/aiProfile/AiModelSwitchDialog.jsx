@@ -2,7 +2,7 @@ import React from "react";
 import { AlertCircle, Shuffle } from "lucide-react";
 import { Button, Modal, Select } from "../ui";
 import { PARAM_GROUP_TITLES, aiDisplayText, formatParamValue } from "../../utils/aiProfileHelpers";
-import { CLASS_ACTION_OPTIONS, classActionLabel, currentClassActionLabel, imgszChange, modelLabel } from "../../utils/aiModelHelpers";
+import { classActionOptions, classActionLabel, currentClassActionLabel, imgszChange, modelLabel } from "../../utils/aiModelHelpers";
 import "../../styles/AiProfile.css";
 
 const IMGSZ_KEY = "imgsz";
@@ -171,7 +171,7 @@ export default function AiModelSwitchDialog({
 												name={`class-${r.className}`}
 												aria-label={`Hành động lớp ${r.label}`}
 												value={r.action}
-												options={CLASS_ACTION_OPTIONS}
+												options={classActionOptions(r)}
 												onChange={(e) => onChangeAction?.(r.className, e.target.value)}
 											/>
 										)}
@@ -185,7 +185,7 @@ export default function AiModelSwitchDialog({
 					</table>
 					{draft.rows.some((row) => !row.locked) && (
 						<p className="aim-muted" data-testid="aim-switch-class-note">
-							Chính sách áp dụng cho mọi lớp động vật trong mô hình mới. Cảnh báo chỉ phát khi camera bật mục Động vật.
+							Lựa chọn này áp dụng cho mọi loài động vật trong mô hình mới. Khi chọn “Phát hiện”, chỉ những camera bật mục Động vật mới có thể gửi cảnh báo.
 						</p>
 					)}
 					{draft.removed.length > 0 && (

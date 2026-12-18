@@ -183,9 +183,9 @@ export function buildUnifiedChangeRows({
 			key: `class:${row.className}`,
 			label: `Lớp "${row.className}"`,
 			current: prevMap.has(row.className)
-				? classActionLabel(prevMap.get(row.className))
+				? classActionLabel(prevMap.get(row.className), row.className)
 				: "Chưa có",
-			next: classActionLabel(row.action),
+			next: classActionLabel(row.action, row.className),
 		}));
 	return [...classRows, ...paramRows];
 }

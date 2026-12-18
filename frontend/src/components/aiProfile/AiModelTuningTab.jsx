@@ -14,7 +14,7 @@ import { Badge, Button } from "../ui";
 import { AiModelSelect } from "./AiModelPanel";
 import { aiDisplayText } from "../../utils/aiProfileHelpers";
 import {
-	CLASS_ACTION_OPTIONS,
+	classActionOptions,
 	classActionLabel,
 	imgszChange,
 	modelLabel,
@@ -176,13 +176,13 @@ export default function AiModelTuningTab({
 													role="group"
 													aria-label={`Hành động lớp ${row.className}`}
 												>
-													{CLASS_ACTION_OPTIONS.map((opt) => {
+													{classActionOptions(row).map((opt) => {
 														const active = row.action === opt.value;
 														return (
 															<button
 																key={opt.value}
 																type="button"
-																disabled={!canManage}
+																disabled={!canManage || opt.disabled}
 																aria-pressed={active}
 																className={`aimp-seg__btn ${active ? `aimp-seg__btn--active ${ACTION_TONE_CLASS[opt.value] || ""}` : ""}`}
 																onClick={() =>
