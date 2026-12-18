@@ -325,8 +325,24 @@ function policyClassName(p) {
 	return p?.class_name ?? p?.className ?? null;
 }
 
-/** Nhãn tiếng Việt của hành động lớp. */
-export function classActionLabel(action) {
+function isAnimalPolicy(className) {
+	return className === ANIMAL_POLICY_ROW || (typeof className === "string" && isAnimalClass(className));
+}
+
+export function classActionOptions({ className, action }) {
+	if (!isAnimalPolicy(className)) return CLASS_ACTION_OPTIONS;
+	const options = [
+		{ value: "IGNORE", label: ACTION_LABELS.IGNORE },
+		{ value: "ALERT", label: classActionLabel("ALERT", className) },
+	];
+	if (action === "LOG_ONLY") {
+		options.push({ value: action, label: "Chỉ ghi nhật ký (cấu hình cũ)", disabled: true });
+	}
+	return options;
+}
+
+export function classActionLabel(action, className) {
+	if (action === "ALERT" && isAnimalPolicy(className)) return "Phát hiện";
 	return ACTION_LABELS[action] || action || EM_DASH;
 }
 
@@ -336,8 +352,8 @@ function usesDefaultAnimalAction(row) {
 
 export function currentClassActionLabel(row, noPolicyLabel) {
 	if (row.hasMixedActions) return "Khác nhau";
-	if (usesDefaultAnimalAction(row)) return "Cảnh báo (mặc định)";
-	return row.previousAction ? classActionLabel(row.previousAction) : noPolicyLabel;
+	if (usesDefaultAnimalAction(row)) return "Phát hiện (mặc định)";
+	return row.previousAction ? classActionLabel(row.previousAction, row.className) : noPolicyLabel;
 }
 
 function isAnimalClass(name) {
@@ -486,11 +502,11 @@ export function buildModelChangeRows({ activeModel, newModel, oldPolicies, draft
 			key: `class:${r.className}`,
 			label: r.label,
 			current: currentClassActionLabel(r, "Chưa có"),
-			next: classActionLabel(r.action),
+			next: classActionLabel(r.action, r.className),
 		});
 	});
 	(draft?.removed || []).forEach((name) => {
-		rows.push({ key: `class-removed:${name}`, label: `Lớp "${name}"`, current: classActionLabel(previous.get(name)), next: "Không có trong mô hình mới" });
+		rows.push({ key: `class-removed:${name}`, label: `Lớp "${name}"`, current: classActionLabel(previous.get(name), name), next: "Không có trong mô hình mới" });
 	});
 	return rows;
 }

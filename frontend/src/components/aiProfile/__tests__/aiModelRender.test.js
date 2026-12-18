@@ -298,16 +298,18 @@ describe("Đổi model khi lưu version", () => {
 		assert.match(unticked, /name="switch-detection_confidence"/);
 	});
 
-	it("model COCO 80 lớp chỉ render hai dòng và mặc định Cảnh báo khi version cũ chỉ có person", () => {
+	it("model COCO 80 lớp chỉ render hai dòng và mặc định Phát hiện khi version cũ chỉ có person", () => {
 		const out = renderGroupC(DRAFT);
 		assert.deepEqual([...out.matchAll(/<tr data-class="([^"]+)"/g)].map((match) => match[1]), ["person", "animal"]);
 		assert.match(out, /<td>Người<\/td><td>Xét quyền ra vào<\/td>/);
 		assert.match(out, /Xét quyền ra vào \(cố định\)/);
 		assert.doesNotMatch(out, /name="class-person"/);
-		assert.match(out, /<td>Động vật<\/td><td>Cảnh báo \(mặc định\)<\/td>/);
+		assert.match(out, /<td>Động vật<\/td><td>Phát hiện \(mặc định\)<\/td>/);
 		const select = out.match(/<select[^>]*name="class-animal"[\s\S]*?<\/select>/)[0];
-		assert.match(select, /<option value="ALERT" selected="">Cảnh báo<\/option>/);
-		assert.match(select, /Chỉ ghi nhật ký/);
+		assert.match(select, /<option value="ALERT" selected="">Phát hiện<\/option>/);
+		assert.doesNotMatch(select, /LOG_ONLY|Chỉ ghi nhật ký|Cảnh báo/);
+		assert.equal(select.match(/<option /g).length, 2);
+		assert.match(out, /chỉ những camera bật mục Động vật mới có thể gửi cảnh báo/);
 		assert.match(select, /Bỏ qua/);
 		assert.doesNotMatch(out, /knife|backpack/);
 	});
@@ -337,14 +339,14 @@ describe("Đổi model khi lưu version", () => {
 		const draft = buildClassPolicyDraft([], ["person", "dog"]);
 		const out = renderGroupC(draft);
 		assert.match(out, /<td>Người<\/td><td>Lớp mới<\/td>/);
-		assert.match(out, /<td>Động vật<\/td><td>Cảnh báo \(mặc định\)<\/td>/);
+		assert.match(out, /<td>Động vật<\/td><td>Phát hiện \(mặc định\)<\/td>/);
 	});
 
-	it("chính sách đồng nhất hiện hành động cũ và chính sách khác nhau chọn Cảnh báo", () => {
+	it("chính sách đồng nhất hiện hành động cũ và chính sách khác nhau chọn Phát hiện", () => {
 		const dog = { class_name: "dog", action: "LOG_ONLY" };
 		const matching = renderGroupC(buildClassPolicyDraft([...PERSON_ONLY, dog], COCO_CLASSES));
 		assert.match(matching, /<td>Động vật<\/td><td>Chỉ ghi nhật ký<\/td>/);
-		assert.match(matching, /<option value="LOG_ONLY" selected="">/);
+		assert.match(matching, /<option value="LOG_ONLY" disabled="" selected="">Chỉ ghi nhật ký \(cấu hình cũ\)/);
 		const mixed = renderGroupC(buildClassPolicyDraft([...PERSON_ONLY, dog, { class_name: "cat", action: "IGNORE" }], COCO_CLASSES));
 		assert.match(mixed, /<td>Động vật<\/td><td>Khác nhau<\/td>/);
 		assert.match(mixed, /<option value="ALERT" selected="">/);
