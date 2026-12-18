@@ -26,6 +26,7 @@
 }
 
 .ui-page-header__description {
+  text-wrap-style: pretty;
   margin: 4px 0 0;
   max-width: 72ch;
   font-size: 0.875rem;

@@ -111,6 +111,7 @@
 }
 
 .ui-modal__title {
+  text-wrap-style: balance;
   margin: 0;
   font-size: 1.05rem;
   font-weight: 700;
@@ -120,6 +121,7 @@
 
 /* Dòng mô tả phụ 11px dưới tiêu đề, màu --theme-text-muted */
 .ui-modal__subtitle {
+  text-wrap-style: pretty;
   margin: 2px 0 0 0;
   font-size: 11px;
   color: var(--theme-text-muted);
@@ -157,6 +159,7 @@
 
 /* Modal Body */
 .ui-modal__body {
+  text-wrap-style: pretty;
   padding: 20px;
   overflow-y: auto;
   color: var(--theme-text-primary);

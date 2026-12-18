@@ -22,6 +22,16 @@
 @import './styles/theme.css';
 @import './styles/components.css';
 
+@layer base {
+  p, li, dd, figcaption, blockquote, label, small, td, th {
+    text-wrap-style: pretty;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap-style: balance;
+  }
+}
+
 /* ========================================
    Global Reset & Security Typography Baseline
    ======================================== */

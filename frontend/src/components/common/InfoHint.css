@@ -29,6 +29,7 @@
 }
 
 .info-hint__tip {
+  text-wrap-style: pretty;
   position: absolute;
   top: calc(100% + 6px);
   left: -8px;
