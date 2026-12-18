@@ -46,11 +46,12 @@ spring:
           timeout: ${MAIL_SMTP_TIMEOUT_MS:5000}
           writetimeout: ${MAIL_SMTP_WRITE_TIMEOUT_MS:5000}
 
-  # Cấu hình Multipart Upload (cho phép upload file ZIP dataset lên tới 500MB)
+  # Multipart: chốt chặn cuối cho MỌI endpoint, bằng giới hạn của endpoint lớn nhất (tải model AI, 500MB).
+  # Giới hạn từng endpoint nằm ở icss.upload-limits (UploadSizeLimitFilter, chặn theo Content-Length trước khi đọc body).
   servlet:
     multipart:
       max-file-size: 500MB
-      max-request-size: 510MB
+      max-request-size: 500MB
 
 # Actuator — health check, Phase 1 Definition of Done: GET /actuator/health -> 200 OK
 management:
@@ -69,6 +70,10 @@ management:
 
 server:
   port: ${PORT:8080}
+  tomcat:
+    # Sau khi đã trả lỗi sớm (413/411 của UploadSizeLimitFilter), Tomcat đọc bỏ tối đa chừng này byte body còn lại
+    # để giữ kết nối; nhiều hơn thì đóng kết nối, không đọc tiếp. Giữ bằng mặc định 2MB, ghi rõ để không ai nâng lên.
+    max-swallow-size: 2MB
 
 # Cấu hình kết nối sang AI Microservice
 ai:
@@ -134,6 +139,28 @@ minio:
     ai-models: ai-models
 
 icss:
+  # Giới hạn dung lượng request multipart theo đường dẫn (UploadSizeLimitFilter, so với header Content-Length).
+  # Đây là THAM SỐ KỸ THUẬT (chống làm đầy đĩa tạm của Tomcat), không phải tham số nghiệp vụ, nên để trong yml
+  # thay vì system_configurations. Dung lượng nghiệp vụ của từng loại file vẫn do service kiểm (ảnh khách, ảnh khuôn
+  # mặt, ảnh chat, AI_MODEL_MAX_UPLOAD_MB...). Mẫu đường dẫn theo AntPathMatcher; khoá có "/" phải bọc "[...]".
+  # Riêng POST /api/guest-visits (tạo lượt khách, nhiều ảnh) tính động trong code: GUEST_MAX_PER_VISIT x
+  # icss.technical.guest-photo-max-kb + 1MB, không cấu hình ở đây (UploadLimitConfig).
+  upload-limits:
+    # Mọi endpoint multipart không liệt kê bên dưới (vd. tạo tài khoản kèm ảnh khuôn mặt)
+    default-max: ${UPLOAD_LIMIT_DEFAULT:10MB}
+    # Trần chung, phải bằng spring.servlet.multipart.max-request-size
+    hard-cap: 500MB
+    paths:
+      # Tải file model AI (ADMIN); AI_MODEL_MAX_UPLOAD_MB tối đa 500
+      "[/api/ai-profile/models]": 500MB
+      # Nạp tài khoản theo lô: ZIP gồm Excel + ảnh khuôn mặt, 200 dòng x 550KB ~ 110MB.
+      # Nâng icss.technical.user-bulk-import-max-rows hoặc user-face-image-max-kb thì phải tính lại mức này.
+      "[/api/users/normal/bulk-import]": 120MB
+      "[/api/users/staff/bulk-import]": 120MB
+      # Ảnh một khách (GuestPhotoController); service còn chặn theo guest-photo-max-kb (mặc định 2MB)
+      "[/api/guest-visits/*/guests/*/photo]": 10MB
+      # Ảnh chat bảo vệ (GuardChatController); service chặn 10MB
+      "[/api/guard-chat/messages/image]": 10MB
   mail:
     # smtp (mặc định, local) | brevo-api (HTTPS, dùng khi host chặn cổng SMTP như Railway gói thấp)
     provider: ${MAIL_PROVIDER:smtp}
