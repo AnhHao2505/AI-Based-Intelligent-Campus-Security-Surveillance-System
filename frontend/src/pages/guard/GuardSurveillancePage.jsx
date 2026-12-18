@@ -413,12 +413,24 @@ const cleanIncidentMessage = (
 			.trim();
 	}
 
+	// ANIMAL_INTRUSION: nhãn loại sự cố đã nói rõ -> bỏ câu mô tả "Phát hiện động vật xâm nhập khu vực", chỉ giữ dòng Vị trí
+	if (String(eventType).toUpperCase() === "ANIMAL_INTRUSION" && raw.includes("Vị trí:")) {
+		raw = raw
+			.split("\n")
+			.filter((line) => /^\s*Vị trí:/i.test(line))
+			.join("\n")
+			.trim();
+	}
 	// Nếu đã chứa cấu trúc phân dòng chuẩn (Tên: / Lý do: / Vị trí:), chuẩn hóa tối giản dòng Lý do và thay thế vị trí ROI/chung chung bằng tên khu vực thật
 	if (raw.includes("Vị trí:") || raw.includes("Tên:")) {
 		let formatted = raw.replace(
 			/Lý do:\s*([^\n]+)/i,
 			(_, r) => `Lý do: ${minimizeReason(r)}`,
 		);
+		// UNAUTHORIZED_PERSON: nhãn loại sự cố đã là "Không có quyền" -> bỏ dòng Lý do lặp lại
+		if (String(eventType).toUpperCase() === "UNAUTHORIZED_PERSON") {
+			formatted = formatted.replace(/^\s*Lý do:\s*Không có quyền\s*(\n|$)/gim, "");
+		}
 		formatted = formatted.replace(/Vị trí:\s*([^\n]+)/i, (_, loc) => {
 			const cleaned = cleanLocStr(loc);
 			if (shouldReplaceLegacyLoc(cleaned) || isGenericOrRoiLocation(cleaned)) {
@@ -471,7 +483,9 @@ const cleanIncidentMessage = (
 		const reasonStr = minimizeReason(reasonMatch ? reasonMatch[1] : "");
 		const locStr = cleanLocStr(areaMatch ? areaMatch[1].trim() : locDefault);
 
-		return `Tên: ${nameStr}\nLý do: ${reasonStr}\nVị trí: ${locStr}`;
+		// Lý do "Không có quyền" trùng với nhãn loại sự cố nên không hiện lại
+		const reasonLine = reasonStr === "Không có quyền" ? "" : `Lý do: ${reasonStr}\n`;
+		return `Tên: ${nameStr}\n${reasonLine}Vị trí: ${locStr}`;
 	}
 
 	if (evUpper.includes("INTRUSION")) {
