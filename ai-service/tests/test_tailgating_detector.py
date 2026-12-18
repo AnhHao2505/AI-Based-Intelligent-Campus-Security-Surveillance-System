@@ -916,3 +916,18 @@ def test_follower_reappearing_outside_the_roi_then_authorized_inside_closes_the_
     assert detector.active_alert_sessions().get(3) == event_id
     res = detector.reconcile_resolutions(persons, set(), 102.3)
     assert [(r.target_event_id, r.reason, r.track_id) for r in res] == [(event_id, REASON_AUTHORIZED_LATE, 3)]
+
+
+def test_person_appearing_in_front_of_the_lead_is_not_peel_off():
+    # 18/12 14:46:56 #168: Minh xuất hiện chồng lên Gia Anh nhưng đứng TRƯỚC (chân thấp hơn, che chân người dẫn)
+    detector = TailgatingDetector()
+    lead0 = _box(120, 150, 180, 350)
+    _peel_warmup(detector, lead0)
+    emitted = []
+    for k in range(8):
+        lb = _shift(lead0, 18.0 * (4 + k))
+        lead_cut = _box(lb.x1, lb.y1, lb.x2, 290)  # chân người dẫn bị người đứng trước che
+        pb = _box(lb.x1 + 30, 200, lb.x2 + 50, 440)
+        persons = {1: _person(1, lead_cut, code="SE0001", state="AUTHORIZED"), 5: _person(5, pb, state="VERIFYING")}
+        emitted.extend(_step(detector, [(1, lead_cut), (5, pb)], persons, t=101.0 + k * 0.25))
+    assert emitted == []

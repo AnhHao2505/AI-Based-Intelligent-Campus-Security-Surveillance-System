@@ -266,6 +266,9 @@ class Settings(BaseSettings):
     # PEEL_OFF: khung mới sinh phải chồng lên khung người dẫn ít nhất tỷ lệ này (từng bị che sau lưng);
     # sinh ra hẳn bên cạnh (đứng song song) thì không phải tách từ sau lưng
     AI_TAILGATING_PEEL_OFF_MIN_BIRTH_OVERLAP: float = Field(default=0.05, validation_alias="AI_TAILGATING_PEEL_OFF_MIN_BIRTH_OVERLAP")
+    # PEEL_OFF: chân khung mới sinh thấp hơn chân người dẫn quá tỷ lệ này x chiều cao -> đứng TRƯỚC người dẫn (gần camera),
+    # không thể đã bị người dẫn che khuất
+    AI_TAILGATING_PEEL_OFF_MAX_FRONT_RATIO: float = Field(default=0.15, validation_alias="AI_TAILGATING_PEEL_OFF_MAX_FRONT_RATIO")
     # Giới hạn bộ nhớ của bộ đệm ảnh nghi ngờ (mỗi camera). Tham số kỹ thuật, chỉ đổi qua .env.
     AI_TAILGATING_BUFFER_MAX_IMAGES: int = Field(default=8, validation_alias="AI_TAILGATING_BUFFER_MAX_IMAGES")
     AI_TAILGATING_OSD_HOLD_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_OSD_HOLD_SECONDS")

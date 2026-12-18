@@ -1120,6 +1120,19 @@ class TailgatingDetector:
                         f"chồng lên khung người dẫn ({birth_overlap:.2f} < {min_birth_overlap:.2f}) -> không theo dõi PEEL_OFF"
                     )
                     continue
+                max_front = float(getattr(settings, "AI_TAILGATING_PEEL_OFF_MAX_FRONT_RATIO", 0.15))
+                front_gap = first_bbox.y2 - matched_lead.bbox.y2
+                birth_mean_h = 0.5 * (first_bbox.height + matched_lead.bbox.height)
+                if front_gap > max_front * birth_mean_h:
+                    # Chân người mới thấp hơn hẳn chân người dẫn: đứng trước (gần camera), chính người này đang che người
+                    # dẫn, không thể vừa chui ra từ sau lưng (18/12 CAM-005 14:46:56 #168 Minh chân y=1071 che Gia Anh
+                    # #159 chân y=695 -> từng bị báo PEEL_OFF)
+                    self._log(
+                        f"Track #{tid} {_fmt_box(first_bbox)} mới xuất hiện TRƯỚC người dẫn #{matched_lead.tid} "
+                        f"{_fmt_box(matched_lead.bbox)} (chân thấp hơn {front_gap:.0f}px > {max_front * birth_mean_h:.0f}px)"
+                        f" -> đang che người dẫn, không theo dõi PEEL_OFF"
+                    )
+                    continue
                 if first_bbox.iou(matched_lead.bbox) >= _PEEL_SAME_AS_LEAD_IOU:
                     self._log(
                         f"Track #{tid} {_fmt_box(first_bbox)} mới xuất hiện trùng khung người dẫn #{matched_lead.tid} "
