@@ -39,7 +39,7 @@ export const DETECTION_ALERTS = [
 	},
 	{
 		key: "suspiciousMotionEnabled",
-		label: "Chuyển động lạ",
+		label: "Chuyển động trong khung hình",
 		code: "SUSPICIOUS_MOVING_OBJECT",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
 		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang thành đồ vật).",

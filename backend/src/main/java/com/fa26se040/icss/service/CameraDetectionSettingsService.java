@@ -270,7 +270,7 @@ public class CameraDetectionSettingsService {
         addBoolChange(changes, "Người lạ", oldSnap.unknownAlertEnabled(), newSnap.unknownAlertEnabled());
         addBoolChange(changes, "Không có quyền", oldSnap.unauthorizedAlertEnabled(), newSnap.unauthorizedAlertEnabled());
         addBoolChange(changes, "Đột nhập ngoài giờ", oldSnap.intrusionAlertEnabled(), newSnap.intrusionAlertEnabled());
-        addBoolChange(changes, "Chuyển động lạ", oldSnap.suspiciousMotionEnabled(), newSnap.suspiciousMotionEnabled());
+        addBoolChange(changes, "Chuyển động trong khung hình", oldSnap.suspiciousMotionEnabled(), newSnap.suspiciousMotionEnabled());
         addBoolChange(changes, "Nghi ngờ người ẩn nấp sau người khác", oldSnap.tailgatingAlertEnabled(), newSnap.tailgatingAlertEnabled());
         addBoolChange(changes, "Động vật", oldSnap.animalAlertEnabled(), newSnap.animalAlertEnabled());
         if (oldSnap.livenessMode() != newSnap.livenessMode()) {
