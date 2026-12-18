@@ -737,3 +737,32 @@ def test_peel_off_evidence_is_the_frame_where_the_suspect_was_most_visible():
         emitted.extend(_step(detector, [(1, lb), (5, pb)], persons, t=101.0 + k * 0.25, frame=frame))
     assert [s.trigger for s in emitted] == [TRIGGER_PEEL_OFF]
     assert int(emitted[0].snapshot[0, 0, 0]) == 52
+
+def _dash_behind_lead(back_box):
+    """Người dẫn có quyền đi đều; người sau chạy tới chỉ kịp hiện 1 frame cạnh người dẫn rồi mất khung."""
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    found = []
+    for i in range(10):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i == 4:
+            bb = back_box(lb)
+            tracks.append((2, bb))
+            persons[2] = _person(2, bb, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    return found
+
+
+def test_one_frame_next_to_lead_then_hidden_behind_lead_is_swallowed():
+    # 18/12: A chạy nhanh, 2-3 FPS chỉ thấy A sát B 1 frame (bị B che >= 30%) rồi núp kín -> trà trộn, không phải UNKNOWN
+    found = _dash_behind_lead(lambda lb: _box(lb.x1 - 25, 140, lb.x2 - 25, 340))
+    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
+    assert found[0].suspect_track_id == 2 and found[0].front_identity_code == "SE0001"
+
+
+def test_one_frame_next_to_lead_but_barely_covered_is_not_swallowed():
+    # Chỉ đứng cạnh (che < 30%) 1 frame rồi mất: chưa đủ bằng chứng núp sau người dẫn -> vẫn để engine chốt mất dấu
+    found = _dash_behind_lead(lambda lb: _box(lb.x1 - 55, 140, lb.x2 - 55, 340))
+    assert found == []

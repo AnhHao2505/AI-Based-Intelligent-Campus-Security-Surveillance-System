@@ -887,8 +887,13 @@ class TailgatingDetector:
             if not state.in_roi:
                 skip("lúc mất dấu không ở trong ROI")
                 continue
-            if state.near_lead_frames < min_near or state.last_lead_tid is None or state.last_lead_bbox is None:
+            if state.last_lead_tid is None or state.last_lead_bbox is None:
                 skip(f"chưa đủ {min_near} frame đi sát")
+                continue
+            hidden_cover = self._hidden_behind_lead_cover(state, cluster.get(state.last_lead_tid))
+            hidden_min = float(settings.AI_OCCLUDED_VANISH_MIN_COVER)
+            if state.near_lead_frames < min_near and hidden_cover < hidden_min:
+                skip(f"chưa đủ {min_near} frame đi sát (khung cuối bị người dẫn che {hidden_cover:.2f} < {hidden_min:.2f})")
                 continue
             if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                 skip("đã khớp mặt chính nó / đã có cảnh báo vi phạm")
@@ -917,6 +922,14 @@ class TailgatingDetector:
             if not self._can_emit(now):
                 skip("đang trong thời gian giãn cách cảnh báo")
                 continue
+
+            if state.near_lead_frames < min_near:
+                # Chạy nhanh ở 2-3 FPS chỉ kịp thấy sát người dẫn 1 frame rồi núp kín sau người đó (18/12 CAM-005):
+                # trước đây ra UNKNOWN "Mất dấu trước khi xác thực xong", nay tính là trà trộn.
+                self._log(
+                    f"Track #{tid} chỉ sát người dẫn #{lead.tid} {state.near_lead_frames} frame nhưng khung cuối bị che "
+                    f"{hidden_cover:.2f} >= {hidden_min:.2f} -> coi là núp sau người dẫn"
+                )
 
             snap = state.best_snapshot.copy() if state.best_snapshot is not None else frame.copy()
             ev_bbox = state.best_bbox or state.bbox
@@ -948,6 +961,15 @@ class TailgatingDetector:
             ))
             found.append(suspicion)
         return found
+
+    @staticmethod
+    def _hidden_behind_lead_cover(state: _TrackState, lead: Optional[_LeadClusterMember]) -> float:
+        """Phần khung cuối của track bị người dẫn che: theo vị trí hiện tại của người dẫn, và theo vị trí người dẫn
+        ở đúng frame cuối track còn thấy (nếu frame đó track đang đi sát người dẫn)."""
+        cover = occlusion_ratio(lead.bbox, state.bbox) if lead is not None else 0.0
+        if state.last_lead_bbox is not None and state.last_lead_time == state.last_time:
+            cover = max(cover, occlusion_ratio(state.last_lead_bbox, state.bbox))
+        return cover
 
     def _matches_independent_reappear(self, first_bbox: BoundingBox, first_time: float, current: Dict[int, BoundingBox]) -> bool:
         """

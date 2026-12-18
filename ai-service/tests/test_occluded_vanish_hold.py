@@ -53,3 +53,17 @@ def test_unverified_person_vanishing_away_from_others_is_alerted_without_hold():
         got += _alerts_for(engine, t, [(1, FRONT)], 2)
     assert len(got) == 1
     assert f"Lý do: {FAST_PASS_REASON}" in got[0].details
+
+def test_hidden_person_reported_as_tailgating_during_hold_gets_no_stranger_alert():
+    # Trong lúc giữ chờ, bộ phát hiện trà trộn phát SWALLOWED (pipeline gắn tailgating_alert_sent) -> không thêm UNKNOWN
+    engine = _engine()
+    got = []
+    for t in (0.0, 0.3):
+        got += _alerts_for(engine, t, [(1, FRONT), (2, BACK)], 2)
+    t = 0.6
+    while t < 6.0:
+        if t >= 1.2:
+            engine.active_tracks[2].tailgating_alert_sent = True
+        got += _alerts_for(engine, t, [(1, FRONT)], 2)
+        t = round(t + 0.3, 2)
+    assert got == []
