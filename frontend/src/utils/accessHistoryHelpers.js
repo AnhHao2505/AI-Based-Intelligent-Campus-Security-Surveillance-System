@@ -25,10 +25,14 @@ export const ACCESS_RESULT_META = {
 
 /**
  * Rút gọn lý do từ chối / cảnh báo thành cụm từ tối giản (Minimal Reason).
+ * Lý do không khớp nhãn nào được giữ nguyên văn (đã bỏ tiền tố kỹ thuật), không còn quy về "Không có quyền" vì
+ * như vậy làm người lạ bị mất dấu hiện thành "Không có quyền". Chỉ khi không có lý do nào mới dùng "Không có quyền".
  */
 export function minimizeReason(reason) {
 	if (!reason) return "Không có quyền";
 	const r = String(reason).toLowerCase();
+
+	if (r.includes("mất dấu trước khi xác thực")) return "Mất dấu trước khi xác thực";
 
 	if (r.includes("cấp độ") || r.includes("level")) return "Cấp độ không đủ";
 	if (r.includes("chưa tới") && (r.includes("đơn") || r.includes("giờ") || r.includes("khung"))) return "Chưa tới giờ duyệt";
@@ -41,7 +45,9 @@ export function minimizeReason(reason) {
 	if (r.includes("khách")) return "Ngoài giờ tiếp khách";
 	if (r.includes("không tồn tại") || r.includes("chưa đăng ký")) return "Chưa đăng ký";
 
-	return "Không có quyền";
+	const original = stripRoiEntryPrefix(String(reason)).replace(/[.\s]+$/, "");
+	if (!original || /^không có quyền/i.test(original)) return "Không có quyền";
+	return original;
 }
 
 /**
