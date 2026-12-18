@@ -198,6 +198,8 @@ class TrackedPerson:
     tailgating_alert_sent: bool = False
     tailgating_session_id: Optional[str] = None
     tailgating_superseded_sent: bool = False
+    # Đã mất dấu sau lưng người dẫn còn đang xác thực: bộ phát hiện trà trộn đang chờ người dẫn có kết quả
+    tailgating_pair_pending: bool = False
     is_inherited_identity: bool = False
     # Reference to the face inherited from a parent with a checked ALLOW at the merge.
     inherited_authorized_face: Optional[FaceDetectionResult] = field(default=None, repr=False, compare=False)

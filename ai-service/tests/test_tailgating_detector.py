@@ -784,3 +784,52 @@ def test_track_peeling_off_beside_lead_then_leaving_view_is_labelled_peel_off():
         found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
     assert [s.trigger for s in found] == [TRIGGER_PEEL_OFF]
     assert found[0].suspect_track_id == 2 and found[0].front_identity_code == "SE0001"
+
+def _pair_memory_run(lead_result_at, lead_result_state, frames=40):
+    """Người dẫn đang xác thực (VERIFYING) đi trước, người sau đi sát 6 frame rồi núp mất; người dẫn có kết quả sau."""
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    back0 = _box(90, 150, 150, 350)
+    found, pending_seen = [], set()
+    for i in range(frames):
+        t = 100.0 + i * 0.25
+        lb = _shift(lead0, 18.0 * i)
+        if lead_result_at is not None and t >= lead_result_at:
+            if lead_result_state == "AUTHORIZED":
+                lead = _person(1, lb, code="SE0001", state="AUTHORIZED")
+            else:
+                lead = _person(1, lb, state=lead_result_state)
+        else:
+            lead = _person(1, lb, state="VERIFYING")
+        tracks, persons = [(1, lb)], {1: lead}
+        if i < 6:
+            bb = _shift(back0, 18.0 * i)
+            tracks.append((2, bb))
+            persons[2] = _person(2, bb, state="VERIFYING")
+        else:
+            persons[2] = _person(2, _shift(back0, 90.0), state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=t))
+        pending_seen |= detector.pending_pair_tracks()
+    return found, pending_seen, detector
+
+
+def test_pair_memory_reports_tailgating_when_the_lead_is_authorized_later():
+    # Người sau núp sau lưng người dẫn khi người dẫn chưa kịp AUTHORIZED: nhớ cặp, người dẫn có quyền -> TAILGATING
+    found, pending_seen, detector = _pair_memory_run(lead_result_at=102.5, lead_result_state="AUTHORIZED")
+    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
+    assert found[0].suspect_track_id == 2 and found[0].front_identity_code == "SE0001"
+    assert pending_seen == {2} and detector.pending_pair_tracks() == set()
+
+
+@pytest.mark.parametrize("result_at, state", [(102.5, "UNKNOWN"), (None, None)], ids=["lead-unknown", "lead-never-verified"])
+def test_pair_memory_gives_up_when_the_lead_is_not_authorized_in_time(result_at, state):
+    found, pending_seen, detector = _pair_memory_run(lead_result_at=result_at, lead_result_state=state)
+    assert found == []
+    assert pending_seen == {2} and detector.pending_pair_tracks() == set()
+
+
+def test_pair_memory_waits_at_most_the_configured_time(monkeypatch):
+    monkeypatch.setattr(settings, "AI_TAILGATING_PAIR_WAIT_SECONDS", 5.0)
+    # Mất dấu sau frame 101.25; người dẫn có quyền sau hơn 5s -> quá thời gian chờ
+    found, _, _ = _pair_memory_run(lead_result_at=107.0, lead_result_state="AUTHORIZED")
+    assert found == []
