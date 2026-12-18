@@ -359,7 +359,7 @@ class TailgatingDetector:
         suspicions: List[TailgatingSuspicion] = []
         suspicions.extend(self._check_swallowed(frame, current, persons, cluster, current_time))
         suspicions.extend(self._check_peel_off(frame, newly_born, current, persons, roi_flags, cluster, current_time))
-        self._link_reappeared_faces(newly_born, current, persons, roi_flags, current_time)
+        self._link_reappeared_faces(current, persons, roi_flags, current_time)
 
         self._limit_buffer()
         return suspicions
@@ -1110,7 +1110,6 @@ class TailgatingDetector:
 
     def _link_reappeared_faces(
         self,
-        newly_born: Dict[int, Tuple[BoundingBox, float]],
         current: Dict[int, BoundingBox],
         persons: Dict[int, TrackedPerson],
         roi_flags: Dict[int, bool],
@@ -1120,12 +1119,18 @@ class TailgatingDetector:
         Người vừa bị báo SWALLOWED hiện lại với id mới và khớp mặt ngay (PEEL_OFF bỏ qua track đã có mặt): nối track mới
         vào thẻ trà trộn đó để UNAUTH/SPOOF thay thế thẻ, hoặc có quyền thì đóng thẻ
         (18/12 CAM-005 13:35: #260 TAILGATING, hiện lại #264 SO001 -> UNAUTH mới, thẻ trà trộn vẫn mở).
+        Xét track mới sinh trong AI_TAILGATING_REAPPEAR_SECONDS, không chỉ đúng frame sinh: người hiện lại có thể sinh
+        ngoài ROI rồi mới bước vào (18/12 14:05:29 #11 SO001 sinh "out", thẻ SWALLOWED của #10 vẫn mở).
         """
         if not self._swallow_credits:
             return
         peel_radius_ratio = float(settings.AI_TAILGATING_PEEL_OFF_RADIUS_RATIO)
         peel_overlap = float(settings.AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO)
-        for tid, (first_bbox, _first_time) in newly_born.items():
+        reappear = float(settings.AI_TAILGATING_REAPPEAR_SECONDS)
+        for tid, first_bbox in current.items():
+            track_state = self._tracks.get(tid)
+            if track_state is None or now - track_state.first_time > reappear:
+                continue
             if tid in self._reported_tracks or tid in self._pending_links or not roi_flags.get(tid, False):
                 continue
             if not has_own_face(persons.get(tid)):
@@ -1236,6 +1241,19 @@ class TailgatingDetector:
                     )
                     continue
 
+                birth_overlap = max(
+                    first_bbox.intersection_ratio(matched_lead.bbox),
+                    first_bbox.intersection_ratio(matched_lead.prev_bbox) if matched_lead.prev_bbox is not None else 0.0,
+                )
+                min_birth_overlap = float(getattr(settings, "AI_TAILGATING_PEEL_OFF_MIN_BIRTH_OVERLAP", 0.05))
+                if birth_overlap < min_birth_overlap:
+                    # Sinh ra hẳn bên cạnh, không chồng lên người dẫn: đứng song song chứ không tách từ sau lưng
+                    # (18/12 CAM-005 13:34:57 #257 cách #255 374px, che 0.00 -> từng bị báo PEEL_OFF)
+                    self._log(
+                        f"Track #{tid} {_fmt_box(first_bbox)} mới xuất hiện cạnh người dẫn #{matched_lead.tid} nhưng không "
+                        f"chồng lên khung người dẫn ({birth_overlap:.2f} < {min_birth_overlap:.2f}) -> không theo dõi PEEL_OFF"
+                    )
+                    continue
                 if first_bbox.iou(matched_lead.bbox) >= _PEEL_SAME_AS_LEAD_IOU:
                     self._log(
                         f"Track #{tid} {_fmt_box(first_bbox)} mới xuất hiện trùng khung người dẫn #{matched_lead.tid} "

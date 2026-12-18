@@ -909,3 +909,38 @@ def test_tailgating_supersedes_the_stranger_card_of_the_same_track_even_if_the_e
         duration_seconds=1.2, snapshot=FRAME.copy(), crop=None, front_identity_code="SE0001", occlusion_ratio=0.5,
     ))
     assert other.supersedes_session_id is None
+
+
+def test_person_appearing_beside_the_lead_without_overlap_is_not_peel_off():
+    # 18/12 13:34:57 #257: đứng song song bên phải #255 (cách 374px, che 0.00), không chui ra từ sau lưng
+    detector = TailgatingDetector()
+    lead0 = _box(120, 150, 180, 350)
+    _peel_warmup(detector, lead0)
+    emitted = []
+    for k in range(8):
+        lb = _shift(lead0, 18.0 * (4 + k))
+        pb = _box(lb.x2 + 20, 150, lb.x2 + 80, 350)
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED"), 5: _person(5, pb, state="UNKNOWN")}
+        emitted.extend(_step(detector, [(1, lb), (5, pb)], persons, t=101.0 + k * 0.25))
+    assert emitted == []
+
+
+def test_follower_reappearing_outside_the_roi_then_authorized_inside_closes_the_swallowed_card():
+    # 18/12 14:05:29: #10 SWALLOWED, hiện lại thành #11 (SO001 có quyền) nhưng sinh ra ngoài ROI rồi mới bước vào
+    detector = TailgatingDetector()
+    found = _swallow(detector, start=100.0)
+    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
+    event_id = found[0].event_id
+    lead = _shift(_box(160, 150, 220, 350), 18.0 * 8)
+    lead_persons = lambda b: _person(1, b, code="SE0001", state="AUTHORIZED")
+    outside = _box(lead.x1 - 50, 300, lead.x2 - 50, 470)
+    persons = {1: lead_persons(lead), 3: _person(3, outside, code="SO0001", state="NEUTRAL")}
+    assert _step(detector, [(1, lead), (3, outside)], persons, t=102.0) == []
+    assert detector.active_alert_sessions().get(3) is None
+    lead2 = _shift(lead, 18.0)
+    inside = _box(lead2.x1 - 50, 270, lead2.x2 - 50, 440)
+    persons = {1: lead_persons(lead2), 3: _person(3, inside, code="SO0001", state="AUTHORIZED")}
+    assert _step(detector, [(1, lead2), (3, inside)], persons, t=102.25) == []
+    assert detector.active_alert_sessions().get(3) == event_id
+    res = detector.reconcile_resolutions(persons, set(), 102.3)
+    assert [(r.target_event_id, r.reason, r.track_id) for r in res] == [(event_id, REASON_AUTHORIZED_LATE, 3)]
