@@ -428,7 +428,7 @@ def test_pending_can_be_disabled(*_mocks):
 
 def test_overlay_label_for_pending_verification():
     p = _person("VERIFYING", pending_since=1.0, pending_code="USER_GA")
-    assert _drawn_label(p) == "#7 VERIFY"
+    assert _drawn_label(p) == "#7 SPOOF_CHECKING"
     p = _person("UNKNOWN", pending_since=1.0, pending_code="USER_GA")
     assert _drawn_label(p) == "#7 UNKNOWN"
 
