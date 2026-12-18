@@ -82,6 +82,7 @@
 }
 
 .kpi-card__label {
+  text-wrap-style: pretty;
   min-width: 0;
   font-size: 0.8rem;
   font-weight: 600;

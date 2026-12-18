@@ -500,6 +500,7 @@
 }
 
 .aimp-imgsz-card__label {
+  text-wrap-style: pretty;
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--theme-text-primary);
@@ -594,6 +595,7 @@
 }
 
 .aimp-slider-box__scale {
+  text-wrap-style: pretty;
   display: flex;
   align-items: center;
   justify-content: space-between;
