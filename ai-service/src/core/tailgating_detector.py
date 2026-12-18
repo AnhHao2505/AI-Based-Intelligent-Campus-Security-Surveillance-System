@@ -145,6 +145,8 @@ class _TrackState:
     swallow_reported: bool = False
     # Người dẫn ở frame đi sát gần nhất còn đang xác thực (chưa AUTHORIZED): nhớ cặp, chờ người dẫn có kết quả
     last_lead_pending: bool = False
+    # IoU nhỏ nhất với khung người dẫn qua các frame đi sát: luôn >= _PEEL_SAME_AS_LEAD_IOU -> khung nhân đôi của người dẫn
+    min_lead_iou: float = 1.0
     pair_wait_since: Optional[float] = None
 
     # Theo dõi nhánh PEEL_OFF
@@ -357,6 +359,7 @@ class TailgatingDetector:
         suspicions: List[TailgatingSuspicion] = []
         suspicions.extend(self._check_swallowed(frame, current, persons, cluster, current_time))
         suspicions.extend(self._check_peel_off(frame, newly_born, current, persons, roi_flags, cluster, current_time))
+        self._link_reappeared_faces(newly_born, current, persons, roi_flags, current_time)
 
         self._limit_buffer()
         return suspicions
@@ -606,11 +609,9 @@ class TailgatingDetector:
                 and now - state.identity_conflict_time <= _AUTHORIZED_MEMORY_SECONDS
             )
             if other_code:
-                self._log(f"Track #{tid}: bỏ miễn trà trộn ({state.authorized_code} -> {code}, hai người khác nhau)")
-                state.last_authorized_time = None
-                state.authorized_code = None
-                state.identity_conflict_time = now
-                return
+                # Hai người CÙNG có quyền bị đổi danh tính cho nhau khi đi lướt qua nhau: track vẫn là người có quyền
+                # (18/12 CAM-005 13:38 #291 SO001 -> SE194249 từng bị bỏ miễn)
+                self._log(f"Track #{tid}: đổi danh tính giữa hai người có quyền ({state.authorized_code} -> {code}) -> vẫn miễn")
             if recent_conflict:
                 if not state.conflict_block_logged:
                     state.conflict_block_logged = True
@@ -626,7 +627,7 @@ class TailgatingDetector:
             state.authorized_code = code
             return
         denied = bool(face.access_checked and not face.is_authorized) or person.security_display_state == "UNAUTHORIZED"
-        if denied or (state.authorized_code is not None and code != state.authorized_code):
+        if denied:
             if state.last_authorized_time is not None:
                 self._log(
                     f"Track #{tid}: bỏ miễn trà trộn ({state.authorized_code} -> {code}"
@@ -828,6 +829,7 @@ class TailgatingDetector:
                 state.last_lead_tid = best_tid
                 state.last_lead_identity = best_identity
                 state.last_lead_pending = best_pending
+                state.min_lead_iou = min(state.min_lead_iou, bbox.iou(best_bbox))
                 state.last_lead_bbox = best_bbox
                 state.last_lead_time = now
                 clarity_score = bbox.area * max(0.1, 1.0 - 0.5 * best_occ)
@@ -925,6 +927,11 @@ class TailgatingDetector:
                 continue
             if state.last_lead_tid is None or state.last_lead_bbox is None:
                 skip(f"chưa đủ {min_near} frame đi sát")
+                continue
+            if state.min_lead_iou >= _PEEL_SAME_AS_LEAD_IOU:
+                # YOLO tách người dẫn thành 2 khung (VD: khung nửa người trên) rồi bỏ khung thừa: không phải người khác
+                # (18/12 CAM-005 13:38 #306 trùng khung #305 SO001, IoU 0.73 -> từng bị báo SWALLOWED)
+                skip(f"khung luôn trùng khung người dẫn (IoU >= {_PEEL_SAME_AS_LEAD_IOU:.2f}) -> khung nhân đôi")
                 continue
             lead, lead_pending = self._lead_for_vanished(state, current, persons, cluster)
             hidden_cover = self._hidden_behind_lead_cover(state, lead)
@@ -1098,6 +1105,53 @@ class TailgatingDetector:
             if 0.0 <= first_time - state.last_time <= reappear and _distance(state.bbox.bottom_center, foot) <= radius:
                 return True
         return False
+
+    def _link_reappeared_faces(
+        self,
+        newly_born: Dict[int, Tuple[BoundingBox, float]],
+        current: Dict[int, BoundingBox],
+        persons: Dict[int, TrackedPerson],
+        roi_flags: Dict[int, bool],
+        now: float,
+    ) -> None:
+        """
+        Người vừa bị báo SWALLOWED hiện lại với id mới và khớp mặt ngay (PEEL_OFF bỏ qua track đã có mặt): nối track mới
+        vào thẻ trà trộn đó để UNAUTH/SPOOF thay thế thẻ, hoặc có quyền thì đóng thẻ
+        (18/12 CAM-005 13:35: #260 TAILGATING, hiện lại #264 SO001 -> UNAUTH mới, thẻ trà trộn vẫn mở).
+        """
+        if not self._swallow_credits:
+            return
+        peel_radius_ratio = float(settings.AI_TAILGATING_PEEL_OFF_RADIUS_RATIO)
+        peel_overlap = float(settings.AI_TAILGATING_PEEL_OFF_OVERLAP_RATIO)
+        for tid, (first_bbox, _first_time) in newly_born.items():
+            if tid in self._reported_tracks or tid in self._pending_links or not roi_flags.get(tid, False):
+                continue
+            if not has_own_face(persons.get(tid)):
+                continue
+            for idx, credit in enumerate(self._swallow_credits):
+                if credit.expires_at < now:
+                    continue
+                lead_bbox = current.get(credit.lead_tid)
+                if lead_bbox is None or credit.lead_tid == tid:
+                    continue
+                mean_h = 0.5 * (first_bbox.height + lead_bbox.height)
+                near = (
+                    _distance(first_bbox.bottom_center, lead_bbox.bottom_center) <= peel_radius_ratio * mean_h
+                    or first_bbox.intersection_ratio(lead_bbox) >= peel_overlap
+                )
+                if not near or first_bbox.iou(lead_bbox) >= _PEEL_SAME_AS_LEAD_IOU:
+                    continue
+                self._swallow_credits.pop(idx)
+                self._reported_tracks.add(tid)
+                self._pending_links[tid] = _PendingSuspicionLink(
+                    event_id=credit.event_id, track_id=tid, burst_id=self._burst_started_at, created_at=now,
+                )
+                code = persons[tid].face_info.matched_code
+                self._log(
+                    f"Track #{tid} ({code}) hiện lại cạnh người dẫn #{credit.lead_tid} sau SWALLOWED -> nối vào thẻ "
+                    f"trà trộn đó (vi phạm cụ thể sẽ thay thẻ, có quyền thì đóng thẻ)"
+                )
+                break
 
     def _consume_swallow_credit(self, cluster: Dict[int, _LeadClusterMember], lead_tid: int, now: float) -> Optional[_SwallowCredit]:
         lead = cluster.get(lead_tid)

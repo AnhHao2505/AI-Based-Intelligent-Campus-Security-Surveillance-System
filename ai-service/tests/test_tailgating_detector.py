@@ -833,3 +833,54 @@ def test_pair_memory_waits_at_most_the_configured_time(monkeypatch):
     # Mất dấu sau frame 101.25; người dẫn có quyền sau hơn 5s -> quá thời gian chờ
     found, _, _ = _pair_memory_run(lead_result_at=107.0, lead_result_state="AUTHORIZED")
     assert found == []
+
+def test_duplicate_box_of_the_lead_that_disappears_is_not_swallowed():
+    # 18/12 13:38 #306: YOLO tách người dẫn #305 thành 2 khung (khung nửa người trên, IoU 0.73) rồi bỏ khung thừa
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    found = []
+    for i in range(10):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i == 4:
+            dup = _box(lb.x1, lb.y1, lb.x2, lb.y1 + 140)
+            tracks.append((2, dup))
+            persons[2] = _person(2, dup, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert found == []
+
+
+def test_track_swapped_between_two_authorized_people_stays_exempt():
+    # 18/12 13:38 #291: SO001 có quyền rồi bị đổi sang SE194249 (cũng có quyền) khi hai người đi lướt qua nhau
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    back0 = _box(90, 150, 150, 350)
+    found = []
+    for i in range(8):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i < 4:
+            bb = _shift(back0, 18.0 * i)
+            tracks.append((2, bb))
+            code = "SE0002" if i == 0 else ("SE0003" if i == 1 else None)
+            persons[2] = _person(2, bb, code=code, state="AUTHORIZED" if code else "VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert found == []
+
+
+def test_follower_reappearing_with_a_denied_face_supersedes_the_swallowed_card():
+    # 18/12 13:35: #260 SWALLOWED, hiện lại thành #264 khớp mặt SO001 bị từ chối -> UNAUTH thay thẻ trà trộn
+    detector = TailgatingDetector()
+    found = _swallow(detector, start=100.0)
+    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
+    event_id = found[0].event_id
+    lead = _shift(_box(160, 150, 220, 350), 18.0 * 8)
+    back = _box(lead.x1 - 50, 150, lead.x2 - 50, 345)
+    denied = _person(3, back, code="SO0001", state="VERIFYING", is_authorized=False)
+    persons = {1: _person(1, lead, code="SE0001", state="AUTHORIZED"), 3: denied}
+    assert _step(detector, [(1, lead), (3, back)], persons, t=102.0) == []
+    assert detector.active_alert_sessions().get(3) == event_id
+    res = detector.reconcile_resolutions(persons, {3}, 102.3)
+    assert [(r.target_event_id, r.reason, r.track_id) for r in res] == [(event_id, REASON_SUPERSEDED_BY_INCIDENT, 3)]
