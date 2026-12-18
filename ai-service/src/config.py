@@ -214,6 +214,11 @@ class Settings(BaseSettings):
     # giá trị này x chiều cao khung thấp hơn VÀ chiều cao hai khung lệch không quá mức đó; ngược lại là hai người
     # đứng trước sau. Tham số kỹ thuật, đo lại khi có video thật.
     AI_TRACK_DEDUP_FOOT_TOLERANCE: float = Field(default=0.15, validation_alias="AI_TRACK_DEDUP_FOOT_TOLERANCE")
+    # Người chưa xác thực biến mất ngay sau lưng một người khác vẫn đang thấy (khung cũ bị khung đó che >= tỉ lệ dưới):
+    # là bị che khuất, chưa phải đi mất. Chờ thêm tối đa chừng này giây (tính từ lúc mất dấu) để người đó hiện lại /
+    # bộ phát hiện trà trộn kết luận, rồi mới chốt "Mất dấu trước khi xác thực". Tham số kỹ thuật.
+    AI_OCCLUDED_VANISH_HOLD_SECONDS: float = Field(default=3.5, validation_alias="AI_OCCLUDED_VANISH_HOLD_SECONDS")
+    AI_OCCLUDED_VANISH_MIN_COVER: float = Field(default=0.30, validation_alias="AI_OCCLUDED_VANISH_MIN_COVER")
     # So track đã mất dấu với khung mới: chân người dịch được tối đa chừng này lần chiều cao khung mỗi giây
     # (cộng thêm sai số ở trên); lùi ra xa hơn mức đó là người khác. Tham số kỹ thuật, đo lại khi có video thật.
     AI_TRACK_MAX_FOOT_SPEED_RATIO: float = Field(default=1.0, validation_alias="AI_TRACK_MAX_FOOT_SPEED_RATIO")

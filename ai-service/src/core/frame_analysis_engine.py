@@ -56,6 +56,8 @@ class RoiPass:
     evidence_frame: Any = field(default=None, repr=False)
     captured_at: Optional[str] = None
     co_visible: Set[int] = field(default_factory=set)
+    # Track che phủ khung người này ở frame cuối cùng còn thấy người này (ứng viên "khuất sau lưng")
+    last_occluders: Set[int] = field(default_factory=set)
     distinct_tracks: Set[int] = field(default_factory=set)
     requested_at: Optional[float] = None
     access_face: Optional[FaceDetectionResult] = None
@@ -69,6 +71,7 @@ class RoiPass:
     identity_updated: bool = False
     left_roi: bool = False
     touched_edge_only: bool = False
+    occlusion_hold_logged: bool = False
 
     @property
     def track_id(self) -> int:
@@ -1325,6 +1328,7 @@ class FrameAnalysisEngine:
             if visible and yolo_observed:
                 roi_pass.last_seen_at = now
                 roi_pass.co_visible.update(set(self._visible_roi_boxes) - {tid})
+                roi_pass.last_occluders = self._covering_tracks(person.bbox, tid)
                 roi_pass.distinct_tracks.update(
                     other for other, box in self._visible_roi_boxes.items()
                     if other != tid and (
@@ -1364,6 +1368,22 @@ class FrameAnalysisEngine:
                                      for other, box in self._visible_roi_boxes.items() if other != tid)
                     if roi_pass.entry_kind is None and roi_pass.born_in_roi and not roi_pass.left_roi:
                         self._qualify_roi_pass(roi_pass, "OBSERVED_INSIDE")
+                    occluder = None if overlapped else self._occluding_visible_track(
+                        person.bbox, tid, roi_pass.last_occluders)
+                    if (
+                        occluder is not None and roi_pass.entry_kind and not person.liveness_flagged
+                        and inactive_sec < float(settings.AI_OCCLUDED_VANISH_HOLD_SECONDS)
+                    ):
+                        # Khuất sau lưng người khác (18/12 CAM-005: người sau nhô ra khỏi người trước một chút rồi lùi
+                        # lại -> bị bắn "Mất dấu trước khi xác thực" dù vẫn đứng đó). Chờ hiện lại / trà trộn kết luận.
+                        if not roi_pass.occlusion_hold_logged:
+                            roi_pass.occlusion_hold_logged = True
+                            logger.info(
+                                f"🫣 [FrameAnalysisEngine:{camera_code}] Track #{tid} chưa xác thực khuất sau Track "
+                                f"#{occluder} (khung cuối {person.bbox.to_int_xyxy()}) -> chờ tối đa "
+                                f"{float(settings.AI_OCCLUDED_VANISH_HOLD_SECONDS):.1f}s trước khi chốt mất dấu"
+                            )
+                        continue
                     if roi_pass.entry_kind and not overlapped:
                         if getattr(person, "tailgating_alert_sent", False) and not person.liveness_flagged:
                             self._conclude_roi_pass(roi_pass, "C5 (tailgating)", now)
@@ -1392,6 +1412,44 @@ class FrameAnalysisEngine:
                 del self.roi_passes[roi_pass.pass_id]
                 if owns_track:
                     del self._roi_pass_by_track[tid]
+
+    def _covering_tracks(self, bbox: BoundingBox, tid: int) -> Set[int]:
+        min_cover = float(settings.AI_OCCLUDED_VANISH_MIN_COVER)
+        return {
+            other for other, box in self._visible_roi_boxes.items()
+            if other != tid and self._cover_ratio(bbox, box) >= min_cover
+        }
+
+    @staticmethod
+    def _cover_ratio(bbox: BoundingBox, box: BoundingBox) -> float:
+        if bbox.area <= 0:
+            return 0.0
+        iw = min(bbox.x2, box.x2) - max(bbox.x1, box.x1)
+        ih = min(bbox.y2, box.y2) - max(bbox.y1, box.y1)
+        if iw <= 0 or ih <= 0:
+            return 0.0
+        return (iw * ih) / bbox.area
+
+    def _occluding_visible_track(self, bbox: BoundingBox, tid: int, last_occluders: Set[int]) -> Optional[int]:
+        """
+        Track đang thấy che phủ khung cuối của track vừa mất dấu nhiều nhất (>= AI_OCCLUDED_VANISH_MIN_COVER), và đã
+        che người này ngay ở frame cuối còn thấy họ. Người khác đi tới đúng chỗ đó SAU khi họ đã đi không tính.
+        """
+        if bbox.area <= 0:
+            return None
+        min_cover = float(settings.AI_OCCLUDED_VANISH_MIN_COVER)
+        best_tid, best_cover = None, 0.0
+        for other, box in self._visible_roi_boxes.items():
+            if other == tid or other not in last_occluders:
+                continue
+            iw = min(bbox.x2, box.x2) - max(bbox.x1, box.x1)
+            ih = min(bbox.y2, box.y2) - max(bbox.y1, box.y1)
+            if iw <= 0 or ih <= 0:
+                continue
+            cover = (iw * ih) / bbox.area
+            if cover >= min_cover and cover > best_cover:
+                best_tid, best_cover = other, cover
+        return best_tid
 
     def requires_roi_observation(self, now: float) -> bool:
         """Let a real frame confirm whether a pass has lost its track when coasting expires."""
