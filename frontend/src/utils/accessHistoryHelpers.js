@@ -51,6 +51,17 @@ export function minimizeReason(reason) {
 }
 
 /**
+ * Lý do "Không có quyền" của sự cố UNAUTHORIZED_PERSON chỉ lặp lại nhãn loại sự cố nên không cần hiện thêm.
+ * Lý do khác (cấp độ, hết hạn, ngoài giờ...) vẫn được hiển thị.
+ */
+export function isReasonRedundantWithType(eventType, reason) {
+	return (
+		String(eventType || "").toUpperCase() === "UNAUTHORIZED_PERSON" &&
+		/^không có quyền[.\s]*$/i.test(String(reason || "").trim())
+	);
+}
+
+/**
  * Mã giữ chỗ backend ghi vào userCode khi lượt ra vào không gắn được với tài khoản nào.
  * Đây không phải mã người dùng nên hiển thị bằng nhãn, không hiển thị như mã.
  */

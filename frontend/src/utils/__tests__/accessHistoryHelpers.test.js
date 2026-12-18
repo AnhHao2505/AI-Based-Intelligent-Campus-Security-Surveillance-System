@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { minimizeReason, parseIncidentNotes, stripRoiEntryPrefix } from "../accessHistoryHelpers.js";
+import { isReasonRedundantWithType, minimizeReason, parseIncidentNotes, stripRoiEntryPrefix } from "../accessHistoryHelpers.js";
 
 test("parseIncidentNotes strips redundant Tên / Vị trí and extracts Lý do from single-line AI note", () => {
 	const raw = "Tên: Nguyễn Hoàng Minh (SE194249) Lý do: Cấp độ không đủ Vị trí: Phòng Họp";
@@ -44,4 +44,13 @@ test("minimizeReason keeps the lost-track reason and unknown reasons instead of 
 	assert.equal(minimizeReason(""), "Không có quyền");
 	assert.equal(minimizeReason(null), "Không có quyền");
 	assert.equal(minimizeReason("Cấp độ truy cập không đủ"), "Cấp độ không đủ");
+});
+
+test("isReasonRedundantWithType hides only the 'Không có quyền' reason of UNAUTHORIZED_PERSON", () => {
+	assert.equal(isReasonRedundantWithType("UNAUTHORIZED_PERSON", "Không có quyền"), true);
+	assert.equal(isReasonRedundantWithType("unauthorized_person", " Không có quyền. "), true);
+	assert.equal(isReasonRedundantWithType("UNAUTHORIZED_PERSON", "Cấp độ không đủ"), false);
+	assert.equal(isReasonRedundantWithType("UNAUTHORIZED_PERSON", "Không có quyền truy cập khu vực này"), false);
+	assert.equal(isReasonRedundantWithType("UNKNOWN_PERSON", "Không có quyền"), false);
+	assert.equal(isReasonRedundantWithType("UNAUTHORIZED_PERSON", null), false);
 });

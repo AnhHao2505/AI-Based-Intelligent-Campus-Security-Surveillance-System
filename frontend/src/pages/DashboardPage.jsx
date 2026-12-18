@@ -900,10 +900,6 @@ export default function DashboardPage() {
 			visible: canCountIncidents,
 			label: "Sự cố đang mở",
 			value: incidentQuery.isLoading ? "…" : activeIncidentsCount ?? "—",
-			badge:
-				incidentSummary.criticalCount > 0
-					? { text: `${incidentSummary.criticalCount} Nghiêm trọng`, tone: "danger" }
-					: null,
 			subtext: `Tổng ${incidentSummary.total} ghi nhận trong hệ thống`,
 			visual: (
 				<span
@@ -933,7 +929,7 @@ export default function DashboardPage() {
 		{
 			id: "access-volume",
 			visible: canSeeSecurityStats,
-			label: `Lượt vào khu vực ghi nhận (${rangeLabel.toLowerCase()})`,
+			label: `Lượt vào khu vực ghi nhận & Cảnh báo (${rangeLabel.toLowerCase()})`,
 			value: statsQuery.isLoading ? "…" : numberFormat.format(totalAccessInRange),
 			visual: (
 				<span className="kpi-icon-badge kpi-icon-badge--blue">

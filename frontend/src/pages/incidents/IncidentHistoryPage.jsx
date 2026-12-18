@@ -11,6 +11,7 @@ import { ROLES } from "../../constants/roles";
 import {
 	dateRangeError,
 	defaultDateRange,
+	isReasonRedundantWithType,
 	parseIncidentNotes,
 	placeholderUserCodeLabel,
 	toRangeParams,
@@ -249,18 +250,19 @@ export default function IncidentHistoryPage({
 			title: "Ghi chú",
 			render: (v, record) => {
 				const parsed = parseIncidentNotes(v);
+				const reasonText = isReasonRedundantWithType(record.eventType, parsed.reason) ? null : parsed.reason;
 				const handler = record.resolvedByName || record.claimedByName;
 				const handlerCode = record.resolvedByName ? record.resolvedByCode : record.claimedByCode;
 				const handlerDisplay = handler ? (handlerCode ? `${handler} (${handlerCode})` : handler) : null;
 				const fallbackLocation = !record.areaName && parsed.location ? parsed.location : null;
-				const hasPrimary = Boolean(parsed.reason || parsed.extraLines.length > 0 || fallbackLocation);
+				const hasPrimary = Boolean(reasonText || parsed.extraLines.length > 0 || fallbackLocation);
 
 				return (
 					<div className="ahp-note" title={v || undefined}>
-						{parsed.reason && (
+						{reasonText && (
 							<span className="ahp-note__row">
 								<span className="ahp-note__label">Lý do:</span>{" "}
-								<span className="ahp-note__value">{parsed.reason}</span>
+								<span className="ahp-note__value">{reasonText}</span>
 							</span>
 						)}
 						{parsed.extraLines.length > 0 && (
