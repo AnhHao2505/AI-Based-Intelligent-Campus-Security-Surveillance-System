@@ -14,6 +14,7 @@ import {
 	canDeleteModel,
 	canRevalidateModel,
 	canSeeModelBlock,
+	classActionOptions,
 	classPolicyErrorsOf,
 	formatInferMs,
 	imgszChange,
@@ -290,7 +291,7 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 			[
 				["model", "yolo26n", "yolo-campus"],
 				["imgsz", "640 px", "960 px"],
-				["class:animal", "Chỉ ghi nhật ký", "Cảnh báo"],
+				["class:animal", "Chỉ ghi nhật ký", "Phát hiện"],
 				["class-removed:dog", "Chỉ ghi nhật ký", "Không có trong mô hình mới"],
 			],
 		);
@@ -308,7 +309,7 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 		for (const [action, label] of [["LOG_ONLY", "Chỉ ghi nhật ký"], ["IGNORE", "Bỏ qua"]]) {
 			const rows = setClassAction(draft.rows, "animal", action);
 			assert.deepEqual(buildModelChangeRows({ ...args, draft: { ...draft, rows } }).slice(1), [
-				{ key: "class:animal", label: "Động vật", current: "Cảnh báo (mặc định)", next: label },
+				{ key: "class:animal", label: "Động vật", current: "Phát hiện (mặc định)", next: label },
 			]);
 		}
 	});
@@ -490,6 +491,28 @@ describe("Ẩn bảng chính sách trong Quản lý model AI", () => {
 			{ class_name: "cat", action: "LOG_ONLY" },
 			{ class_name: "bicycle", action: "IGNORE" },
 		]);
+	});
+});
+
+describe("classActionOptions", () => {
+	it("giữ chính sách cũ đến khi người dùng chủ động chọn Phát hiện hoặc Bỏ qua", () => {
+		const draft = buildClassPolicyDraft([{ class_name: "dog", action: "LOG_ONLY" }], ["person", "dog"]);
+		const animal = draft.rows[1];
+		assert.equal(classActionOptions(animal).find((opt) => opt.value === "LOG_ONLY").disabled, true);
+		assert.equal(toClassPoliciesPayload(draft)[1].action, "LOG_ONLY");
+		for (const action of ["ALERT", "IGNORE"]) {
+			const rows = setClassAction(draft.rows, animal.className, action);
+			assert.deepEqual(classActionOptions(rows[1]).map((opt) => opt.value), ["IGNORE", "ALERT"]);
+			assert.deepEqual(toClassPoliciesPayload({ ...draft, rows }), [
+				{ class_name: "person", action: "EVALUATE_ACCESS" },
+				{ class_name: "dog", action },
+			]);
+		}
+	});
+
+	it("chỉ giới hạn lựa chọn của động vật trong bảng từng lớp", () => {
+		assert.deepEqual(classActionOptions({ className: "cat" }).map((opt) => opt.label), ["Bỏ qua", "Phát hiện"]);
+		assert.deepEqual(classActionOptions({ className: "car" }).map((opt) => opt.label), ["Bỏ qua", "Chỉ ghi nhật ký", "Cảnh báo"]);
 	});
 });
 
