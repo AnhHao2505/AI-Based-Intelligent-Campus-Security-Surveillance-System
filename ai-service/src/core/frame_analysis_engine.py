@@ -1055,6 +1055,31 @@ class FrameAnalysisEngine:
         self._rekey_zone_anchors(old_tid, person.track_id, now)
         self._debug_roi_pass(roi_pass, "THAY TRACK", f"{old_tid} → {person.track_id}")
 
+    def drop_inherited_roi_history(self, person: TrackedPerson, camera_code: str) -> bool:
+        """
+        Danh tính kế thừa vừa bị gỡ (khuôn mặt rõ là người khác): lịch sử "đã vào ROI" kế thừa cùng danh tính đó cũng
+        không phải của người này. Track đang ở ngoài ROI và CHƯA tự vào ROI -> quên lịch sử đó, chỉ xét khi người này
+        tự bước vào ROI (18/12 CAM-005 #51 đứng ngoài ROI vẫn bị báo người lạ vì kế thừa lượt vào ROI của #37).
+        """
+        if person.is_in_roi:
+            return False
+        roi_pass = self._roi_pass_by_track.get(person.track_id)
+        if roi_pass is not None and (
+            roi_pass.conclusion or roi_pass.entry_kind or roi_pass.born_in_roi or roi_pass.requested_at is not None
+        ):
+            return False
+        if roi_pass is not None:
+            self._roi_pass_by_track.pop(person.track_id, None)
+            self.roi_passes.pop(roi_pass.pass_id, None)
+        person.has_entered_roi = False
+        person.roi_first_entered_time = None
+        self._set_security_display_state(person, "NEUTRAL", camera_code, "Gỡ danh tính kế thừa, đang ở ngoài ROI")
+        logger.info(
+            f"🧹 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id}: gỡ danh tính kế thừa khi đang ngoài ROI "
+            f"-> bỏ lịch sử vào ROI kế thừa, chỉ xét khi tự vào ROI"
+        )
+        return True
+
     @staticmethod
     def _inherit_tailgating_flags(old: Optional[TrackedPerson], new: TrackedPerson) -> None:
         """Track mới thay track đã bị báo trà trộn: mang cờ trà trộn sang NGAY trong frame này. Pipeline chỉ đồng bộ

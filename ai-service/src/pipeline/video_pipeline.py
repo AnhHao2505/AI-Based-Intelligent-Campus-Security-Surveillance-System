@@ -805,6 +805,7 @@ class VideoPipeline:
             f"2 lần ra điểm rõ là người khác (< {revoke_max:.2f}) -> gỡ danh tính, xử lý như người lạ"
         )
         self._clear_track_identity(existing, face_result, f"Danh tính kế thừa {old_code} không khớp khuôn mặt")
+        self.analysis_engine.drop_inherited_roi_history(existing, self.camera_code)
         return True
 
     def _clear_track_identity(self, existing, face_result, display_reason: str) -> None:
