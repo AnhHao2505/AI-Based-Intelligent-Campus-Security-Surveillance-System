@@ -461,7 +461,8 @@ class FrameVisualizer:
 
             (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, font_thickness)
             badge_h = th + baseline + 10
-            badge_y1 = max(0, min(h - badge_h, y2 + 1))
+            # Nhãn đặt phía TRÊN khung như nhãn track; sát mép trên ảnh thì đặt vào trong khung
+            badge_y1 = y1 - badge_h if y1 - badge_h >= 0 else y1
             x1 = max(0, min(x1, w - tw - 14))
             badge_x2 = min(w, x1 + tw + 14)
             cv2.rectangle(frame, (x1, badge_y1), (badge_x2, badge_y1 + badge_h), color, -1)
