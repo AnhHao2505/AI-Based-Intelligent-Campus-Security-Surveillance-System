@@ -169,6 +169,7 @@ class FrameAnalysisEngine:
         # The analysis thread owns all pass state. Workers only enqueue a result for its original pass.
         self._roi_access_results: SimpleQueue = SimpleQueue()
         self._visible_roi_boxes: Dict[int, BoundingBox] = {}
+        self._absorb_logged: Set[Tuple[int, Optional[str]]] = set()
         # Giữ UNKNOWN_MARKER_SECONDS (đọc settings mỗi lần); IDENTITY_UPDATE AUTHORIZED của phiên đó -> xoá sớm.
         self.fast_pass_markers: Dict[str, Dict[str, Any]] = {}
         # Cổng cảnh báo (core/alert_gate.py): nơi DUY NHẤT quyết định loại cảnh báo được phát. Engine chỉ hỏi cổng,
@@ -614,6 +615,22 @@ class FrameAnalysisEngine:
         t = getattr(person, "unknown_verdict_time", None)
         return t is not None and (current_time - t) < self.unknown_alert_cooldown
 
+    @staticmethod
+    def _adopt_access_decision(person: TrackedPerson, result: FaceDetectionResult, camera_code: str) -> None:
+        """Chép quyết định quyền của lượt vào ROI sang khuôn mặt của chính track (cùng mã người)."""
+        face = person.face_info
+        for attr in ("is_authorized", "access_reason", "area_name", "access_source", "access_deny_reason",
+                     "expires_at", "starts_at", "access_verification_status"):
+            if hasattr(result, attr):
+                setattr(face, attr, getattr(result, attr))
+        face.access_checked = True
+        person.starts_at = getattr(result, "starts_at", None)
+        person.expires_at = getattr(result, "expires_at", None)
+        logger.info(
+            f"🔁 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id}: nhận kết quả quyền của lượt vào ROI cho "
+            f"{face.matched_code}: {'HỢP LỆ' if face.is_authorized else 'TỪ CHỐI'}"
+        )
+
     def _absorb_late_identity(self, person: TrackedPerson, matched_code: Optional[str], camera_code: str) -> None:
         """
         Một lượt vào ROI chỉ có một cảnh báo: đã chốt UNKNOWN / PERSON_INTRUSION (người lạ) mà sau đó mới nhận ra mặt
@@ -626,10 +643,16 @@ class FrameAnalysisEngine:
         if matched_code:
             prev = self.user_last_unauthorized_alert_time.get(matched_code)
             self.user_last_unauthorized_alert_time[matched_code] = verdict_t if prev is None else max(prev, verdict_t)
-        logger.info(
-            f"🔒 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id}: đã chốt cảnh báo người lạ trước đó, "
-            f"nhận ra {matched_code} muộn -> không phát thêm cảnh báo"
-        )
+        # Hàm này chạy lại mỗi frame khi người còn đứng đó: chỉ ghi log lần đầu cho mỗi (track, mã người)
+        key = (person.track_id, matched_code)
+        if key not in self._absorb_logged:
+            if len(self._absorb_logged) > 500:
+                self._absorb_logged.clear()
+            self._absorb_logged.add(key)
+            logger.info(
+                f"🔒 [FrameAnalysisEngine:{camera_code}] Track #{person.track_id}: đã chốt cảnh báo người lạ trước đó, "
+                f"nhận ra {matched_code} muộn -> không phát thêm cảnh báo"
+            )
 
     @staticmethod
     def _roi_boxes_overlap(first: BoundingBox, second: BoundingBox) -> bool:
@@ -1201,15 +1224,21 @@ class FrameAnalysisEngine:
                 result.access_checked = True
                 result.access_verification_status = "UNVERIFIED_TIMEOUT"
         person = roi_pass.person
-        if roi_pass.conclusion and (not roi_pass.alerted or roi_pass.identity_updated):
-            roi_pass.result = None
-            return False
         current = self._roi_pass_by_track.get(person.track_id) is roi_pass and (
             self.active_tracks.get(person.track_id) is person
         )
         safe_face = (current and person.face_info and not person.is_inherited_identity
                      and not person.face_info.is_inherited
                      and person.face_info.matched_code == roi_pass.access_face.matched_code)
+        if roi_pass.conclusion and (not roi_pass.alerted or roi_pass.identity_updated):
+            # Lượt đã chốt mà không có cảnh báo của chính lượt để cập nhật (VD: C4 bị cooldown vùng chặn, cảnh báo người
+            # lạ thuộc track trước): kết quả hỏi quyền vẫn là quyết định cho chính người này. Trước đây bị bỏ, track giữ
+            # access_checked=False, hết thời gian chờ thì bị coi là KHÔNG CÓ QUYỀN dù Backend trả HỢP LỆ
+            # (CAM-005 18/12 11:34:19 #288 SE194249: HỢP LỆ -> 1.7s sau IDENTITY_UPDATE UNAUTHORIZED).
+            if safe_face and result is not None and result.access_checked and not person.face_info.access_checked:
+                self._adopt_access_decision(person, result, roi_pass.camera_code)
+            roi_pass.result = None
+            return False
         target = person if safe_face else copy.copy(person)
         target.face_info = result
         target.face_detected = True
