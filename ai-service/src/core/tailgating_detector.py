@@ -668,9 +668,11 @@ class TailgatingDetector:
             return False
         if self._is_authorized_lead(person) or _has_open_violation_alert(person):
             return False
-        if getattr(person, "tailgating_alert_sent", False):
+        if getattr(person, "tailgating_alert_sent", False) or has_own_face(person):
             return False
-        return person.security_display_state == "VERIFYING"
+        # UNKNOWN: thời gian chờ ngắn (cấu hình admin) đã chốt người lạ nhưng vẫn có thể khớp mặt muộn rồi có quyền
+        # (18/12 13:54 #37 Minh VERIFYING -> UNKNOWN -> AUTHORIZED sau 4s)
+        return person.security_display_state in ("VERIFYING", "UNKNOWN")
 
     def _build_lead_cluster(
         self,

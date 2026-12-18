@@ -213,6 +213,8 @@ class VideoPipeline:
         self._suspicious_best_boxes: List[BoundingBox] = []
         # event_id -> ảnh bằng chứng riêng của cảnh báo (thay cho frame lúc phát)
         self._alert_snapshot_overrides: Dict[str, np.ndarray] = {}
+        # Phiên cảnh báo người lạ vừa gửi theo track: TAILGATING của cùng track thay thế thẻ đó
+        self._unknown_session_by_track: Dict[int, Tuple[str, float]] = {}
         self.tailgating_detector = TailgatingDetector(camera_code=getattr(self, "camera_code", ""))
         self._pending_access_checks = set()
         self._pending_checks_lock = threading.Lock()
@@ -1523,6 +1525,12 @@ class VideoPipeline:
             and getattr(person, "unknown_verdict_session_id", None)
         ):
             prior_unknown = person.unknown_verdict_session_id
+        if prior_unknown is None:
+            # Track đã bị engine gộp / xoá hoặc cờ đã reset: dùng phiên người lạ pipeline đã gửi cho chính track này
+            # (18/12 13:55 #53: UNKNOWN rồi 1.2s sau TAILGATING thành 2 thẻ riêng vì thiếu supersedes_session_id)
+            remembered = getattr(self, "_unknown_session_by_track", {}).get(suspicion.suspect_track_id)
+            if remembered is not None and suspicion.started_at - remembered[1] <= 30.0:
+                prior_unknown = remembered[0]
         alert = SecurityAlertEvent(
             event_id=suspicion.event_id,
             camera_code=self.camera_code,
@@ -1559,6 +1567,17 @@ class VideoPipeline:
         snapshot = FrameVisualizer.draw_tracked_persons(snapshot, [suspect_person], only_in_roi=False)
         self._alert_snapshot_overrides[alert.event_id] = snapshot
         return alert
+
+    def _remember_unknown_sessions(self, alerts, current_time: float) -> None:
+        """Nhớ phiên cảnh báo người lạ theo track để TAILGATING sau đó của cùng track thay thế thẻ đó."""
+        memory = getattr(self, "_unknown_session_by_track", None)
+        if memory is None:
+            memory = self._unknown_session_by_track = {}
+        for alert in alerts or ():
+            if alert.event_type in ("UNKNOWN_PERSON", "PERSON_INTRUSION") and alert.roi_session_id and alert.track_id >= 0:
+                memory[alert.track_id] = (alert.roi_session_id, current_time)
+        for tid in [tid for tid, (_sid, at) in memory.items() if current_time - at > 60.0]:
+            memory.pop(tid, None)
 
     def _reconcile_tailgating_resolutions(
         self,
@@ -1834,6 +1853,7 @@ class VideoPipeline:
             captured_at=captured_at,
             access_fallback=self._roi_access_fallback if self.face_matcher else None,
         )
+        self._remember_unknown_sessions(alerts, current_time)
         self._sync_liveness_to_tracks()
         if hasattr(self, "tailgating_detector") and self.tailgating_detector is not None:
             for old_tid, new_tid in getattr(self.analysis_engine, "last_merged_tracks", ()):

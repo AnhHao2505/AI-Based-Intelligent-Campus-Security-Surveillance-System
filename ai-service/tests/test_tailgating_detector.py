@@ -785,7 +785,7 @@ def test_track_peeling_off_beside_lead_then_leaving_view_is_labelled_peel_off():
     assert [s.trigger for s in found] == [TRIGGER_PEEL_OFF]
     assert found[0].suspect_track_id == 2 and found[0].front_identity_code == "SE0001"
 
-def _pair_memory_run(lead_result_at, lead_result_state, frames=40):
+def _pair_memory_run(lead_result_at, lead_result_state, frames=40, lead_waiting_state="VERIFYING"):
     """Người dẫn đang xác thực (VERIFYING) đi trước, người sau đi sát 6 frame rồi núp mất; người dẫn có kết quả sau."""
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
@@ -800,7 +800,7 @@ def _pair_memory_run(lead_result_at, lead_result_state, frames=40):
             else:
                 lead = _person(1, lb, state=lead_result_state)
         else:
-            lead = _person(1, lb, state="VERIFYING")
+            lead = _person(1, lb, state=lead_waiting_state)
         tracks, persons = [(1, lb)], {1: lead}
         if i < 6:
             bb = _shift(back0, 18.0 * i)
@@ -884,3 +884,28 @@ def test_follower_reappearing_with_a_denied_face_supersedes_the_swallowed_card()
     assert detector.active_alert_sessions().get(3) == event_id
     res = detector.reconcile_resolutions(persons, {3}, 102.3)
     assert [(r.target_event_id, r.reason, r.track_id) for r in res] == [(event_id, REASON_SUPERSEDED_BY_INCIDENT, 3)]
+
+def test_pair_memory_also_waits_for_a_lead_already_concluded_unknown():
+    # 18/12 13:54 #37: thời gian chờ ngắn -> Minh đã là UNKNOWN (chưa khớp mặt) lúc người sau núp, khớp mặt sau đó
+    found, pending_seen, _ = _pair_memory_run(
+        lead_result_at=102.5, lead_result_state="AUTHORIZED", lead_waiting_state="UNKNOWN")
+    assert [s.trigger for s in found] == [TRIGGER_SWALLOWED]
+    assert found[0].front_identity_code == "SE0001" and pending_seen == {2}
+
+
+def test_tailgating_supersedes_the_stranger_card_of_the_same_track_even_if_the_engine_lost_it():
+    # 18/12 13:55 #53: UNKNOWN_PERSON rồi 1.2s sau TAILGATING cùng track nhưng thiếu supersedes_session_id -> 2 thẻ
+    p = _pipeline()
+    p._remember_unknown_sessions([SecurityAlertEvent(camera_code="CAM", event_type="UNKNOWN_PERSON", track_id=2,
+                                                     roi_session_id="unk-53")], NOON)
+    p.analysis_engine.active_tracks.pop(2, None)
+    alert = p._build_tailgating_alert(TailgatingSuspicion(
+        trigger=TRIGGER_SWALLOWED, track_ids=[1, 2], suspect_track_id=2, suspect_bbox=HIGH_BACK, started_at=NOON + 1.2,
+        duration_seconds=1.2, snapshot=FRAME.copy(), crop=None, front_identity_code="SE0001", occlusion_ratio=0.5,
+    ))
+    assert alert.supersedes_session_id == "unk-53"
+    other = p._build_tailgating_alert(TailgatingSuspicion(
+        trigger=TRIGGER_SWALLOWED, track_ids=[1, 3], suspect_track_id=3, suspect_bbox=HIGH_BACK, started_at=NOON + 1.2,
+        duration_seconds=1.2, snapshot=FRAME.copy(), crop=None, front_identity_code="SE0001", occlusion_ratio=0.5,
+    ))
+    assert other.supersedes_session_id is None
