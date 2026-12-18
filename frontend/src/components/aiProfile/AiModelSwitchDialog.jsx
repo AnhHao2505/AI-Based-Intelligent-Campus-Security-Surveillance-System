@@ -51,7 +51,7 @@ export default function AiModelSwitchDialog({
 			footer={
 				<>
 					<Button variant="secondary" onClick={onClose}>
-						Hủy
+						Huỷ
 					</Button>
 					<Button variant="primary" onClick={onContinue} disabled={draft.blocked}>
 						Tiếp tục

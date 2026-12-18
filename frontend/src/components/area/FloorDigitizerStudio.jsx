@@ -4576,15 +4576,15 @@ export default function FloorDigitizerStudio({ isOpen, onClose, onSaved }) {
 									: draftPoints.length === 0
 										? "Click 2 góc để tạo phòng [Shift: ngang 0°]"
 										: shiftKeyDown
-											? "Click góc thứ 2 (Ngang 0°) [Esc: hủy]"
-											: "Click góc thứ 2 [Shift: ngang 0° · Esc: hủy]")}
+											? "Click góc thứ 2 (Ngang 0°) [Esc: huỷ]"
+											: "Click góc thứ 2 [Shift: ngang 0° · Esc: huỷ]")}
 
 							{activeTool === "ROOM_SLICE" &&
 								(isAllScope
 									? "Chọn 1 tòa và 1 tầng cụ thể để chia vùng"
 									: draftPoints.length === 0
 										? "Click 2 điểm băng qua vùng cần chia [S]"
-										: "Click điểm cuối xuyên qua vùng [Esc: hủy]")}
+										: "Click điểm cuối xuyên qua vùng [Esc: huỷ]")}
 
 							{activeTool === "ROOM_POLY" &&
 								(isAllScope
@@ -7452,7 +7452,7 @@ export default function FloorDigitizerStudio({ isOpen, onClose, onSaved }) {
 									setConfirmModal((m) => ({ ...m, isOpen: false }))
 								}
 							>
-								Hủy bỏ
+								Huỷ
 							</button>
 							<button
 								type="button"
@@ -7570,7 +7570,7 @@ export default function FloorDigitizerStudio({ isOpen, onClose, onSaved }) {
 
 							<div className="digitizer-shortcut-row">
 								<span className="digitizer-shortcut-desc">
-									Hủy thao tác / Bỏ chọn
+									Huỷ thao tác / Bỏ chọn
 								</span>
 								<div>
 									<kbd className="digitizer-hud__kbd">Esc</kbd>

@@ -387,7 +387,7 @@ export default function BuildingRotationReportTab({ teams = [], buildings = [] }
         {/* Footer Note */}
         <div className="p-3 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
           <span>
-            Ngoài tòa đội được tính trên các ca không hủy trong khoảng ngày.
+            Ngoài tòa đội được tính trên các ca không huỷ trong khoảng ngày.
           </span>
           {reportData && (
             <span>

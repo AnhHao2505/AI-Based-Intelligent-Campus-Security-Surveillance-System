@@ -721,7 +721,7 @@ export default function AccessRequestReviewPage({ embedded = false, actionsConta
                 onClick={() => setApproveItem(null)}
                 disabled={actionLoading}
               >
-                Huỷ bỏ
+                Huỷ
               </button>
               <button
                 type="button"
@@ -813,7 +813,7 @@ export default function AccessRequestReviewPage({ embedded = false, actionsConta
                 onClick={() => setFinishItem(null)}
                 disabled={actionLoading}
               >
-                Huỷ bỏ
+                Huỷ
               </button>
               <button
                 type="button"
@@ -965,7 +965,7 @@ export default function AccessRequestReviewPage({ embedded = false, actionsConta
                 }}
                 disabled={actionLoading}
               >
-                Huỷ bỏ
+                Huỷ
               </button>
               <button
                 type="button"

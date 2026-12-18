@@ -463,7 +463,7 @@ export default function CameraGeneralTab({
 						disabled={saving}
 					>
 						<X size={15} />
-						<span>Hủy</span>
+						<span>Huỷ</span>
 					</button>
 					<button
 						type="submit"

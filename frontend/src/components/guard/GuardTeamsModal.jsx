@@ -296,7 +296,7 @@ export default function GuardTeamsModal({
                   onClick={() => setActiveTab('LIST')}
                   className="schedule-btn-modal schedule-btn-modal--cancel"
                 >
-                  Hủy
+                  Huỷ
                 </button>
                 <button
                   type="submit"

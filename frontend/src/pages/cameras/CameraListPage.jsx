@@ -118,7 +118,7 @@ export default function CameraListPage() {
 
 	const handleDeleteCamera = async (camera) => {
 		const confirmed = window.confirm(
-			`Bạn có chắc chắn muốn xóa camera ${camera.cameraCode}?\n\nCamera sẽ bị xóa khỏi danh sách giám sát và hủy luồng kết nối.`,
+			`Bạn có chắc chắn muốn xóa camera ${camera.cameraCode}?\n\nCamera sẽ bị xóa khỏi danh sách giám sát và huỷ luồng kết nối.`,
 		);
 		if (!confirmed) return;
 
@@ -416,7 +416,7 @@ export default function CameraListPage() {
 							onClick={() => setDecommissionTarget(null)}
 							disabled={actionLoadingId === decommissionTarget?.id}
 						>
-							Hủy bỏ
+							Huỷ
 						</Button>
 						<Button
 							variant="danger"

@@ -627,7 +627,7 @@ export default function UserAccessLevelPage() {
 
                 <div className="modal-actions">
                   <Button variant="outline" onClick={closeBulkModal} disabled={bulkModal.isSaving}>
-                    Huỷ bỏ
+                    Huỷ
                   </Button>
                   <Button
                     variant="primary"
@@ -760,7 +760,7 @@ export default function UserAccessLevelPage() {
                 }
                 disabled={confirmUserModal.isSaving}
               >
-                Huỷ bỏ
+                Huỷ
               </Button>
               <Button
                 variant="primary"

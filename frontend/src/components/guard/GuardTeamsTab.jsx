@@ -807,7 +807,7 @@ export default function GuardTeamsTab({
       await fetchTeams();
       if (onTeamsUpdated) onTeamsUpdated();
     } catch (err) {
-      alert(err.message || 'Lỗi khi hủy đợt điều động');
+      alert(err.message || 'Lỗi khi huỷ đợt điều động');
     }
   };
 
@@ -1601,7 +1601,7 @@ export default function GuardTeamsTab({
                       disabled={savingMembers}
                       className="schedule-btn-secondary"
                     >
-                      Hủy
+                      Huỷ
                     </button>
                     <button
                       type="button"
@@ -1878,7 +1878,7 @@ export default function GuardTeamsTab({
                       disabled={savingDispatch}
                       className="schedule-btn-secondary"
                     >
-                      Hủy
+                      Huỷ
                     </button>
                     <button
                       type="button"
@@ -2205,7 +2205,7 @@ export default function GuardTeamsTab({
                   disabled={submittingTeam}
                   className="schedule-btn-secondary"
                 >
-                  Hủy
+                  Huỷ
                 </button>
                 <button
                   type="submit"
