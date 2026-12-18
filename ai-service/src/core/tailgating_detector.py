@@ -663,20 +663,16 @@ class TailgatingDetector:
         now: float,
     ) -> Dict[int, _LeadClusterMember]:
         """
-        Tìm hạt giống AUTHORIZED đang di chuyển trong ROI (hoặc mới ra khỏi ROI <= LEAD_EXIT_GRACE_SECONDS)
-        rồi bắc cầu BFS sang các track đi sát cùng hướng.
+        Người dẫn đường: track AUTHORIZED đang di chuyển trong ROI (hoặc mới ra khỏi ROI <= LEAD_EXIT_GRACE_SECONDS).
+        Không bắc cầu sang người chưa xác thực đi cạnh (18/12: người dẫn bắt buộc phải có quyền).
         """
         exit_grace = float(settings.AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS)
-        min_cos = float(settings.AI_TAILGATING_MIN_COSINE)
-        link_radius_ratio = float(settings.AI_TAILGATING_CLUSTER_LINK_RADIUS_RATIO)
-        occ_ratio_thresh = float(settings.AI_TAILGATING_OCCLUSION_RATIO)
 
         motion_cache: Dict[int, Tuple[bool, Tuple[float, float], Tuple[float, float], float]] = {
             tid: self._motion_info(tid, now) for tid in current
         }
 
         cluster: Dict[int, _LeadClusterMember] = {}
-        queue: Deque[int] = deque()
 
         for tid, bbox in current.items():
             moving, vel, udir, avg_h = motion_cache[tid]
@@ -701,43 +697,6 @@ class TailgatingDetector:
                 is_seed=True,
                 in_roi=in_zone,
             )
-            queue.append(tid)
-
-        while queue:
-            lead_tid = queue.popleft()
-            lead = cluster[lead_tid]
-            for cand_tid, cand_bbox in current.items():
-                if cand_tid in cluster:
-                    continue
-                if lead.bbox.is_double_box_glitch(cand_bbox):
-                    continue
-                moving, vel, udir, avg_h = motion_cache[cand_tid]
-                if not moving:
-                    continue
-                if _cosine(lead.velocity, vel) < min_cos:
-                    continue
-                mean_h = 0.5 * (lead.avg_height + avg_h)
-                foot_dist = _distance(lead.bbox.bottom_center, cand_bbox.bottom_center)
-                occ = max(occlusion_ratio(lead.bbox, cand_bbox), occlusion_ratio(cand_bbox, lead.bbox))
-                if foot_dist > link_radius_ratio * mean_h and occ < occ_ratio_thresh:
-                    continue
-                cand_state = self._tracks[cand_tid]
-                in_zone = roi_flags[cand_tid]
-                recently_in_roi = cand_state.last_in_roi_time is not None and (now - cand_state.last_in_roi_time) <= exit_grace
-                if not (in_zone or recently_in_roi):
-                    continue
-                cluster[cand_tid] = _LeadClusterMember(
-                    tid=cand_tid,
-                    bbox=cand_bbox,
-                    prev_bbox=cand_state.prev_bbox,
-                    velocity=vel,
-                    unit_dir=udir,
-                    avg_height=avg_h,
-                    seed_identity_code=lead.seed_identity_code,
-                    is_seed=False,
-                    in_roi=in_zone,
-                )
-                queue.append(cand_tid)
 
         return cluster
 

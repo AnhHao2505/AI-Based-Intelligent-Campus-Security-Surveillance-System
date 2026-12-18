@@ -211,12 +211,12 @@ def test_inherited_identity_can_be_seed_and_does_not_protect_suspect():
     assert found_inherited_suspect[0].trigger == TRIGGER_SWALLOWED
 
 
-def test_group_bridging_catches_tailgater_behind_unverified_middle_person():
+def test_no_bridging_through_an_unverified_middle_person():
     """
     Nhóm 3 người đi sang phải:
       1 (AUTHORIZED đi đầu) -> 2 (VERIFYING đi giữa cách #1 100px) -> 3 (lạ bám sau #2 100px).
-    Khoảng cách #1 -> #3 là 200px (> 0.95*200=190px), nhưng qua cầu nối #2, #3 vẫn được tính là đang đi sát cụm #1:
-    #3 nấp kín mất khung (sau #2) trong khi cụm vẫn đi -> SWALLOWED mang danh tính người dẫn đầu SE0001.
+    18/12: bỏ bắc cầu -> #2 chưa xác thực không làm người dẫn; #3 xa #1 200px (> 0.95*200=190px) nên nấp sau #2
+    không thành trà trộn (người dẫn bắt buộc phải có quyền).
     """
     detector = TailgatingDetector()
     p1_0 = _box(260, 150, 320, 350)
@@ -238,9 +238,7 @@ def test_group_bridging_catches_tailgater_behind_unverified_middle_person():
             persons[3] = _person(3, b3, state="VERIFYING")
         found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
 
-    assert {s.suspect_track_id for s in found} == {3}
-    assert all(s.trigger == TRIGGER_SWALLOWED for s in found)
-    assert all(s.front_identity_code == "SE0001" for s in found)
+    assert found == []
 
 
 # ---------------------------------------------------------------------------
