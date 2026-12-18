@@ -931,12 +931,23 @@ class TailgatingDetector:
                     f"{hidden_cover:.2f} >= {hidden_min:.2f} -> coi là núp sau người dẫn"
                 )
 
-            snap = state.best_snapshot.copy() if state.best_snapshot is not None else frame.copy()
-            ev_bbox = state.best_bbox or state.bbox
-            crop = state.best_crop.copy() if state.best_crop is not None else _crop(snap, ev_bbox)
+            # Track vừa tách ra cạnh người dẫn (đang theo dõi PEEL_OFF) rồi mất dấu mà khung cuối không bị người dẫn che:
+            # người đó đã đi tiếp ra khỏi tầm nhìn (VD: qua cửa), không phải nấp sau lưng -> ghi là PEEL_OFF
+            # (18/12 CAM-005 #416 bị ghi "nấp kín sau lưng" dù đang bước ra khỏi người dẫn).
+            peeled_away = (
+                state.peel_since is not None and state.peel_lead_tid == lead.tid and hidden_cover < hidden_min
+            )
+            if peeled_away and state.peel_best_snapshot is not None:
+                snap = state.peel_best_snapshot.copy()
+                ev_bbox = state.peel_best_bbox or state.bbox
+                crop = state.peel_best_crop.copy() if state.peel_best_crop is not None else _crop(snap, ev_bbox)
+            else:
+                snap = state.best_snapshot.copy() if state.best_snapshot is not None else frame.copy()
+                ev_bbox = state.best_bbox or state.bbox
+                crop = state.best_crop.copy() if state.best_crop is not None else _crop(snap, ev_bbox)
             occ = max(occlusion_ratio(lead.bbox, ev_bbox), occlusion_ratio(state.last_lead_bbox, state.bbox))
             suspicion = TailgatingSuspicion(
-                trigger=TRIGGER_SWALLOWED,
+                trigger=TRIGGER_PEEL_OFF if peeled_away else TRIGGER_SWALLOWED,
                 track_ids=[lead.tid, tid],
                 suspect_track_id=tid,
                 suspect_bbox=ev_bbox,
@@ -949,7 +960,9 @@ class TailgatingDetector:
             )
             state.swallow_reported = True
             self._log(
-                f"PHÁT SWALLOWED: Track #{tid} nấp sau #{lead.tid} ({suspicion.front_identity_code or '?'}), "
+                f"PHÁT {suspicion.trigger}: Track #{tid} "
+                f"{'tách khỏi rồi rời tầm nhìn cạnh' if peeled_away else 'nấp sau'} #{lead.tid} "
+                f"({suspicion.front_identity_code or '?'}), "
                 f"khung bằng chứng {_fmt_box(ev_bbox)} chụp lúc -{now - state.best_captured_at:.1f}s, che={occ:.2f}"
             )
             self._register_emission(suspicion, now)

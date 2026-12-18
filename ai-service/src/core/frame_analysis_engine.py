@@ -1048,11 +1048,25 @@ class FrameAnalysisEngine:
             if not roi_pass.conclusion:
                 self._conclude_roi_pass(roi_pass, "GỘP TRACK", now)
             return
+        self._inherit_tailgating_flags(roi_pass.person, person)
         roi_pass.person = person
         roi_pass.last_seen_at = now
         self._roi_pass_by_track[person.track_id] = roi_pass
         self._rekey_zone_anchors(old_tid, person.track_id, now)
         self._debug_roi_pass(roi_pass, "THAY TRACK", f"{old_tid} → {person.track_id}")
+
+    @staticmethod
+    def _inherit_tailgating_flags(old: Optional[TrackedPerson], new: TrackedPerson) -> None:
+        """Track mới thay track đã bị báo trà trộn: mang cờ trà trộn sang NGAY trong frame này. Pipeline chỉ đồng bộ
+        cờ sau khi engine chạy xong, nên trước đây track mới bị chốt người lạ thêm một lần
+        (18/12 CAM-005 #66 TAILGATING -> #68 kế thừa, cùng frame phát UNKNOWN_PERSON)."""
+        if old is None or old is new or not getattr(old, "tailgating_alert_sent", False):
+            return
+        if getattr(new, "tailgating_alert_sent", False):
+            return
+        new.tailgating_alert_sent = True
+        new.tailgating_session_id = getattr(old, "tailgating_session_id", None)
+        new.tailgating_superseded_sent = getattr(old, "tailgating_superseded_sent", False)
 
     def reset_roi_passes(self) -> None:
         self.roi_passes.clear()
@@ -2058,6 +2072,7 @@ class FrameAnalysisEngine:
                         if identity_safe:
                             self.last_merged_tracks.append((best_match_tid, track_id))
                             self._rekey_zone_anchors(best_match_tid, track_id, current_time)
+                            self._inherit_tailgating_flags(old_p, person)
 
                 self.active_tracks[track_id] = person
             else:

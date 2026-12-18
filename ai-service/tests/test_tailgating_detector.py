@@ -766,3 +766,21 @@ def test_one_frame_next_to_lead_but_barely_covered_is_not_swallowed():
     # Chỉ đứng cạnh (che < 30%) 1 frame rồi mất: chưa đủ bằng chứng núp sau người dẫn -> vẫn để engine chốt mất dấu
     found = _dash_behind_lead(lambda lb: _box(lb.x1 - 55, 140, lb.x2 - 55, 340))
     assert found == []
+
+def test_track_peeling_off_beside_lead_then_leaving_view_is_labelled_peel_off():
+    # 18/12 CAM-005 #416: người tách ra cạnh người dẫn 2 frame (không bị che) rồi đi khuất qua cửa -> PEEL_OFF,
+    # không phải "nấp kín sau lưng" (SWALLOWED)
+    detector = TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    found = []
+    for i in range(10):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i in (4, 5):
+            bb = _box(lb.x1 - 65 - 4 * (i - 4), 150, lb.x1 - 5 - 4 * (i - 4), 345)
+            tracks.append((2, bb))
+            persons[2] = _person(2, bb, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert [s.trigger for s in found] == [TRIGGER_PEEL_OFF]
+    assert found[0].suspect_track_id == 2 and found[0].front_identity_code == "SE0001"

@@ -67,3 +67,23 @@ def test_hidden_person_reported_as_tailgating_during_hold_gets_no_stranger_alert
         got += _alerts_for(engine, t, [(1, FRONT)], 2)
         t = round(t + 0.3, 2)
     assert got == []
+
+def test_new_track_replacing_a_tailgating_track_is_not_alerted_as_stranger_in_the_same_frame():
+    # 18/12 CAM-005: #66 đã bị báo TAILGATING, hiện lại thành #68 (gộp track) -> cùng frame engine chốt UNKNOWN_PERSON
+    # vì cờ trà trộn chỉ được pipeline chép sang #68 sau khi engine chạy xong
+    engine = _engine()
+    got = []
+    for t in (0.0, 0.3):
+        got += _alerts_for(engine, t, [(1, FRONT), (2, BACK)], 2)
+    engine.active_tracks[2].tailgating_alert_sent = True
+    engine.active_tracks[2].tailgating_session_id = "tg-1"
+    got += _alerts_for(engine, 0.6, [(1, FRONT)], 2)
+    reborn = []
+    t = 0.9
+    while t < 6.0:
+        _, alerts, _ = engine.process_frame(detected_tracks=[(1, FRONT), (3, BACK)], roi_polygon=ROI, camera_code=CAM,
+                                            current_time=t, area_name="Phòng Họp")
+        reborn += [a for a in alerts if a.track_id == 3 and a.event_type == "UNKNOWN_PERSON"]
+        t = round(t + 0.3, 2)
+    assert got == [] and reborn == []
+    assert engine.active_tracks[3].tailgating_session_id == "tg-1"
