@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell, BellOff, CheckCheck, Loader2 } from "lucide-react";
 import { notificationService } from "../../services/notificationService";
+import { markNotificationReadOnce } from "../../utils/notificationReadHelper";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { navigateForNotification } from "../../utils/notificationNavigation";
 import "../../styles/NotificationBell.css";
@@ -33,6 +34,8 @@ export default function NotificationBell({
 	const [loadingMore, setLoadingMore] = useState(false);
 	const [markingAll, setMarkingAll] = useState(false);
 	const [errorMsg, setErrorMsg] = useState(null);
+	const [retainedReadIds, setRetainedReadIds] = useState(() => new Set());
+	const inFlightReadIdsRef = useRef(new Set());
 
 	const loadNotifications = useCallback(
 		async (pageIndex = 0, append = false) => {
@@ -66,8 +69,14 @@ export default function NotificationBell({
 	useEffect(() => {
 		if (isOpen) {
 			loadNotifications(0, false);
+		} else {
+			setRetainedReadIds(new Set());
 		}
 	}, [isOpen, loadNotifications]);
+
+	useEffect(() => {
+		setRetainedReadIds(new Set());
+	}, [filter, category]);
 
 	useEffect(() => {
 		if (!isOpen) return undefined;
@@ -99,6 +108,7 @@ export default function NotificationBell({
 		setErrorMsg(null);
 		try {
 			await notificationService.markAllAsRead();
+			setRetainedReadIds(new Set());
 			setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
 			window.dispatchEvent(new CustomEvent("notification-updated"));
 		} catch (err) {
@@ -108,18 +118,27 @@ export default function NotificationBell({
 		}
 	};
 
+	const handleHoverRead = useCallback((notif) => {
+		if (!notif?.id || notif.isRead) return;
+		setRetainedReadIds((prev) => {
+			if (prev.has(notif.id)) return prev;
+			const next = new Set(prev);
+			next.add(notif.id);
+			return next;
+		});
+		markNotificationReadOnce(notif, {
+			setNotifications,
+			inFlightIdsRef: inFlightReadIdsRef,
+			service: notificationService,
+		});
+	}, []);
+
 	const handleItemClick = async (notif) => {
-		if (!notif.isRead) {
-			setNotifications((prev) =>
-				prev.map((item) => (item.id === notif.id ? { ...item, isRead: true } : item)),
-			);
-			try {
-				await notificationService.markAsRead(notif.id);
-				window.dispatchEvent(new CustomEvent("notification-updated"));
-			} catch {
-				// Silent fallback
-			}
-		}
+		markNotificationReadOnce(notif, {
+			setNotifications,
+			inFlightIdsRef: inFlightReadIdsRef,
+			service: notificationService,
+		});
 
 		const result = navigateForNotification(notif, userRole, navigate);
 		if (result?.infoMessage) {
@@ -131,7 +150,7 @@ export default function NotificationBell({
 
 	const displayedList =
 		filter === "unread"
-			? notifications.filter((item) => !item.isRead)
+			? notifications.filter((item) => !item.isRead || retainedReadIds.has(item.id))
 			: notifications;
 
 	return (
@@ -229,6 +248,7 @@ export default function NotificationBell({
 										key={notif.id}
 										type="button"
 										className={`notif-popover__item ${!notif.isRead ? "notif-popover__item--unread" : ""}`}
+										onMouseEnter={() => handleHoverRead(notif)}
 										onClick={() => handleItemClick(notif)}
 									>
 										<span

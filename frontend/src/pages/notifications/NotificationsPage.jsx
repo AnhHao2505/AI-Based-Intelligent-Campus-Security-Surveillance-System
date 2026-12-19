@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -28,6 +28,7 @@ import {
   Cpu
 } from 'lucide-react';
 import { notificationService } from '../../services/notificationService';
+import { markNotificationReadOnce } from '../../utils/notificationReadHelper';
 import { useAuth } from '../../context/AuthContext';
 import Pagination from '../../components/ui/Pagination';
 import '../../styles/NotificationsPage.css';
@@ -52,6 +53,7 @@ export default function NotificationsPage() {
   const [readFilter, setReadFilter] = useState('ALL'); // 'ALL' | 'UNREAD' | 'READ'
   const [categoryFilter, setCategoryFilter] = useState('ALL'); // 'ALL' | 'CAMERA' | 'INCIDENT' | 'ACCESS' | 'SYSTEM'
   const pageSize = 20;
+  const inFlightReadIdsRef = useRef(new Set());
 
   const fetchNotifications = useCallback(async (pageIndex = 0) => {
     try {
@@ -87,19 +89,16 @@ export default function NotificationsPage() {
     }
   };
 
+  const handleMarkOneAsRead = useCallback((notif) => {
+    return markNotificationReadOnce(notif, {
+      setNotifications,
+      inFlightIdsRef: inFlightReadIdsRef,
+      service: notificationService,
+    });
+  }, []);
+
   const handleItemClick = async (notif) => {
-    if (!notif.isRead) {
-      // Optimistic update
-      setNotifications((prev) =>
-        prev.map((item) => (item.id === notif.id ? { ...item, isRead: true } : item))
-      );
-      try {
-        await notificationService.markAsRead(notif.id);
-        window.dispatchEvent(new CustomEvent('notification-updated'));
-      } catch (err) {
-        console.error('Lỗi khi đánh dấu đã đọc thông báo:', err);
-      }
-    }
+    handleMarkOneAsRead(notif);
 
     const result = navigateForNotification(notif, user?.role || user?.role_type || '', navigate);
     if (result?.infoMessage) {
@@ -430,6 +429,7 @@ export default function NotificationsPage() {
                   className={`notif-item ${
                     notif.isRead ? 'notif-item--read' : 'notif-item--unread'
                   }`}
+                  onMouseEnter={() => handleMarkOneAsRead(notif)}
                   onClick={() => handleItemClick(notif)}
                   role="button"
                   tabIndex={0}
