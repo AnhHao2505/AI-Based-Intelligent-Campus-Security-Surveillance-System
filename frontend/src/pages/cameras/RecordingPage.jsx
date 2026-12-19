@@ -625,54 +625,75 @@ export default function RecordingPage() {
 
 			{/* 4 Focused Telemetry Cards */}
 			<div className="recording-stats-grid">
-				<div className="recording-stat-card">
-					<div className="recording-stat-card__icon recording-stat-card__icon--blue">
-						<Film size={20} />
-					</div>
-					<div className="recording-stat-card__content">
-						<span className="recording-stat-card__value">{totalVideos}</span>
-						<span className="recording-stat-card__label">
-							Tổng video phù hợp
-						</span>
-					</div>
-				</div>
-
-				<button
-					type="button"
-					className={`recording-stat-card recording-stat-card--interactive recording-stat-card--incident ${
-						selectedEventType === "SECURITY_EVENT"
-							? "recording-stat-card--active"
-							: ""
-					}`}
-					onClick={() =>
-						setSelectedEventType((prev) =>
-							prev === "SECURITY_EVENT" ? "" : "SECURITY_EVENT",
-						)
-					}
-					title="Nhấn để lọc nhanh bằng chứng sự cố"
-				>
-					<div className="recording-stat-card__icon recording-stat-card__icon--red">
-						<ShieldAlert size={20} />
-					</div>
-					<div className="recording-stat-card__content">
-						<span className="recording-stat-card__value recording-stat-card__value--danger">
-							{securityEventsCount}
-						</span>
-						<span className="recording-stat-card__label">Bằng chứng sự cố</span>
-					</div>
-				</button>
-
-				<div className="recording-stat-card">
-					<div className="recording-stat-card__icon recording-stat-card__icon--green">
-						<CheckCircle2 size={20} />
-					</div>
-					<div className="recording-stat-card__content">
-						<span className="recording-stat-card__value">
-							{normalRecordingsCount}
-						</span>
-						<span className="recording-stat-card__label">Video định kỳ</span>
-					</div>
-				</div>
+				{[
+					{
+						key: "all",
+						label: "Tổng video phù hợp",
+						value: totalVideos,
+						icon: <Film size={20} />,
+						iconClass: "recording-stat-card__icon--blue",
+						active: selectedEventType === "" && !onlyLiveRecording,
+						activeClass: "recording-stat-card--active-all",
+						title: "Nhấn để hiển thị tất cả video",
+						onClick: () => {
+							setSelectedEventType("");
+							setOnlyLiveRecording(false);
+						},
+					},
+					{
+						key: "incident",
+						label: "Bằng chứng sự cố",
+						value: securityEventsCount,
+						icon: <ShieldAlert size={20} />,
+						iconClass: "recording-stat-card__icon--red",
+						valueClass: "recording-stat-card__value--danger",
+						extraClass: "recording-stat-card--incident",
+						active: selectedEventType === "SECURITY_EVENT",
+						activeClass: "recording-stat-card--active",
+						title: "Nhấn để lọc nhanh bằng chứng sự cố",
+						onClick: () =>
+							setSelectedEventType((prev) =>
+								prev === "SECURITY_EVENT" ? "" : "SECURITY_EVENT",
+							),
+					},
+					{
+						key: "normal",
+						label: "Video định kỳ",
+						value: normalRecordingsCount,
+						icon: <CheckCircle2 size={20} />,
+						iconClass: "recording-stat-card__icon--green",
+						active: selectedEventType === "NORMAL_RECORDING",
+						activeClass: "recording-stat-card--active-normal",
+						title: "Nhấn để lọc nhanh video định kỳ",
+						onClick: () =>
+							setSelectedEventType((prev) =>
+								prev === "NORMAL_RECORDING" ? "" : "NORMAL_RECORDING",
+							),
+					},
+				].map((card) => (
+					<button
+						key={card.key}
+						type="button"
+						className={`recording-stat-card recording-stat-card--interactive ${
+							card.extraClass || ""
+						} ${card.active ? card.activeClass : ""}`.trim()}
+						onClick={card.onClick}
+						aria-pressed={card.active}
+						title={card.title}
+					>
+						<div className={`recording-stat-card__icon ${card.iconClass}`}>
+							{card.icon}
+						</div>
+						<div className="recording-stat-card__content">
+							<span
+								className={`recording-stat-card__value ${card.valueClass || ""}`.trim()}
+							>
+								{card.value}
+							</span>
+							<span className="recording-stat-card__label">{card.label}</span>
+						</div>
+					</button>
+				))}
 
 				<div className="recording-stat-card">
 					<div className="recording-stat-card__icon recording-stat-card__icon--orange">
