@@ -477,19 +477,23 @@ export default function ReportDocumentView({ reportData }) {
 
         <div className="report-signoff__grid">
           <div>
-            <div className="report-signoff__role">CÁN BỘ LẬP BÁO CÁO</div>
-            <div className="report-signoff__note">(Ký, ghi rõ họ tên và chức danh)</div>
-            <div className="report-signoff__space" />
-            <div className="report-signoff__name">{reportData.generatedByName}</div>
-            <div className="text-[11px] font-mono text-slate-600">{reportData.generatedByEmail}</div>
+            <div className="report-signoff__name">Ban Quản lý Cơ sở Tân Uyên</div>
+            <div className="text-[11px] text-slate-600">Đại học FPT - Cơ sở Tân Uyên</div>
           </div>
 
           <div>
             <div className="report-signoff__role">BAN AN NINH & QUẢN LÝ CƠ SỞ</div>
             <div className="report-signoff__note">(Xác nhận, phê duyệt và lưu trữ)</div>
-            <div className="report-signoff__space" />
-            <div className="report-signoff__name">Ban Quản lý Cơ sở Tân Uyên</div>
-            <div className="text-[11px] text-slate-600">Đại học FPT - Cơ sở Tân Uyên</div>
+          </div>
+
+          <div>
+            <div className="report-signoff__name">{reportData.generatedByName}</div>
+            <div className="text-[11px] font-mono text-slate-600">{reportData.generatedByEmail}</div>
+          </div>
+
+          <div>
+            <div className="report-signoff__role">CÁN BỘ LẬP BÁO CÁO</div>
+            <div className="report-signoff__note">(Ký, ghi rõ họ tên và chức danh)</div>
           </div>
         </div>
       </footer>
