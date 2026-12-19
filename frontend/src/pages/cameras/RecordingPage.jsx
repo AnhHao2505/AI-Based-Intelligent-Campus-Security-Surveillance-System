@@ -1323,8 +1323,7 @@ export default function RecordingPage() {
 										className="tabular-nums"
 										style={{ fontSize: "12px", color: "#cbd5e1" }}
 									>
-										{formatDisplayTime(activeVideo.startTime)} (
-										{activeVideo.fileSize})
+										{formatDisplayTime(activeVideo.startTime)}
 									</div>
 								</div>
 							</div>
@@ -1459,7 +1458,7 @@ export default function RecordingPage() {
 												size={15}
 												style={{ marginRight: "6px" }}
 											/>{" "}
-											Tải tệp MP4 ({activeVideo.fileSize})
+											Tải tệp MP4
 										</Button>
 									</div>
 								</div>
