@@ -351,6 +351,11 @@
   color: var(--brand-text);
   text-decoration: underline;
   cursor: pointer;
+  margin-left: 8px;
+}
+
+.inc-evidence-meta-model {
+  font-weight: 600;
 }
 
 .inc-evidence-modal-footer {
