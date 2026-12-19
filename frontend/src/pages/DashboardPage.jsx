@@ -676,7 +676,7 @@ function TabbedOperationsDrawer({
 									{isSec ? "Sự kiện" : "Định kỳ"}
 								</span>
 								<span className="activity-item__time">
-									{[rec.duration, rec.fileSize].filter(Boolean).join(" · ") || "—"}
+									{rec.duration || "—"}
 								</span>
 							</div>
 						</li>
