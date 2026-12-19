@@ -22,7 +22,7 @@ class AiConfigPlainLabelsMigrationIntegrationTest extends AbstractIntegrationTes
                 "Sau khi kích hoạt thay đổi mô hình/cấu hình, các camera đang kết nối phải xác nhận đã áp dụng trong khoảng thời gian này. Quá hạn mà chưa phản hồi sẽ báo áp dụng thất bại để quản trị viên xử lý.");
         assertLabel("AI_MODEL_MAX_UPLOAD_MB", 200, 10, 500,
                 "Dung lượng tối đa tệp mô hình tải lên",
-                "Giới hạn kích thước tệp mô hình AI (.onnx hoặc .pt) khi tải lên hệ thống. Tăng để cho phép tải mô hình nặng hơn nhưng tốn thời gian đồng bộ xuống máy xử lý; giảm để chặn sớm tệp quá lớn.");
+                "Giới hạn kích thước tệp mô hình AI (.onnx) khi tải lên hệ thống. Tăng để cho phép tải mô hình nặng hơn nhưng tốn thời gian đồng bộ xuống máy xử lý; giảm để chặn sớm tệp quá lớn.");
         assertLabel("AI_MODEL_CONVERT_TIMEOUT_SECONDS", 300, 60, 1800,
                 "Thời gian chờ xử lý và kiểm tra mô hình mới",
                 "Thời gian tối đa hệ thống chờ chuyển đổi tệp .pt sang .onnx và chạy thử kiểm tra tương thích. Quá hạn chưa xong sẽ đánh dấu kiểm tra thất bại (có thể bấm Kiểm tra lại). Tăng nếu máy xử lý chậm hoặc mô hình lớn.");
