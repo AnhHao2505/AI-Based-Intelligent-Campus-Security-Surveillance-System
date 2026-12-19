@@ -42,7 +42,7 @@ import java.util.UUID;
  * hợp lệ, không nhập mật khẩu);
  * ADMIN và Quản lý CSVC xem version ACTIVE, lịch sử, trạng thái áp dụng trên camera.
  * <p>
- * G4 P2+P3: /models (chỉ ADMIN): danh sách, tải lên (.onnx / .pt), chi tiết, xoá, kiểm tra lại.
+ * G4 P2+P3: /models (chỉ ADMIN): danh sách, tải lên (.onnx), chi tiết, xoá, kiểm tra lại.
  */
 @RestController
 @RequestMapping("/api/ai-profile")

@@ -250,7 +250,7 @@ export default function SystemConfigPage() {
 							<div className="syscfg-ai-banner__text">
 								<Cpu size={18} />
 								<span>
-									Quản lý tệp mô hình (.onnx/.pt), ngưỡng phát hiện của mô hình và
+									Quản lý tệp mô hình (.onnx), ngưỡng phát hiện của mô hình và
 									cấu hình vận hành mô hình được đặt tại trang{" "}
 									<strong>Quản lý model AI</strong>.
 								</span>

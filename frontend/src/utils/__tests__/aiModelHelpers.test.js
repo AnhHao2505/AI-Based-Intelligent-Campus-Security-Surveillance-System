@@ -103,10 +103,10 @@ describe("Model AI: trạng thái", () => {
 });
 
 describe("Model AI: tải lên", () => {
-	it("dòng khuyến nghị .onnx đúng câu chữ", () => {
+	it("hướng dẫn .onnx đúng câu chữ", () => {
 		assert.equal(
 			ONNX_RECOMMENDATION,
-			"Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). Tệp .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.",
+			"Hệ thống chỉ nhận mô hình ONNX. Hãy xuất mô hình sang .onnx trước khi tải lên.",
 		);
 	});
 
@@ -118,9 +118,12 @@ describe("Model AI: tải lên", () => {
 
 	it("kiểm phía client: thiếu file, sai đuôi, vượt giới hạn theo cấu hình", () => {
 		assert.ok(validateUploadInput({ file: null, maxMb: 200 }).file);
-		assert.match(validateUploadInput({ file: { name: "a.zip", size: 1 }, maxMb: 200 }).file, /\.onnx hoặc \.pt/);
+		for (const name of ["a.pt", "A.PT"]) {
+			assert.equal(validateUploadInput({ file: { name, size: 1 }, maxMb: 200 }).file, "Chỉ nhận tệp mô hình .onnx");
+		}
+		assert.match(validateUploadInput({ file: { name: "a.zip", size: 1 }, maxMb: 200 }).file, /\.onnx/);
 		assert.match(validateUploadInput({ file: { name: "a.onnx", size: 11 * 1024 * 1024 }, maxMb: 10 }).file, /tối đa 10 MB/);
-		assert.deepEqual(validateUploadInput({ file: { name: "A.PT", size: 9 * 1024 * 1024 }, maxMb: 10 }), {});
+		assert.deepEqual(validateUploadInput({ file: { name: "A.ONNX", size: 9 * 1024 * 1024 }, maxMb: 10 }), {});
 		// Chưa biết giới hạn (backend chưa có khoá): không chặn theo dung lượng, backend vẫn kiểm
 		assert.deepEqual(validateUploadInput({ file: { name: "a.onnx", size: 900 * 1024 * 1024 }, maxMb: null }), {});
 	});

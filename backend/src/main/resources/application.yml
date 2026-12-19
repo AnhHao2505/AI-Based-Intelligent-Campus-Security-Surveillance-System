@@ -135,7 +135,7 @@ minio:
     evidence: security-evidence
     recordings: camera-recordings
     chat: chat-media
-    # G4 P2+P3: file model AI (.onnx / .pt) ADMIN tải lên; bucket riêng tư, tạo lúc khởi động
+    # G4 P2+P3: file model AI (.onnx) ADMIN tải lên; bucket riêng tư, tạo lúc khởi động
     ai-models: ai-models
 
 icss:

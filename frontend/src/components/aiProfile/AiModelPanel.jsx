@@ -17,7 +17,6 @@ import {
 	formatBytes,
 	formatInferMs,
 	isModelBusy,
-	isPtFile,
 	lastCheckView,
 	mapAiModelError,
 	modelAnchorId,
@@ -209,7 +208,7 @@ export function AiModelList({ models, loading = false, highlightId = null, actin
 	return <Table columns={columns} data={models || []} rowKey="id" loading={loading} emptyText="Chưa có mô hình nào" />;
 }
 
-/** Hộp thoại tải model lên: chọn file .onnx / .pt, tên, ghi chú; dòng khuyến nghị .onnx luôn hiện. */
+/** Hộp thoại tải model lên: chọn file .onnx, tên, ghi chú; hướng dẫn .onnx luôn hiện. */
 export function AiModelUploadDialog({
 	isOpen,
 	maxUploadMb = null,
@@ -257,7 +256,7 @@ export function AiModelUploadDialog({
 			>
 				<div className={`aip-field ${errors.file ? "aip-field--error" : ""}`}>
 					<label htmlFor={fileId} className="aip-field__label">
-						Tệp mô hình (.onnx hoặc .pt) <span className="aip-field__required">*</span>
+						Tệp mô hình (.onnx) <span className="aip-field__required">*</span>
 					</label>
 					<input
 						id={fileId}
@@ -277,7 +276,6 @@ export function AiModelUploadDialog({
 					{file && (
 						<p className="aim-muted">
 							Đã chọn: {file.name} ({formatBytes(file.size)})
-							{isPtFile(file) ? " · sẽ được chuyển sang .onnx" : ""}
 						</p>
 					)}
 					{errors.file && <p className="aip-field__error">{errors.file}</p>}
