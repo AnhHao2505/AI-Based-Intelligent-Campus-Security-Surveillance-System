@@ -1164,7 +1164,6 @@ export default function RecordingPage() {
 									<th>Phân loại</th>
 									<th>Tên tệp video</th>
 									<th>Thời gian bắt đầu</th>
-									<th>Dung lượng</th>
 									<th>Vị trí</th>
 									<th style={{ textAlign: "right" }}>Thao tác</th>
 								</tr>
@@ -1227,7 +1226,6 @@ export default function RecordingPage() {
 											<td className="tabular-nums">
 												{formatDisplayTime(recording.startTime)}
 											</td>
-											<td className="tabular-nums">{recording.fileSize}</td>
 											<td>{locLabel}</td>
 											<td style={{ textAlign: "right" }}>
 												<div style={{ display: "inline-flex", gap: "6px" }}>
