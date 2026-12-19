@@ -33,6 +33,7 @@ import {
 } from "../../utils/accessHistoryHelpers";
 import { formatDateTime } from "../../utils/formatDateTime";
 import { aiProfileVersionPath, describeIncidentAiProfile } from "../../utils/aiProfileHelpers";
+import { getAiProfileVersion } from "../../services/aiProfileService";
 import "./IncidentEvidenceModal.css";
 
 const STATUS_BADGE_META = {
@@ -55,6 +56,28 @@ export default function IncidentEvidenceModal({
 }) {
 	const navigate = useNavigate();
 	const playerRef = useRef(null);
+	// Tên model (vd. yolo26s) của version AI profile đã sinh ra sự cố; gắn với versionNo để không hiện nhầm khi đổi sự cố.
+	const [aiProfileModel, setAiProfileModel] = useState({ versionNo: null, name: null });
+	const incidentAiVersionNo = describeIncidentAiProfile(incident?.aiProfileVersion).versionNo;
+
+	useEffect(() => {
+		if (incidentAiVersionNo === null) return undefined;
+		let cancelled = false;
+		getAiProfileVersion(incidentAiVersionNo)
+			.then((detail) => {
+				if (cancelled) return;
+				setAiProfileModel({
+					versionNo: incidentAiVersionNo,
+					name: detail?.version?.model?.name || null,
+				});
+			})
+			.catch(() => {
+				if (!cancelled) setAiProfileModel({ versionNo: incidentAiVersionNo, name: null });
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [incidentAiVersionNo]);
 
 	const imageCandidates = useMemo(() => {
 		if (!incident) return [];
@@ -243,6 +266,8 @@ export default function IncidentEvidenceModal({
 				: incident.subjectUserCode;
 
 	const aiProfile = describeIncidentAiProfile(incident.aiProfileVersion);
+	const aiModelName =
+		aiProfileModel.versionNo === aiProfile.versionNo ? aiProfileModel.name : null;
 	const parsedNotes = parseIncidentNotes(incident.resolutionNotes);
 	const handlerName = incident.resolvedByName || incident.claimedByName;
 	const handlerCode = incident.resolvedByName ? incident.resolvedByCode : incident.claimedByCode;
@@ -518,17 +543,19 @@ export default function IncidentEvidenceModal({
 							<div className="inc-evidence-meta-row">
 								<span className="inc-evidence-meta-label">AI profile:</span>
 								<span className="inc-evidence-meta-val">
-									{canOpenAiProfile && aiProfile.versionNo !== null ? (
+									{aiProfile.text}
+									{aiModelName && (
+										<span className="inc-evidence-meta-model"> · {aiModelName}</span>
+									)}
+									{canOpenAiProfile && aiProfile.versionNo !== null && (
 										<button
 											type="button"
 											className="inc-evidence-meta-link"
-											title="Xem lịch sử version AI Profile này"
+											title={`Xem chi tiết AI Profile ${aiProfile.text}`}
 											onClick={() => navigate(aiProfileVersionPath(aiProfile.versionNo))}
 										>
-											{aiProfile.text}
+											Xem chi tiết
 										</button>
-									) : (
-										aiProfile.text
 									)}
 								</span>
 							</div>
