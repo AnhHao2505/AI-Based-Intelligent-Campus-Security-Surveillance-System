@@ -44,6 +44,18 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class UserController {
 
+    /**
+     * Trường được phép sắp xếp ở GET /api/users (cùng cách AreaController.ALLOWED_SORT_FIELDS). Ngoài danh sách
+     * (vd. password, tên không tồn tại) không được đưa vào Sort.by: tránh sắp theo cột nhạy cảm và tránh lỗi 500.
+     */
+    static final java.util.Set<String> ALLOWED_SORT_FIELDS = java.util.Set.of(
+            "createdAt",
+            "fullName",
+            "userCode",
+            "email"
+    );
+    static final Sort DEFAULT_USER_SORT = Sort.by(Sort.Direction.DESC, "createdAt");
+
     private final UserService userService;
     private final com.fa26se040.icss.service.UserAccessLevelBulkService userAccessLevelBulkService;
 
@@ -118,12 +130,7 @@ public class UserController {
             Authentication authentication
     ) {
         int cappedSize = Math.min(Math.max(1, size), 100);
-        Sort sortOrder = Sort.by(Sort.Direction.DESC, "createdAt");
-        if (sort != null && sort.contains(",")) {
-            String[] parts = sort.split(",");
-            Sort.Direction direction = parts[1].equalsIgnoreCase("asc") ? Sort.Direction.ASC : Sort.Direction.DESC;
-            sortOrder = Sort.by(direction, parts[0]);
-        }
+        Sort sortOrder = resolveUserSort(sort);
         Pageable pageable = PageRequest.of(Math.max(0, page), cappedSize, sortOrder);
         boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
@@ -280,5 +287,32 @@ public class UserController {
         log.info("Facility Manager [{}] updating access level for user {}: {}", actorEmail, id, request.accessLevel());
         UserSearchResponse response = userService.updateAccessLevel(id, request.accessLevel(), request.reason(), actorEmail);
         return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật cấp độ truy cập thành công"));
+    }
+
+    /**
+     * Đọc tham số sort dạng "field,direction". Như AreaController: giá trị không hợp lệ không trả 400 mà rơi về sắp xếp
+     * mặc định (createdAt,desc). Không hợp lệ gồm: field ngoài ALLOWED_SORT_FIELDS, chiều khác asc/desc (không phân biệt
+     * hoa thường), thiếu dấu phẩy. Cả cặp bị bỏ, không giữ lại field khi chỉ sai chiều.
+     */
+    static Sort resolveUserSort(String sort) {
+        if (sort == null || !sort.contains(",")) {
+            return DEFAULT_USER_SORT;
+        }
+        String[] parts = sort.split(",");
+        if (parts.length != 2) {
+            return DEFAULT_USER_SORT;
+        }
+        String property = parts[0].trim();
+        String dir = parts[1].trim();
+        if (!ALLOWED_SORT_FIELDS.contains(property)) {
+            return DEFAULT_USER_SORT;
+        }
+        if (dir.equalsIgnoreCase("asc")) {
+            return Sort.by(Sort.Direction.ASC, property);
+        }
+        if (dir.equalsIgnoreCase("desc")) {
+            return Sort.by(Sort.Direction.DESC, property);
+        }
+        return DEFAULT_USER_SORT;
     }
 }

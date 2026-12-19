@@ -3,6 +3,7 @@ package com.fa26se040.icss.dto.guard;
 import com.fa26se040.icss.enums.ShiftType;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,5 +32,6 @@ public class GuardTeamDispatchCreateRequest {
 
     private ShiftType shiftType;
 
+    @Size(max = 255, message = "Lý do tối đa 255 ký tự")
     private String reason;
 }
