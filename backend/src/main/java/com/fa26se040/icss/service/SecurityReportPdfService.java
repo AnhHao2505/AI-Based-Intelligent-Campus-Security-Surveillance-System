@@ -294,22 +294,25 @@ public class SecurityReportPdfService {
             PdfPTable tSign = new PdfPTable(2);
             tSign.setWidthPercentage(100);
 
-            PdfPCell cSign1 = new PdfPCell();
-            cSign1.setBorder(Rectangle.NO_BORDER);
-            cSign1.setHorizontalAlignment(Element.ALIGN_CENTER);
-            Paragraph pSign1 = new Paragraph("CÁN BỘ LẬP BÁO CÁO\n(Ký, ghi rõ họ tên và chức vụ)\n\n\n\n\n" + report.generatedByName() + "\n" + report.generatedByEmail(), fontSign);
-            pSign1.setAlignment(Element.ALIGN_CENTER);
-            cSign1.addElement(pSign1);
-
-            PdfPCell cSign2 = new PdfPCell();
-            cSign2.setBorder(Rectangle.NO_BORDER);
-            cSign2.setHorizontalAlignment(Element.ALIGN_CENTER);
-            Paragraph pSign2 = new Paragraph("BAN AN NINH & QUẢN LÝ CƠ SỞ\n(Xác nhận, phê duyệt và lưu trữ)\n\n\n\n\nBan Quản lý Cơ sở Tân Uyên\nĐại học FPT - Cơ sở Tân Uyên", fontSign);
-            pSign2.setAlignment(Element.ALIGN_CENTER);
-            cSign2.addElement(pSign2);
-
-            tSign.addCell(cSign1);
-            tSign.addCell(cSign2);
+            String[][] signCells = {
+                {"Ban Quản lý Cơ sở Tân Uyên\nĐại học FPT - Cơ sở Tân Uyên", "42"},
+                {"BAN AN NINH & QUẢN LÝ CƠ SỞ\n(Xác nhận, phê duyệt và lưu trữ)", "42"},
+                {report.generatedByName() + "\n" + report.generatedByEmail(), "0"},
+                {"CÁN BỘ LẬP BÁO CÁO\n(Ký, ghi rõ họ tên và chức danh)", "0"},
+            };
+            for (String[] cellSpec : signCells) {
+                PdfPCell cSign = new PdfPCell();
+                cSign.setBorder(Rectangle.NO_BORDER);
+                cSign.setHorizontalAlignment(Element.ALIGN_CENTER);
+                float padBottom = Float.parseFloat(cellSpec[1]);
+                if (padBottom > 0) {
+                    cSign.setPaddingBottom(padBottom);
+                }
+                Paragraph pSign = new Paragraph(cellSpec[0], fontSign);
+                pSign.setAlignment(Element.ALIGN_CENTER);
+                cSign.addElement(pSign);
+                tSign.addCell(cSign);
+            }
             document.add(tSign);
 
             document.close();
