@@ -27,6 +27,7 @@ import {
 	FolderOpen,
 	ChevronLeft,
 	ChevronRight,
+	MapPin,
 } from "lucide-react";
 import PageHeader from "../../components/ui/PageHeader";
 import Button from "../../components/ui/Button";
@@ -1109,10 +1110,8 @@ export default function RecordingPage() {
 												<span>{formatDisplayTime(recording.startTime)}</span>
 											</div>
 											<div className="recording-card__meta-item">
-												<HardDrive size={13} />
-												<span>
-													{locLabel} — {recording.fileSize}
-												</span>
+												<MapPin size={13} />
+												<span>{locLabel}</span>
 											</div>
 										</div>
 
