@@ -62,7 +62,7 @@ const TAB_ICONS = {
 /**
  * Khối quản lý AI Profile theo bố cục 3 tab + Hero Status Strip:
  * - Tab 1 (tuning): Mô hình & Độ nhạy (split 2 cột: model + chính sách đối tượng vs slider conf + imgsz)
- * - Tab 2 (warehouse): Kho mô hình (.onnx/.pt dropzone + bảng) & Thiết bị biên (lọc trạng thái + gửi lại)
+ * - Tab 2 (warehouse): Kho mô hình (.onnx dropzone + bảng) & Thiết bị biên (lọc trạng thái + gửi lại)
  * - Tab 3 (ops): Cấu hình vận hành mô hình (opsSlot) + Timeline lịch sử phiên bản
  */
 export default function AiProfileSection({

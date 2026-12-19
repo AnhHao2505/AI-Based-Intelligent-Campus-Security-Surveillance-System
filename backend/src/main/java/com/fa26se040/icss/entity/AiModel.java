@@ -22,7 +22,7 @@ import java.util.UUID;
 
 /**
  * V169 (G4 P1): model AI (file pt / onnx) dùng trong AI Profile. P1 chỉ có model dựng sẵn yolo26n.
- * V182 (G4 P2+P3): ADMIN tải .onnx / .pt lên; trạng thái theo {@link com.fa26se040.icss.enums.AiModelStatus}. imgsz / task
+ * V182 (G4 P2+P3): ADMIN chỉ tải .onnx lên; .pt là dữ liệu cũ; trạng thái theo {@link com.fa26se040.icss.enums.AiModelStatus}. imgsz / task
  * NULL cho tới khi edge kiểm tra xong. rpc_*: lệnh RPC đang chờ edge trả lời (NULL = không chờ). last_check_*: kết quả lần
  * chuyển đổi / kiểm tra gần nhất (kiểm lại model version ACTIVE đang dùng chỉ ghi các cột này, không đổi status).
  */

@@ -184,29 +184,26 @@ describe("Khối Model: danh sách", () => {
 });
 
 describe("Khối Model: tải lên", () => {
-	const ONNX_HINT = "Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). Tệp .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.";
+	const ONNX_HINT = "Hệ thống chỉ nhận mô hình ONNX. Hãy xuất mô hình sang .onnx trước khi tải lên.";
 
-	it("dòng khuyến nghị .onnx luôn hiện (chưa chọn file, chọn .onnx, chọn .pt, có lỗi)", () => {
+	it("hướng dẫn .onnx luôn hiện (chưa chọn file, chọn .onnx, có lỗi)", () => {
 		const cases = [
 			{},
 			{ file: { name: "a.onnx", size: 1024 } },
-			{ file: { name: "a.pt", size: 1024 } },
-			{ errors: { file: "Chỉ nhận file model .onnx hoặc .pt", general: "x" } },
+			{ errors: { file: "Chỉ nhận file model .onnx", general: "x" } },
 		];
 		cases.forEach((extra) => {
 			const out = html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: 200, onClose: noop, ...extra });
 			assert.ok(out.includes(ONNX_HINT), JSON.stringify(extra));
 		});
-		const pt = html(panel.AiModelUploadDialog, { isOpen: true, file: { name: "a.pt", size: 1024 }, onClose: noop });
-		assert.match(pt, /sẽ được chuyển sang \.onnx/);
 	});
 
-	it("giới hạn dung lượng theo cấu hình (prop), không viết cứng; chấp nhận .onnx,.pt", () => {
+	it("giới hạn dung lượng theo cấu hình (prop), không viết cứng; chỉ chấp nhận .onnx", () => {
 		assert.match(html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: 150, onClose: noop }), /Dung lượng tối đa: 150 MB/);
 		assert.match(html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: 300, onClose: noop }), /Dung lượng tối đa: 300 MB/);
 		const unknown = html(panel.AiModelUploadDialog, { isOpen: true, maxUploadMb: null, onClose: noop });
 		assert.match(unknown, /Dung lượng tối đa theo cấu hình hệ thống/);
-		assert.match(unknown, /accept="\.onnx,\.pt"/);
+		assert.match(unknown, /accept="\.onnx"/);
 	});
 
 	it("AI_MODEL_DUPLICATE: 'Mô hình đã tồn tại' + liên kết tới model cũ; lỗi theo ô name", () => {

@@ -81,7 +81,7 @@ export async function listAiModels({ signal } = {}) {
 }
 
 /**
- * Tải model (.onnx / .pt) lên (multipart: file, name, note). Lỗi: VALIDATION_ERROR {file|name|note},
+ * Tải model (.onnx) lên (multipart: file, name, note). Lỗi: VALIDATION_ERROR {file|name|note},
  * AI_MODEL_DUPLICATE {existingModelId, existingModelName}, AI_MODEL_STORAGE_ERROR.
  * @param {{file: File, name?: string, note?: string}} input
  * @returns {Promise<{model: Object, rpcDispatched: boolean, targetEdgeId: string|null, _message?: string}>}

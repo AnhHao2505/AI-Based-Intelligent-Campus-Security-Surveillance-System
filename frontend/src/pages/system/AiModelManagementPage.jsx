@@ -14,6 +14,7 @@ import useSystemConfigEditor from "../../hooks/useSystemConfigEditor";
 import { useAuth } from "../../context/AuthContext";
 import { canManageAiProfile } from "../../utils/aiProfileHelpers";
 import {
+	MAX_UPLOAD_CONFIG_KEY,
 	maxUploadMbFromConfigs,
 	modelPollLimitFromConfigs,
 } from "../../utils/aiModelHelpers";
@@ -41,6 +42,9 @@ export default function AiModelManagementPage() {
 		() =>
 			(editor.configs || [])
 				.filter((cfg) => cfg.configGroup === AI_MODEL_OPS_GROUP)
+				.map((cfg) => cfg.configKey === MAX_UPLOAD_CONFIG_KEY && cfg.tooltip
+					? { ...cfg, tooltip: cfg.tooltip.replace(/\.onnx hoặc \.pt/g, ".onnx") }
+					: cfg)
 				.sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)),
 		[editor.configs],
 	);

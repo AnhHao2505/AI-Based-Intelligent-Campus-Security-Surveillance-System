@@ -53,11 +53,11 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * G4 P2+P3: ADMIN tải model YOLO (.onnx / .pt) lên; edge chuyển đổi / kiểm tra bất đồng bộ qua MQTT RPC.
+ * G4 P2+P3: ADMIN tải model YOLO (.onnx) lên; edge kiểm tra bất đồng bộ qua MQTT RPC.
  * <ul>
- *   <li>Tải lên: chỉ .onnx / .pt, dung lượng theo AI_MODEL_MAX_UPLOAD_MB (đọc mỗi request), sha256 trùng model còn dùng ->
+ *   <li>Tải lên: chỉ .onnx, dung lượng theo AI_MODEL_MAX_UPLOAD_MB (đọc mỗi request), sha256 trùng model còn dùng ->
  *   409 (BR-AIM-02). File lưu {@code ai-models/<sha256>.<ext>}. Lưu MinIO ngoài transaction DB, ghi DB sau.</li>
- *   <li>Gửi lệnh: chọn 1 edge ONLINE (heartbeat gần nhất); .pt -> CONVERTING + CONVERT_MODEL, .onnx -> VALIDATING +
+ *   <li>Gửi lệnh: chọn 1 edge ONLINE (heartbeat gần nhất); chỉ khi kiểm tra lại dữ liệu cũ: .pt -> CONVERTING + CONVERT_MODEL, .onnx -> VALIDATING +
  *   VALIDATE_MODEL. Payload có target_edge_id (edge khác bỏ qua). Không có edge / chưa kết nối MQTT -> giữ UPLOADED,
  *   ADMIN bấm kiểm tra lại. Lệnh publish sau commit.</li>
  *   <li>Kết quả: reply MQTT (listener của EdgeMqttControlService) hoặc API nội bộ /converted. Chỉ reply đúng
@@ -169,11 +169,11 @@ public class AiModelService {
         User actor = userRepository.findByEmail(actorEmail)
                 .orElseThrow(() -> new UnauthorizedException("Không tìm thấy thông tin người dùng: " + actorEmail));
         if (file == null || file.isEmpty()) {
-            throw fieldError("file", "Vui lòng chọn file model (.onnx hoặc .pt)");
+            throw fieldError("file", "Vui lòng chọn file model (.onnx)");
         }
         String ext = extensionOf(file.getOriginalFilename());
-        if (!FORMAT_ONNX.equals(ext) && !FORMAT_PT.equals(ext)) {
-            throw fieldError("file", "Chỉ nhận file model .onnx hoặc .pt");
+        if (!FORMAT_ONNX.equals(ext)) {
+            throw fieldError("file", "Chỉ nhận file model .onnx");
         }
         int maxMb = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_MAX_UPLOAD_MB);
         if (file.getSize() > maxMb * 1024L * 1024L) {

@@ -91,9 +91,9 @@ const ACTION_LABELS = {
 };
 
 export const ONNX_RECOMMENDATION =
-	"Khuyến nghị dùng .onnx (nạp nhanh hơn, an toàn hơn). Tệp .pt sẽ được hệ thống chuyển sang .onnx trước khi dùng.";
-export const UPLOAD_ACCEPT = ".onnx,.pt";
-const UPLOAD_EXTENSIONS = ["onnx", "pt"];
+	"Hệ thống chỉ nhận mô hình ONNX. Hãy xuất mô hình sang .onnx trước khi tải lên.";
+export const UPLOAD_ACCEPT = ".onnx";
+const UPLOAD_EXTENSIONS = ["onnx"];
 
 export const MODEL_MESSAGES = {
 	DUPLICATE: "Mô hình đã tồn tại",
@@ -236,21 +236,16 @@ function extensionOf(fileName) {
 }
 
 /**
- * Kiểm nhanh phía client trước khi tải lên (backend vẫn kiểm lại): có file, đuôi .onnx / .pt, không vượt maxMb.
+ * Kiểm nhanh phía client trước khi tải lên (backend vẫn kiểm lại): có file, đuôi .onnx, không vượt maxMb.
  * @returns {{file?: string}} lỗi theo ô
  */
 export function validateUploadInput({ file, maxMb }) {
-	if (!file) return { file: "Vui lòng chọn tệp mô hình (.onnx hoặc .pt)" };
-	if (!UPLOAD_EXTENSIONS.includes(extensionOf(file.name))) return { file: "Chỉ nhận tệp mô hình .onnx hoặc .pt" };
+	if (!file) return { file: "Vui lòng chọn tệp mô hình (.onnx)" };
+	if (!UPLOAD_EXTENSIONS.includes(extensionOf(file.name))) return { file: "Chỉ nhận tệp mô hình .onnx" };
 	if (maxMb && Number(file.size) > maxMb * 1024 * 1024) {
 		return { file: `Tệp mô hình vượt quá dung lượng tối đa ${maxMb} MB` };
 	}
 	return {};
-}
-
-/** File đang chọn là .pt (hiện thêm ghi chú sẽ được chuyển sang .onnx). */
-export function isPtFile(file) {
-	return extensionOf(file?.name) === "pt";
 }
 
 function errorCodeOf(err) {

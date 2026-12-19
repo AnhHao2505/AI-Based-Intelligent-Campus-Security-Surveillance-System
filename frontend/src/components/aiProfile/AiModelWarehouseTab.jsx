@@ -10,7 +10,6 @@ import {
 	ONNX_RECOMMENDATION,
 	UPLOAD_ACCEPT,
 	formatBytes,
-	isPtFile,
 	mapAiModelError,
 	validateUploadInput,
 } from "../../utils/aiModelHelpers";
@@ -27,7 +26,7 @@ const EMPTY_DROP = {
 
 /**
  * Tab 2 — Kho mô hình & Thiết bị biên:
- * Dropzone tải tệp .onnx/.pt, Bảng kho mô hình và Bảng trạng thái áp dụng trên Camera.
+ * Dropzone tải tệp .onnx, Bảng kho mô hình và Bảng trạng thái áp dụng trên Camera.
  */
 export default function AiModelWarehouseTab({
 	canManage,
@@ -52,10 +51,11 @@ export default function AiModelWarehouseTab({
 
 	const handlePickFile = (picked) => {
 		if (!picked) return;
+		const { file: fileError } = validateUploadInput({ file: picked, maxMb: maxUploadMb });
 		setUpload((prev) => ({
 			...prev,
-			file: picked,
-			errors: { ...prev.errors, file: null, general: null },
+			file: fileError ? null : picked,
+			errors: { ...prev.errors, file: fileError, general: null },
 			duplicate: null,
 		}));
 	};
@@ -123,7 +123,7 @@ export default function AiModelWarehouseTab({
 						<div className="aimp-card__title-wrap">
 							<CloudUpload size={17} className="aimp-card__icon" />
 							<h3 className="aimp-card__title" id="aimp-upload-heading">
-								Tải mô hình mới (.onnx / .pt)
+								Tải mô hình mới (.onnx)
 							</h3>
 						</div>
 						<span className="aimp-card__meta">
@@ -172,9 +172,6 @@ export default function AiModelWarehouseTab({
 										<strong>{upload.file.name}</strong>
 										<span>
 											{formatBytes(upload.file.size)}
-											{isPtFile(upload.file)
-												? " · Sẽ chuyển sang .onnx trên thiết bị biên"
-												: " · Định dạng ONNX tối ưu"}
 										</span>
 									</div>
 									{!upload.submitting && (

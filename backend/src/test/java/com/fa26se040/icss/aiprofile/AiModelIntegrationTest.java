@@ -17,6 +17,7 @@ import com.fa26se040.icss.repository.UserRepository;
 import com.fa26se040.icss.security.InternalServiceKeyFilter;
 import com.fa26se040.icss.security.JwtTokenProvider;
 import com.fa26se040.icss.service.AiModelService;
+import com.fa26se040.icss.service.AiModelStorageService;
 import com.fa26se040.icss.service.AiProfileRuntimeService;
 import com.fa26se040.icss.service.AiProfileService;
 import com.fa26se040.icss.service.EdgeMqttControlService;
@@ -52,6 +53,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -122,6 +124,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private AiModelRepository aiModelRepository;
     @Autowired private AiModelService aiModelService;
+    @Autowired private AiModelStorageService modelStorage;
     @Autowired private AiProfileService aiProfileService;
     @Autowired private AiProfileRuntimeService aiProfileRuntimeService;
     @Autowired private SystemConfigService systemConfigService;
@@ -245,6 +248,27 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
         MvcResult r = upload(admin, filename, content, "aim-" + suffix + "-" + filename);
         assertEquals(201, r.getResponse().getStatus(), body(r));
         return UUID.fromString(json(r).path("data").path("model").path("id").asText());
+    }
+
+    private UUID seedLegacyPt(String filename, byte[] content) throws Exception {
+        String sha = sha256(content);
+        String key = sha + ".pt";
+        modelStorage.upload(key, new ByteArrayInputStream(content), content.length, "application/octet-stream");
+        AiModel legacy = aiModelRepository.save(AiModel.builder()
+                .name("aim-" + suffix + "-" + filename)
+                .format(AiModelService.FORMAT_PT)
+                .sha256(sha)
+                .fileObjectKey(key)
+                .sizeBytes((long) content.length)
+                .classNames(new ArrayList<>())
+                .status(AiModelStatus.UPLOADED.name())
+                .uploadedBy(admin.getId())
+                .build());
+        UUID id = legacy.getId();
+        createdModels.add(id);
+        MvcResult result = call(post(BASE + "/models/" + id + "/revalidate"), admin, null);
+        assertEquals(200, result.getResponse().getStatus(), body(result));
+        return id;
     }
 
     private AiModel model(UUID id) {
@@ -409,12 +433,23 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ TC-AIM-02
 
     @Test
-    @DisplayName("TC-AIM-02: tải .pt -> CONVERTING + CONVERT_MODEL; edge báo đã chuyển (file .onnx có trên MinIO) -> .pt CONVERTED (convertedModelId), model .onnx mới (source_model_id) VALIDATING trên cùng edge -> VALIDATED")
-    void uploadPt_convertedThenValidated() throws Exception {
+    void uploadPt_rejectedBeforePersistenceOrDispatch() throws Exception {
         byte[] content = randomBytes(2048);
-        MvcResult r = upload(admin, "custom.pt", content, "custom-pt-" + suffix);
-        assertEquals(201, r.getResponse().getStatus(), body(r));
-        UUID ptId = UUID.fromString(json(r).path("data").path("model").path("id").asText());
+        long count = aiModelRepository.count();
+        MvcResult result = upload(admin, "x.pt", content, "new-pt-" + suffix);
+        assertEquals(400, result.getResponse().getStatus(), body(result));
+        assertEquals("VALIDATION_ERROR", json(result).path("errorCode").asText());
+        assertTrue(json(result).path("data").path("file").asText().contains(".onnx"));
+        assertEquals(count, aiModelRepository.count());
+        verify(minioClient, never()).putObject(any());
+        verify(edgeMqttControlService, never()).publishRpcRequest(anyString(), anyMap(), anyString());
+    }
+
+    @Test
+    @DisplayName("TC-AIM-02: kiểm tra lại .pt cũ -> CONVERTING + CONVERT_MODEL; edge báo đã chuyển (file .onnx có trên MinIO) -> .pt CONVERTED (convertedModelId), model .onnx mới (source_model_id) VALIDATING trên cùng edge -> VALIDATED")
+    void revalidateLegacyPt_convertedThenValidated() throws Exception {
+        byte[] content = randomBytes(2048);
+        UUID ptId = seedLegacyPt("custom.pt", content);
         assertEquals("CONVERTING", model(ptId).getStatus());
 
         ArgumentCaptor<String> corr = ArgumentCaptor.forClass(String.class);
@@ -493,7 +528,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
     @Test
     @DisplayName("TC-AIM-02b: kết quả chuyển đổi qua API nội bộ /converted; correlation_id sai -> 409; file .onnx không có trên MinIO -> .pt REJECTED")
     void convertedReport_viaInternalApi() throws Exception {
-        UUID ptId = uploadOk("missing.pt", randomBytes(700));
+        UUID ptId = seedLegacyPt("missing.pt", randomBytes(700));
         String corr = model(ptId).getRpcCorrelationId();
 
         Map<String, Object> wrong = Map.of("correlation_id", UUID.randomUUID().toString(), "success", true, "data", Map.of());
@@ -525,7 +560,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void convertedObjectAboveUploadLimit_isRejectedUsingStoredSize() throws Exception {
-        UUID ptId = uploadOk("oversize.pt", randomBytes(700));
+        UUID ptId = seedLegacyPt("oversize.pt", randomBytes(700));
         String key = "converted/" + ptId + "/" + model(ptId).getRpcCorrelationId() + ".onnx";
         int maxMb = systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_MAX_UPLOAD_MB);
         StatObjectResponse stat = mock(StatObjectResponse.class);
@@ -542,7 +577,7 @@ class AiModelIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void convertedObjectFromAnotherCorrelation_isRejectedBeforeStat() throws Exception {
-        UUID ptId = uploadOk("wrong-key.pt", randomBytes(700));
+        UUID ptId = seedLegacyPt("wrong-key.pt", randomBytes(700));
         String oldKey = "converted/" + ptId + "/" + UUID.randomUUID() + ".onnx";
         StatObjectResponse stat = mock(StatObjectResponse.class);
         when(stat.size()).thenReturn(4096L);
