@@ -976,3 +976,89 @@ def test_follower_vanishing_in_front_of_the_lead_is_not_swallowed():
             persons[2] = _person(2, bb, state="VERIFYING")
         found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
     assert found == []
+
+
+# ---------------------------------------------------------------------------
+# 20/12/2026: track tạm do ByteTrack đổi id + đường nối trên ảnh bằng chứng
+# ---------------------------------------------------------------------------
+
+def test_swallowed_skipped_when_another_track_takes_the_vanished_spot():
+    # CAM-0016 15:39 #150: track tạm của chính #148 trong lúc #148 mất khung; #148 hiện lại đúng chỗ #150 biến mất
+    detector = TailgatingDetector()
+    lead0, back0 = _box(160, 150, 220, 350), _box(130, 150, 190, 350)
+    found = []
+    for i in range(8):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i < 4:
+            bb = _shift(back0, 18.0 * i)
+            tracks.append((2, bb))
+            persons[2] = _person(2, bb, state="VERIFYING")
+        else:
+            back_again = _shift(back0, 18.0 * 3 + 4.0 * (i - 3))  # cùng người, id khác, gần như đứng yên tại chỗ
+            tracks.append((3, back_again))
+            persons[3] = _person(3, back_again, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert [f for f in found if f.trigger == TRIGGER_SWALLOWED and f.suspect_track_id == 2] == []
+
+
+def test_swallowed_skipped_when_the_original_track_reappears_at_the_vanished_spot():
+    # Đúng chuỗi 15:39: #148 (id cũ) mất khung -> #150 (id tạm) sát người dẫn rồi biến mất -> #148 hiện lại đúng chỗ đó
+    detector = TailgatingDetector()
+    lead0, back0 = _box(160, 150, 220, 350), _box(130, 150, 190, 350)
+    found = []
+    for i in range(10):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        bb = _shift(back0, 18.0 * min(i, 5))
+        if i < 2 or i >= 6:
+            tracks.append((8, bb))
+            persons[8] = _person(8, bb, state="VERIFYING")
+        elif i < 6:
+            tracks.append((9, bb))
+            persons[9] = _person(9, bb, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    assert [f for f in found if f.trigger == TRIGGER_SWALLOWED and f.suspect_track_id == 9] == []
+
+
+def test_swallowed_suspicion_carries_lead_box_of_the_evidence_frame():
+    found = _swallow_with_back(_box(130, 150, 190, 350))
+    assert len(found) == 1 and found[0].trigger == TRIGGER_SWALLOWED
+    lead_box, suspect_box = found[0].lead_bbox, found[0].suspect_bbox
+    assert lead_box is not None
+    # Cùng frame chụp: người dẫn luôn đi trước người sau 30px
+    assert lead_box.x1 - suspect_box.x1 == pytest.approx(30.0)
+
+
+def test_peel_off_suspicion_carries_lead_box():
+    detector = TailgatingDetector()
+    lead0 = _box(120, 150, 180, 350)
+    for i in range(4):
+        lb = _shift(lead0, 18.0 * i)
+        _step(detector, [(1, lb)], {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}, t=100.0 + i * 0.25)
+    lb_birth = _shift(lead0, 18.0 * 4)
+    peel_birth = _box(lb_birth.x1 - 20, 150, lb_birth.x2 - 20, 350)
+    emitted = []
+    for k in range(6):
+        lb = _shift(lead0, 18.0 * (4 + k))
+        pb = _shift(peel_birth, 2.0 * k)
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED"), 5: _person(5, pb, state="VERIFYING")}
+        emitted.extend(_step(detector, [(1, lb), (5, pb)], persons, t=101.0 + k * 0.25))
+    assert len(emitted) == 1 and emitted[0].trigger == TRIGGER_PEEL_OFF
+    assert emitted[0].lead_bbox is not None
+    assert emitted[0].lead_bbox.y1 == 150 and emitted[0].lead_bbox.width == pytest.approx(60.0)
+
+
+def test_evidence_link_is_drawn_between_suspect_and_lead():
+    from src.utils.visualizer import FrameVisualizer
+
+    frame = np.zeros((400, 600, 3), dtype=np.uint8)
+    out = FrameVisualizer.draw_tailgating_link(frame, _box(100, 100, 160, 300), _box(400, 100, 460, 300), mark_lead=True)
+    # Có nét vẽ giữa hai tâm (130,200) -> (430,200) và chấm tròn ở đầu người dẫn
+    assert out[195:206, 140:420].any()
+    assert out[200, 430].any()
+    blank = np.zeros((400, 600, 3), dtype=np.uint8)
+    assert FrameVisualizer.draw_tailgating_link(blank, _box(100, 100, 160, 300), None).sum() == 0
+

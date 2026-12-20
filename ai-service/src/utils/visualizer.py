@@ -17,6 +17,29 @@ class FrameVisualizer:
     """Tiện ích vẽ bounding box, track ID, polygon ROI, thông tin khuôn mặt và cảnh báo lên khung hình"""
 
     @staticmethod
+    def draw_tailgating_link(frame: np.ndarray, suspect_bbox, lead_bbox, mark_lead: bool = False) -> np.ndarray:
+        """Đường nét đứt từ tâm người bị nghi trà trộn tới tâm người dẫn; mark_lead: chấm tròn ở đầu người dẫn (ảnh bằng chứng)."""
+        if frame is None or suspect_bbox is None or lead_bbox is None:
+            return frame
+        ax1, ay1, ax2, ay2 = suspect_bbox.to_int_xyxy()
+        bx1, by1, bx2, by2 = lead_bbox.to_int_xyxy()
+        p1 = (int((ax1 + ax2) / 2), int((ay1 + ay2) / 2))
+        p2 = (int((bx1 + bx2) / 2), int((by1 + by2) / 2))
+        dist = int(((p2[0] - p1[0]) ** 2 + (p2[1] - p1[1]) ** 2) ** 0.5)
+        if dist > 4:
+            step = 14
+            for start_d in range(0, dist, step):
+                t0 = start_d / dist
+                t1 = min(1.0, (start_d + 8) / dist)
+                q0 = (int(p1[0] + (p2[0] - p1[0]) * t0), int(p1[1] + (p2[1] - p1[1]) * t0))
+                q1 = (int(p1[0] + (p2[0] - p1[0]) * t1), int(p1[1] + (p2[1] - p1[1]) * t1))
+                cv2.line(frame, q0, q1, (0, 61, 255), 2, cv2.LINE_AA)
+        if mark_lead:
+            cv2.circle(frame, p2, 7, (0, 61, 255), -1, cv2.LINE_AA)
+            cv2.circle(frame, p2, 7, (255, 255, 255), 2, cv2.LINE_AA)
+        return frame
+
+    @staticmethod
     def draw_roi(
         frame: np.ndarray,
         roi_polygon: Optional[Union[List[Point], List[Any], RoiPolygonConfig]] = None,
@@ -312,20 +335,7 @@ class FrameVisualizer:
         for p in deduped_persons:
             front_tid = getattr(p, "tailgating_front_track_id", None)
             if getattr(p, "tailgating_active", False) and front_tid is not None and front_tid in drawn_by_tid:
-                front_p = drawn_by_tid[front_tid]
-                ax1, ay1, ax2, ay2 = p.bbox.to_int_xyxy()
-                bx1, by1, bx2, by2 = front_p.bbox.to_int_xyxy()
-                p1 = (int((ax1 + ax2) / 2), int((ay1 + ay2) / 2))
-                p2 = (int((bx1 + bx2) / 2), int((by1 + by2) / 2))
-                dist = int(((p2[0] - p1[0]) ** 2 + (p2[1] - p1[1]) ** 2) ** 0.5)
-                if dist > 4:
-                    step = 14
-                    for start_d in range(0, dist, step):
-                        t0 = start_d / dist
-                        t1 = min(1.0, (start_d + 8) / dist)
-                        q0 = (int(p1[0] + (p2[0] - p1[0]) * t0), int(p1[1] + (p2[1] - p1[1]) * t0))
-                        q1 = (int(p1[0] + (p2[0] - p1[0]) * t1), int(p1[1] + (p2[1] - p1[1]) * t1))
-                        cv2.line(frame, q0, q1, (0, 61, 255), 2, cv2.LINE_AA)
+                FrameVisualizer.draw_tailgating_link(frame, p.bbox, drawn_by_tid[front_tid].bbox)
 
         for p in deduped_persons:
             x1, y1, x2, y2 = p.bbox.to_int_xyxy()
