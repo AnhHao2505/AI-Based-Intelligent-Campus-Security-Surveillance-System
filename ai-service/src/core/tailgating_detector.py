@@ -59,6 +59,9 @@ _TARGET_MOTION_REF_SECONDS = 0.35
 _AUTHORIZED_MEMORY_SECONDS = 10.0
 # Khung của track PEEL_OFF trùng khung người dẫn (IoU) -> đó là người dẫn (ByteTrack chuyển id), không phải người tách ra
 _PEEL_SAME_AS_LEAD_IOU = 0.60
+# Track khác (không phải người dẫn) đang đứng đúng chỗ track vừa mất dấu -> ByteTrack đổi id / nhận lại người cũ,
+# không phải nấp sau người dẫn (20/12 CAM-0016 15:39 #150 là track tạm của #148, IoU 0.36 lúc #148 hiện lại)
+_SWALLOW_REAPPEAR_IOU = 0.25
 
 
 def _fmt_box(bbox: Optional[BoundingBox]) -> str:
@@ -80,6 +83,8 @@ class TailgatingSuspicion:
     front_identity_code: Optional[str] = None
     occlusion_ratio: Optional[float] = None
     appear_point: Optional[Dict[str, float]] = None
+    # Khung người dẫn ở đúng frame ảnh bằng chứng (để vẽ đường nối trên ảnh)
+    lead_bbox: Optional[BoundingBox] = None
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
 
@@ -133,6 +138,9 @@ class _TrackState:
     best_snapshot: Optional[np.ndarray] = None
     best_crop: Optional[np.ndarray] = None
     best_bbox: Optional[BoundingBox] = None
+    best_lead_bbox: Optional[BoundingBox] = None
+    # Lần gần nhất track hiện lại sau khi mất khung (ByteTrack nhận lại người cũ)
+    reappeared_at: Optional[float] = None
     best_score: float = -1.0
     best_captured_at: float = 0.0
 
@@ -157,6 +165,7 @@ class _TrackState:
     peel_best_snapshot: Optional[np.ndarray] = None
     peel_best_crop: Optional[np.ndarray] = None
     peel_best_bbox: Optional[BoundingBox] = None
+    peel_best_lead_bbox: Optional[BoundingBox] = None
     peel_best_score: float = -1.0
 
 
@@ -496,6 +505,8 @@ class TailgatingDetector:
                 newly_born[tid] = (first_bbox, first_time)
             else:
                 state = self._tracks[tid]
+                if now - state.last_time > 0.5 * float(settings.AI_TAILGATING_GAP_TOLERANCE_SECONDS):
+                    state.reappeared_at = now
                 state.prev_bbox = state.bbox
                 state.bbox = bbox
                 state.last_time = now
@@ -525,6 +536,7 @@ class TailgatingDetector:
             state.best_snapshot = None
             state.best_crop = None
             state.best_bbox = None
+            state.best_lead_bbox = None
             state.best_score = -1.0
 
     # ------------------------------------------------------------------
@@ -769,6 +781,7 @@ class TailgatingDetector:
                     state.best_snapshot = frame.copy()
                     state.best_crop = _crop(frame, bbox)
                     state.best_bbox = bbox
+                    state.best_lead_bbox = best_bbox
                     state.best_captured_at = now
 
     # ------------------------------------------------------------------
@@ -862,6 +875,30 @@ class TailgatingDetector:
             if state.near_lead_frames < min_near and hidden_cover < hidden_min:
                 skip(f"chưa đủ {min_near} frame đi sát (khung cuối bị người dẫn che {hidden_cover:.2f} < {hidden_min:.2f})")
                 continue
+            # "Nấp kín sau lưng": khung cuối phải bị người dẫn che thật. Đi song song / lướt ngang rồi ra cửa (che thấp)
+            # không phải nấp (20/12 CAM-0016 14:44 #229 che 0.22 từng bị báo SWALLOWED). Track vừa tách ra cạnh người dẫn
+            # rồi rời tầm nhìn là nhánh PEEL_OFF bên dưới, giữ nguyên.
+            peel_departure = state.peel_since is not None and state.peel_lead_tid == lead.tid
+            if hidden_cover < hidden_min and not peel_departure:
+                skip(f"khung cuối không bị người dẫn che đủ ({hidden_cover:.2f} < {hidden_min:.2f}) -> không phải nấp sau lưng")
+                continue
+            reappeared = next(
+                (
+                    (other_tid, other_box.iou(state.bbox))
+                    for other_tid, other_box in current.items()
+                    if other_tid not in (tid, lead.tid) and other_box.iou(state.bbox) >= _SWALLOW_REAPPEAR_IOU
+                    and self._appeared_after(other_tid, state.last_time)
+                ),
+                None,
+            )
+            if reappeared is not None:
+                # Chốt luôn, không xét lại ở frame sau (người kia đi khỏi chỗ đó thì vẫn là cùng một người)
+                skip(
+                    f"track #{reappeared[0]} đang đứng đúng chỗ mất dấu (IoU {reappeared[1]:.2f} >= "
+                    f"{_SWALLOW_REAPPEAR_IOU:.2f}) -> tracker nhận lại người cũ / đổi id, không phải nấp"
+                )
+                state.swallow_reported = True
+                continue
             if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                 skip("đã khớp mặt chính nó / đã có cảnh báo vi phạm")
                 continue
@@ -915,10 +952,12 @@ class TailgatingDetector:
                 snap = state.peel_best_snapshot.copy()
                 ev_bbox = state.peel_best_bbox or state.bbox
                 crop = state.peel_best_crop.copy() if state.peel_best_crop is not None else _crop(snap, ev_bbox)
+                ev_lead_bbox = state.peel_best_lead_bbox
             else:
                 snap = state.best_snapshot.copy() if state.best_snapshot is not None else frame.copy()
                 ev_bbox = state.best_bbox or state.bbox
                 crop = state.best_crop.copy() if state.best_crop is not None else _crop(snap, ev_bbox)
+                ev_lead_bbox = state.best_lead_bbox if state.best_snapshot is not None else lead.bbox
             occ = max(occlusion_ratio(lead.bbox, ev_bbox), occlusion_ratio(state.last_lead_bbox, state.bbox))
             suspicion = TailgatingSuspicion(
                 trigger=TRIGGER_PEEL_OFF if peeled_away else TRIGGER_SWALLOWED,
@@ -931,6 +970,7 @@ class TailgatingDetector:
                 crop=crop,
                 front_identity_code=lead.seed_identity_code or state.last_lead_identity,
                 occlusion_ratio=occ,
+                lead_bbox=ev_lead_bbox,
             )
             state.swallow_reported = True
             self._log(
@@ -948,6 +988,13 @@ class TailgatingDetector:
             ))
             found.append(suspicion)
         return found
+
+    def _appeared_after(self, tid: int, moment: float) -> bool:
+        """Track sinh ra hoặc hiện lại (sau khi mất khung) sau thời điểm moment: không đi song song từ trước."""
+        other = self._tracks.get(tid)
+        if other is None:
+            return False
+        return other.first_time > moment or (other.reappeared_at is not None and other.reappeared_at > moment)
 
     @staticmethod
     def _hidden_behind_lead_cover(state: _TrackState, lead: Optional[_LeadClusterMember]) -> float:
@@ -1163,6 +1210,7 @@ class TailgatingDetector:
                     state.best_snapshot = frame.copy()
                     state.best_crop = _crop(frame, first_bbox)
                     state.best_bbox = first_bbox
+                    state.best_lead_bbox = matched_lead.bbox
                     state.best_captured_at = now
                     state.best_score = max(1.0, first_bbox.area * 0.5)
                 self._log(
@@ -1222,10 +1270,12 @@ class TailgatingDetector:
                 snap = state.peel_best_snapshot.copy()
                 ev_bbox = state.peel_best_bbox
                 crop = state.peel_best_crop.copy() if state.peel_best_crop is not None else _crop(snap, ev_bbox)
+                ev_lead_bbox = state.peel_best_lead_bbox
             else:
                 snap = frame.copy()
                 ev_bbox = bbox
                 crop = _crop(snap, bbox)
+                ev_lead_bbox = current.get(lead_tid) if lead_tid is not None else None
             track_ids = [lead_tid, tid] if lead_tid is not None else [tid]
             occ = occlusion_ratio(cluster[lead_tid].bbox, bbox) if (lead_tid is not None and lead_tid in cluster) else None
             suspicion = TailgatingSuspicion(
@@ -1239,6 +1289,7 @@ class TailgatingDetector:
                 crop=crop,
                 front_identity_code=state.peel_front_code,
                 occlusion_ratio=occ,
+                lead_bbox=ev_lead_bbox,
             )
             self._log(
                 f"PHÁT PEEL_OFF: Track #{tid} tách khỏi #{lead_tid} ({state.peel_front_code or '?'}) sau {duration:.1f}s / "
@@ -1262,6 +1313,7 @@ class TailgatingDetector:
         state.peel_best_snapshot = None
         state.peel_best_crop = None
         state.peel_best_bbox = None
+        state.peel_best_lead_bbox = None
         state.peel_best_score = -1.0
 
     @staticmethod
@@ -1276,3 +1328,4 @@ class TailgatingDetector:
             state.peel_best_snapshot = frame.copy()
             state.peel_best_crop = _crop(frame, bbox)
             state.peel_best_bbox = bbox
+            state.peel_best_lead_bbox = lead_bbox

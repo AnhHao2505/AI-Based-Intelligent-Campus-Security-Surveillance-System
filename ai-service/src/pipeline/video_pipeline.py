@@ -1553,6 +1553,11 @@ class VideoPipeline:
             polygons=self.roi_polygons if self.roi_polygons else (self.roi_polygon if self.roi_polygon else None),
         )
         front_tid = suspicion.track_ids[0] if len(suspicion.track_ids) >= 2 else None
+        # Ảnh bằng chứng chỉ vẽ người bị nghi nên đường nối trong draw_tracked_persons không có điểm tới: vẽ riêng
+        # tới khung người dẫn ở đúng frame chụp (PEEL_OFF và SWALLOWED)
+        snapshot = FrameVisualizer.draw_tailgating_link(
+            snapshot, suspicion.suspect_bbox, getattr(suspicion, "lead_bbox", None), mark_lead=True
+        )
         suspect_person = TrackedPerson(
             track_id=int(suspicion.suspect_track_id),
             bbox=suspicion.suspect_bbox,

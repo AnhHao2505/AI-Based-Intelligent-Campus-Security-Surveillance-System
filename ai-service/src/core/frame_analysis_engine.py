@@ -1214,6 +1214,9 @@ class FrameAnalysisEngine:
                 and self._has_usable_face_since(person, roi_pass.entered_at))
             or (person.liveness_pending_since is not None
                 and elapsed < self.access_grace_period + float(settings.FACE_LIVENESS_PENDING_MAX_SECONDS or 0.0))
+            # Vừa đổi từ động vật sang người (YOLO dao động giữa con vật và tay/chân người cạnh nó): chờ thêm
+            or (getattr(person, "animal_to_person_at", None) is not None
+                and now - person.animal_to_person_at < float(settings.AI_ANIMAL_TO_PERSON_UNKNOWN_HOLD_SECONDS))
         ):
             self._set_security_display_state(person, "VERIFYING", roi_pass.camera_code, "Đang xác thực")
             return not person.is_in_roi or bool(face and face.matched_code)
@@ -2110,10 +2113,24 @@ class FrameAnalysisEngine:
                 if incoming_type == "person":
                     person.person_seen_frames = getattr(person, "person_seen_frames", 0) + 1
                     person.animal_seen_frames = 0
+                    kept_animal_label = None
+                    if getattr(person, "object_type", "person") == "animal":
+                        # Đang là động vật: 1-2 frame YOLO bắt nhầm tay/chân cạnh con vật (VD: tay cầm điện thoại chiếu
+                        # video chó) không đủ để lật sang người -> cần đủ N frame "person" liên tiếp
+                        person.person_frames_while_animal = getattr(person, "person_frames_while_animal", 0) + 1
+                        if person.person_frames_while_animal < int(settings.AI_ANIMAL_TO_PERSON_MIN_FRAMES):
+                            kept_animal_label = (getattr(person, "class_id", 0), getattr(person, "class_name", "animal"))
+                        else:
+                            person.person_frames_while_animal = 0
+                            person.animal_to_person_at = current_time
                     person.class_id = getattr(bbox, "class_id", getattr(person, "class_id", 0))
                     person.class_name = getattr(bbox, "class_name", getattr(person, "class_name", "person"))
                     person.object_type = "person"
+                    if kept_animal_label is not None:
+                        person.class_id, person.class_name = kept_animal_label
+                        person.object_type = "animal"
                 elif incoming_type == "animal":
+                    person.person_frames_while_animal = 0
                     if self._is_established_person_track(person):
                         # Track đã xác nhận là người: khi người cúi/nằm xuống tuyệt đối không lật thành animal
                         person.animal_seen_frames = 0
@@ -2530,6 +2547,17 @@ class FrameAnalysisEngine:
                                 and elapsed_in_roi < self.access_grace_period + pending_max
                             ):
                                 self._set_security_display_state(person, "VERIFYING", camera_code, "Chờ xác minh người thật (mặt quá nhỏ)")
+                                continue
+
+                            # Track vừa đổi từ động vật sang người: chờ thêm trước khi chốt người lạ, tránh thẻ UNKNOWN
+                            # nối ngay sau thẻ ĐỘNG VẬT khi YOLO dao động giữa con vật và tay/chân người cạnh nó
+                            animal_flip_at = getattr(person, "animal_to_person_at", None)
+                            if (
+                                not is_spoof
+                                and animal_flip_at is not None
+                                and current_time - animal_flip_at < float(settings.AI_ANIMAL_TO_PERSON_UNKNOWN_HOLD_SECONDS)
+                            ):
+                                self._set_security_display_state(person, "VERIFYING", camera_code, "Vừa đổi từ động vật sang người")
                                 continue
 
                             zone_key_label = person.entered_roi_label or matched_label or "Vùng giám sát"
