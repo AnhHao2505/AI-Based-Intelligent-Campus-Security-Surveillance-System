@@ -141,11 +141,15 @@ describe("Khối 1: tham số nhận diện (có version)", () => {
 	it("dialog xác nhận: bảng Tham số | Hiện tại | Mới, ô lý do, KHÔNG có ô mật khẩu", () => {
 		const out = html(confirm.default, {
 			isOpen: true, title: "Lưu thành phiên bản mới", intro: "Xác nhận...",
-			rows: [{ key: "face_match_threshold", label: "Ngưỡng trùng khớp danh tính", current: "0.55", next: "0.6" }],
+			rows: [
+				{ key: "face_match_threshold", label: "Ngưỡng trùng khớp danh tính", current: "0.55", next: "0.6" },
+				{ key: "min_conf:dog", label: "Độ nhạy lớp dog", current: "0.25", next: "0.40" },
+			],
 			reason: "", errors: {}, onChangeReason() {}, onSubmit() {}, onClose() {},
 		});
 		assert.match(out, /<th>Tham số<\/th><th>Hiện tại<\/th><th>Mới<\/th>/);
 		assert.match(out, /<td>Ngưỡng trùng khớp danh tính<\/td><td>0\.55<\/td><td class="aip-change-table__new">0\.6<\/td>/);
+		assert.match(out, /<td>Độ nhạy lớp dog<\/td><td>0\.25<\/td><td class="aip-change-table__new">0\.40<\/td>/);
 		assert.match(out, /<textarea/);
 		assert.doesNotMatch(out, /type="password"/);
 		assert.doesNotMatch(out, /Mật khẩu/);
@@ -251,7 +255,7 @@ describe("AiProfileReasonDialogs: cả ba luồng xác nhận bằng lý do, kh�
 	it("mỗi thao tác hiện đúng hộp thoại và lời dẫn theo phiên bản", () => {
 		const save = render(FLOWS[0], { reason: "" });
 		assert.match(save, /Lưu thành phiên bản mới/);
-		assert.match(save, /thay đổi tham số dưới đây sẽ được kích hoạt thành phiên bản mới/);
+		assert.match(save, /thay đổi cấu hình dưới đây sẽ được kích hoạt thành phiên bản mới/);
 		assert.doesNotMatch(save, /Khôi phục phiên bản/);
 
 		const switchModel = render(FLOWS[1], { reason: "" });

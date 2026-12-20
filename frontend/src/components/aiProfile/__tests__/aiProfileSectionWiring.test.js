@@ -18,16 +18,19 @@ function dialogsElement() {
 }
 
 describe("AiProfileSection: nối hộp thoại xác nhận bằng lý do (ba luồng)", () => {
-	it("đổi model mở hộp ghép tham số trước hộp lý do và nối lựa chọn Động vật tới payload lưu", () => {
+	it("đổi model mở hộp ghép tham số trước hộp lý do và nối lựa chọn từng lớp tới payload lưu", () => {
 		const start = source.indexOf("<AiModelSwitchDialog");
 		assert.ok(start >= 0);
 		const element = source.slice(start, source.indexOf("/>", start) + 2);
-		for (const prop of ["draft={classDraft}", "onChangeAction={handleChangeClassAction}", "onContinue={handleContinueSwitch}"]) {
+		for (const prop of ["draft={classDraft}", "onChangeAction={handleChangeClassAction}", "onChangeMinConf={handleChangeClassMinConf}", "onContinue={handleContinueSwitch}"]) {
 			assert.ok(element.includes(prop), `thiếu ${prop}`);
 		}
-		assert.match(source, /if \(modelChanged\) \{\s*setSwitchKeepB\(/);
-		assert.match(source, /previousDraft: \(modelChanged \|\| showClassPolicies\) \? classDraftState : null/);
-		assert.match(source, /classPolicies: classPoliciesForSave\(\{\s*modelChanged,\s*showClassPolicies,\s*draft: classDraft,/);
+		assert.match(source, /if \(modelChanged\) \{\s*openSwitchDialog\(/);
+		assert.match(source, /previousDraft: classDraftState/);
+		assert.match(source, /classPolicies: classPoliciesForSave\(\{ modelChanged, draft: classDraft \}\)/);
+		assert.match(source, /validateClassInputs\(classDraft.rows, classSpec\)/);
+		assert.match(source, /setClassErrors\(mapped.classPolicyErrors\);\s*if \(modelChanged && !rollbackTarget\) openSwitchDialog\(\)/);
+		assert.equal(source.match(/onChangeMinConf=\{handleChangeClassMinConf\}/g).length, 2);
 	});
 
 	it("render AiProfileReasonDialogs và truyền đủ props: trạng thái hộp thoại, giới hạn lý do, ba handler", () => {

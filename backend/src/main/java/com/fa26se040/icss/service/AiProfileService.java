@@ -96,6 +96,8 @@ public class AiProfileService {
     /** G4 P2+P3: class_policies. person bắt buộc EVALUATE_ACCESS; lớp khác chỉ được các hành động trong OTHER_CLASS_ACTIONS. */
     public static final String POLICY_CLASS_NAME = "class_name";
     public static final String POLICY_ACTION = "action";
+    /** Ngưỡng tin cậy riêng của một lớp khác person (tuỳ chọn). Khoảng hợp lệ lấy theo spec animal_detection_confidence. */
+    public static final String POLICY_MIN_CONF = "min_conf";
     public static final String ACTION_EVALUATE_ACCESS = "EVALUATE_ACCESS";
     public static final Set<String> OTHER_CLASS_ACTIONS = Set.of("IGNORE", "LOG_ONLY", "ALERT");
 
@@ -285,7 +287,7 @@ public class AiProfileService {
         List<Map<String, Object>> policies = policiesRequested
                 ? request.classPolicies() : copyPolicies(active.getClassPolicies());
         if (modelChanged || policiesRequested) {
-            policies = validateClassPolicies(policies, model);
+            policies = validateClassPolicies(policies, model, specs.get(PARAM_ANIMAL_DETECTION_CONFIDENCE));
         }
         if (modelChanged && model.getImgsz() != null) {
             Integer previous = effectiveImgsz(active);
@@ -336,6 +338,17 @@ public class AiProfileService {
      * data { "classPolicies.&lt;lớp&gt;" | "classPolicies[i]": câu lỗi }. Trả bản chuẩn hoá [{class_name, action}].
      */
     static List<Map<String, Object>> validateClassPolicies(List<Map<String, Object>> input, AiModel model) {
+        return validateClassPolicies(input, model, null);
+    }
+
+    /**
+     * Như trên, thêm {@code min_conf} tuỳ chọn cho lớp khác person: số trong [min, max] của {@code confSpec}
+     * (spec animal_detection_confidence; không có spec thì 0–1). person không được đặt min_conf (dùng detection_confidence).
+     */
+    static List<Map<String, Object>> validateClassPolicies(List<Map<String, Object>> input, AiModel model,
+                                                           AiProfileParamSpec confSpec) {
+        BigDecimal confMin = confSpec != null && confSpec.getMinValue() != null ? confSpec.getMinValue() : BigDecimal.ZERO;
+        BigDecimal confMax = confSpec != null && confSpec.getMaxValue() != null ? confSpec.getMaxValue() : BigDecimal.ONE;
         List<String> modelClasses = model.getClassNames() != null ? model.getClassNames() : List.of();
         Map<String, String> errors = new LinkedHashMap<>();
         List<Map<String, Object>> out = new ArrayList<>();
@@ -370,9 +383,26 @@ public class AiProfileService {
                 errors.put(key, "Hành động của lớp \"" + name + "\" phải là IGNORE, LOG_ONLY hoặc ALERT");
                 continue;
             }
+            Object rawConf = p.containsKey(POLICY_MIN_CONF) ? p.get(POLICY_MIN_CONF) : p.get("minConf");
+            BigDecimal minConf = null;
+            if (rawConf != null) {
+                minConf = toDecimal(rawConf);
+                if (AiModelService.REQUIRED_CLASS.equals(name)) {
+                    errors.put(key, "Lớp \"" + name + "\" dùng Độ nhạy phát hiện người, không đặt ngưỡng riêng");
+                    continue;
+                }
+                if (minConf == null || minConf.compareTo(confMin) < 0 || minConf.compareTo(confMax) > 0) {
+                    errors.put(key, "Độ nhạy của lớp \"" + name + "\" phải từ " + confMin.stripTrailingZeros().toPlainString()
+                            + " đến " + confMax.stripTrailingZeros().toPlainString());
+                    continue;
+                }
+            }
             Map<String, Object> normalized = new LinkedHashMap<>();
             normalized.put(POLICY_CLASS_NAME, name);
             normalized.put(POLICY_ACTION, action);
+            if (minConf != null) {
+                normalized.put(POLICY_MIN_CONF, minConf.doubleValue());
+            }
             out.add(normalized);
         }
         String personKey = "classPolicies." + AiModelService.REQUIRED_CLASS;

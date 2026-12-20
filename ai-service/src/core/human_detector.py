@@ -226,12 +226,24 @@ class HumanDetector:
     def set_class_policies(self, class_policies: Optional[Dict[str, str]]) -> None:
         """Đổi chính sách lớp (không cần nạp lại model). person luôn được giữ, không theo chính sách."""
         policies = {name: CLASS_POLICY_ALERT for name in ANIMAL_CLASS_NAMES}
+        min_conf: Dict[str, float] = {}
         for name, policy in (class_policies or {}).items():
             key = str(name).strip().lower()
+            conf = None
+            if isinstance(policy, dict):
+                # Lớp có ngưỡng riêng (Admin chỉnh trên trang Quản lý model AI)
+                conf = policy.get("min_conf")
+                policy = policy.get("action")
             pol = str(policy).strip().upper()
             if key and key != PERSON_CLASS_NAME and pol in CLASS_POLICIES:
                 policies[key] = pol
+                try:
+                    if conf is not None and 0.0 < float(conf) <= 1.0:
+                        min_conf[key] = float(conf)
+                except (TypeError, ValueError):
+                    pass
         self.class_policies = policies
+        self.class_min_conf = min_conf
         self.track_classes = [self.person_class_id] + sorted(
             i for i in self.class_names if self.policy_for_class_id(i) != CLASS_POLICY_IGNORE
         )
@@ -239,10 +251,19 @@ class HumanDetector:
     def policy_for_class_id(self, class_id: int) -> str:
         return self.class_policies.get(self.class_names.get(class_id, ""), CLASS_POLICY_IGNORE)
 
+    def class_conf_threshold(self, class_name: str) -> float:
+        """Ngưỡng của một lớp khác person: ngưỡng riêng nếu có, không thì ngưỡng động vật / ngưỡng chung như cũ."""
+        own = getattr(self, "class_min_conf", {}).get(class_name)
+        if own is not None:
+            return own
+        return self.animal_conf_threshold if class_name in ANIMAL_CLASS_NAMES else self.conf_threshold
+
     def _base_confidence(self, classes: List[int]) -> float:
-        if any(self.class_names[i] in ANIMAL_CLASS_NAMES for i in classes):
-            return min(self.conf_threshold, self.animal_conf_threshold)
-        return self.conf_threshold
+        # YOLO chỉ nhận một conf: chạy với ngưỡng nhỏ nhất của các lớp được chọn, rồi lọc lại từng lớp ở _parse_yolo_boxes
+        thresholds = [self.conf_threshold] + [
+            self.class_conf_threshold(self.class_names[i]) for i in classes if i != self.person_class_id
+        ]
+        return min(thresholds)
 
     def _load_yolo_model(self, path: str):
         """Nạp YOLO chuẩn hoặc YOLOWorld (open-vocabulary ['person', 'animal']) nếu tên model chứa 'world'."""
@@ -357,14 +378,14 @@ class HumanDetector:
                 if aspect_ratio < 0.08 or aspect_ratio > 7.0:
                     continue
             elif object_type == "animal":
-                if conf < self.animal_conf_threshold:
+                if conf < self.class_conf_threshold(class_name):
                     continue
                 # Động vật có thể nhỏ hơn người (mèo/chim) và chiều ngang lớn hơn chiều cao
                 if h < 16 or w < 16:
                     continue
                 animal_rows.append((idx, box, cls_id, class_name, x1, y1, x2, y2, conf))
                 continue
-            elif conf < self.conf_threshold:
+            elif conf < self.class_conf_threshold(class_name):
                 continue
 
             track_id = (int(box.id[0].cpu().numpy()) if box.id is not None else -1) if with_track_id else (idx + 1)

@@ -321,3 +321,38 @@ def test_animal_head_on_person_merges_into_person_box():
 
 
 
+
+
+def test_per_class_min_conf_filters_each_class_and_lowers_base_conf():
+    # Ngưỡng riêng từng lớp (min_conf): YOLO chạy với ngưỡng nhỏ nhất, sau đó lọc lại theo lớp
+    boxes = [
+        _FakeBox([100, 100, 160, 260], conf=0.85, cls_id=0, track_id=1),   # person
+        _FakeBox([200, 200, 240, 240], conf=0.33, cls_id=16, track_id=2),  # dog: < 0.40 riêng -> bỏ
+        _FakeBox([300, 200, 340, 240], conf=0.27, cls_id=15, track_id=3),  # cat: >= 0.26 riêng -> giữ
+        _FakeBox([400, 200, 440, 240], conf=0.30, cls_id=43, track_id=4),  # knife: >= 0.28 riêng -> giữ (dù < 0.35 chung)
+    ]
+    policies = {
+        "dog": {"action": "ALERT", "min_conf": 0.40},
+        "cat": {"action": "ALERT", "min_conf": 0.26},
+        "knife": {"action": "ALERT", "min_conf": 0.28},
+    }
+    detector = _detector_with(boxes, {0: "person", 15: "cat", 16: "dog", 43: "knife"}, policies)
+    assert detector.class_policies["dog"] == "ALERT"
+    assert detector.class_conf_threshold("dog") == 0.40
+    assert detector.class_conf_threshold("bird") == 0.30  # không có ngưỡng riêng -> ngưỡng động vật như cũ
+
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    detector.detect_and_track(frame, persist=True)
+    assert detector.model.last_track_kwargs["conf"] == 0.26
+
+    parsed = detector._parse_yolo_boxes(boxes, with_track_id=True)
+    names = [b.class_name for _, b in parsed]
+    assert names == ["person", "knife", "cat"] or sorted(names) == ["cat", "knife", "person"]
+    assert "dog" not in names
+
+
+def test_plain_string_policies_keep_previous_thresholds():
+    detector = _detector_with([], {0: "person", 16: "dog", 2: "car"}, {"car": "ALERT"})
+    assert detector.class_min_conf == {}
+    assert detector.class_conf_threshold("car") == 0.35
+    assert detector.class_conf_threshold("dog") == 0.30

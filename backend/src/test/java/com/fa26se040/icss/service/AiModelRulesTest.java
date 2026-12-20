@@ -4,6 +4,7 @@ import com.fa26se040.icss.aiprofile.CocoClasses;
 import com.fa26se040.icss.dto.edge.AiModelConvertedReport;
 import com.fa26se040.icss.dto.edge.EdgeRpcReplyDto;
 import com.fa26se040.icss.entity.AiModel;
+import com.fa26se040.icss.entity.AiProfileParamSpec;
 import com.fa26se040.icss.entity.AiProfileVersion;
 import com.fa26se040.icss.entity.Camera;
 import com.fa26se040.icss.entity.CameraAiRuntimeStatus;
@@ -20,6 +21,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
@@ -186,6 +188,45 @@ class AiModelRulesTest {
         AiProfileException noName = assertThrows(AiProfileException.class, () -> AiProfileService.validateClassPolicies(
                 List.of(policy("person", "EVALUATE_ACCESS"), policy(" ", "ALERT")), m));
         assertTrue(noName.getData().containsKey("classPolicies[1]"));
+    }
+
+    @Test
+    @DisplayName("min_conf theo lớp: giữ trong payload khi trong khoảng spec; ngoài khoảng, sai kiểu hoặc đặt cho person -> lỗi theo lớp")
+    void classPolicyMinConf() {
+        AiModel m = model(List.of("person", "car", "dog"));
+        AiProfileParamSpec spec = AiProfileParamSpec.builder()
+                .paramKey("animal_detection_confidence").minValue(new BigDecimal("0.25")).maxValue(new BigDecimal("0.65")).build();
+        Map<String, Object> dog = policy("dog", "ALERT");
+        dog.put("min_conf", 0.4);
+        Map<String, Object> carCamel = policy("car", "ALERT");
+        carCamel.put("minConf", "0.25");
+        List<Map<String, Object>> ok = AiProfileService.validateClassPolicies(
+                List.of(policy("person", "EVALUATE_ACCESS"), dog, carCamel), m, spec);
+        assertEquals(0.4, ok.get(1).get("min_conf"));
+        assertEquals(0.25, ok.get(2).get("min_conf"));
+        assertTrue(!ok.get(0).containsKey("min_conf"));
+
+        Map<String, Object> tooLow = policy("dog", "ALERT");
+        tooLow.put("min_conf", 0.24);
+        AiProfileException low = assertThrows(AiProfileException.class, () -> AiProfileService.validateClassPolicies(
+                List.of(policy("person", "EVALUATE_ACCESS"), tooLow), m, spec));
+        assertTrue(low.getData().get("classPolicies.dog").contains("0.25"));
+
+        Map<String, Object> tooHigh = policy("dog", "ALERT");
+        tooHigh.put("min_conf", 0.66);
+        assertThrows(AiProfileException.class, () -> AiProfileService.validateClassPolicies(
+                List.of(policy("person", "EVALUATE_ACCESS"), tooHigh), m, spec));
+
+        Map<String, Object> text = policy("dog", "ALERT");
+        text.put("min_conf", "abc");
+        assertThrows(AiProfileException.class, () -> AiProfileService.validateClassPolicies(
+                List.of(policy("person", "EVALUATE_ACCESS"), text), m, spec));
+
+        Map<String, Object> person = policy("person", "EVALUATE_ACCESS");
+        person.put("min_conf", 0.4);
+        AiProfileException personConf = assertThrows(AiProfileException.class, () -> AiProfileService.validateClassPolicies(
+                List.of(person), m, spec));
+        assertTrue(personConf.getData().containsKey("classPolicies.person"));
     }
 
     @Test
