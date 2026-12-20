@@ -118,7 +118,7 @@ def _swallow(
 ):
     """B đi sát sau người có quyền 4 frame rồi nấp kín mất khung 4 frame trong khi người dẫn vẫn đi -> SWALLOWED."""
     lead0 = _box(160, 150, 220, 350)
-    back0 = _box(90, 150, 150, 350)
+    back0 = _box(130, 150, 190, 350)
     found = []
     for i in range(8):
         lb = _shift(lead0, 18.0 * i)
@@ -211,6 +211,32 @@ def test_inherited_identity_can_be_seed_and_does_not_protect_suspect():
     assert found_inherited_suspect[0].trigger == TRIGGER_SWALLOWED
 
 
+def _swallow_with_back(back0, detector=None):
+    """Như _swallow nhưng chọn vị trí người sau: ghi cover của khung cuối so với người dẫn."""
+    detector = detector or TailgatingDetector()
+    lead0 = _box(160, 150, 220, 350)
+    found = []
+    for i in range(8):
+        lb = _shift(lead0, 18.0 * i)
+        tracks = [(1, lb)]
+        persons = {1: _person(1, lb, code="SE0001", state="AUTHORIZED")}
+        if i < 4:
+            bb = _shift(back0, 18.0 * i)
+            tracks.append((2, bb))
+            persons[2] = _person(2, bb, state="VERIFYING")
+        found.extend(_step(detector, tracks, persons, t=100.0 + i * 0.25))
+    return found
+
+
+def test_swallowed_requires_real_cover_by_lead():
+    # 20/12/2026 CAM-0016 14:44 #229: đi lướt cạnh người dẫn (che 0.22) rồi ra cửa mất dấu -> từng bị báo "nấp kín"
+    side_by_side = _swallow_with_back(_box(115, 150, 175, 350))   # che 15/60 = 0.25 < 0.30
+    assert [f for f in side_by_side if f.trigger == TRIGGER_SWALLOWED] == []
+
+    hidden = _swallow_with_back(_box(130, 150, 190, 350))         # che 30/60 = 0.50 >= 0.30
+    assert len(hidden) == 1 and hidden[0].trigger == TRIGGER_SWALLOWED
+
+
 def test_no_bridging_through_an_unverified_middle_person():
     """
     Nhóm 3 người đi sang phải:
@@ -248,7 +274,7 @@ def test_no_bridging_through_an_unverified_middle_person():
 def test_swallowed_captures_best_frame_when_tailgater_hides_behind_moving_lead():
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
-    back0 = _box(90, 150, 150, 350)
+    back0 = _box(130, 150, 190, 350)
     clear_frame = np.full((H, W, 3), 77, dtype=np.uint8)
 
     # 4 frame đầu: cả 2 đi sát nhau sang phải; frame thứ 4 (t=100.75) rõ nhất
@@ -282,7 +308,7 @@ def test_swallowed_captures_best_frame_when_tailgater_hides_behind_moving_lead()
 def test_swallow_credit_links_peel_off_without_duplicate_card_and_allows_late_resolve():
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
-    back0 = _box(100, 150, 160, 350)
+    back0 = _box(130, 150, 190, 350)
 
     # Đi cùng 4 frame -> mất bóng 4 frame (nổ SWALLOWED)
     for i in range(4):
@@ -355,9 +381,10 @@ def test_peel_off_from_moving_single_lead_is_detected_even_when_moving_away():
 
 def test_group_burst_allows_second_tailgater_within_5s_then_cooldown_blocks():
     detector = TailgatingDetector()
-    lead0 = _box(220, 150, 280, 350)
-    b1_0 = _box(140, 150, 200, 350)
-    b2_0 = _box(120, 150, 180, 350)
+    # Hai người sau khác kích thước, cùng bị người dẫn che >= 0.30 ở frame cuối (SWALLOWED cần che thật)
+    lead0 = _box(220, 150, 280, 420)
+    b1_0 = _box(205, 150, 265, 350)
+    b2_0 = _box(185, 230, 245, 380)
 
     emitted = []
     # Chạy 36 frame (t=100.0 -> 108.75, polygons=() để cả khung hình là vùng giám sát); cả 3 người đi sát sau #1 từ đầu
@@ -657,7 +684,7 @@ def test_stationary_person_hidden_by_passing_lead_and_reappearing_does_not_trigg
 def test_track_authorized_by_own_face_then_released_is_not_reported_when_hidden():
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
-    back0 = _box(90, 150, 150, 350)
+    back0 = _box(130, 150, 190, 350)
     found = []
     for i in range(8):
         lb = _shift(lead0, 18.0 * i)
@@ -676,7 +703,7 @@ def test_track_denied_then_given_another_persons_face_is_still_reported_when_hid
     # -> không được miễn trà trộn 10s, nấp sau người dẫn rồi mất dấu vẫn là SWALLOWED
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
-    back0 = _box(90, 150, 150, 350)
+    back0 = _box(130, 150, 190, 350)
     found = []
     for i in range(8):
         lb = _shift(lead0, 18.0 * i)
@@ -787,7 +814,7 @@ def _lead_verifying_run(lead_result_at, lead_result_state, lead_waiting_state="V
     """Người dẫn chưa có quyền đi trước, người sau đi sát 6 frame rồi núp mất; người dẫn có kết quả sau."""
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
-    back0 = _box(90, 150, 150, 350)
+    back0 = _box(130, 150, 190, 350)
     found = []
     for i in range(frames):
         t = 100.0 + i * 0.25
@@ -835,7 +862,7 @@ def test_track_swapped_between_two_authorized_people_stays_exempt():
     # 18/12 13:38 #291: SO001 có quyền rồi bị đổi sang SE194249 (cũng có quyền) khi hai người đi lướt qua nhau
     detector = TailgatingDetector()
     lead0 = _box(160, 150, 220, 350)
-    back0 = _box(90, 150, 150, 350)
+    back0 = _box(130, 150, 190, 350)
     found = []
     for i in range(8):
         lb = _shift(lead0, 18.0 * i)

@@ -862,6 +862,13 @@ class TailgatingDetector:
             if state.near_lead_frames < min_near and hidden_cover < hidden_min:
                 skip(f"chưa đủ {min_near} frame đi sát (khung cuối bị người dẫn che {hidden_cover:.2f} < {hidden_min:.2f})")
                 continue
+            # "Nấp kín sau lưng": khung cuối phải bị người dẫn che thật. Đi song song / lướt ngang rồi ra cửa (che thấp)
+            # không phải nấp (20/12 CAM-0016 14:44 #229 che 0.22 từng bị báo SWALLOWED). Track vừa tách ra cạnh người dẫn
+            # rồi rời tầm nhìn là nhánh PEEL_OFF bên dưới, giữ nguyên.
+            peel_departure = state.peel_since is not None and state.peel_lead_tid == lead.tid
+            if hidden_cover < hidden_min and not peel_departure:
+                skip(f"khung cuối không bị người dẫn che đủ ({hidden_cover:.2f} < {hidden_min:.2f}) -> không phải nấp sau lưng")
+                continue
             if has_own_face(persons.get(tid)) or _has_open_violation_alert(persons.get(tid)):
                 skip("đã khớp mặt chính nó / đã có cảnh báo vi phạm")
                 continue
