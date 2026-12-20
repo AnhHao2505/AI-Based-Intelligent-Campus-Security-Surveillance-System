@@ -21,14 +21,12 @@ export const DETECTION_ALERTS = [
 		label: "Người lạ",
 		code: "UNKNOWN_PERSON",
 		periods: [PERIOD_DAY],
-		hint: "Người không khớp khuôn mặt nào trong hệ thống đi vào vùng giám sát.",
 	},
 	{
 		key: "unauthorizedAlertEnabled",
 		label: "Người không có quyền",
 		code: "UNAUTHORIZED_PERSON",
 		periods: [PERIOD_DAY],
-		hint: "Người đã nhận diện được nhưng không có quyền vào khu vực này.",
 	},
 	{
 		key: "intrusionAlertEnabled",
@@ -39,24 +37,24 @@ export const DETECTION_ALERTS = [
 	},
 	{
 		key: "suspiciousMotionEnabled",
-		label: "Chuyển động trong khung hình",
+		label: "Vật thể chuyển động trong khung hình",
 		code: "SUSPICIOUS_MOVING_OBJECT",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang thành đồ vật).",
+		hint: "Có chuyển động trong vùng giám sát mà không thấy người (ngụy trang thành đồ vật...).",
 	},
 	{
 		key: "tailgatingAlertEnabled",
-		label: "Trà trộn",
+		label: "Trà trộn sau người có quyền",
 		code: "TAILGATING",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Phát sự cố trà trộn khi người lạ đi theo sau người có quyền (chỉ bật ở camera cửa kiểm soát).",
+		hint: "Phát sự cố trà trộn khi người lạ đi theo sau người có quyền.",
 	},
 	{
 		key: "animalAlertEnabled",
 		label: "Động vật",
 		code: "ANIMAL_INTRUSION",
 		periods: [PERIOD_DAY, PERIOD_NIGHT],
-		hint: "Chó, mèo, chim... đi vào vùng giám sát.",
+		hint: "Chó, mèo,... đi vào vùng giám sát.",
 	},
 ];
 
