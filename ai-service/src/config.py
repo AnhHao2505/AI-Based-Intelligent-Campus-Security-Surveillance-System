@@ -153,9 +153,13 @@ class Settings(BaseSettings):
     #   -> CHỜ XÁC MINH: chưa nhận danh tính, giữ trạng thái ĐANG KIỂM TRA thêm tối đa chừng này giây (tính sau
     #   thời gian đệm ACCESS_RESOLUTION_GRACE_PERIOD_SECONDS) để người đó tiến lại gần. Có LIVE -> nhận danh tính;
     #   hết giờ -> xử lý như người lạ (UNKNOWN_PERSON -> sự cố). 0 = tắt (mặt nhỏ vẫn cho khớp như trước).
+    #   Backend gửi xuống từ khoá AI_LIVENESS_PENDING_MAX_SECONDS (admin chỉnh 1-3 giây), giá trị đó ghi đè .env.
     FACE_LIVENESS_PENDING_MAX_SECONDS: float = Field(default=3.0, validation_alias="FACE_LIVENESS_PENDING_MAX_SECONDS")
-    # MiniFASNet (lớp duy nhất): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in
-    FACE_LIVENESS_MODEL_MIN_FACE_PX: int = Field(default=64, validation_alias="FACE_LIVENESS_MODEL_MIN_FACE_PX")
+    # MiniFASNet (lớp duy nhất): chỉ chạy khi mặt >= cạnh này; điểm "thật" < THRESHOLD -> ảnh in.
+    # Hạ 64 -> 32 (20/12/2026): 64 làm mặt khớp danh tính ở xa bị CHỜ XÁC MINH rồi thành người lạ. Đo trên bản ghi
+    # CAM-0016 (1920x1080, toàn người thật): mặt >= 40 px có 0% khung bị chấm là ảnh in, 32-39 px 1.5% khung (khoá danh
+    # tính cần FACE_LIVENESS_SPOOF_FRAMES khung liên tiếp); dưới 32 px điểm "thật" tụt rõ (p10 ~0.5).
+    FACE_LIVENESS_MODEL_MIN_FACE_PX: int = Field(default=32, validation_alias="FACE_LIVENESS_MODEL_MIN_FACE_PX")
     # Mặc định 0.3 (trước 0.5: mặt thật quay mặt / chuyển động hay bị đo 0.4-0.5 rồi khoá nhầm thành ảnh in, CAM-005 16/12).
     # Backend gửi xuống từ khoá AI_LIVENESS_MODEL_THRESHOLD ("Độ nhạy phát hiện giả mạo khuôn mặt", admin chỉnh 0.25-0.40),
     # giá trị đó ghi đè .env.
@@ -251,7 +255,7 @@ class Settings(BaseSettings):
     AI_TAILGATING_PEEL_OFF_RADIUS_RATIO: float = Field(default=1.2, validation_alias="AI_TAILGATING_PEEL_OFF_RADIUS_RATIO")  # cũ 0.80
     AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS: float = Field(default=3.0, validation_alias="AI_TAILGATING_LEAD_EXIT_GRACE_SECONDS")  # cũ 2.0
     AI_TAILGATING_SWALLOW_WINDOW_SECONDS: float = Field(default=2.0, validation_alias="AI_TAILGATING_SWALLOW_WINDOW_SECONDS")
-    AI_TAILGATING_SWALLOW_CREDIT_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_SWALLOW_CREDIT_SECONDS")
+    AI_TAILGATING_SWALLOW_CREDIT_SECONDS: float = Field(default=3.5, validation_alias="AI_TAILGATING_SWALLOW_CREDIT_SECONDS")  # cũ 5.0
     AI_TAILGATING_GROUP_BURST_SECONDS: float = Field(default=5.0, validation_alias="AI_TAILGATING_GROUP_BURST_SECONDS")
     # Ngưỡng trước đây ghi cứng trong tailgating_detector.py (giá trị mặc định giữ nguyên như cũ).
     # Ghi nhận "đang ở gần" người dẫn đường (dùng cho SWALLOWED và ảnh bằng chứng): hai khung đè nhau >= tỷ lệ này
