@@ -111,6 +111,11 @@ class Settings(BaseSettings):
     )
     # Mặc định khởi động trước khi nhận ngưỡng từ AI Profile.
     ANIMAL_DETECTION_CONFIDENCE: float = Field(default=0.25, validation_alias="ANIMAL_DETECTION_CONFIDENCE")
+    # Track đang là động vật chỉ đổi sang người khi YOLO thấy "person" đủ N frame liên tiếp (chiều ngược lại cũng 3 frame).
+    # 20/12 CAM-0016: chó trên màn hình điện thoại, 1 frame tay cầm điện thoại bị nhận "person" 0.46 -> lật UNKNOWN ngay.
+    AI_ANIMAL_TO_PERSON_MIN_FRAMES: int = Field(default=3, validation_alias="AI_ANIMAL_TO_PERSON_MIN_FRAMES")
+    # Sau khi đổi động vật -> người, giữ ĐANG XÁC THỰC thêm N giây trước khi được chốt UNKNOWN / đột nhập ngoài giờ
+    AI_ANIMAL_TO_PERSON_UNKNOWN_HOLD_SECONDS: float = Field(default=3.0, validation_alias="AI_ANIMAL_TO_PERSON_UNKNOWN_HOLD_SECONDS")
     DRAW_ONLY_IN_ROI: bool = Field(default=False, validation_alias="DRAW_ONLY_IN_ROI")
     DEFAULT_FACE_CONFIDENCE: float = Field(default=0.45, validation_alias="DEFAULT_FACE_CONFIDENCE")
     DEFAULT_FACE_NMS_THRESHOLD: float = 0.30

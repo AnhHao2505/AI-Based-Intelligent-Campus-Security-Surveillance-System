@@ -319,5 +319,64 @@ def test_animal_head_on_person_merges_into_person_box():
     assert alerts_45s == []
 
 
+def _dog_box():
+    return BoundingBox(x1=100, y1=100, x2=260, y2=220, confidence=0.80, class_id=16, class_name="dog", object_type="animal")
 
 
+def _hand_as_person_box():
+    return BoundingBox(x1=95, y1=90, x2=270, y2=330, confidence=0.46, class_id=0, class_name="person", object_type="person")
+
+
+def _run(engine, tid, box, t):
+    _, alerts, _ = engine.process_frame(
+        detected_tracks=[(tid, box)], camera_code="CAM-001", area_name="Phòng Lab", is_public_area=False, current_time=t,
+    )
+    return alerts
+
+
+def test_single_person_frame_on_animal_track_does_not_flip_to_unknown():
+    # 20/12/2026 CAM-0016 #441: chó trên màn hình điện thoại, 1 frame tay cầm máy bị YOLO gắn "person" 0.46
+    # -> trước đây lật ANIMAL -> UNKNOWN ngay và phát UNKNOWN_PERSON
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
+    t0 = 1000.0
+    alerts = []
+    for i in range(4):
+        alerts += _run(engine, 10, _dog_box(), t0 + 0.5 * i)
+    assert [a.event_type for a in alerts] == ["ANIMAL_INTRUSION"]
+
+    for i, box in enumerate([_hand_as_person_box(), _dog_box(), _hand_as_person_box(), _hand_as_person_box(), _dog_box()]):
+        alerts = _run(engine, 10, box, t0 + 2.0 + 0.5 * i)
+        assert all(a.event_type != "UNKNOWN_PERSON" for a in alerts)
+        assert engine.active_tracks[10].object_type == "animal"
+
+
+def test_animal_track_becomes_person_after_three_frames_and_waits_before_unknown():
+    # Con vật chỉ thấy 1 frame rồi là người thật. Tắt cảnh báo động vật để thẻ ĐỘNG VẬT (và cooldown 30s theo track
+    # của nó) không che mất việc chốt người lạ sau thời gian giữ.
+    from src.core.alert_gate import AlertGate
+
+    engine = FrameAnalysisEngine(after_hour_start="22:00", after_hour_end="06:00")
+    engine.alert_gate = AlertGate(animal=False)
+    t0 = 1000.0
+    _run(engine, 10, _dog_box(), t0)
+    assert engine.active_tracks[10].object_type == "animal"
+
+    for i in range(1, 3):
+        _run(engine, 10, _hand_as_person_box(), t0 + 0.3 * i)
+        assert engine.active_tracks[10].object_type == "animal"
+    _run(engine, 10, _hand_as_person_box(), t0 + 0.9)
+    track = engine.active_tracks[10]
+    assert track.object_type == "person"
+    assert track.animal_to_person_at == t0 + 0.9
+
+    # Đã qua thời gian chờ nhận diện (1.5s) nhưng còn trong thời gian giữ 3s -> vẫn ĐANG XÁC THỰC
+    for k in range(1, 10):
+        alerts = _run(engine, 10, _hand_as_person_box(), t0 + 0.9 + 0.3 * k)
+        assert all(a.event_type != "UNKNOWN_PERSON" for a in alerts)
+        assert track.security_display_state == "VERIFYING"
+
+    # Hết thời gian giữ -> chốt người lạ như bình thường
+    later = []
+    for k in range(1, 6):
+        later += _run(engine, 10, _hand_as_person_box(), t0 + 3.9 + 0.3 * k)
+    assert [a.event_type for a in later] == ["UNKNOWN_PERSON"]

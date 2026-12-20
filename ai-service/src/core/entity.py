@@ -235,6 +235,9 @@ class TrackedPerson:
     # Bộ đếm ổn định loại đối tượng: tránh 1-2 frame YOLO nhận nhầm khi người cúi/nằm làm lật sang "animal"
     person_seen_frames: int = 0
     animal_seen_frames: int = 0
+    # Số frame "person" liên tiếp khi track đang là động vật; thời điểm track đổi từ động vật sang người
+    person_frames_while_animal: int = 0
+    animal_to_person_at: Optional[float] = None
     # Luật ra ở mép khung: tâm bbox các lần thấy gần đây [(thời điểm, x, y)], để biết người có đang đi ra ngoài
     # mép khung (trái / phải / trên / dưới) lúc mất dấu không. exited_frame_edge: đã mất dấu khi đang đi ra mép khung.
     recent_centers: List[Tuple[float, float, float]] = field(default_factory=list, repr=False, compare=False)
