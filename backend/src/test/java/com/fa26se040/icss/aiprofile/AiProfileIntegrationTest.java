@@ -268,7 +268,7 @@ class AiProfileIntegrationTest extends AbstractIntegrationTest {
         List<String> tailgatingKeys = sent.keySet().stream()
                 .map(String::valueOf).filter(key -> key.startsWith("tailgating_")).toList();
         assertEquals(1, tailgatingKeys.size(), sent.toString());
-        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 6 + tailgatingKeys.size() + 2, sent.size(), sent.toString());
+        assertEquals(LEGACY_PAYLOAD_KEYS.size() + 6 + tailgatingKeys.size() + 3, sent.size(), sent.toString());
         assertEquals(systemConfigService.getIntWithinBounds(ConfigKey.AI_MODEL_SWAP_MAX_WAIT_SECONDS),
                 sent.get("model_swap_max_wait_seconds"));
         @SuppressWarnings("unchecked")
