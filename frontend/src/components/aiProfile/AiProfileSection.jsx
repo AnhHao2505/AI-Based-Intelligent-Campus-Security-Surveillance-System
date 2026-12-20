@@ -26,6 +26,7 @@ import {
 	isModelBusy,
 	modelAnchorId,
 	setClassAction,
+	setClassMinConf,
 	shouldPollModels,
 	startModelPolling,
 } from "../../utils/aiModelHelpers";
@@ -34,6 +35,8 @@ import {
 	buildInlineClassDraft,
 	buildUnifiedChangeRows,
 	classPoliciesForSave,
+	classConfidenceSpec,
+	validateClassInputs,
 	summarizeRuntimeSync,
 } from "../../utils/aiModelUiHelpers";
 import {
@@ -73,7 +76,6 @@ export default function AiProfileSection({
 	maxUploadMb = null,
 	modelPollLimit = 0,
 	opsSlot = null,
-	showClassPolicies = false,
 }) {
 	const canManage = canManageAiProfile(role);
 	const canLoadModels = canSeeModelBlock(role, parts) && modelsTab;
@@ -123,15 +125,17 @@ export default function AiProfileSection({
 		canLoadModels && selectedModelId && activeModel?.id && selectedModelId !== activeModel.id,
 	);
 
+	const classSpec = useMemo(() => classConfidenceSpec(params, edited), [params, edited]);
 	const classDraft = useMemo(
 		() =>
 			buildInlineClassDraft({
 				selectedModel: newModel,
 				activeModel,
 				activePolicies: active?.classPolicies,
-				previousDraft: (modelChanged || showClassPolicies) ? classDraftState : null,
+				previousDraft: classDraftState,
+				spec: classSpec,
 			}),
-		[newModel, activeModel, active?.classPolicies, classDraftState, modelChanged, showClassPolicies],
+		[newModel, activeModel, active?.classPolicies, classDraftState, classSpec],
 	);
 
 	const loadActive = useCallback(async () => {
@@ -258,14 +262,18 @@ export default function AiProfileSection({
 		setFormAlert(null);
 	};
 
-	const handleChangeClassAction = (className, action) => {
+	const updateClassRows = (names, rows) => {
 		if (!canManage) return;
-		const nextRows = setClassAction(classDraft.rows, className, action);
-		setClassDraftState({ modelId: newModel?.id || activeModel?.id || null, rows: nextRows });
-		const classNames = classDraft.rows.find((row) => row.className === className)?.classNames || [className];
-		setClassErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([name]) => !classNames.includes(name))));
+		setClassDraftState({ modelId: newModel.id, rows });
+		const changed = new Set(Array.isArray(names) ? names : [names]);
+		setClassErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([name]) => !changed.has(name))));
 		setFormAlert(null);
 	};
+
+	const handleChangeClassAction = (names, action) =>
+		updateClassRows(names, setClassAction(classDraft.rows, names, action));
+	const handleChangeClassMinConf = (name, value) =>
+		updateClassRows(name, setClassMinConf(classDraft.rows, name, value));
 
 	const handleReset = () => {
 		setEdited(initialEditValues(params));
@@ -308,12 +316,18 @@ export default function AiProfileSection({
 				draft: classDraft,
 				params,
 				edited,
-				showClassPolicies,
 			}),
-		[activeModel, newModel, active?.classPolicies, classDraft, params, edited, showClassPolicies],
+		[activeModel, newModel, active?.classPolicies, classDraft, params, edited],
 	);
 
+	const openSwitchDialog = () => {
+		setSwitchKeepB(Object.fromEntries(params.map((param) => [param.key, !isParamModified(param, edited[param.key])])));
+	};
+
 	const openSaveDialog = () => {
+		const errors = validateClassInputs(classDraft.rows, classSpec);
+		setClassErrors(errors);
+		if (Object.keys(errors).length) return;
 		setSwitchKeepB(null);
 		setDialog(EMPTY_DIALOG);
 		setSaveDialog({ rows: unifiedChanges });
@@ -328,7 +342,7 @@ export default function AiProfileSection({
 			return;
 		}
 		if (modelChanged) {
-			setSwitchKeepB(Object.fromEntries(params.map((param) => [param.key, !isParamModified(param, edited[param.key])])));
+			openSwitchDialog();
 			return;
 		}
 		openSaveDialog();
@@ -373,6 +387,7 @@ export default function AiProfileSection({
 			closeDialogs();
 			setActiveTab("tuning");
 			setClassErrors(mapped.classPolicyErrors);
+			if (modelChanged && !rollbackTarget) openSwitchDialog();
 			setFormAlert(mapped.message ? { kind: "error", message: mapped.message } : null);
 			return;
 		}
@@ -413,12 +428,7 @@ export default function AiProfileSection({
 					edited,
 					reason: dialog.reason.trim(),
 					modelId: modelChanged ? newModel.id : null,
-					classPolicies: classPoliciesForSave({
-						modelChanged,
-						showClassPolicies,
-						draft: classDraft,
-						activePolicies: active?.classPolicies,
-					}),
+					classPolicies: classPoliciesForSave({ modelChanged, draft: classDraft }),
 				}),
 			);
 			await finishSuccess(`Đã kích hoạt phiên bản ${created?.versionNo ?? ""}`.trim());
@@ -508,7 +518,7 @@ export default function AiProfileSection({
 					modelError={modelError}
 					classDraft={classDraft}
 					classErrors={classErrors}
-					showClassPolicies={showClassPolicies && !modelChanged}
+					modelChanged={modelChanged}
 					params={params}
 					edited={edited}
 					fieldErrors={fieldErrors}
@@ -516,6 +526,7 @@ export default function AiProfileSection({
 					isDirty={unifiedChanges.length > 0}
 					onSelectModel={handleSelectModel}
 					onChangeClassAction={handleChangeClassAction}
+					onChangeMinConf={handleChangeClassMinConf}
 					onChangeParam={handleChange}
 					onReset={handleReset}
 					onSave={handleSaveClick}
@@ -582,6 +593,7 @@ export default function AiProfileSection({
 					onToggleKeep={handleToggleSwitchParam}
 					onChangeValue={handleChange}
 					onChangeAction={handleChangeClassAction}
+					onChangeMinConf={handleChangeClassMinConf}
 					onContinue={handleContinueSwitch}
 					onClose={closeDialogs}
 				/>

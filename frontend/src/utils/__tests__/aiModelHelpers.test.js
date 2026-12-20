@@ -26,12 +26,13 @@ import {
 	modelStatusView,
 	selectableModelOptions,
 	setClassAction,
+	setClassMinConf,
 	shouldPollModels,
 	toClassPoliciesPayload,
 	validateUploadInput,
 	visibleAiProfileFilters,
 } from "../aiModelHelpers.js";
-import { buildInlineClassDraft, buildUnifiedChangeRows, classPoliciesForSave, hasPolicyChanges } from "../aiModelUiHelpers.js";
+import { buildInlineClassDraft, buildUnifiedChangeRows, classPoliciesForSave, hasPolicyChanges, classPickerView, classConfidenceSpec, validateClassInputs } from "../aiModelUiHelpers.js";
 import { AI_PROFILE_ERROR, buildCreatePayload, mapAiProfileError } from "../aiProfileHelpers.js";
 
 // Lỗi giống apiClient: Error có .status, .code, .data = body lỗi (map theo ô ở .data.data)
@@ -204,64 +205,49 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 		{ class_name: "dog", action: "LOG_ONLY" },
 	];
 
-	it("chỉ có dòng Người và Động vật; giữ hành động động vật thống nhất và chỉ liệt kê lớp xử lý bị mất", () => {
-		const draft = buildClassPolicyDraft(OLD, ["knife", "person", "cat", "horse"], ["person", "dog", "car"]);
+	it("ghim person, giữ theo tên, loại trùng, lớp mới kể cả động vật mặc định Bỏ qua", () => {
+		const draft = buildClassPolicyDraft([...OLD, { className: "knife", action: "ALERT", minConf: 0.39 }],
+			["knife", "person", "cat", "dog", "dog"], ["person", "knife", "dog", "car"], 0.28);
 		assert.equal(draft.blocked, false);
-		assert.deepEqual(
-			draft.rows.map((r) => [r.label, r.action, r.previousAction, r.locked, r.isNew]),
-			[
-				["Người", "EVALUATE_ACCESS", "EVALUATE_ACCESS", true, false],
-				["Động vật", "LOG_ONLY", "LOG_ONLY", false, false],
-			],
-		);
-		assert.deepEqual(draft.removed, ["dog"]);
+		assert.deepEqual(draft.rows.map((r) => [r.className, r.action, r.minConf, r.isNew]), [
+			["person", "EVALUATE_ACCESS", null, false], ["knife", "ALERT", 0.39, false],
+			["cat", DEFAULT_NEW_CLASS_ACTION, 0.28, true], ["dog", "LOG_ONLY", 0.28, false],
+		]);
+		assert.deepEqual(draft.removed, ["car"]);
+		assert.equal(hasPolicyChanges(draft.rows), false);
+		assert.deepEqual(toClassPoliciesPayload(draft).map((p) => p.class_name), draft.classNames);
 	});
 
-	it("thiếu chính sách động vật trong version đang chạy thì mặc định ALERT", () => {
-		const draft = buildClassPolicyDraft([OLD[0]], ["person", "bird"], ["person", "bird"]);
-		assert.equal(draft.rows[1].isNew, true);
-		assert.equal(draft.rows[1].action, "ALERT");
-		assert.equal(draft.rows[1].previousAction, null);
+	it("lớp cũ chưa cấu hình dùng mặc định edge, IGNORE tường minh được giữ", () => {
+		const names = ["person", "cat", "dog", "knife"];
+		const draft = buildClassPolicyDraft([{ class_name: "dog", action: "IGNORE" }], names, names, 0.37);
+		assert.deepEqual(draft.rows.map((row) => row.action), ["EVALUATE_ACCESS", "ALERT", "IGNORE", "IGNORE"]);
+		assert.equal(draft.rows[1].initialMinConf, 0.37);
+		assert.equal(hasPolicyChanges(draft.rows), false);
 	});
 
-	it("giữ cả chính sách IGNORE rõ ràng của version đang chạy", () => {
-		const draft = buildClassPolicyDraft([{ className: "Dog", action: "IGNORE" }], ["person", "CAT"]);
-		assert.equal(draft.rows[1].action, "IGNORE");
-		assert.equal(draft.rows[1].previousAction, "IGNORE");
-		assert.deepEqual(draft.rows[1].classNames, ["CAT"]);
-	});
-
-	it("các hành động động vật cũ khác nhau thì hiện trạng thái hỗn hợp và chọn ALERT", () => {
-		const draft = buildClassPolicyDraft([...OLD, { class_name: "cat", action: "IGNORE" }], ["person", "dog", "cat"]);
-		assert.equal(draft.rows[1].hasMixedActions, true);
-		assert.equal(draft.rows[1].action, "ALERT");
-	});
-
-	it("model chỉ có person thì chỉ sinh dòng Người", () => {
-		const draft = buildClassPolicyDraft(OLD, ["person"]);
-		assert.deepEqual(draft.rows.map((row) => row.label), ["Người"]);
-	});
-
-	it("mô hình mới không có person → bị chặn, báo rõ", () => {
-		const draft = buildClassPolicyDraft(OLD, ["car", "truck"]);
+	it("chặn model thiếu person, chỉ có person vẫn dùng được", () => {
+		const draft = buildClassPolicyDraft(OLD, ["car"]);
 		assert.equal(draft.blocked, true);
 		assert.equal(draft.blockMessage, MODEL_MESSAGES.NO_PERSON);
-		assert.match(draft.blockMessage, /không có lớp "person"/);
-		assert.deepEqual(draft.removed, ["person", "dog"]);
+		assert.deepEqual(draft.removed, ["person", "knife", "dog"]);
+		assert.equal(buildClassPolicyDraft([], ["person"]).rows[0].locked, true);
 	});
 
-	it("khóa Người và áp lựa chọn LOG_ONLY cho mọi lớp động vật trong payload", () => {
-		const draft = buildClassPolicyDraft([OLD[0]], ["person", "cat", "dog", "backpack"]);
-		let rows = setClassAction(draft.rows, "person", "IGNORE");
-		assert.equal(rows[0].action, "EVALUATE_ACCESS");
-		rows = setClassAction(rows, "animal", "LOG_ONLY");
-		rows = setClassAction(rows, "animal", "EVALUATE_ACCESS");
+	it("thao tác nhanh chỉ đổi các lớp đích, không chạm person và không tạo LOG_ONLY", () => {
+		const draft = buildClassPolicyDraft([], ["person", "cat", "dog", "fire"], [], 0.32);
+		let rows = setClassAction(draft.rows, ["cat", "dog"], "ALERT");
+		rows = setClassAction(rows, "fire", "LOG_ONLY");
+		rows = setClassMinConf(rows, "person", 0.4);
 		assert.deepEqual(toClassPoliciesPayload({ ...draft, rows }), [
 			{ class_name: "person", action: "EVALUATE_ACCESS" },
-			{ class_name: "cat", action: "LOG_ONLY" },
-			{ class_name: "dog", action: "LOG_ONLY" },
-			{ class_name: "backpack", action: DEFAULT_NEW_CLASS_ACTION },
+			{ class_name: "cat", action: "ALERT", min_conf: 0.32 },
+			{ class_name: "dog", action: "ALERT", min_conf: 0.32 },
+			{ class_name: "fire", action: "IGNORE" },
 		]);
+		rows = setClassAction(rows, draft.classNames, "IGNORE");
+		assert.equal(rows[0].action, "EVALUATE_ACCESS");
+		assert.equal(hasPolicyChanges(rows), false);
 	});
 
 	it("danh sách động vật frontend khớp với ai-service, không phân biệt hoa thường", () => {
@@ -281,40 +267,16 @@ describe("Đổi model khi lưu version: ghép lớp (nhóm C)", () => {
 		assert.match(c.note, /960 px.*640 px/);
 	});
 
-	it("bảng xác nhận: dòng Model, imgsz và các lớp đổi hành động / lớp mới / lớp bỏ", () => {
-		const draft = buildClassPolicyDraft(OLD, ["person", "knife", "bird"]);
-		const rows = buildModelChangeRows({
-			activeModel: { id: "a", name: "yolo26n", sha256: "9b09cc8bff", imgsz: 640 },
-			newModel: { id: "b", name: "yolo-campus", sha256: "22222222bb", imgsz: 960 },
-			oldPolicies: OLD,
-			draft: { ...draft, rows: setClassAction(draft.rows, "animal", "ALERT") },
-		});
-		assert.deepEqual(
-			rows.map((r) => [r.key, r.current, r.next]),
-			[
-				["model", "yolo26n", "yolo-campus"],
-				["imgsz", "640 px", "960 px"],
-				["class:animal", "Chỉ ghi nhật ký", "Phát hiện"],
-				["class-removed:dog", "Chỉ ghi nhật ký", "Không có trong mô hình mới"],
-			],
-		);
-		assert.deepEqual(buildModelChangeRows({ activeModel: { id: "a" }, newModel: { id: "a" } }), []);
-	});
-
-	it("bảng xác nhận so chính sách động vật mới với ALERT mặc định đang có hiệu lực", () => {
-		const oldPolicies = [OLD[0]];
-		const activeModel = { id: "a", name: "yolo26n", classNames: ["person", "cat"] };
-		const newModel = { id: "b", name: "yolo26s", classNames: ["person", "cat", "dog"] };
-		const draft = buildClassPolicyDraft(oldPolicies, newModel.classNames, activeModel.classNames);
-		const args = { activeModel, newModel, oldPolicies, draft };
-		assert.deepEqual(buildModelChangeRows(args).map((row) => row.key), ["model"]);
-
-		for (const [action, label] of [["LOG_ONLY", "Chỉ ghi nhật ký"], ["IGNORE", "Bỏ qua"]]) {
-			const rows = setClassAction(draft.rows, "animal", action);
-			assert.deepEqual(buildModelChangeRows({ ...args, draft: { ...draft, rows } }).slice(1), [
-				{ key: "class:animal", label: "Động vật", current: "Phát hiện (mặc định)", next: label },
-			]);
-		}
+	it("xác nhận đổi model, imgsz, hành động, ngưỡng và lớp bị bỏ", () => {
+		const activeModel = { id: "a", name: "A", imgsz: 640, classNames: ["person", "knife", "dog"] };
+		const newModel = { id: "b", name: "B", imgsz: 320, classNames: ["person", "knife", "cat"] };
+		const draft = buildClassPolicyDraft(OLD, newModel.classNames, activeModel.classNames, 0.25);
+		draft.rows = setClassMinConf(setClassAction(draft.rows, "cat", "ALERT"), "knife", "0.40");
+		const changes = buildModelChangeRows({ activeModel, newModel, oldPolicies: OLD, draft });
+		assert.deepEqual(changes.map((r) => r.key), ["model", "imgsz", "min_conf:knife", "class:cat", "min_conf:cat", "class-removed:dog"]);
+		assert.equal(changes[2].current, "0.25");
+		assert.equal(changes[2].next, "0.40");
+		assert.equal(changes[3].next, "Phát hiện");
 	});
 });
 
@@ -434,88 +396,93 @@ it("polling dừng khi rời tab và khi chạm giới hạn", async (t) => {
 	assert.equal(calls, 2);
 });
 
-describe("Ẩn bảng chính sách trong Quản lý model AI", () => {
-	const activeModel = { id: "m1", name: "Current", imgsz: 640, classNames: ["person", "dog", "bag"] };
-	const activePolicies = [
-		{ class_name: "person", action: "EVALUATE_ACCESS" },
-		{ class_name: "dog", action: "ALERT" },
-	];
-	const targetModel = { id: "m2", name: "Replacement", imgsz: 320, classNames: ["person", "dog", "bicycle"] };
+describe("Bản nháp lớp phát hiện", () => {
+	const activeModel = { id: "a", classNames: ["person", "dog", "cat", "fire", "Đèn đỏ"] };
+	const activePolicies = [{ class_name: "dog", action: "ALERT", min_conf: 0.41 }];
+	const params = [{ key: "animal_detection_confidence", minValue: "0.23", maxValue: "0.72", value: "0.31" }];
+	const spec = classConfidenceSpec(params);
+	const args = { activeModel, activePolicies, spec };
 
-	it("lớp chưa có chính sách không khiến bản đang chạy có thay đổi hoặc gửi chính sách khi chỉ sửa ngưỡng", () => {
-		const draft = buildInlineClassDraft({ activeModel, activePolicies });
-		assert.equal(hasPolicyChanges(draft.rows, activePolicies), true);
-		assert.deepEqual(buildUnifiedChangeRows({
-			activeModel, targetModel: activeModel, activePolicies, draft, showClassPolicies: false,
-		}), []);
-		const classPolicies = classPoliciesForSave({
-			modelChanged: false, showClassPolicies: false, draft, activePolicies,
-		});
-		const payload = buildCreatePayload({
-			baseVersionNo: 1, reason: "Điều chỉnh ngưỡng phát hiện", classPolicies,
-			params: [{ key: "detection_confidence", value: 0.35 }],
-			edited: { detection_confidence: "0.4" },
-		});
-		assert.deepEqual(payload.params, { detection_confidence: 0.4 });
-		assert.ok(!Object.hasOwn(payload, "classPolicies"));
+	it("mở trang không báo thay đổi, chỉ chỉnh tham số khác không gửi chính sách", () => {
+		const draft = buildInlineClassDraft(args);
+		assert.equal(hasPolicyChanges(draft.rows), false);
+		assert.deepEqual(buildUnifiedChangeRows({ ...args, draft }), []);
+		assert.equal(classPoliciesForSave({ modelChanged: false, draft }), null);
+		assert.equal(draft.rows[1].minConf, 0.41);
+		assert.equal(draft.rows[2].minConf, 0.31);
 	});
 
-	it("đổi mô hình vẫn gửi chính sách nhưng bỏ các dòng theo lớp khỏi hộp thoại xác nhận", () => {
-		const draft = buildInlineClassDraft({ activeModel, selectedModel: targetModel, activePolicies });
-		assert.deepEqual(buildUnifiedChangeRows({
-			activeModel, targetModel, activePolicies, draft, showClassPolicies: false,
-		}).map((row) => row.key), ["model", "imgsz"]);
-		const payload = buildCreatePayload({
-			baseVersionNo: 1, reason: "Cập nhật mô hình", modelId: targetModel.id,
-			classPolicies: classPoliciesForSave({ modelChanged: true, showClassPolicies: false, draft, activePolicies }),
-		});
-		assert.equal(payload.modelId, targetModel.id);
-		assert.deepEqual(payload.classPolicies, [
+	it("thay đổi chỉ ngưỡng làm bật lưu và ghi số trong payload, trả về ban đầu hết thay đổi", () => {
+		const original = buildInlineClassDraft(args);
+		const rows = setClassMinConf(original.rows, "dog", "0.40");
+		const draft = buildInlineClassDraft({ ...args, previousDraft: { modelId: "a", rows } });
+		assert.equal(hasPolicyChanges(draft.rows), true);
+		assert.deepEqual(buildUnifiedChangeRows({ ...args, draft }), [
+			{ key: "min_conf:dog", label: "Độ nhạy lớp dog", current: "0.41", next: "0.40" },
+		]);
+		const payload = classPoliciesForSave({ modelChanged: false, draft });
+		assert.equal(payload.length, 5);
+		assert.equal(payload[1].min_conf, 0.4);
+		assert.equal(payload[2].min_conf, 0.31);
+		assert.equal(hasPolicyChanges(setClassMinConf(rows, "dog", "0.410")), false);
+	});
+
+	it("đổi mô hình giữ min_conf theo tên, không lấy bản nháp của model khác", () => {
+		const selectedModel = { id: "b", classNames: ["bird", "dog", "person"] };
+		const previousDraft = { modelId: "a", rows: setClassMinConf(buildInlineClassDraft(args).rows, "dog", 0.5) };
+		const draft = buildInlineClassDraft({ ...args, selectedModel, previousDraft });
+		assert.deepEqual(classPoliciesForSave({ modelChanged: true, draft }), [
+			{ class_name: "bird", action: "IGNORE" },
+			{ class_name: "dog", action: "ALERT", min_conf: 0.41 },
 			{ class_name: "person", action: "EVALUATE_ACCESS" },
-			{ class_name: "dog", action: "ALERT" },
-			{ class_name: "bicycle", action: "IGNORE" },
 		]);
 	});
 
-	it("giữ lựa chọn LOG_ONLY từ hộp ghép tham số tới lúc lưu khi bảng theo lớp bị ẩn", () => {
-		const selectedModel = { ...targetModel, classNames: ["person", "dog", "cat", "bicycle"] };
-		const original = buildInlineClassDraft({ activeModel, selectedModel, activePolicies });
-		const rows = setClassAction(original.rows, "animal", "LOG_ONLY");
-		const draft = buildInlineClassDraft({
-			activeModel, selectedModel, activePolicies, previousDraft: { modelId: selectedModel.id, rows },
-		});
-		const payload = buildCreatePayload({
-			baseVersionNo: 1, reason: "Cập nhật mô hình", modelId: selectedModel.id,
-			classPolicies: classPoliciesForSave({ modelChanged: true, showClassPolicies: false, draft, activePolicies }),
-		});
-		assert.deepEqual(payload.classPolicies, [
-			{ class_name: "person", action: "EVALUATE_ACCESS" },
-			{ class_name: "dog", action: "LOG_ONLY" },
-			{ class_name: "cat", action: "LOG_ONLY" },
-			{ class_name: "bicycle", action: "IGNORE" },
-		]);
-	});
-});
-
-describe("classActionOptions", () => {
-	it("giữ chính sách cũ đến khi người dùng chủ động chọn Phát hiện hoặc Bỏ qua", () => {
-		const draft = buildClassPolicyDraft([{ class_name: "dog", action: "LOG_ONLY" }], ["person", "dog"]);
-		const animal = draft.rows[1];
-		assert.equal(classActionOptions(animal).find((opt) => opt.value === "LOG_ONLY").disabled, true);
-		assert.equal(toClassPoliciesPayload(draft)[1].action, "LOG_ONLY");
-		for (const action of ["ALERT", "IGNORE"]) {
-			const rows = setClassAction(draft.rows, animal.className, action);
-			assert.deepEqual(classActionOptions(rows[1]).map((opt) => opt.value), ["IGNORE", "ALERT"]);
-			assert.deepEqual(toClassPoliciesPayload({ ...draft, rows }), [
-				{ class_name: "person", action: "EVALUATE_ACCESS" },
-				{ class_name: "dog", action },
-			]);
+	it("độ nhạy lấy từ spec và bản nháp, kiểm tra khoảng cả khi bỏ trống", () => {
+		const edited = classConfidenceSpec(params, { animal_detection_confidence: "0.38" });
+		const draft = buildInlineClassDraft({ ...args, spec: edited });
+		const rows = setClassAction(draft.rows, "fire", "ALERT");
+		assert.equal(rows[3].minConf, 0.38);
+		assert.equal(rows[1].minConf, 0.41);
+		for (const value of ["", 0.22, 0.73]) {
+			assert.match(validateClassInputs(setClassMinConf(rows, "fire", value), spec).fire, /0.23.*0.72/);
 		}
+		assert.deepEqual(validateClassInputs(setClassMinConf(rows, "fire", 0.72), spec), {});
+		assert.ok(validateClassInputs(rows, null).fire);
 	});
 
-	it("chỉ giới hạn lựa chọn của động vật trong bảng từng lớp", () => {
-		assert.deepEqual(classActionOptions({ className: "cat" }).map((opt) => opt.label), ["Bỏ qua", "Phát hiện"]);
-		assert.deepEqual(classActionOptions({ className: "car" }).map((opt) => opt.label), ["Bỏ qua", "Chỉ ghi nhật ký", "Cảnh báo"]);
+	it("tắt lớp loại bỏ min_conf khỏi payload, bật lại khôi phục ngưỡng riêng", () => {
+		const draft = buildInlineClassDraft(args);
+		draft.rows = setClassAction(draft.rows, "dog", "IGNORE");
+		assert.deepEqual(classPoliciesForSave({ draft })[1], { class_name: "dog", action: "IGNORE" });
+		draft.rows = setClassAction(draft.rows, "dog", "ALERT");
+		assert.equal(draft.rows[1].minConf, 0.41);
+		assert.equal(classPoliciesForSave({ draft }), null);
+	});
+
+	it("tìm không phân biệt hoa thường và dấu, đếm trước lọc, ghim người", () => {
+		const { rows } = buildInlineClassDraft(args);
+		for (const query of ["DEN DO", "đèn đỏ", "  den ĐỎ "]) {
+			const view = classPickerView(rows, query);
+			assert.deepEqual(view.visible.map((r) => r.className), ["Đèn đỏ"]);
+			assert.equal(view.person.className, "person");
+			assert.equal(view.others.length, 4);
+			assert.equal(view.animals.length, 2);
+			assert.equal(view.detected.length, 2);
+		}
+		assert.equal(classPickerView(rows, "fire", "animals").visible.length, 0);
+		assert.equal(classPickerView(setClassAction(rows, "fire", "ALERT"), "", "detected").visible.length, 3);
+	});
+
+	it("mọi lớp ngoài person chỉ chọn Bỏ qua hoặc Phát hiện, LOG_ONLY cũ bị khóa", () => {
+		for (const name of ["dog", "knife"]) {
+			const draft = buildClassPolicyDraft([{ class_name: name, action: "LOG_ONLY" }], ["person", name], undefined, 0.41);
+			assert.equal(classActionOptions(draft.rows[1])[2].disabled, true);
+			assert.equal(toClassPoliciesPayload(draft)[1].action, "LOG_ONLY");
+			const rows = setClassAction(draft.rows, name, "ALERT");
+			assert.deepEqual(classActionOptions(rows[1]).map((o) => o.label), ["Bỏ qua", "Phát hiện"]);
+			assert.deepEqual(toClassPoliciesPayload({ ...draft, rows })[1], { class_name: name, action: "ALERT", min_conf: 0.41 });
+		}
 	});
 });
 

@@ -40,7 +40,7 @@ export default function AiProfileReasonDialogs({
 				intro={
 					modelChanged
 						? "Xác nhận đổi mô hình và các thay đổi dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
-						: "Xác nhận các thay đổi tham số dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
+						: "Xác nhận các thay đổi cấu hình dưới đây sẽ được kích hoạt thành phiên bản mới và gửi tới thiết bị biên."
 				}
 				rows={saveDialog?.rows || []}
 				reason={dialog.reason}

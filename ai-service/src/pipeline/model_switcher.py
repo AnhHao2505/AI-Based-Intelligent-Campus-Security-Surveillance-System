@@ -235,7 +235,8 @@ def refresh_model_report() -> None:
 
 def _norm_policies(raw: Any, strict: bool = True) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
     """
-    class_policies -> {tên lớp: IGNORE | LOG_ONLY | ALERT} (không có person). Nhận list [{class_name, action}] của
+    class_policies -> {tên lớp: IGNORE | LOG_ONLY | ALERT} (không có person); lớp có min_conf ->
+    {tên lớp: {"action": ..., "min_conf": số}}. Nhận list [{class_name, action, min_conf?}] của
     Backend (chấp nhận thêm khoá policy / className và dạng dict {tên: hành động}).
     strict=False (model dựng sẵn): mục sai bị bỏ qua kèm log, không lỗi.
     """
@@ -253,15 +254,28 @@ def _norm_policies(raw: Any, strict: bool = True) -> Tuple[Optional[Dict[str, st
                 continue
             name = entry.get("class_name") or entry.get("className") or entry.get("name")
             action = entry.get("action") if entry.get("action") is not None else entry.get("policy")
-            items.append((name, action))
+            min_conf = entry.get("min_conf") if entry.get("min_conf") is not None else entry.get("minConf")
+            items.append((name, action if min_conf is None else {"action": action, "min_conf": min_conf}))
     else:
         if strict:
             return None, f"class_policies không hợp lệ: {raw!r}"
         logger.warning(f"⚠️ [ModelSwitcher] Bỏ qua class_policies không hợp lệ: {raw!r}")
         return {}, None
-    out: Dict[str, str] = {}
+    out: Dict[str, Any] = {}
     for name, policy in items:
         problem = None
+        min_conf = None
+        if isinstance(policy, dict):
+            # Có ngưỡng riêng của lớp: {"action": ..., "min_conf": ...}
+            raw_conf = policy.get("min_conf")
+            policy = policy.get("action")
+            try:
+                min_conf = float(raw_conf)
+            except (TypeError, ValueError):
+                min_conf = None
+            if min_conf is None or not 0.0 < min_conf <= 1.0:
+                problem = f"class_policies['{name}'] có min_conf không hợp lệ: {raw_conf!r}"
+                min_conf = None
         pol = str(policy or "").strip().upper()
         if not isinstance(name, str) or not name.strip():
             problem = f"class_policies có tên lớp không hợp lệ: {name!r}"
@@ -277,7 +291,8 @@ def _norm_policies(raw: Any, strict: bool = True) -> Tuple[Optional[Dict[str, st
                 return None, problem
             logger.warning(f"⚠️ [ModelSwitcher] Model dựng sẵn: bỏ qua {problem}")
             continue
-        out[name.strip().lower()] = pol
+        # Không có ngưỡng riêng: giữ dạng chuỗi như cũ; có ngưỡng: {"action", "min_conf"} (HumanDetector đọc cả hai dạng)
+        out[name.strip().lower()] = pol if min_conf is None else {"action": pol, "min_conf": min_conf}
     return out, None
 
 
