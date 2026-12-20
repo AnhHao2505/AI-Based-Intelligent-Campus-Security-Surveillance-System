@@ -1,3 +1,4 @@
+import { normalizeSearchText } from "./systemConfigHelpers.js";
 import {
 	buildChangeRows,
 	formatParamValue,
@@ -7,8 +8,9 @@ import {
 import {
 	buildClassPolicyDraft,
 	buildModelChangeRows,
-	buildPerClassPolicyDraft,
-	classActionLabel,
+	buildClassChangeRows,
+	confidenceNumber,
+	isClassChanged,
 	toClassPoliciesPayload,
 } from "./aiModelHelpers.js";
 
@@ -97,97 +99,71 @@ export function filterRuntimeCameras(runtime, filter = "ALL") {
 	return { cameras: list, counts };
 }
 
-/** Dựng draft chính sách đối tượng cho model đang chọn (hoặc model đang chạy). */
-export function buildInlineClassDraft({
-	selectedModel,
-	activeModel,
-	activePolicies,
-	previousDraft = null,
-}) {
+export function classConfidenceSpec(params = [], edited = {}) {
+	const spec = params.find((param) => param.key === "animal_detection_confidence");
+	if (!spec) return null;
+	const min = confidenceNumber(spec.minValue);
+	const max = confidenceNumber(spec.maxValue);
+	const initial = confidenceNumber(spec.value);
+	if (min == null || max == null || initial == null || min > max) return null;
+	const value = confidenceNumber(edited[spec.key]);
+	return { min, max, initial, value: value != null && value >= min && value <= max ? value : initial };
+}
+
+export function buildInlineClassDraft({ selectedModel, activeModel, activePolicies, previousDraft, spec }) {
 	const target = selectedModel || activeModel;
-	if (!target) {
-		return { rows: [], removed: [], blocked: false, blockMessage: null };
-	}
-	const switching = target.id !== activeModel?.id;
-	const classNames = Array.isArray(target.classNames)
-		? target.classNames
-		: switching ? [] : (activePolicies || [])
-				.map((p) => p?.class_name ?? p?.className)
-				.filter(Boolean);
-	const buildDraft = switching ? buildClassPolicyDraft : buildPerClassPolicyDraft;
-	const draft = buildDraft(
-		activePolicies,
-		classNames,
-		activeModel?.classNames || [],
-	);
-	if (previousDraft?.modelId === target.id && Array.isArray(previousDraft.rows)) {
-		const prevMap = new Map(
-			previousDraft.rows.map((row) => [row.className, row.action]),
-		);
-		draft.rows = draft.rows.map((row) => {
-			if (row.locked || !prevMap.has(row.className)) return row;
-			return { ...row, action: prevMap.get(row.className) };
-		});
-	}
-	return draft;
+	if (!target) return { rows: [], removed: [], blocked: false, blockMessage: null };
+	const oldNames = activeModel?.classNames ?? (activePolicies || []).map((p) => p.class_name ?? p.className);
+	const names = target.classNames ?? (target.id === activeModel?.id ? oldNames : []);
+	const draft = buildClassPolicyDraft(activePolicies, names, oldNames, spec?.initial);
+	const previous = new Map(previousDraft?.rows && previousDraft.modelId === target.id
+		? previousDraft.rows.map((row) => [row.className, row]) : []);
+	const rows = draft.rows.map((row) => {
+		if (row.locked) return row;
+		const saved = previous.get(row.className);
+		const usesDefault = saved?.usesDefault ?? row.usesDefault;
+		const minConf = usesDefault ? spec?.value ?? row.minConf : saved?.minConf ?? row.minConf;
+		return { ...row, action: saved?.action ?? row.action, minConf, usesDefault };
+	});
+	return { ...draft, rows };
 }
 
-/** So sánh chính sách đối tượng đang chỉnh với version ACTIVE. */
-export function hasPolicyChanges(draftRows = [], activePolicies = []) {
-	const prevMap = new Map(
-		(activePolicies || []).map((p) => [
-			p?.class_name ?? p?.className,
-			p?.action,
-		]),
-	);
-	return draftRows.some((row) => prevMap.get(row.className) !== row.action);
+export function classPickerView(rows, query = "", filter = "all") {
+	const term = normalizeSearchText(query.trim());
+	const others = rows.filter((row) => !row.locked);
+	const detected = others.filter((row) => row.action === "ALERT");
+	const animals = others.filter((row) => row.isAnimal);
+	const groups = { all: others, detected, animals };
+	const visible = groups[filter].filter((row) => normalizeSearchText(row.className).includes(term));
+	return { person: rows.find((row) => row.locked), others, detected, animals, visible };
 }
 
-/** Chỉ gửi chính sách khi đổi mô hình hoặc khi bảng chỉnh chính sách được bật. */
-export function classPoliciesForSave({ modelChanged, showClassPolicies, draft, activePolicies }) {
-	if (!modelChanged && !(showClassPolicies && hasPolicyChanges(draft.rows, activePolicies))) {
-		return null;
+export function validateClassInputs(rows, spec) {
+	const errors = [];
+	for (const row of rows) {
+		if (row.action !== "ALERT") continue;
+		const n = confidenceNumber(row.minConf);
+		if (!spec) errors.push([row.className, "Thiếu thông số độ nhạy động vật. Hãy tải lại cấu hình."]);
+		else if (n == null || n < spec.min || n > spec.max) {
+			errors.push([row.className, `Độ nhạy của lớp ${row.className} phải từ ${spec.min} đến ${spec.max}.`]);
+		}
 	}
-	return toClassPoliciesPayload(draft);
+	return Object.fromEntries(errors);
 }
 
-/** Dòng tóm tắt thay đổi dùng cho hộp thoại xác nhận (gộp param + model + class policies). */
-export function buildUnifiedChangeRows({
-	activeModel,
-	targetModel,
-	activePolicies,
-	draft,
-	params,
-	edited,
-	showClassPolicies = true,
-}) {
-	const paramRows = buildChangeRows(params, edited);
-	if (targetModel && activeModel && targetModel.id !== activeModel.id) {
-		const modelRows = buildModelChangeRows({
-			activeModel,
-			newModel: targetModel,
-			oldPolicies: activePolicies,
-			draft,
-			showClassPolicies,
-		});
-		return [...modelRows, ...paramRows];
-	}
-	if (!showClassPolicies) return paramRows;
+export function hasPolicyChanges(rows = []) {
+	return rows.some(isClassChanged);
+}
 
-	const prevMap = new Map(
-		(activePolicies || []).map((p) => [p?.class_name ?? p?.className, p?.action]),
-	);
-	const classRows = (draft?.rows || [])
-		.filter((row) => prevMap.get(row.className) !== row.action)
-		.map((row) => ({
-			key: `class:${row.className}`,
-			label: `Lớp "${row.className}"`,
-			current: prevMap.has(row.className)
-				? classActionLabel(prevMap.get(row.className), row.className)
-				: "Chưa có",
-			next: classActionLabel(row.action, row.className),
-		}));
-	return [...classRows, ...paramRows];
+export function classPoliciesForSave({ modelChanged, draft }) {
+	return modelChanged || hasPolicyChanges(draft.rows) ? toClassPoliciesPayload(draft) : null;
+}
+
+export function buildUnifiedChangeRows({ activeModel, targetModel, activePolicies, draft, params, edited }) {
+	const classRows = targetModel && activeModel && targetModel.id !== activeModel.id
+		? buildModelChangeRows({ activeModel, newModel: targetModel, oldPolicies: activePolicies, draft })
+		: buildClassChangeRows(draft?.rows);
+	return [...classRows, ...buildChangeRows(params, edited)];
 }
 
 /** Nhãn trực quan 2 đầu thanh kéo độ nhạy. */

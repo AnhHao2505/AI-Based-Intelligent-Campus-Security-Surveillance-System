@@ -4,34 +4,19 @@ import {
 	Cpu,
 	HelpCircle,
 	Info,
-	Lock,
+	Layers,
 	RotateCcw,
 	Save,
 	ShieldAlert,
 	Sliders,
 } from "lucide-react";
-import { Badge, Button } from "../ui";
+import AiClassPicker, { ClassSensitivity } from "./AiClassPicker";
+import { Button } from "../ui";
 import { AiModelSelect } from "./AiModelPanel";
 import { aiDisplayText } from "../../utils/aiProfileHelpers";
-import {
-	classActionOptions,
-	classActionLabel,
-	imgszChange,
-	modelLabel,
-} from "../../utils/aiModelHelpers";
-import { sensitivityRangeLabels } from "../../utils/aiModelUiHelpers";
+import { imgszChange, modelLabel } from "../../utils/aiModelHelpers";
+import { classConfidenceSpec, sensitivityRangeLabels } from "../../utils/aiModelUiHelpers";
 
-const ACTION_TONE_CLASS = {
-	IGNORE: "aimp-seg--neutral",
-	LOG_ONLY: "aimp-seg--info",
-	ALERT: "aimp-seg--alert",
-};
-
-/**
- * Tab 1 — Mô hình & Độ nhạy:
- * Split 2 cột: Cột trái chọn Mô hình & Chính sách đối tượng (segmented toggle);
- * Cột phải chỉnh ngưỡng phát hiện bằng thanh kéo đồng bộ ô số + thẻ thông số imgsz.
- */
 export default function AiModelTuningTab({
 	activeModel,
 	selectedModel,
@@ -43,7 +28,7 @@ export default function AiModelTuningTab({
 	modelError,
 	classDraft,
 	classErrors = {},
-	showClassPolicies = false,
+	modelChanged = false,
 	params = [],
 	edited = {},
 	fieldErrors = {},
@@ -51,6 +36,7 @@ export default function AiModelTuningTab({
 	isDirty,
 	onSelectModel,
 	onChangeClassAction,
+	onChangeMinConf,
 	onChangeParam,
 	onReset,
 	onSave,
@@ -63,7 +49,14 @@ export default function AiModelTuningTab({
 	const targetImgsz = selectedModel?.imgsz ?? activeModel?.imgsz ?? imgszParam?.value;
 	const imgszInfo = imgszChange(activeModel?.imgsz, targetImgsz);
 	const saveBlocked = Boolean(classDraft?.blocked);
-	const hiddenClassErrors = showClassPolicies ? [] : [...new Set(Object.values(classErrors))];
+	const showPicker = canManage && !modelChanged && Boolean(activeModel);
+	const rows = classDraft?.rows ?? [];
+	const detected = rows.filter((row) => row.action === "ALERT");
+	const spec = classConfidenceSpec(params, edited);
+	const visible = new Set(showPicker ? rows.map((row) => row.className) : []);
+	const hiddenClassErrors = [...new Set(Object.entries(classErrors)
+		.filter(([name]) => !visible.has(name))
+		.map(([, error]) => error))];
 
 	return (
 		<div className="aimp-tab-panel" data-testid="aimp-tab-tuning">
@@ -86,14 +79,14 @@ export default function AiModelTuningTab({
 				</div>
 			)}
 
-			<div className="aimp-split-grid">
+			<div className={showPicker ? "aimp-split-grid aimp-split-grid--picker" : "aimp-split-grid"}>
 				{/* CỘT TRÁI: MÔ HÌNH & CHÍNH SÁCH ĐỐI TƯỢNG */}
 				<section className="aimp-card" aria-labelledby="aimp-col-model-title">
 					<header className="aimp-card__header">
 						<div className="aimp-card__title-wrap">
 							<Cpu size={17} className="aimp-card__icon" />
 							<h3 className="aimp-card__title" id="aimp-col-model-title">
-								{showClassPolicies ? "Mô hình & Chính sách đối tượng" : "Mô hình"}
+								Mô hình
 							</h3>
 						</div>
 					</header>
@@ -140,83 +133,25 @@ export default function AiModelTuningTab({
 								</ul>
 							</div>
 						)}
-
-						{showClassPolicies && (
-							<div className="aimp-policy-list" data-testid="aimp-class-policies">
-								<div className="aimp-policy-list__head">
-									<span>Đối tượng phát hiện</span>
-									<span>Hành động xử lý</span>
-								</div>
-
-								{(classDraft?.rows || []).map((row) => (
-									<div
-										key={row.className}
-										className="aimp-policy-row"
-										data-class={row.className}
-										data-locked={row.locked ? "true" : "false"}
-									>
-										<div className="aimp-policy-row__name">
-											<strong>{row.className}</strong>
-											{row.isNew && <Badge variant="info">Mới</Badge>}
-										</div>
-
-										<div className="aimp-policy-row__control">
-											{row.locked ? (
-												<span
-													className="aimp-locked-pill"
-													data-testid="aim-person-locked"
-													title="Lớp person luôn dùng để xét quyền ra vào"
-												>
-													<Lock size={13} />
-													<span>{classActionLabel(row.action)}</span>
-												</span>
-											) : (
-												<div
-													className="aimp-seg"
-													role="group"
-													aria-label={`Hành động lớp ${row.className}`}
-												>
-													{classActionOptions(row).map((opt) => {
-														const active = row.action === opt.value;
-														return (
-															<button
-																key={opt.value}
-																type="button"
-																disabled={!canManage || opt.disabled}
-																aria-pressed={active}
-																className={`aimp-seg__btn ${active ? `aimp-seg__btn--active ${ACTION_TONE_CLASS[opt.value] || ""}` : ""}`}
-																onClick={() =>
-																	onChangeClassAction?.(row.className, opt.value)
-																}
-															>
-																{opt.label}
-															</button>
-														);
-													})}
-												</div>
-											)}
-											{classErrors[row.className] && (
-												<p className="aip-field__error">
-													{classErrors[row.className]}
-												</p>
-											)}
-										</div>
-									</div>
-								))}
-
-								{Array.isArray(classDraft?.removed) &&
-									classDraft.removed.length > 0 && (
-										<p className="aim-muted">
-											Lớp không còn trong mô hình mới: {classDraft.removed.join(", ")}
-										</p>
-									)}
-							</div>
-						)}
 					</div>
 				</section>
+				{showPicker && (
+					<section className="aimp-card" aria-labelledby="aimp-picker-heading">
+						<header className="aimp-card__header">
+							<div className="aimp-card__title-wrap">
+								<Layers size={17} className="aimp-card__icon" />
+								<h3 className="aimp-card__title" id="aimp-picker-heading">
+									Lớp phát hiện của mô hình đang dùng · {activeModel.name}
+								</h3>
+							</div>
+						</header>
+						<AiClassPicker key={activeModel.id} rows={rows} spec={spec} classErrors={classErrors}
+							onChangeAction={onChangeClassAction} onChangeMinConf={onChangeMinConf} />
+					</section>
+				)}
 
 				{/* CỘT PHẢI: ĐỘ NHẠY & THÔNG SỐ IMGSZ */}
-				<section className="aimp-card" aria-labelledby="aimp-col-tuning-title">
+				<section className="aimp-card aimp-tuning-card" aria-labelledby="aimp-col-tuning-title">
 					<header className="aimp-card__header">
 						<div className="aimp-card__title-wrap">
 							<Sliders size={17} className="aimp-card__icon" />
@@ -351,6 +286,17 @@ export default function AiModelTuningTab({
 								);
 							})}
 						</div>
+						{showPicker && (
+							<div className="aimp-sliders">
+								<h4 className="aimp-card__title">Độ nhạy theo lớp đang phát hiện ({detected.length})</h4>
+								<div className="aimp-class-levels">
+									{detected.map((row) => (
+										<ClassSensitivity key={row.className} row={row} spec={spec}
+											onChange={onChangeMinConf} error={Object.hasOwn(classErrors, row.className) ? classErrors[row.className] : null} />
+									))}
+								</div>
+							</div>
+						)}
 					</div>
 				</section>
 			</div>
