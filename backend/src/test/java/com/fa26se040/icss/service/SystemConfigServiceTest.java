@@ -407,7 +407,7 @@ class SystemConfigServiceTest {
         var map = systemConfigService.getAiRuntimeConfigMap();
         assertNotNull(map);
         // Không có AiProfileService (dựng tay): phần AI Profile dùng giá trị dự phòng, ai_profile_version null
-        assertEquals(19, map.size());
+        assertEquals(20, map.size());
         assertEquals(0.50, map.get("face_match_threshold"));
         assertEquals(0.25, map.get("animal_detection_confidence"));
         assertEquals(1.5, map.get("identity_grace_seconds"));
@@ -439,6 +439,8 @@ class SystemConfigServiceTest {
         assertEquals(30, map.get("tailgating_cooldown_seconds"));
         // V195/V196: độ nhạy liveness mặc định 0.3 (cho chỉnh 0.25–0.40 trên màn hình admin)
         assertEquals(0.3, map.get("liveness_model_threshold"));
+        // V201: thời gian tối đa CHỜ XÁC MINH khi mặt quá nhỏ để kiểm tra người thật, mặc định 3 giây (admin chỉnh 1–3)
+        assertEquals(3.0, map.get("liveness_pending_max_seconds"));
         // V182 (G4 P2+P3): thời gian tối đa edge chờ khung không còn phát hiện trước khi thay model
         assertEquals(120, map.get("model_swap_max_wait_seconds"));
     }

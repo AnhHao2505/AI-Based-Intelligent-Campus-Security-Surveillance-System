@@ -569,6 +569,9 @@ class AIRuntimeConfigRequest(BaseModel):
     model: Optional[Any] = None
     # G4 PA3: chờ khung trống người trước khi thay model (AI_MODEL_SWAP_MAX_WAIT_SECONDS)
     model_swap_max_wait_seconds: Optional[float] = None
+    # V195/V196: độ nhạy liveness; V201: thời gian tối đa CHỜ XÁC MINH khi mặt quá nhỏ để kiểm tra người thật
+    liveness_model_threshold: Optional[float] = None
+    liveness_pending_max_seconds: Optional[float] = None
 
 @app.post("/api/v1/system-config/ai-runtime", dependencies=[Depends(require_service_key)])
 async def update_ai_runtime_config(req: AIRuntimeConfigRequest):
