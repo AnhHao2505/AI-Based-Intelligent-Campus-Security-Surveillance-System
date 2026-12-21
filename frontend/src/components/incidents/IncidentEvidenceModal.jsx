@@ -28,6 +28,7 @@ import {
 	withRecordingStreamToken,
 } from "../../services/recordingService";
 import {
+	filterIncidentExtraLines,
 	parseIncidentNotes,
 	placeholderUserCodeLabel,
 } from "../../utils/accessHistoryHelpers";
@@ -269,6 +270,7 @@ export default function IncidentEvidenceModal({
 	const aiModelName =
 		aiProfileModel.versionNo === aiProfile.versionNo ? aiProfileModel.name : null;
 	const parsedNotes = parseIncidentNotes(incident.resolutionNotes);
+	const visibleExtraLines = filterIncidentExtraLines(incident.eventType, parsedNotes.extraLines);
 	const handlerName = incident.resolvedByName || incident.claimedByName;
 	const handlerCode = incident.resolvedByName ? incident.resolvedByCode : incident.claimedByCode;
 	const handlerDisplay = handlerName
@@ -560,14 +562,14 @@ export default function IncidentEvidenceModal({
 								</span>
 							</div>
 							{(parsedNotes.reason ||
-								parsedNotes.extraLines.length > 0 ||
+								visibleExtraLines.length > 0 ||
 								handlerDisplay) && (
 								<div className="inc-evidence-meta-row">
 									<span className="inc-evidence-meta-label">Ghi chú:</span>
 									<span className="inc-evidence-meta-val">
 										{[
 											parsedNotes.reason,
-											...parsedNotes.extraLines,
+											...visibleExtraLines,
 											handlerDisplay ? `Người xử lý: ${handlerDisplay}` : null,
 										]
 											.filter(Boolean)

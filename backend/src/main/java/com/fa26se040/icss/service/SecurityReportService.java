@@ -204,9 +204,7 @@ public class SecurityReportService {
                         reportSubject(inc),
                         inc.getClaimedBy() != null ? inc.getClaimedBy().getFullName() : "Không xác định",
                         inc.getResolvedBy() != null ? inc.getResolvedBy().getFullName() : "Không xác định",
-                        inc.getResolutionNotes() != null && !inc.getResolutionNotes().isBlank()
-                                ? SecurityIncidentService.hideInternalIds(inc.getResolutionNotes())
-                                : "Không xác định",
+                        formatReportResolutionNotes(inc.getEventType(), inc.getResolutionNotes()),
                         inc.getResolutionCategory() != null ? getResolutionCategoryLabel(inc.getResolutionCategory().name()) : "Không xác định"
                 ))
                 .toList();
@@ -348,6 +346,41 @@ public class SecurityReportService {
             return SecurityIncidentService.hideInternalIds(name.trim());
         }
         return UNKNOWN_SUBJECT_LABEL;
+    }
+
+    private static final java.util.regex.Pattern TAILGATING_AI_NOTE_PATTERN = java.util.regex.Pattern.compile(
+            "^(?:\\[(?:TAILGATING|TAILGATING_SUSPECTED)]\\s*)?(?:Tình huống:\\s*)?(?:(?:người|đối tượng)\\s+)?(?:nấp kín sau lưng người có quyền|tách ra từ sau(?:\\s+lưng)? người có quyền|(?:đi\\s+)?bám sát phía sau người có quyền)(?:\\s+rồi mất dấu)?(?:\\s*\\((?:SWALLOWED|PEEL_OFF|TRAILING)\\))?[.\\s]*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+    );
+
+    private static final java.util.regex.Pattern TAILGATING_FALLBACK_NOTE_PATTERN = java.util.regex.Pattern.compile(
+            "^(?:\\[(?:TAILGATING|TAILGATING_SUSPECTED)]\\s*)?phát hiện người trà trộn sau người có quyền(?:\\s+tại\\s+[^.\\n]+)?[.\\s]*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+    );
+
+    /**
+     * Ẩn câu mô tả trigger tự động của AI cho sự cố TAILGATING trong báo cáo (Web/PDF)
+     * mà vẫn giữ nguyên ghi chú xử lý của bảo vệ, dòng tự đóng và mọi loại sự cố khác.
+     */
+    static String formatReportResolutionNotes(String eventType, String resolutionNotes) {
+        if (resolutionNotes == null || resolutionNotes.isBlank()) {
+            return "Không xác định";
+        }
+        String sanitized = SecurityIncidentService.hideInternalIds(resolutionNotes);
+        if (sanitized == null || sanitized.isBlank()) {
+            return "Không xác định";
+        }
+        String normalizedType = eventType == null ? "" : eventType.trim().toUpperCase();
+        if (!"TAILGATING".equals(normalizedType) && !"TAILGATING_SUSPECTED".equals(normalizedType)) {
+            return sanitized;
+        }
+        String filtered = java.util.Arrays.stream(sanitized.split("\\r?\\n"))
+                .map(String::trim)
+                .filter(line -> !line.isEmpty())
+                .filter(line -> !TAILGATING_AI_NOTE_PATTERN.matcher(line).matches()
+                        && !TAILGATING_FALLBACK_NOTE_PATTERN.matcher(line).matches())
+                .collect(java.util.stream.Collectors.joining("\n"));
+        return filtered.isBlank() ? "Không xác định" : filtered;
     }
 
     private static String getEventTypeLabel(String eventType) {

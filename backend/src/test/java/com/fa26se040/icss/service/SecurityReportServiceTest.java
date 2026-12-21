@@ -349,4 +349,30 @@ class SecurityReportServiceTest {
         assertThat(guestNamed.getSubjectUserCode()).isEqualTo(GUEST_ID.toString());
         assertThat(guestNamed.getResolutionNotes()).contains(GUEST_ID.toString());
     }
+
+    @Test
+    @DisplayName("formatReportResolutionNotes - Ẩn câu mô tả AI của TAILGATING, giữ ghi chú bảo vệ và sự cố khác")
+    void formatReportResolutionNotes_hidesOnlyTailgatingAiDescription() {
+        assertThat(SecurityReportService.formatReportResolutionNotes(
+                "TAILGATING", "Người nấp kín sau lưng người có quyền."))
+                .isEqualTo("Không xác định");
+        assertThat(SecurityReportService.formatReportResolutionNotes(
+                "TAILGATING", "[TAILGATING] Người tách ra từ sau người có quyền"))
+                .isEqualTo("Không xác định");
+        assertThat(SecurityReportService.formatReportResolutionNotes(
+                "TAILGATING", "Phát hiện người trà trộn sau người có quyền tại Phòng Demo 201."))
+                .isEqualTo("Không xác định");
+        assertThat(SecurityReportService.formatReportResolutionNotes(
+                "TAILGATING", "Người nấp kín sau lưng người có quyền.\nTự đóng: AI xác minh danh tính muộn."))
+                .isEqualTo("Tự đóng: AI xác minh danh tính muộn.");
+        assertThat(SecurityReportService.formatReportResolutionNotes(
+                "TAILGATING", "Đã nhắc nhở sinh viên đi bám sát bạn để hỏi đường."))
+                .isEqualTo("Đã nhắc nhở sinh viên đi bám sát bạn để hỏi đường.");
+        assertThat(SecurityReportService.formatReportResolutionNotes(
+                "ANIMAL_INTRUSION", "Phát hiện động vật xâm nhập khu vực"))
+                .isEqualTo("Phát hiện động vật xâm nhập khu vực");
+        assertThat(SecurityReportService.formatReportResolutionNotes(
+                "UNAUTHORIZED_PERSON", "Người nấp kín sau lưng người có quyền."))
+                .isEqualTo("Người nấp kín sau lưng người có quyền.");
+    }
 }

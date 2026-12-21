@@ -307,11 +307,11 @@ class IncidentQueueSheet extends StatelessWidget {
                             ],
                           ),
 
-                          if (item.resolutionNotes != null &&
-                              item.resolutionNotes!.isNotEmpty) ...[
+                          if (item.displayResolutionNotes != null &&
+                              item.displayResolutionNotes!.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Text(
-                              item.resolutionNotes!,
+                              item.displayResolutionNotes!,
                               style: TextStyle(
                                 color: Colors.white.withAlpha(170),
                                 fontSize: 11.5,

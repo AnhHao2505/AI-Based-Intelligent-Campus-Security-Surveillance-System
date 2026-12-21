@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isReasonRedundantWithType, minimizeReason, parseIncidentNotes, stripRoiEntryPrefix } from "../accessHistoryHelpers.js";
+import {
+	filterIncidentExtraLines,
+	isAnimalIntrusionRedundantNote,
+	isReasonRedundantWithType,
+	isTailgatingAiNote,
+	minimizeReason,
+	parseIncidentNotes,
+	stripRoiEntryPrefix,
+} from "../accessHistoryHelpers.js";
 
 test("parseIncidentNotes strips redundant Tên / Vị trí and extracts Lý do from single-line AI note", () => {
 	const raw = "Tên: Nguyễn Hoàng Minh (SE194249) Lý do: Cấp độ không đủ Vị trí: Phòng Họp";
@@ -53,4 +61,51 @@ test("isReasonRedundantWithType hides only the 'Không có quyền' reason of UN
 	assert.equal(isReasonRedundantWithType("UNAUTHORIZED_PERSON", "Không có quyền truy cập khu vực này"), false);
 	assert.equal(isReasonRedundantWithType("UNKNOWN_PERSON", "Không có quyền"), false);
 	assert.equal(isReasonRedundantWithType("UNAUTHORIZED_PERSON", null), false);
+});
+
+test("isTailgatingAiNote hides only AI trigger descriptions for TAILGATING and preserves guard notes and other types", () => {
+	assert.equal(isTailgatingAiNote("TAILGATING", "Người nấp kín sau lưng người có quyền."), true);
+	assert.equal(isTailgatingAiNote("tailgating", "Người tách ra từ sau người có quyền"), true);
+	assert.equal(isTailgatingAiNote("TAILGATING", "Đi bám sát phía sau người có quyền"), true);
+	assert.equal(
+		isTailgatingAiNote("TAILGATING", "Tình huống: Nấp kín sau lưng người có quyền rồi mất dấu (SWALLOWED)"),
+		true,
+	);
+	assert.equal(
+		isTailgatingAiNote("TAILGATING", "[TAILGATING] Phát hiện người trà trộn sau người có quyền tại Phòng Demo 201."),
+		true,
+	);
+	assert.equal(isTailgatingAiNote("TAILGATING", "Tự đóng: AI xác minh danh tính muộn"), false);
+	assert.equal(isTailgatingAiNote("TAILGATING", "Đã nhắc nhở sinh viên đi bám sát bạn để hỏi đường."), false);
+	assert.equal(isTailgatingAiNote("UNAUTHORIZED_PERSON", "Người nấp kín sau lưng người có quyền."), false);
+});
+
+test("isAnimalIntrusionRedundantNote and filterIncidentExtraLines hide ANIMAL_INTRUSION duplicate only when requested", () => {
+	assert.equal(isAnimalIntrusionRedundantNote("ANIMAL_INTRUSION", "Phát hiện động vật xâm nhập khu vực"), true);
+	assert.equal(isAnimalIntrusionRedundantNote("ANIMAL_INTRUSION", "Phát hiện động vật xâm nhập vào Sân trước."), true);
+	assert.equal(isAnimalIntrusionRedundantNote("ANIMAL_INTRUSION", "Bảo vệ đã xua đuổi con chó ra ngoài."), false);
+	assert.equal(isAnimalIntrusionRedundantNote("TAILGATING", "Phát hiện động vật xâm nhập khu vực"), false);
+
+	assert.deepEqual(
+		filterIncidentExtraLines("ANIMAL_INTRUSION", [
+			"Phát hiện động vật xâm nhập khu vực",
+			"Đã kiểm tra hiện trường.",
+		]),
+		["Phát hiện động vật xâm nhập khu vực", "Đã kiểm tra hiện trường."],
+	);
+	assert.deepEqual(
+		filterIncidentExtraLines(
+			"ANIMAL_INTRUSION",
+			["Phát hiện động vật xâm nhập khu vực", "Đã kiểm tra hiện trường."],
+			{ hideAnimalRedundant: true },
+		),
+		["Đã kiểm tra hiện trường."],
+	);
+	assert.deepEqual(
+		filterIncidentExtraLines("TAILGATING", [
+			"Người nấp kín sau lưng người có quyền.",
+			"Tự đóng: Đã xác minh hợp lệ",
+		]),
+		["Tự đóng: Đã xác minh hợp lệ"],
+	);
 });

@@ -592,7 +592,8 @@ class _IncidentListScreenState extends State<IncidentListScreen>
     final isResolved = incident.isResolved;
     final isClaimedByMe = isClaimed && incident.claimedById == _currentUserId;
     final timeStr = _formatTime(incident.detectedAt);
-    final cleanReason = _cleanDetails(incident.resolutionNotes);
+    final displayNotes = incident.displayResolutionNotes;
+    final cleanReason = displayNotes != null ? _cleanDetails(displayNotes) : null;
 
     return Container(
       decoration: BoxDecoration(
@@ -741,20 +742,22 @@ class _IncidentListScreenState extends State<IncidentListScreen>
                   ],
                 ),
 
-                const SizedBox(height: 6),
+                if (cleanReason != null || !incident.isTailgating) ...[
+                  const SizedBox(height: 6),
 
-                // 3. Nội dung lý do sự cố (súc tích, không mã AI)
-                Padding(
-                  padding: const EdgeInsets.only(left: 22),
-                  child: Text(
-                    cleanReason,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.4,
-                      color: AppColors.txtSecondary(context),
+                  // 3. Nội dung lý do sự cố (súc tích, không mã AI)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 22),
+                    child: Text(
+                      cleanReason ?? _cleanDetails(null),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: AppColors.txtSecondary(context),
+                      ),
                     ),
                   ),
-                ),
+                ],
 
                 // 4. Ảnh bằng chứng snapshot (nếu có)
                 if (incident.imageUrl != null &&

@@ -337,19 +337,7 @@ const formatIncidentTimestamp = (isoString) => {
 	return getIncidentTimeParts(isoString).full;
 };
 
-// Kiểu trà trộn của ai-service (tailgating_detector.py), nhận theo câu AI gửi trong details / resolutionNotes.
-// AI chỉ còn phát SWALLOWED và PEEL_OFF (17/12/2026); TRAILING giữ lại để hiển thị đúng sự cố cũ.
-const TAILGATING_SCENARIOS = [
-	{ pattern: /nấp kín/i, label: "Nấp kín sau lưng người có quyền rồi mất dấu (SWALLOWED)" },
-	{ pattern: /tách ra/i, label: "Tách ra từ sau lưng người có quyền (PEEL_OFF)" },
-	{ pattern: /bám sát/i, label: "Đi bám sát phía sau người có quyền (TRAILING)" },
-];
-
-const tailgatingScenarioOf = (text) => {
-	const src = String(text || "");
-	const hit = TAILGATING_SCENARIOS.find((s) => s.pattern.test(src));
-	return hit ? hit.label : null;
-};
+// Đã ẩn dòng mô tả AI trigger trên UI cho TAILGATING; chỉ giữ vị trí và dòng "Tự đóng: ..."
 
 const cleanIncidentMessage = (
 	msg,
@@ -453,21 +441,14 @@ const cleanIncidentMessage = (
 				: "Khu vực giám sát",
 	);
 
-	// TAILGATING: AI gửi câu mô tả theo trigger -> giữ lại dòng "Tình huống" để biết là kiểu nào
-	// Giữ dòng "Tự đóng: ..." Backend nối thêm khi tự đóng sự cố (xác minh danh tính muộn) như thẻ Người lạ
+	// TAILGATING: ẩn dòng "Tình huống" / câu mô tả AI trên UI để chỉ hiển thị nhãn "TRÀ TRỘN" và vị trí.
+	// Giữ dòng "Tự đóng: ..." Backend nối thêm khi tự đóng sự cố (xác minh danh tính muộn) như thẻ Người lạ.
 	if (evUpper === "TAILGATING") {
-		const scenario = tailgatingScenarioOf(raw);
 		const autoCloseLines = raw
 			.split("\n")
 			.map((line) => line.trim())
 			.filter((line) => /^Tự đóng:/i.test(line));
-		return [
-			scenario ? `Tình huống: ${scenario}` : null,
-			`Vị trí: ${locDefault}`,
-			...autoCloseLines,
-		]
-			.filter(Boolean)
-			.join("\n");
+		return [`Vị trí: ${locDefault}`, ...autoCloseLines].join("\n");
 	}
 
 	if (evUpper.includes("UNAUTHORIZED")) {
@@ -2969,13 +2950,12 @@ export function SecuritySurveillancePage() {
 										UNKNOWN_PERSON: "Phát hiện người chưa đăng ký",
 										FACE_SPOOF:
 											"Phát hiện hành vi dùng ảnh in hoặc màn hình giả mạo khuôn mặt",
-										TAILGATING:
-											"Phát hiện người trà trộn sau người có quyền",
+										TAILGATING: "",
 									};
 									const contentDisplay = isDuplicateCorridorLoc
 										? fallbackDescByType[
 												String(evidenceModalAlert.eventType || "").toUpperCase()
-											] || "Phát hiện sự cố an ninh"
+											] ?? "Phát hiện sự cố an ninh"
 										: rawMsg;
 
 									return (
@@ -3010,14 +2990,16 @@ export function SecuritySurveillancePage() {
 													</span>
 												</div>
 											)}
-											<div className="soc-evidence-meta-row">
-												<span className="soc-evidence-meta-label">
-													Nội dung:
-												</span>
-												<div className="soc-evidence-meta-val">
-													{renderIncidentDetails(contentDisplay)}
+											{contentDisplay && (
+												<div className="soc-evidence-meta-row">
+													<span className="soc-evidence-meta-label">
+														Nội dung:
+													</span>
+													<div className="soc-evidence-meta-val">
+														{renderIncidentDetails(contentDisplay)}
+													</div>
 												</div>
-											</div>
+											)}
 										</>
 									);
 								})()}

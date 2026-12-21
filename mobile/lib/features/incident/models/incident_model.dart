@@ -191,6 +191,43 @@ class IncidentModel {
   bool get isMergedPlaceholder =>
       (resolutionNotes ?? '').trimLeft().toLowerCase().startsWith('đã gộp vào sự cố');
 
+  static final RegExp _tailgatingAiNoteRegex = RegExp(
+    r'^(?:\[(?:TAILGATING|TAILGATING_SUSPECTED)\]\s*)?(?:Tình huống:\s*)?(?:(?:người|đối tượng)\s+)?(?:nấp kín sau lưng người có quyền|tách ra từ sau(?:\s+lưng)? người có quyền|(?:đi\s+)?bám sát phía sau người có quyền)(?:\s+rồi mất dấu)?(?:\s*\((?:SWALLOWED|PEEL_OFF|TRAILING)\))?[.\s]*$',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  static final RegExp _tailgatingFallbackNoteRegex = RegExp(
+    r'^(?:\[(?:TAILGATING|TAILGATING_SUSPECTED)\]\s*)?phát hiện người trà trộn sau người có quyền(?:\s+tại\s+[^.\n]+)?[.\s]*$',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  /// True khi sự cố là TAILGATING / TAILGATING_SUSPECTED.
+  bool get isTailgating {
+    final normalized = eventType.trim().toUpperCase();
+    return normalized == 'TAILGATING' || normalized == 'TAILGATING_SUSPECTED';
+  }
+
+  /// Nội dung ghi chú hiển thị trên UI: với TAILGATING chỉ ẩn câu mô tả trigger tự động của AI,
+  /// giữ nguyên ghi chú xử lý của bảo vệ, dòng "Tự đóng:" và mọi loại sự cố khác.
+  String? get displayResolutionNotes {
+    final raw = resolutionNotes;
+    if (raw == null || raw.trim().isEmpty) return null;
+    if (!isTailgating) return raw;
+    final filtered = raw
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .where(
+          (line) =>
+              !_tailgatingAiNoteRegex.hasMatch(line) &&
+              !_tailgatingFallbackNoteRegex.hasMatch(line),
+        )
+        .join('\n');
+    return filtered.isEmpty ? null : filtered;
+  }
+
   /// Nhãn tiếng Việt cho kết quả xử lý (outcome).
   String get outcomeDisplay {
     switch (outcome?.toUpperCase()) {
