@@ -11,6 +11,7 @@ import { ROLES } from "../../constants/roles";
 import {
 	dateRangeError,
 	defaultDateRange,
+	filterIncidentExtraLines,
 	isReasonRedundantWithType,
 	parseIncidentNotes,
 	placeholderUserCodeLabel,
@@ -251,22 +252,33 @@ export default function IncidentHistoryPage({
 			render: (v, record) => {
 				const parsed = parseIncidentNotes(v);
 				const reasonText = isReasonRedundantWithType(record.eventType, parsed.reason) ? null : parsed.reason;
+				const visibleExtraLines = filterIncidentExtraLines(record.eventType, parsed.extraLines, {
+					hideAnimalRedundant: true,
+				});
 				const handler = record.resolvedByName || record.claimedByName;
 				const handlerCode = record.resolvedByName ? record.resolvedByCode : record.claimedByCode;
 				const handlerDisplay = handler ? (handlerCode ? `${handler} (${handlerCode})` : handler) : null;
 				const fallbackLocation = !record.areaName && parsed.location ? parsed.location : null;
-				const hasPrimary = Boolean(reasonText || parsed.extraLines.length > 0 || fallbackLocation);
+				const hasPrimary = Boolean(reasonText || visibleExtraLines.length > 0 || fallbackLocation);
+				const tooltipText = [
+					reasonText ? `Lý do: ${reasonText}` : null,
+					...visibleExtraLines,
+					fallbackLocation ? `Vị trí: ${fallbackLocation}` : null,
+					handlerDisplay ? `Người xử lý: ${handlerDisplay}` : null,
+				]
+					.filter(Boolean)
+					.join("\n");
 
 				return (
-					<div className="ahp-note" title={v || undefined}>
+					<div className="ahp-note" title={tooltipText || undefined}>
 						{reasonText && (
 							<span className="ahp-note__row">
 								<span className="ahp-note__label">Lý do:</span>{" "}
 								<span className="ahp-note__value">{reasonText}</span>
 							</span>
 						)}
-						{parsed.extraLines.length > 0 && (
-							<span className="ahp-note__extra">{parsed.extraLines.join("\n")}</span>
+						{visibleExtraLines.length > 0 && (
+							<span className="ahp-note__extra">{visibleExtraLines.join("\n")}</span>
 						)}
 						{fallbackLocation && (
 							<span className="ahp-note__row">

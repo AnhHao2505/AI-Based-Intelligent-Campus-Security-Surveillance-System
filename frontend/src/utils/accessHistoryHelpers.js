@@ -61,6 +61,53 @@ export function isReasonRedundantWithType(eventType, reason) {
 	);
 }
 
+const TAILGATING_AI_NOTE_RE =
+	/^(?:\[(?:TAILGATING|TAILGATING_SUSPECTED)\]\s*)?(?:Tình huống:\s*)?(?:(?:người|đối tượng)\s+)?(?:nấp kín sau lưng người có quyền|tách ra từ sau(?:\s+lưng)? người có quyền|(?:đi\s+)?bám sát phía sau người có quyền)(?:\s+rồi mất dấu)?(?:\s*\((?:SWALLOWED|PEEL_OFF|TRAILING)\))?[.\s]*$/i;
+
+const TAILGATING_FALLBACK_NOTE_RE =
+	/^(?:\[(?:TAILGATING|TAILGATING_SUSPECTED)\]\s*)?phát hiện người trà trộn sau người có quyền(?:\s+tại\s+[^.\n]+)?[.\s]*$/i;
+
+const ANIMAL_INTRUSION_AI_NOTE_RE =
+	/^(?:\[ANIMAL_INTRUSION\]\s*)?phát hiện động vật xâm nhập(?:\s+khu vực|\s+vào\s+[^.\n]+)?[.\s]*$/i;
+
+const isTailgatingEventType = (eventType) => {
+	const ev = String(eventType || "").toUpperCase();
+	return ev === "TAILGATING" || ev === "TAILGATING_SUSPECTED";
+};
+
+/**
+ * Nhận diện câu mô tả trigger tự động của AI / fallback backend cho sự cố TAILGATING
+ * để chỉ ẩn phần mô tả này trên UI mà không ảnh hưởng ghi chú bảo vệ hay dòng "Tự đóng:".
+ */
+export function isTailgatingAiNote(eventType, text) {
+	if (!isTailgatingEventType(eventType)) return false;
+	const trimmed = String(text || "").trim();
+	if (!trimmed) return false;
+	return TAILGATING_AI_NOTE_RE.test(trimmed) || TAILGATING_FALLBACK_NOTE_RE.test(trimmed);
+}
+
+/**
+ * Nhận diện câu mô tả tự động bị lặp với nhãn loại sự cố ANIMAL_INTRUSION ở Tra cứu sự cố.
+ */
+export function isAnimalIntrusionRedundantNote(eventType, text) {
+	if (String(eventType || "").toUpperCase() !== "ANIMAL_INTRUSION") return false;
+	const trimmed = String(text || "").trim();
+	if (!trimmed) return false;
+	return ANIMAL_INTRUSION_AI_NOTE_RE.test(trimmed);
+}
+
+/**
+ * Lọc các dòng ghi chú phụ cần ẩn khi hiển thị trên UI mà vẫn giữ nguyên dữ liệu gốc.
+ */
+export function filterIncidentExtraLines(eventType, lines, { hideAnimalRedundant = false } = {}) {
+	if (!Array.isArray(lines) || lines.length === 0) return [];
+	return lines.filter((line) => {
+		if (isTailgatingAiNote(eventType, line)) return false;
+		if (hideAnimalRedundant && isAnimalIntrusionRedundantNote(eventType, line)) return false;
+		return true;
+	});
+}
+
 /**
  * Mã giữ chỗ backend ghi vào userCode khi lượt ra vào không gắn được với tài khoản nào.
  * Đây không phải mã người dùng nên hiển thị bằng nhãn, không hiển thị như mã.

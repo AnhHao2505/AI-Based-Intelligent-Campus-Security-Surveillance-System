@@ -276,11 +276,11 @@ class IncidentAlertBanner extends StatelessWidget {
                               ],
                             ],
                           ),
-                          if (alert.resolutionNotes != null &&
-                              alert.resolutionNotes!.isNotEmpty) ...[
+                          if (alert.displayResolutionNotes != null &&
+                              alert.displayResolutionNotes!.isNotEmpty) ...[
                             const SizedBox(height: 4),
                             Text(
-                              alert.resolutionNotes!,
+                              alert.displayResolutionNotes!,
                               style: const TextStyle(
                                 color: Colors.white60,
                                 fontSize: 12,
