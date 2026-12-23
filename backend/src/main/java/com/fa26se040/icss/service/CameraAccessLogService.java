@@ -72,6 +72,22 @@ public class CameraAccessLogService {
      * Kiểm tra debounce TRƯỚC khi mở giao dịch REQUIRES_NEW để lượt bị bỏ qua không chiếm kết nối DB.
      */
     public CameraAccessLogResponse recordAccessLog(CheckCameraEntryResponse entryResponse, OffsetDateTime at) {
+        return recordAccessLog(entryResponse, at, null);
+    }
+
+    /**
+     * Ghi nhật ký cho sự cố không phải người (động vật / vật thể bất thường): objectResult là kết quả ghi thẳng,
+     * không qua classifyResult, không gắn user. Khoá debounce tách theo loại nên động vật, vật thể và người lạ
+     * (cùng mã UNKNOWN) không chặn nhau.
+     *
+     * @param objectResult null (lượt của người, như bản 2 tham số), ANIMAL_INTRUSION hoặc SUSPICIOUS_MOVING_OBJECT
+     */
+    public CameraAccessLogResponse recordAccessLog(CheckCameraEntryResponse entryResponse, OffsetDateTime at,
+                                                   AccessResult objectResult) {
+        if (objectResult != null && objectResult != AccessResult.ANIMAL_INTRUSION
+                && objectResult != AccessResult.SUSPICIOUS_MOVING_OBJECT) {
+            throw new IllegalArgumentException("objectResult chỉ nhận ANIMAL_INTRUSION hoặc SUSPICIOUS_MOVING_OBJECT: " + objectResult);
+        }
         if (entryResponse == null || entryResponse.getCameraCode() == null) {
             return null;
         }
@@ -79,9 +95,11 @@ public class CameraAccessLogService {
         final OffsetDateTime effectiveAt = at != null ? at : OffsetDateTime.now();
 
         String cameraCode = entryResponse.getCameraCode();
-        String userCode = (entryResponse.getUserCode() != null && !entryResponse.getUserCode().isBlank())
+        String userCode = (objectResult == null && entryResponse.getUserCode() != null && !entryResponse.getUserCode().isBlank())
                 ? entryResponse.getUserCode()
                 : "UNKNOWN";
+        // Chủ thể của khoá debounce: người theo mã, động vật / vật thể theo loại (tiền tố không trùng mã người)
+        String debounceSubject = objectResult != null ? "#OBJECT:" + objectResult.name() : userCode;
 
         // Bỏ qua ghi log khi ra khỏi ROI (chức năng log out ROI đã được xoá)
         if (entryResponse.getReason() != null && (
@@ -99,11 +117,11 @@ public class CameraAccessLogService {
         boolean isRoiEntry = entryResponse.getReason() != null && entryResponse.getReason().startsWith("[VÀO ROI");
         String outcome = entryResponse.isAllowed() ? "ALLOWED" : "DENIED";
         String oppositeOutcome = entryResponse.isAllowed() ? "DENIED" : "ALLOWED";
-        String baseKey = cameraCode + ":" + userCode + ":" + outcome;
+        String baseKey = cameraCode + ":" + debounceSubject + ":" + outcome;
         String cacheKey = isRoiEntry ? baseKey + ":ENTRY" : baseKey;
         long nowEpoch = effectiveAt.toEpochSecond();
         int debounceSeconds = entryLogDebounceSeconds;
-        Object lock = debounceLocks.computeIfAbsent(cameraCode + ":" + userCode, k -> new Object());
+        Object lock = debounceLocks.computeIfAbsent(cameraCode + ":" + debounceSubject, k -> new Object());
         synchronized (lock) {
             Long lastSeen = debounceCache.get(cacheKey);
             if (lastSeen != null && (nowEpoch - lastSeen) < debounceSeconds) {
@@ -114,7 +132,7 @@ public class CameraAccessLogService {
             if (isRoiEntry) {
                 debounceCache.put(baseKey + ":ENTRY", nowEpoch);
             }
-            String oppositeKey = cameraCode + ":" + userCode + ":" + oppositeOutcome;
+            String oppositeKey = cameraCode + ":" + debounceSubject + ":" + oppositeOutcome;
             debounceCache.remove(oppositeKey);
             debounceCache.remove(oppositeKey + ":ENTRY");
         }
@@ -123,16 +141,17 @@ public class CameraAccessLogService {
         if (transactionManager != null) {
             TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
             requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            return requiresNew.execute(status -> persistAndBroadcastAccessLog(entryResponse, effectiveAt, cameraCode, userCode));
+            return requiresNew.execute(status -> persistAndBroadcastAccessLog(entryResponse, effectiveAt, cameraCode, userCode, objectResult));
         }
-        return persistAndBroadcastAccessLog(entryResponse, effectiveAt, cameraCode, userCode);
+        return persistAndBroadcastAccessLog(entryResponse, effectiveAt, cameraCode, userCode, objectResult);
     }
 
     private CameraAccessLogResponse persistAndBroadcastAccessLog(
             CheckCameraEntryResponse entryResponse,
             OffsetDateTime at,
             String cameraCode,
-            String userCode
+            String userCode,
+            AccessResult objectResult
     ) {
         // 2. Tìm Area và User (dùng getReference + metadata đã tải ở AccessDecisionService để tránh 2 query thừa)
         Area area = null;
@@ -150,7 +169,13 @@ public class CameraAccessLogService {
         Integer userAccessLevel;
         String fullName = entryResponse.getFullName();
 
-        if (entryResponse.getUserId() != null && entryResponse.getUserRole() != null && entityManager != null) {
+        if (objectResult != null) {
+            // Động vật / vật thể: không có người, không tra bảng users
+            userExists = false;
+            isGuard = false;
+            userAccessLevel = null;
+            fullName = objectResult == AccessResult.ANIMAL_INTRUSION ? "Động vật" : "Vật thể bất thường";
+        } else if (entryResponse.getUserId() != null && entryResponse.getUserRole() != null && entityManager != null) {
             user = entityManager.getReference(User.class, entryResponse.getUserId());
             userExists = true;
             isGuard = entryResponse.getUserRole() == Role.GUARD;
@@ -173,14 +198,19 @@ public class CameraAccessLogService {
         }
 
         // 3. Phân loại kết quả theo 5 nhóm chuẩn Ma trận
-        AccessResult result = classifyResult(entryResponse, at, userExists, isGuard);
+        // Động vật / vật thể: kết quả do sự cố quyết định, không suy từ chuỗi lý do
+        AccessResult result = objectResult != null
+                ? objectResult
+                : classifyResult(entryResponse, at, userExists, isGuard);
 
         String reasonDetails = stripRoiEntryPrefix(entryResponse.getReason());
 
         // 3b. Chuẩn hóa danh tính khi là Người lạ (UNKNOWN_PERSON) hoặc Đột nhập ngoài giờ của người lạ
         // Giữ nguyên mã AI quét được (userCode) để phục vụ truy vết điều tra; chỉ ẩn thông tin user entity và đặt tên chuẩn hoá
         boolean isGuest = userCode.startsWith("GUEST-");
-        if (result == AccessResult.FACE_SPOOF) {
+        if (objectResult != null) {
+            // Đã đặt danh tính ở bước 2, không chuẩn hoá theo luật của người
+        } else if (result == AccessResult.FACE_SPOOF) {
             user = null;
             fullName = "Giả mạo khuôn mặt";
             userAccessLevel = null;

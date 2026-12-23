@@ -849,4 +849,144 @@ class CameraAccessLogServiceTest {
         verify(cameraAccessLogRepository).save(tempLog);
         verify(messagingTemplate).convertAndSend(eq("/topic/cameras/CAM-0013/access-logs"), any(CameraAccessLogResponse.class));
     }
+
+    // ===== Sự cố động vật / vật thể bất thường (fix/animal-access-log) =====
+
+    private CheckCameraEntryResponse objectEntry(String reason, UUID incidentId) {
+        return CheckCameraEntryResponse.builder()
+                .allowed(false).source(AccessSource.NONE).reason(reason)
+                .cameraCode("CAM-OBJ").areaId(areaId).areaName("Phòng Lab AI")
+                .userCode("UNKNOWN").sourceReferenceId(incidentId).build();
+    }
+
+    private CheckCameraEntryResponse strangerEntry() {
+        return CheckCameraEntryResponse.builder()
+                .allowed(false).source(AccessSource.NONE)
+                .reason("Phát hiện người chưa đăng ký tại khu vực giám sát.")
+                .cameraCode("CAM-OBJ").areaId(areaId).areaName("Phòng Lab AI")
+                .userCode("UNKNOWN").build();
+    }
+
+    private void stubSaveReturnsArgument() {
+        lenient().when(areaRepository.findById(areaId)).thenReturn(Optional.of(area));
+        when(cameraAccessLogRepository.save(any(CameraAccessLog.class))).thenAnswer(inv -> {
+            CameraAccessLog l = inv.getArgument(0);
+            l.setId(UUID.randomUUID());
+            return l;
+        });
+    }
+
+    @Test
+    @DisplayName("Động vật: lưu đúng ANIMAL_INTRUSION, tên 'Động vật', user null, không tra bảng users")
+    void recordAccessLog_animal_savesAnimalResultWithoutUser() {
+        OffsetDateTime now = OffsetDateTime.of(2026, 10, 14, 10, 0, 0, 0, ZoneOffset.ofHours(7));
+        UUID incidentId = UUID.randomUUID();
+        stubSaveReturnsArgument();
+
+        CameraAccessLogResponse result = cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện động vật xâm nhập khu vực.", incidentId), now, AccessResult.ANIMAL_INTRUSION);
+
+        assertNotNull(result);
+        ArgumentCaptor<CameraAccessLog> captor = ArgumentCaptor.forClass(CameraAccessLog.class);
+        verify(cameraAccessLogRepository).save(captor.capture());
+        CameraAccessLog saved = captor.getValue();
+        assertEquals(AccessResult.ANIMAL_INTRUSION, saved.getAccessResult());
+        assertEquals("Động vật", saved.getFullName());
+        assertNull(saved.getUser());
+        assertNull(saved.getUserAccessLevel());
+        assertEquals("UNKNOWN", saved.getUserCode());
+        assertEquals(incidentId, saved.getSourceReferenceId());
+        assertEquals("Phát hiện động vật xâm nhập khu vực.", saved.getReasonDetails());
+        verifyNoInteractions(userRepository);
+    }
+
+    @Test
+    @DisplayName("Vật thể: lưu đúng SUSPICIOUS_MOVING_OBJECT, tên 'Vật thể bất thường'")
+    void recordAccessLog_object_savesObjectResult() {
+        OffsetDateTime now = OffsetDateTime.of(2026, 10, 14, 10, 0, 0, 0, ZoneOffset.ofHours(7));
+        stubSaveReturnsArgument();
+
+        cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện vật thể chuyển động bất thường.", UUID.randomUUID()), now,
+                AccessResult.SUSPICIOUS_MOVING_OBJECT);
+
+        ArgumentCaptor<CameraAccessLog> captor = ArgumentCaptor.forClass(CameraAccessLog.class);
+        verify(cameraAccessLogRepository).save(captor.capture());
+        assertEquals(AccessResult.SUSPICIOUS_MOVING_OBJECT, captor.getValue().getAccessResult());
+        assertEquals("Vật thể bất thường", captor.getValue().getFullName());
+        assertNull(captor.getValue().getUser());
+        verifyNoInteractions(userRepository);
+    }
+
+    @Test
+    @DisplayName("objectResult không phải động vật / vật thể -> IllegalArgumentException, không lưu")
+    void recordAccessLog_invalidObjectResult_throws() {
+        OffsetDateTime now = OffsetDateTime.of(2026, 10, 14, 10, 0, 0, 0, ZoneOffset.ofHours(7));
+        for (AccessResult bad : List.of(AccessResult.UNKNOWN_PERSON, AccessResult.AUTHORIZED_PERSON, AccessResult.FACE_SPOOF)) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> cameraAccessLogService.recordAccessLog(strangerEntry(), now, bad), bad.name());
+        }
+        verifyNoInteractions(cameraAccessLogRepository);
+    }
+
+    @Test
+    @DisplayName("Cùng camera: động vật rồi 1 giây sau người lạ -> cả hai được lưu")
+    void debounce_animalThenStranger_bothSaved() {
+        OffsetDateTime t0 = OffsetDateTime.of(2026, 10, 14, 10, 0, 0, 0, ZoneOffset.ofHours(7));
+        stubSaveReturnsArgument();
+
+        assertNotNull(cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện động vật xâm nhập khu vực.", UUID.randomUUID()), t0, AccessResult.ANIMAL_INTRUSION));
+        assertNotNull(cameraAccessLogService.recordAccessLog(strangerEntry(), t0.plusSeconds(1)));
+
+        ArgumentCaptor<CameraAccessLog> captor = ArgumentCaptor.forClass(CameraAccessLog.class);
+        verify(cameraAccessLogRepository, times(2)).save(captor.capture());
+        assertEquals(AccessResult.ANIMAL_INTRUSION, captor.getAllValues().get(0).getAccessResult());
+        assertEquals(AccessResult.UNKNOWN_PERSON, captor.getAllValues().get(1).getAccessResult());
+    }
+
+    @Test
+    @DisplayName("Cùng camera: người lạ rồi 1 giây sau động vật -> cả hai được lưu")
+    void debounce_strangerThenAnimal_bothSaved() {
+        OffsetDateTime t0 = OffsetDateTime.of(2026, 10, 14, 10, 0, 0, 0, ZoneOffset.ofHours(7));
+        stubSaveReturnsArgument();
+
+        assertNotNull(cameraAccessLogService.recordAccessLog(strangerEntry(), t0));
+        assertNotNull(cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện động vật xâm nhập khu vực.", UUID.randomUUID()), t0.plusSeconds(1), AccessResult.ANIMAL_INTRUSION));
+
+        ArgumentCaptor<CameraAccessLog> captor = ArgumentCaptor.forClass(CameraAccessLog.class);
+        verify(cameraAccessLogRepository, times(2)).save(captor.capture());
+        assertEquals(AccessResult.UNKNOWN_PERSON, captor.getAllValues().get(0).getAccessResult());
+        assertEquals(AccessResult.ANIMAL_INTRUSION, captor.getAllValues().get(1).getAccessResult());
+    }
+
+    @Test
+    @DisplayName("Cùng camera: động vật rồi vật thể 1 giây sau -> cả hai được lưu (khoá tách theo loại)")
+    void debounce_animalThenObject_bothSaved() {
+        OffsetDateTime t0 = OffsetDateTime.of(2026, 10, 14, 10, 0, 0, 0, ZoneOffset.ofHours(7));
+        stubSaveReturnsArgument();
+
+        assertNotNull(cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện động vật xâm nhập khu vực.", UUID.randomUUID()), t0, AccessResult.ANIMAL_INTRUSION));
+        assertNotNull(cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện vật thể chuyển động bất thường.", UUID.randomUUID()), t0.plusSeconds(1),
+                AccessResult.SUSPICIOUS_MOVING_OBJECT));
+
+        verify(cameraAccessLogRepository, times(2)).save(any(CameraAccessLog.class));
+    }
+
+    @Test
+    @DisplayName("Hai log động vật cùng camera cách nhau dưới số giây debounce -> chỉ lưu 1")
+    void debounce_twoAnimalsWithinWindow_onlyOneSaved() {
+        OffsetDateTime t0 = OffsetDateTime.of(2026, 10, 14, 10, 0, 0, 0, ZoneOffset.ofHours(7));
+        stubSaveReturnsArgument();
+
+        assertNotNull(cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện động vật xâm nhập khu vực.", UUID.randomUUID()), t0, AccessResult.ANIMAL_INTRUSION));
+        assertNull(cameraAccessLogService.recordAccessLog(
+                objectEntry("Phát hiện động vật xâm nhập khu vực.", UUID.randomUUID()), t0.plusSeconds(5), AccessResult.ANIMAL_INTRUSION));
+
+        verify(cameraAccessLogRepository, times(1)).save(any(CameraAccessLog.class));
+    }
 }

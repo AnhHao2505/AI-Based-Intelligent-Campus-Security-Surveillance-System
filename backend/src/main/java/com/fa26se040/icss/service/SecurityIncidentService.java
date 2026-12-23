@@ -383,7 +383,30 @@ public class SecurityIncidentService {
         response.setMqttReceivedAt(parseOptionalTimestamp(eventDto.getMqttReceivedAt()));
 
         // 1b. Tự động đồng bộ sự cố người lạ / vi phạm / sai giờ / ngoài giờ / bám đuôi sang Nhật ký ra vào của Camera (Tab 4 Camera Detail)
-        if (cameraAccessLogService != null && eventDto.getCameraCode() != null) {
+        // Động vật / vật thể bất thường: ghi theo đúng loại sự cố, không qua nhánh người lạ
+        AccessResult objectAccessResult = "ANIMAL_INTRUSION".equals(normalizedEventType)
+                ? AccessResult.ANIMAL_INTRUSION
+                : ("SUSPICIOUS_MOVING_OBJECT".equals(normalizedEventType) ? AccessResult.SUSPICIOUS_MOVING_OBJECT : null);
+        if (cameraAccessLogService != null && eventDto.getCameraCode() != null && objectAccessResult != null) {
+            try {
+                CheckCameraEntryResponse objectLogEntry = CheckCameraEntryResponse.builder()
+                        .cameraCode(eventDto.getCameraCode())
+                        .areaId(area != null ? area.getId() : null)
+                        .areaName(locationName)
+                        .userCode("UNKNOWN")
+                        .allowed(false)
+                        .source(AccessSource.NONE)
+                        .sourceReferenceId(saved.getId())
+                        .reason(objectAccessResult == AccessResult.ANIMAL_INTRUSION
+                                ? "Phát hiện động vật xâm nhập khu vực."
+                                : "Phát hiện vật thể chuyển động bất thường.")
+                        .build();
+                cameraAccessLogService.recordAccessLog(objectLogEntry, detectedAt, objectAccessResult);
+            } catch (Exception ex) {
+                rethrowIfTransactionRollbackOnly(ex);
+                log.warn("Không thể đồng bộ sự cố sang nhật ký camera: {}", ex.getMessage());
+            }
+        } else if (cameraAccessLogService != null && eventDto.getCameraCode() != null) {
             try {
                 ExtractedPersonInfo personInfo = (isFaceSpoof || isTailgating) ? null : extractPersonInfo(cleanDetails);
                 String logReason = cleanDetails;
