@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import {
 	filterIncidentExtraLines,
 	isAnimalIntrusionRedundantNote,
+	isNonPersonDetection,
 	isReasonRedundantWithType,
 	isTailgatingAiNote,
 	minimizeReason,
 	parseIncidentNotes,
+	placeholderUserCodeLabel,
 	stripRoiEntryPrefix,
 } from "../accessHistoryHelpers.js";
 
@@ -108,4 +110,24 @@ test("isAnimalIntrusionRedundantNote and filterIncidentExtraLines hide ANIMAL_IN
 		]),
 		["Tự đóng: Đã xác minh hợp lệ"],
 	);
+});
+
+test("isNonPersonDetection: động vật và vật thể là không phải người, kể cả viết thường / có khoảng trắng", () => {
+	assert.equal(isNonPersonDetection("ANIMAL_INTRUSION"), true);
+	assert.equal(isNonPersonDetection("SUSPICIOUS_MOVING_OBJECT"), true);
+	assert.equal(isNonPersonDetection(" animal_intrusion "), true);
+});
+
+test("isNonPersonDetection: kết quả của người và giá trị rỗng không bị coi là động vật / vật thể", () => {
+	for (const code of ["UNKNOWN_PERSON", "UNAUTHORIZED_PERSON", "AUTHORIZED_PERSON", "PERSON_INTRUSION", "FACE_SPOOF", "TAILGATING", "", null, undefined]) {
+		assert.equal(isNonPersonDetection(code), false, String(code));
+	}
+});
+
+test("Dòng người lạ (UNKNOWN_PERSON, mã UNKNOWN) vẫn có nhãn 'Người lạ'; dòng động vật thì ô người không lấy nhãn này", () => {
+	const stranger = { userCode: "UNKNOWN", accessResult: "UNKNOWN_PERSON" };
+	const animal = { userCode: "UNKNOWN", accessResult: "ANIMAL_INTRUSION" };
+	assert.equal(isNonPersonDetection(stranger.accessResult), false);
+	assert.equal(placeholderUserCodeLabel(stranger.userCode), "Người lạ");
+	assert.equal(isNonPersonDetection(animal.accessResult), true);
 });

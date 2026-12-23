@@ -9,6 +9,7 @@ import { getAreas } from "../../services/areaService";
 import {
 	dateRangeError,
 	defaultDateRange,
+	isNonPersonDetection,
 	placeholderUserCodeLabel,
 	stripRoiEntryPrefix,
 	toRangeParams,
@@ -142,6 +143,10 @@ export default function AccessHistoryAdminPage({
 			key: "userCode",
 			title: "Người",
 			render: (v, record) => {
+				// Động vật / vật thể: không có người, không hiện "Người lạ"
+				if (isNonPersonDetection(record.accessResult)) {
+					return <span className="ahp-muted">—</span>;
+				}
 				const placeholder = placeholderUserCodeLabel(v);
 				if (placeholder) {
 					return (

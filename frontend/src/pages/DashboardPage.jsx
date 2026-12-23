@@ -49,6 +49,7 @@ import {
 import {
 	ACCESS_RESULT_META,
 	CANONICAL_ACCESS_RESULTS,
+	isNonPersonDetection,
 	placeholderUserCodeLabel,
 } from "../utils/accessHistoryHelpers";
 import {
@@ -629,7 +630,9 @@ function TabbedOperationsDrawer({
 			<ul className="activity-list">
 				{items.map((item) => {
 					const meta = ACCESS_RESULT_META[item.accessResult] || { label: item.accessResult || "—", badge: "neutral" };
-					const person = item.fullName || placeholderUserCodeLabel(item.userCode) || item.userCode || "Không xác định";
+					const person = isNonPersonDetection(item.accessResult)
+						? "—"
+						: item.fullName || placeholderUserCodeLabel(item.userCode) || item.userCode || "Không xác định";
 					const loc = [item.areaName, item.cameraCode].filter(Boolean).join(" · ");
 					return (
 						<li key={item.id} className="activity-item">

@@ -12,6 +12,7 @@ import {
 	dateRangeError,
 	defaultDateRange,
 	filterIncidentExtraLines,
+	isNonPersonDetection,
 	isReasonRedundantWithType,
 	parseIncidentNotes,
 	placeholderUserCodeLabel,
@@ -198,8 +199,7 @@ export default function IncidentHistoryPage({
 			render: (v, record) => {
 				const placeholder = placeholderUserCodeLabel(v);
 				if (!v || placeholder) {
-					const isObjectIncident =
-						String(record.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
+					const isObjectIncident = isNonPersonDetection(record.eventType);
 					const fallbackText =
 						record.subjectFullName || placeholder || (isObjectIncident ? null : "Người lạ");
 					if (!fallbackText) {
