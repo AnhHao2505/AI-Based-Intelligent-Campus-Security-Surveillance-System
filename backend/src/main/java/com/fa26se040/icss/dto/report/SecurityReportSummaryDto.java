@@ -44,7 +44,9 @@ public record SecurityReportSummaryDto(
         List<CategoryCountDto> accessResultCounts,
         List<DailyAccessTrendDto> dailyAccessTrends,
         List<GuardIncidentStatDto> topGuards,
-        List<ReportIncidentItemDto> significantIncidents
+        List<ReportIncidentItemDto> significantIncidents,
+        // Tổng số sự cố đạt tiêu chí trọng yếu trong kỳ (mục V chỉ liệt kê một phần)
+        long significantIncidentsTotal
 ) {
     public record CategoryCountDto(String code, String label, long count, Double percentage) {}
 
@@ -74,7 +76,10 @@ public record SecurityReportSummaryDto(
             String claimedByName,
             String resolvedByName,
             String resolutionNotes,
-            String resolutionCategory
+            String resolutionCategory,
+            String severityLabel,
+            String subjectName,
+            String handlerName
     ) {}
 }
 

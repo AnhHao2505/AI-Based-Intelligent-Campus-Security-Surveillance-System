@@ -47,6 +47,8 @@ public class SecurityReportService {
     private static final String CAMPUS_NAME = "Đại học FPT - Cơ sở Tân Uyên";
     private static final int DEFAULT_MAX_RANGE_DAYS = TechnicalDefaults.REPORT_MAX_RANGE_DAYS;
     private static final String UNKNOWN_SUBJECT_LABEL = "Người lạ / Chưa rõ";
+    private static final String NOT_DETERMINED = "Không xác định";
+    private static final int SIGNIFICANT_LOG_LIMIT = 20;
 
     @org.springframework.beans.factory.annotation.Value("${icss.technical.report-max-range-days:366}")
     private int maxRangeDaysConfig = TechnicalDefaults.REPORT_MAX_RANGE_DAYS;
@@ -190,23 +192,16 @@ public class SecurityReportService {
                 .map(g -> new GuardIncidentStatDto(g.guardId, g.fullName, g.userCode, g.count))
                 .toList();
 
-        // Significant incidents: up to 20 incidents
-        List<ReportIncidentItemDto> significantIncidents = incidents.stream()
-                .limit(20)
-                .map(inc -> new ReportIncidentItemDto(
-                        inc.getId(),
-                        inc.getDetectedAt(),
-                        inc.getCameraCode(),
-                        (inc.getBuilding() != null ? inc.getBuilding() + " · " : "") + (inc.getArea() != null ? inc.getArea().getName() : "Không xác định"),
-                        getEventTypeLabel(inc.getEventType()),
-                        inc.getSeverity() != null ? inc.getSeverity().name() : "MEDIUM",
-                        getStatusLabel(inc.getStatus()),
-                        reportSubject(inc),
-                        inc.getClaimedBy() != null ? inc.getClaimedBy().getFullName() : "Không xác định",
-                        inc.getResolvedBy() != null ? inc.getResolvedBy().getFullName() : "Không xác định",
-                        formatReportResolutionNotes(inc.getEventType(), inc.getResolutionNotes()),
-                        inc.getResolutionCategory() != null ? getResolutionCategoryLabel(inc.getResolutionCategory().name()) : "Không xác định"
-                ))
+        // Sự cố trọng yếu: khi vượt giới hạn thì giữ mức nghiêm trọng hơn, rồi liệt kê theo thời điểm mới nhất
+        List<SecurityIncident> significant = incidents.stream()
+                .filter(SecurityReportService::isSignificant)
+                .toList();
+        List<ReportIncidentItemDto> significantIncidents = significant.stream()
+                .sorted(Comparator.comparingInt(SecurityReportService::severityRank).reversed())
+                .limit(SIGNIFICANT_LOG_LIMIT)
+                .sorted(Comparator.comparing(SecurityIncident::getDetectedAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(SecurityReportService::toReportItem)
                 .toList();
 
         // 3. Access logs aggregation
@@ -315,7 +310,8 @@ public class SecurityReportService {
                 accessResultCounts,
                 dailyAccessTrends,
                 topGuards,
-                significantIncidents
+                significantIncidents,
+                significant.size()
         );
     }
 
@@ -328,6 +324,85 @@ public class SecurityReportService {
             case "LOW" -> "Thấp";
             default -> sev;
         };
+    }
+
+    /** Trọng yếu: không phải báo động giả, và mức Cao/Nguy cấp hoặc đã lập biên bản / chuyển cấp thẩm quyền. */
+    private static boolean isSignificant(SecurityIncident inc) {
+        if (inc.getStatus() == IncidentStatus.RESOLVED_DISMISSED || inc.getOutcome() == IncidentOutcome.DISMISSED) {
+            return false;
+        }
+        String category = inc.getResolutionCategory() != null ? inc.getResolutionCategory().name() : "";
+        return severityRank(inc) >= 2 || "REPORT_FILED".equals(category) || "DETAINED_ESCALATED".equals(category);
+    }
+
+    private static int severityRank(SecurityIncident inc) {
+        if (inc.getSeverity() == IncidentSeverity.CRITICAL) return 3;
+        return inc.getSeverity() == IncidentSeverity.HIGH ? 2 : 1;
+    }
+
+    private static ReportIncidentItemDto toReportItem(SecurityIncident inc) {
+        String areaName = inc.getArea() != null ? inc.getArea().getName() : null;
+        String severity = inc.getSeverity() != null ? inc.getSeverity().name() : "MEDIUM";
+        String subject = reportSubject(inc);
+        String subjectName = reportSubjectName(inc, subject);
+        String notes = stripRepeatedNoteLines(
+                formatReportResolutionNotes(inc.getEventType(), inc.getResolutionNotes()),
+                areaName, subject, subjectName);
+        return new ReportIncidentItemDto(
+                inc.getId(),
+                inc.getDetectedAt(),
+                inc.getCameraCode(),
+                (inc.getBuilding() != null ? inc.getBuilding() + " · " : "") + (areaName != null ? areaName : NOT_DETERMINED),
+                getEventTypeLabel(inc.getEventType()),
+                severity,
+                getStatusLabel(inc.getStatus()),
+                subject,
+                inc.getClaimedBy() != null ? inc.getClaimedBy().getFullName() : NOT_DETERMINED,
+                inc.getResolvedBy() != null ? inc.getResolvedBy().getFullName() : NOT_DETERMINED,
+                notes,
+                inc.getResolutionCategory() != null ? getResolutionCategoryLabel(inc.getResolutionCategory().name()) : NOT_DETERMINED,
+                getSeverityLabel(severity),
+                subjectName,
+                reportHandler(inc)
+        );
+    }
+
+    /** Họ tên đi kèm mã ở cột "Đối tượng"; sự cố cũ không lưu họ tên thì lấy từ dòng "Tên: Họ tên (mã)" của ghi chú. */
+    private static String reportSubjectName(SecurityIncident inc, String subject) {
+        String name = inc.getSubjectFullName();
+        if (name == null || name.isBlank()) {
+            String suffix = " (" + subject + ")";
+            name = inc.getResolutionNotes() == null ? null : inc.getResolutionNotes().lines()
+                    .map(String::trim)
+                    .filter(line -> line.startsWith("Tên:") && line.endsWith(suffix))
+                    .map(line -> line.substring("Tên:".length(), line.length() - suffix.length()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (name == null) return null;
+        String clean = SecurityIncidentService.hideInternalIds(name.trim());
+        return clean == null || clean.isBlank() || clean.equalsIgnoreCase(subject) ? null : clean;
+    }
+
+    /** Người đang / đã xử lý, hiển thị dưới tình trạng của sự cố. */
+    private static String reportHandler(SecurityIncident inc) {
+        if (inc.getStatus() == null || inc.getStatus() == IncidentStatus.NEW) {
+            return "Chưa có bảo vệ tiếp nhận";
+        }
+        User handler = inc.getResolvedBy() != null ? inc.getResolvedBy() : inc.getClaimedBy();
+        return handler != null ? handler.getFullName() : "Không ghi nhận người xử lý";
+    }
+
+    /** Bỏ dòng ghi chú tự động lặp lại cột "Vị trí" và cột "Đối tượng". */
+    private static String stripRepeatedNoteLines(String notes, String areaName, String subject, String subjectName) {
+        String kept = notes.lines()
+                .map(String::trim)
+                .filter(line -> !line.isEmpty())
+                .filter(line -> areaName == null || !line.equalsIgnoreCase("Vị trí: " + areaName))
+                .filter(line -> !line.equals("Tên: " + subject))
+                .filter(line -> subjectName == null || !(line.startsWith("Tên:") && line.contains(subjectName)))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        return kept.isBlank() ? NOT_DETERMINED : kept;
     }
 
     /**
@@ -345,7 +420,12 @@ public class SecurityReportService {
         if (name != null && !name.isBlank() && SecurityIncidentService.displaySubjectCode(name.trim()) != null) {
             return SecurityIncidentService.hideInternalIds(name.trim());
         }
-        return UNKNOWN_SUBJECT_LABEL;
+        String type = inc.getEventType() == null ? "" : inc.getEventType().toUpperCase();
+        return switch (type) {
+            case "SUSPICIOUS_MOVING_OBJECT", "SUSPICIOUS_MOTION" -> "Vật thể (không phải người)";
+            case "ANIMAL_INTRUSION", "ANIMAL_DETECTED" -> "Động vật";
+            default -> UNKNOWN_SUBJECT_LABEL;
+        };
     }
 
     private static final java.util.regex.Pattern TAILGATING_AI_NOTE_PATTERN = java.util.regex.Pattern.compile(
