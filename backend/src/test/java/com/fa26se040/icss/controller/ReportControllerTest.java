@@ -69,7 +69,8 @@ class ReportControllerTest {
                 40L, 39L,
                 20L, 20L, 1.0,
                 15L, 14L,
-                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                0L
         );
 
         when(securityReportService.generateReport(eq(start), eq(end), eq("admin@fpt.edu.vn")))
@@ -115,7 +116,8 @@ class ReportControllerTest {
                 40L, 39L,
                 20L, 20L, 1.0,
                 15L, 14L,
-                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                0L
         );
 
         byte[] fakePdf = "%PDF-1.4 mock pdf content".getBytes();

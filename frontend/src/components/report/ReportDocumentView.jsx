@@ -18,13 +18,15 @@ export default function ReportDocumentView({ reportData }) {
     return s > 0 ? `${m} phút ${s} giây` : `${m} phút`;
   };
 
-  const formatDateSafely = (dateStr) => {
-    if (!dateStr) return '—';
+  const hasValue = (val) => Boolean(val) && val !== '—' && val !== 'Không xác định';
+
+  const formatTimeOnly = (dateStr) => {
+    if (!dateStr) return '';
     try {
       const d = typeof dateStr === 'string' ? parseISO(dateStr) : new Date(dateStr);
-      return format(d, 'dd/MM/yyyy HH:mm:ss', { locale: vi });
+      return format(d, 'HH:mm:ss', { locale: vi });
     } catch {
-      return dateStr;
+      return '';
     }
   };
 
@@ -418,19 +420,23 @@ export default function ReportDocumentView({ reportData }) {
           <span>V. NHẬT KÝ CHI TIẾT CÁC SỰ CỐ TRỌNG YẾU TRONG KỲ</span>
         </h2>
         <p className="report-section__desc">
-          Danh sách trích xuất các vụ việc có mức độ nguy cấp, xâm nhập trái phép hoặc đã lập biên bản vi phạm trong kỳ báo cáo:
+          Sự cố mức Cao, Nguy cấp hoặc đã lập biên bản, chuyển cấp (không gồm báo động giả). Hiển thị{' '}
+          <strong>
+            {reportData.significantIncidents?.length ?? 0}/{reportData.significantIncidentsTotal ?? reportData.significantIncidents?.length ?? 0}
+          </strong>{' '}
+          vụ, ưu tiên mức nghiêm trọng hơn, xếp theo thời điểm mới nhất.
         </p>
 
         <table className="report-table report-table--compact">
           <thead>
             <tr>
-              <th style={{ width: '13%' }}>Thời điểm</th>
-              <th style={{ width: '18%' }}>Vị trí & Camera</th>
-              <th style={{ width: '17%' }}>Hành vi ghi nhận</th>
-              <th style={{ width: '9%' }}>Mức độ</th>
-              <th style={{ width: '12%' }}>Đối tượng</th>
-              <th style={{ width: '13%' }}>Bảo vệ xử lý</th>
-              <th style={{ width: '18%' }}>Ghi chú kết luận</th>
+              <th style={{ width: '11%' }}>Thời điểm</th>
+              <th style={{ width: '16%' }}>Vị trí & Camera</th>
+              <th style={{ width: '16%' }}>Hành vi ghi nhận</th>
+              <th style={{ width: '10%' }}>Mức độ</th>
+              <th style={{ width: '14%' }}>Đối tượng</th>
+              <th style={{ width: '15%' }}>Tình trạng xử lý</th>
+              <th style={{ width: '18%' }}>Kết luận & Ghi chú</th>
             </tr>
           </thead>
           <tbody>
@@ -438,7 +444,8 @@ export default function ReportDocumentView({ reportData }) {
               reportData.significantIncidents.map((inc) => (
                 <tr key={inc.id}>
                   <td className="font-mono text-[10.5px] whitespace-nowrap">
-                    {formatDateSafely(inc.detectedAt)}
+                    <div>{formatDateOnly(inc.detectedAt)}</div>
+                    <div className="text-slate-600">{formatTimeOnly(inc.detectedAt)}</div>
                   </td>
                   <td>
                     <div>{inc.location}</div>
@@ -446,13 +453,22 @@ export default function ReportDocumentView({ reportData }) {
                   </td>
                   <td>{inc.eventType}</td>
                   <td>
-                    <span className="report-marker">{inc.severity}</span>
+                    <span className={`report-marker ${inc.severity === 'CRITICAL' ? 'report-marker--critical' : ''}`}>
+                      {(inc.severityLabel || inc.severity).toUpperCase()}
+                    </span>
                   </td>
-                  <td className="font-mono">{inc.subjectUserCode}</td>
-                  <td>{!inc.resolvedByName || inc.resolvedByName === "—" ? "Không xác định" : inc.resolvedByName}</td>
-                  <td className="text-[10.5px]">
-                    <strong>{!inc.resolutionCategory || inc.resolutionCategory === "—" ? "Không xác định" : inc.resolutionCategory}:</strong>{" "}
-                    {!inc.resolutionNotes || inc.resolutionNotes === "—" ? "Không xác định" : inc.resolutionNotes}
+                  <td>
+                    {inc.subjectName && <div>{inc.subjectName}</div>}
+                    <div className={inc.subjectName ? 'font-mono text-[10px] text-slate-600' : ''}>{inc.subjectUserCode}</div>
+                  </td>
+                  <td>
+                    <div className="font-semibold">{inc.status}</div>
+                    <div className="text-[10.5px] text-slate-600">{inc.handlerName}</div>
+                  </td>
+                  <td className="text-[10.5px] whitespace-pre-line">
+                    {hasValue(inc.resolutionCategory) && <div className="font-semibold">{inc.resolutionCategory}</div>}
+                    {hasValue(inc.resolutionNotes) && <div>{inc.resolutionNotes}</div>}
+                    {!hasValue(inc.resolutionCategory) && !hasValue(inc.resolutionNotes) && 'Chưa có kết luận'}
                   </td>
                 </tr>
               ))

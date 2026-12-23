@@ -335,8 +335,8 @@ class SecurityReportServiceTest {
         assertThat(itemOf(report, guestUnnamed).resolutionNotes()).isEqualTo("Tên: Anh Hào\nLý do: Ngoài giờ tiếp khách");
         assertThat(itemOf(report, guestNew).subjectUserCode()).isEqualTo("Trần Văn Khách (Khách)");
         assertThat(itemOf(report, normalUser).subjectUserCode()).isEqualTo("SE194249");
-        assertThat(itemOf(report, normalUser).resolutionNotes())
-                .isEqualTo("Tên: Nguyễn Hoàng Minh (SE194249)\nLý do: Cấp độ không đủ");
+        assertThat(itemOf(report, normalUser).subjectName()).isEqualTo("Nguyễn Hoàng Minh");
+        assertThat(itemOf(report, normalUser).resolutionNotes()).isEqualTo("Lý do: Cấp độ không đủ");
         assertThat(itemOf(report, stranger).subjectUserCode()).isEqualTo("Người lạ / Chưa rõ");
         assertThat(itemOf(report, stranger).resolutionNotes()).isEqualTo("Không xác định");
 
@@ -348,6 +348,48 @@ class SecurityReportServiceTest {
         // DB giữ nguyên (entity không bị sửa)
         assertThat(guestNamed.getSubjectUserCode()).isEqualTo(GUEST_ID.toString());
         assertThat(guestNamed.getResolutionNotes()).contains(GUEST_ID.toString());
+    }
+
+    private SecurityIncident logIncident(IncidentSeverity severity, IncidentStatus status, int hour, String type) {
+        return SecurityIncident.builder()
+                .id(UUID.randomUUID())
+                .detectedAt(startDate.atTime(hour, 0).atZone(VN_ZONE).toOffsetDateTime())
+                .cameraCode("CAM-01")
+                .building("Tòa Alpha")
+                .eventType(type)
+                .severity(severity)
+                .status(status)
+                .build();
+    }
+
+    @Test
+    @DisplayName("generateReport - Mục V: bỏ báo động giả và mức Trung bình, ưu tiên Nguy cấp khi vượt 20, xếp mới nhất trước")
+    void generateReport_SignificantLog_SelectionAndOrder() {
+        SecurityIncident critical = logIncident(IncidentSeverity.CRITICAL, IncidentStatus.NEW, 0, "FACE_SPOOF");
+        SecurityIncident dismissed = logIncident(IncidentSeverity.CRITICAL, IncidentStatus.RESOLVED_DISMISSED, 23, "FACE_SPOOF");
+        SecurityIncident medium = logIncident(IncidentSeverity.MEDIUM, IncidentStatus.NEW, 22, "ANIMAL_INTRUSION");
+        List<SecurityIncident> all = new java.util.ArrayList<>(List.of(dismissed, medium));
+        for (int hour = 21; hour >= 1; hour--) {
+            all.add(logIncident(IncidentSeverity.HIGH, IncidentStatus.NEW, hour, "SUSPICIOUS_MOVING_OBJECT"));
+        }
+        all.add(critical);
+        when(securityIncidentRepository.findIncidentsInPeriod(any(), any())).thenReturn(all);
+
+        SecurityReportSummaryDto report = securityReportService.generateReport(startDate, endDate, null);
+
+        assertThat(report.significantIncidentsTotal()).isEqualTo(22);
+        assertThat(report.significantIncidents()).hasSize(20);
+        assertThat(report.significantIncidents())
+                .extracting(SecurityReportSummaryDto.ReportIncidentItemDto::id)
+                .contains(critical.getId())
+                .doesNotContain(dismissed.getId(), medium.getId());
+        assertThat(report.significantIncidents())
+                .extracting(SecurityReportSummaryDto.ReportIncidentItemDto::detectedAt)
+                .isSortedAccordingTo(java.util.Comparator.reverseOrder());
+        SecurityReportSummaryDto.ReportIncidentItemDto first = report.significantIncidents().get(0);
+        assertThat(first.severityLabel()).isEqualTo("Cao");
+        assertThat(first.subjectUserCode()).isEqualTo("Vật thể (không phải người)");
+        assertThat(first.handlerName()).isEqualTo("Chưa có bảo vệ tiếp nhận");
     }
 
     @Test

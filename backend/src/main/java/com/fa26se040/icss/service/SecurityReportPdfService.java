@@ -17,7 +17,8 @@ import java.time.format.DateTimeFormatter;
 public class SecurityReportPdfService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-    private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy\nHH:mm:ss");
+    private static final String NOT_DETERMINED = "Không xác định";
 
     public byte[] generatePdf(SecurityReportSummaryDto report) {
         log.info("Generating native PDF for report [{} -> {}]", report.startDate(), report.endDate());
@@ -245,15 +246,25 @@ public class SecurityReportPdfService {
 
             // --- SECTION V: SIGNIFICANT INCIDENTS LOG ---
             addSectionHeader(document, "V. NHẬT KÝ CHI TIẾT CÁC SỰ CỐ TRỌNG YẾU TRONG KỲ", fontSecTitle);
-            PdfPTable tLog = new PdfPTable(new float[]{14, 18, 16, 10, 12, 12, 18});
+            Paragraph pLogDesc = new Paragraph(
+                    "Sự cố mức Cao, Nguy cấp hoặc đã lập biên bản, chuyển cấp (không gồm báo động giả). Hiển thị "
+                            + report.significantIncidents().size() + "/" + report.significantIncidentsTotal()
+                            + " vụ, ưu tiên mức nghiêm trọng hơn, xếp theo thời điểm mới nhất.",
+                    fontSecDesc
+            );
+            pLogDesc.setSpacingAfter(6);
+            document.add(pLogDesc);
+
+            PdfPTable tLog = new PdfPTable(new float[]{11, 16, 16, 10, 14, 15, 18});
             tLog.setWidthPercentage(100);
+            tLog.setHeaderRows(1);
             tLog.setSpacingAfter(16);
             addTh(tLog, "Thời điểm", fontTh, Element.ALIGN_LEFT);
             addTh(tLog, "Vị trí & Camera", fontTh, Element.ALIGN_LEFT);
-            addTh(tLog, "Hành vi vi phạm", fontTh, Element.ALIGN_LEFT);
+            addTh(tLog, "Hành vi ghi nhận", fontTh, Element.ALIGN_LEFT);
             addTh(tLog, "Mức độ", fontTh, Element.ALIGN_CENTER);
             addTh(tLog, "Đối tượng", fontTh, Element.ALIGN_LEFT);
-            addTh(tLog, "Bảo vệ xử lý", fontTh, Element.ALIGN_LEFT);
+            addTh(tLog, "Tình trạng xử lý", fontTh, Element.ALIGN_LEFT);
             addTh(tLog, "Kết luận & Ghi chú", fontTh, Element.ALIGN_LEFT);
 
             if (report.significantIncidents() != null && !report.significantIncidents().isEmpty()) {
@@ -261,16 +272,11 @@ public class SecurityReportPdfService {
                     addTd(tLog, inc.detectedAt() != null ? inc.detectedAt().format(DATETIME_FMT) : "—", fontTd, Element.ALIGN_LEFT);
                     addTd(tLog, inc.location() + "\n(" + inc.cameraCode() + ")", fontTd, Element.ALIGN_LEFT);
                     addTd(tLog, inc.eventType(), fontTd, Element.ALIGN_LEFT);
-                    addTd(tLog, inc.severity(), fontTdBold, Element.ALIGN_CENTER);
-                    addTd(tLog, inc.subjectUserCode(), fontTd, Element.ALIGN_LEFT);
-                    String resolvedBy = (inc.resolvedByName() == null || inc.resolvedByName().isBlank() || "—".equals(inc.resolvedByName()))
-                            ? "Không xác định" : inc.resolvedByName();
-                    String resCategory = (inc.resolutionCategory() == null || inc.resolutionCategory().isBlank() || "—".equals(inc.resolutionCategory()))
-                            ? "Không xác định" : inc.resolutionCategory();
-                    String resNotes = (inc.resolutionNotes() == null || inc.resolutionNotes().isBlank() || "—".equals(inc.resolutionNotes()))
-                            ? "Không xác định" : inc.resolutionNotes();
-                    addTd(tLog, resolvedBy, fontTd, Element.ALIGN_LEFT);
-                    addTd(tLog, resCategory + ": " + resNotes, fontTd, Element.ALIGN_LEFT);
+                    addTd(tLog, inc.severityLabel(), fontTdBold, Element.ALIGN_CENTER);
+                    addTd(tLog, inc.subjectName() != null ? inc.subjectName() + "\n" + inc.subjectUserCode()
+                            : inc.subjectUserCode(), fontTd, Element.ALIGN_LEFT);
+                    addTd(tLog, inc.status() + "\n" + inc.handlerName(), fontTd, Element.ALIGN_LEFT);
+                    addTd(tLog, conclusionText(inc), fontTd, Element.ALIGN_LEFT);
                 }
             } else {
                 PdfPCell emptyCell = new PdfPCell(new Phrase("Không ghi nhận sự cố vi phạm nghiêm trọng trong chu kỳ báo cáo.", fontTd));
@@ -279,6 +285,10 @@ public class SecurityReportPdfService {
                 emptyCell.setPadding(8);
                 tLog.addCell(emptyCell);
             }
+            // Giãn dòng cho ô nhiều dòng (dấu tiếng Việt)
+            tLog.getRows().forEach(row -> java.util.Arrays.stream(row.getCells())
+                    .filter(java.util.Objects::nonNull)
+                    .forEach(cell -> cell.setLeading(0, 1.3f)));
             document.add(tLog);
 
             // --- SECTION VI: OFFICIAL SIGN-OFF ---
@@ -322,6 +332,15 @@ public class SecurityReportPdfService {
         }
 
         return out.toByteArray();
+    }
+
+    private static String conclusionText(ReportIncidentItemDto inc) {
+        boolean hasCategory = !NOT_DETERMINED.equals(inc.resolutionCategory());
+        boolean hasNotes = !NOT_DETERMINED.equals(inc.resolutionNotes());
+        if (hasCategory) {
+            return hasNotes ? inc.resolutionCategory() + "\n" + inc.resolutionNotes() : inc.resolutionCategory();
+        }
+        return hasNotes ? inc.resolutionNotes() : "Chưa có kết luận";
     }
 
     private static BaseFont resolveBaseFont(boolean bold) {
