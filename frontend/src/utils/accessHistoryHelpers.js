@@ -122,6 +122,18 @@ export function placeholderUserCodeLabel(userCode) {
 	return PLACEHOLDER_USER_CODE_LABELS[userCode.trim().toUpperCase()] || null;
 }
 
+/** Loại sự cố / kết quả ra vào không gắn với người: động vật, vật thể bất thường. */
+const NON_PERSON_DETECTION_CODES = new Set(["ANIMAL_INTRUSION", "SUSPICIOUS_MOVING_OBJECT"]);
+
+/**
+ * Mã (eventType của sự cố hoặc accessResult của nhật ký ra vào) là động vật / vật thể, không phải người.
+ * Dòng này không có người nên ô "Người" hiện "—", không hiện "Người lạ".
+ */
+export function isNonPersonDetection(code) {
+	if (typeof code !== "string") return false;
+	return NON_PERSON_DETECTION_CODES.has(code.trim().toUpperCase());
+}
+
 const ROI_PREFIX_RE = /\[VÀO ROI:[^\]]*\]\s*/gi;
 
 /**

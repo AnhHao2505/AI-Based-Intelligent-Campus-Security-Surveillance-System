@@ -1515,4 +1515,74 @@ class SecurityIncidentServiceTest {
         verify(root).get("aiSuperseded");
         verify(cb).isFalse(any());
     }
+
+    // ===== Sự cố động vật / vật thể ghi nhật ký ra vào theo đúng loại (fix/animal-access-log) =====
+
+    private IncidentDetailResponse ingestOnConfidentialArea(String eventType, String details) {
+        Area confidential = Area.builder()
+                .id(UUID.randomUUID())
+                .name("Phòng Server")
+                .building("TOA_ALPHA")
+                .areaLevel(com.fa26se040.icss.enums.AreaLevel.CONFIDENTIAL)
+                .build();
+        IncidentEventDto eventDto = IncidentEventDto.builder()
+                .eventId("EVT-OBJ-" + eventType)
+                .cameraCode("CAM-001")
+                .eventType(eventType)
+                .details(details)
+                .imageUrl("http://minio:9000/security-evidence/snap.jpg")
+                .build();
+        when(cameraRepository.findByCameraCodeAndDeletedAtIsNull("CAM-001"))
+                .thenReturn(Optional.of(Camera.builder().cameraCode("CAM-001").area(confidential).build()));
+        when(incidentRepository.save(any())).thenAnswer(inv -> {
+            SecurityIncident s = inv.getArgument(0);
+            if (s.getId() == null) {
+                s.setId(UUID.randomUUID());
+            }
+            return s;
+        });
+        return incidentService.ingestIncident(eventDto);
+    }
+
+    @Test
+    @DisplayName("ANIMAL_INTRUSION -> recordAccessLog 3 tham số với ANIMAL_INTRUSION, lý do động vật, giữ sourceReferenceId")
+    void ingestIncident_animal_recordsAccessLogAsAnimal() {
+        IncidentDetailResponse result = ingestOnConfidentialArea("ANIMAL_INTRUSION", "Phát hiện chó");
+
+        assertNotNull(result);
+        ArgumentCaptor<com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse> captor =
+                ArgumentCaptor.forClass(com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse.class);
+        verify(cameraAccessLogService).recordAccessLog(captor.capture(), any(),
+                eq(com.fa26se040.icss.enums.AccessResult.ANIMAL_INTRUSION));
+        verify(cameraAccessLogService, never()).recordAccessLog(any(), any());
+        assertEquals("Phát hiện động vật xâm nhập khu vực.", captor.getValue().getReason());
+        assertEquals("UNKNOWN", captor.getValue().getUserCode());
+        assertEquals(result.getId(), captor.getValue().getSourceReferenceId());
+    }
+
+    @Test
+    @DisplayName("SUSPICIOUS_MOVING_OBJECT -> recordAccessLog 3 tham số với SUSPICIOUS_MOVING_OBJECT, lý do vật thể")
+    void ingestIncident_suspiciousObject_recordsAccessLogAsObject() {
+        IncidentDetailResponse result = ingestOnConfidentialArea("SUSPICIOUS_MOVING_OBJECT", "");
+
+        assertNotNull(result);
+        ArgumentCaptor<com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse> captor =
+                ArgumentCaptor.forClass(com.fa26se040.icss.dto.accessdecision.CheckCameraEntryResponse.class);
+        verify(cameraAccessLogService).recordAccessLog(captor.capture(), any(),
+                eq(com.fa26se040.icss.enums.AccessResult.SUSPICIOUS_MOVING_OBJECT));
+        verify(cameraAccessLogService, never()).recordAccessLog(any(), any());
+        assertEquals("Phát hiện vật thể chuyển động bất thường.", captor.getValue().getReason());
+        assertEquals(result.getId(), captor.getValue().getSourceReferenceId());
+    }
+
+    @Test
+    @DisplayName("UNKNOWN_PERSON vẫn gọi recordAccessLog 2 tham số như cũ")
+    void ingestIncident_unknownPerson_stillUsesTwoArgRecordAccessLog() {
+        IncidentDetailResponse result = ingestOnConfidentialArea("UNKNOWN_PERSON", "");
+
+        assertNotNull(result);
+        verify(cameraAccessLogService).recordAccessLog(argThat(entry ->
+                "Phát hiện người chưa đăng ký tại khu vực giám sát.".equals(entry.getReason())), any());
+        verify(cameraAccessLogService, never()).recordAccessLog(any(), any(), any());
+    }
 }

@@ -29,6 +29,7 @@ import {
 } from "../../services/recordingService";
 import {
 	filterIncidentExtraLines,
+	isNonPersonDetection,
 	parseIncidentNotes,
 	placeholderUserCodeLabel,
 } from "../../utils/accessHistoryHelpers";
@@ -257,8 +258,7 @@ export default function IncidentEvidenceModal({
 		incident.building ||
 		"—";
 	const placeholderSubject = placeholderUserCodeLabel(incident.subjectUserCode);
-	const isObjectIncident =
-		String(incident.eventType || "").toUpperCase() === "SUSPICIOUS_MOVING_OBJECT";
+	const isObjectIncident = isNonPersonDetection(incident.eventType);
 	const subjectDisplay =
 		!incident.subjectUserCode || placeholderSubject
 			? incident.subjectFullName || placeholderSubject || (isObjectIncident ? "—" : "Người lạ")
